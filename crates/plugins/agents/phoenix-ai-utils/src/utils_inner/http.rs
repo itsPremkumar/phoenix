@@ -7,26 +7,32 @@ use crate::utils::stream_failure::{
     ProviderHttpError,
 };
 
-static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-static H2_ALPN_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+static H2_ALPN_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
 
-fn client() -> &'static reqwest::Client {
-    CLIENT.get_or_init(|| {
-        crate::utils_inner::tls::http_client_builder()
+fn client() -> Result<&'static reqwest::Client, String> {
+    match CLIENT.get_or_init(|| {
+        crate::utils_inner::tls::http_client_builder()?
             .http1_only()
             .pool_idle_timeout(std::time::Duration::from_secs(90))
             .build()
-            .expect("reqwest client")
-    })
+            .map_err(|error| error.to_string())
+    }) {
+        Ok(client) => Ok(client),
+        Err(error) => Err(error.clone()),
+    }
 }
 
-fn h2_alpn_client() -> &'static reqwest::Client {
-    H2_ALPN_CLIENT.get_or_init(|| {
-        crate::utils_inner::tls::http_client_builder()
+fn h2_alpn_client() -> Result<&'static reqwest::Client, String> {
+    match H2_ALPN_CLIENT.get_or_init(|| {
+        crate::utils_inner::tls::http_client_builder()?
             .pool_idle_timeout(std::time::Duration::from_secs(90))
             .build()
-            .expect("reqwest h2 client")
-    })
+            .map_err(|error| error.to_string())
+    }) {
+        Ok(client) => Ok(client),
+        Err(error) => Err(error.clone()),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,8 +82,13 @@ impl HttpResponse {
                         }
                         Err(error) if error.error_len().is_none() => {
                             let valid_up_to = error.valid_up_to();
-                            let text =
-                                String::from_utf8_lossy(&self.utf8_tail[..valid_up_to]).to_string();
+                            let valid_prefix =
+                                self.utf8_tail.get(..valid_up_to).ok_or_else(|| {
+                                    ProviderError::Message(
+                                        "UTF-8 validation returned an invalid prefix length".into(),
+                                    )
+                                })?;
+                            let text = String::from_utf8_lossy(valid_prefix).to_string();
                             self.utf8_tail.drain(..valid_up_to);
                             text
                         }
@@ -196,7 +207,12 @@ pub async fn send(request: RequestOptions) -> Result<HttpResponse, ProviderError
     let client = match request.transport {
         Transport::Http1 => client(),
         Transport::H2Alpn => h2_alpn_client(),
-    };
+    }
+    .map_err(|error| {
+        ProviderError::Message(format!(
+            "could not initialize provider HTTP client: {error}"
+        ))
+    })?;
     let mut builder = client.request(request.method, &request.url);
     for (name, value) in &request.headers {
         builder = builder.header(name, value);
@@ -304,24 +320,47 @@ pub async fn post_json(
 mod tests {
     use super::*;
 
+    type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+    #[test]
+    fn http_clients_are_reused_after_initialization() -> Result<(), ProviderError> {
+        let first = client().map_err(ProviderError::Message)?;
+        let second = client().map_err(ProviderError::Message)?;
+        let first_h2 = h2_alpn_client().map_err(ProviderError::Message)?;
+        let second_h2 = h2_alpn_client().map_err(ProviderError::Message)?;
+
+        assert!(std::ptr::eq(first, second));
+        assert!(std::ptr::eq(first_h2, second_h2));
+        Ok(())
+    }
+
     async fn serve_split_body(
         first: Vec<u8>,
         second: Vec<u8>,
         hold: tokio::sync::oneshot::Receiver<()>,
-    ) -> std::net::SocketAddr {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
+    ) -> TestResult<(
+        std::net::SocketAddr,
+        tokio::task::JoinHandle<std::io::Result<()>>,
+    )> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let server = tokio::spawn(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
-            let (mut socket, _) = listener.accept().await.unwrap();
+            let (mut socket, _) = listener.accept().await?;
             let mut head = String::new();
             let mut buffer = [0u8; 4096];
             loop {
-                let read = socket.read(&mut buffer).await.unwrap();
+                let read = socket.read(&mut buffer).await?;
                 if read == 0 {
-                    return;
+                    return Ok(());
                 }
-                head.push_str(&String::from_utf8_lossy(&buffer[..read]));
+                let request_bytes = buffer.get(..read).ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "HTTP fixture read exceeded its buffer",
+                    )
+                })?;
+                head.push_str(&String::from_utf8_lossy(request_bytes));
                 if head.contains("\r\n\r\n") {
                     break;
                 }
@@ -330,53 +369,120 @@ mod tests {
             let head = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {content_length}\r\nConnection: close\r\n\r\n"
             );
-            socket.write_all(head.as_bytes()).await.unwrap();
-            socket.write_all(&first).await.unwrap();
-            hold.await.unwrap();
-            socket.write_all(&second).await.unwrap();
+            socket.write_all(head.as_bytes()).await?;
+            socket.write_all(&first).await?;
+            hold.await.map_err(std::io::Error::other)?;
+            socket.write_all(&second).await?;
+            Ok(())
         });
-        addr
+        Ok((addr, server))
+    }
+
+    async fn serve_truncated_body() -> TestResult<(
+        std::net::SocketAddr,
+        tokio::task::JoinHandle<std::io::Result<()>>,
+    )> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let server = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut socket, _) = listener.accept().await?;
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = socket.read(&mut buffer).await?;
+                if read == 0 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "HTTP fixture request ended before its headers",
+                    ));
+                }
+                let request_bytes = buffer.get(..read).ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "HTTP fixture read exceeded its buffer",
+                    )
+                })?;
+                request.extend_from_slice(request_bytes);
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 400 Bad Request\r\nContent-Length: 32\r\nConnection: close\r\n\r\nshort",
+                )
+                .await?;
+            socket.shutdown().await?;
+            Ok(())
+        });
+        Ok((addr, server))
     }
 
     #[tokio::test]
-    async fn next_text_rejoins_a_multi_byte_character_split_across_body_chunks() {
+    async fn next_text_rejoins_a_multi_byte_character_split_across_body_chunks() -> TestResult<()> {
         let (hold_tx, hold_rx) = tokio::sync::oneshot::channel();
-        let addr = serve_split_body(b"hi \xE4".to_vec(), b"\xBD\xA0!".to_vec(), hold_rx).await;
+        let (addr, server) =
+            serve_split_body(b"hi \xE4".to_vec(), b"\xBD\xA0!".to_vec(), hold_rx).await?;
         let mut response = send(RequestOptions::new(
             reqwest::Method::GET,
             format!("http://{addr}/"),
         ))
         .await
-        .unwrap();
+        .map_err(std::io::Error::other)?;
         let mut text = String::new();
-        if let Some(chunk) = response.next_text().await.unwrap() {
+        if let Some(chunk) = response.next_text().await.map_err(std::io::Error::other)? {
             text.push_str(&chunk);
-            let _ = hold_tx.send(());
+            hold_tx
+                .send(())
+                .map_err(|_| std::io::Error::other("split-body fixture stopped early"))?;
         }
-        while let Some(chunk) = response.next_text().await.unwrap() {
+        while let Some(chunk) = response.next_text().await.map_err(std::io::Error::other)? {
             text.push_str(&chunk);
         }
+        server.await??;
         assert_eq!(text, "hi 你!");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn next_text_ends_a_torn_body_with_one_replacement_character() {
+    async fn next_text_ends_a_torn_body_with_one_replacement_character() -> TestResult<()> {
         let (hold_tx, hold_rx) = tokio::sync::oneshot::channel();
-        let addr = serve_split_body(b"cut \xE4".to_vec(), b"\xBD".to_vec(), hold_rx).await;
+        let (addr, server) =
+            serve_split_body(b"cut \xE4".to_vec(), b"\xBD".to_vec(), hold_rx).await?;
         let mut response = send(RequestOptions::new(
             reqwest::Method::GET,
             format!("http://{addr}/"),
         ))
         .await
-        .unwrap();
+        .map_err(std::io::Error::other)?;
         let mut text = String::new();
-        if let Some(chunk) = response.next_text().await.unwrap() {
+        if let Some(chunk) = response.next_text().await.map_err(std::io::Error::other)? {
             text.push_str(&chunk);
-            let _ = hold_tx.send(());
+            hold_tx
+                .send(())
+                .map_err(|_| std::io::Error::other("split-body fixture stopped early"))?;
         }
-        while let Some(chunk) = response.next_text().await.unwrap() {
+        while let Some(chunk) = response.next_text().await.map_err(std::io::Error::other)? {
             text.push_str(&chunk);
         }
+        server.await??;
         assert_eq!(text, "cut \u{FFFD}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn read_all_text_preserves_a_truncated_response_body_error() -> TestResult<()> {
+        let (addr, server) = serve_truncated_body().await?;
+        let mut request = RequestOptions::new(reqwest::Method::GET, format!("http://{addr}/"));
+        request.timeout_ms = Some(1_000);
+        let mut response = send(request).await.map_err(std::io::Error::other)?;
+        let read_result = response.read_all_text().await;
+        server.await??;
+        let error = read_result
+            .err()
+            .ok_or_else(|| std::io::Error::other("expected truncated response body error"))?;
+
+        assert!(error
+            .to_string()
+            .contains("Failed to read provider response body"));
+        Ok(())
     }
 }

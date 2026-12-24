@@ -23,7 +23,7 @@ mod tests {
 
     #[test]
     fn the_two_lists_are_not_empty_and_do_not_overlap() {
-        assert!(!SUPPORTED_INPUTS.is_empty());
-        assert!(!SUPPORTED_OUTPUTS.is_empty());
+        assert_ne!(SUPPORTED_INPUTS.len(), 0);
+        assert_ne!(SUPPORTED_OUTPUTS.len(), 0);
     }
 }

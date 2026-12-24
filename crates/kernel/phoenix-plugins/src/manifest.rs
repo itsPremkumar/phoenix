@@ -115,6 +115,13 @@ pub struct PluginDiscoveryIssue {
     pub error: ManifestError,
 }
 
+/// Load and validate the external plugin manifest at `path`.
+///
+/// # Errors
+///
+/// Returns [`ManifestError::Unreadable`] when the file cannot be read,
+/// [`ManifestError::Malformed`] when it is not valid TOML, or any error from
+/// [`validate_manifest`].
 pub fn load_manifest(path: &Path) -> Result<ExternalPluginManifest, ManifestError> {
     let contents = std::fs::read_to_string(path)
         .map_err(|error| ManifestError::Unreadable(error.to_string()))?;
@@ -124,6 +131,13 @@ pub fn load_manifest(path: &Path) -> Result<ExternalPluginManifest, ManifestErro
     Ok(manifest)
 }
 
+/// Check that an external plugin manifest is safe to load.
+///
+/// # Errors
+///
+/// Returns [`ManifestError`] when a required field is missing, the id, API
+/// version, category pair, permission, dependency, or tool declaration is
+/// invalid, or `directory_name` does not match the plugin id.
 pub fn validate_manifest(
     manifest: &ExternalPluginManifest,
     directory_name: Option<&std::ffi::OsStr>,
@@ -307,6 +321,12 @@ pub fn discover_report(
     (plugins, issues)
 }
 
+/// Compute the SHA-256 fingerprint of the plugin tree at `root`.
+///
+/// # Errors
+///
+/// Returns [`ManifestError::Unreadable`] when the root is not a real directory,
+/// a file cannot be read, or the tree contains a symbolic link.
 pub fn hash_directory(root: &Path) -> Result<String, ManifestError> {
     let root_metadata = std::fs::symlink_metadata(root).map_err(|error| {
         ManifestError::Unreadable(format!(
@@ -383,6 +403,12 @@ fn collect_files(
     Ok(())
 }
 
+/// Check that a catalog entry carries a source and a well-formed SHA-256 pin.
+///
+/// # Errors
+///
+/// Returns [`ManifestError`] when the id or subdir is unsafe, the source is
+/// missing, or the pin is missing or malformed.
 pub fn check_pin(entry: &CatalogEntry) -> Result<(), ManifestError> {
     validate_catalog_id(&entry.id)?;
     if entry.source.trim().is_empty() {
@@ -445,7 +471,7 @@ mod tests {
         std::fs::write(directory.join(MANIFEST_FILE), body).unwrap();
     }
 
-    fn write_plugin(root: &Path, id: &str, body: &str) -> std::path::PathBuf {
+    fn write_plugin(root: &Path, id: &str, body: &str) -> PathBuf {
         let directory = root.join(id);
         write_manifest(&directory, body);
         directory.join(MANIFEST_FILE)
@@ -472,7 +498,7 @@ description = "Does a demo thing."
         assert_eq!(manifest.id, "demo");
         assert_eq!(manifest.tools.len(), 1);
         assert_eq!(manifest.tools[0].name, "demo_tool");
-        assert!(manifest.dependencies.is_empty());
+        assert_eq!(manifest.dependencies.len(), 0);
     }
 
     #[test]
@@ -665,7 +691,7 @@ version = "1.0.0"
 
         let (plugins, issues) = discover_report(root.path());
 
-        assert!(plugins.is_empty());
+        assert_eq!(plugins.len(), 0);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].plugin_id.as_deref(), Some("demo"));
         assert_eq!(issues[0].path.as_deref(), Some(manifest_path.as_path()));
@@ -680,7 +706,7 @@ version = "1.0.0"
 
         let (plugins, issues) = discover_report(root.path());
 
-        assert!(plugins.is_empty());
+        assert_eq!(plugins.len(), 0);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].plugin_id.as_deref(), Some("demo"));
         assert!(matches!(&issues[0].error, ManifestError::Unreadable(_)));
@@ -706,7 +732,7 @@ command = "alpha-server"
 "#,
         );
         let (plugins, errors) = discover(root.path());
-        assert!(errors.is_empty());
+        assert_eq!(errors.len(), 0);
         assert_eq!(plugins.len(), 2);
         assert_eq!(plugins[0].id, "alpha");
         assert_eq!(plugins[1].id, "beta");
@@ -717,8 +743,8 @@ command = "alpha-server"
         let root = tempfile::tempdir().unwrap();
         let missing = root.path().join("not-created");
         let (plugins, errors) = discover(&missing);
-        assert!(plugins.is_empty());
-        assert!(errors.is_empty());
+        assert_eq!(plugins.len(), 0);
+        assert_eq!(errors.len(), 0);
     }
 
     #[test]
@@ -727,7 +753,7 @@ command = "alpha-server"
         let file = root.path().join("not-a-directory");
         std::fs::write(&file, "content").unwrap();
         let (plugins, errors) = discover(&file);
-        assert!(plugins.is_empty());
+        assert_eq!(plugins.len(), 0);
         assert_eq!(errors.len(), 1);
         assert!(matches!(&errors[0], ManifestError::Unreadable(_)));
     }
@@ -779,7 +805,7 @@ command = "x"
 "#,
         );
         let (plugins, errors) = discover(root.path());
-        assert!(plugins.is_empty());
+        assert_eq!(plugins.len(), 0);
         assert_eq!(errors.len(), 1);
     }
 

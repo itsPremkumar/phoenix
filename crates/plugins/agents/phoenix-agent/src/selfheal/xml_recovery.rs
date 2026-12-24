@@ -50,7 +50,9 @@ fn parse_call_body(body: &str) -> Option<ToolCall> {
 fn parse_split_shape(text: &str) -> Option<ToolCall> {
     let name_start = text.find("<name>")?;
     let name_end = text[name_start..].find("</name>")?;
-    let name = text[name_start + 6..name_start + name_end].trim().to_string();
+    let name = text[name_start + 6..name_start + name_end]
+        .trim()
+        .to_string();
     if name.is_empty() {
         return None;
     }

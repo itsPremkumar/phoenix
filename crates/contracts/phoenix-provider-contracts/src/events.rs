@@ -271,6 +271,9 @@ impl AssistantMessageEventExt for AssistantMessageEvent {
 #[derive(Debug, Default)]
 struct SharedState {
     done: bool,
+    /// Live writer handles. The stream ends when this reaches zero, even if
+    /// no writer ever called `end` (for example because its task panicked).
+    writers: usize,
     queue: VecDeque<AssistantMessageEvent>,
     waker: Option<Waker>,
     resolved: Option<AssistantMessage>,
@@ -299,6 +302,15 @@ struct Shared {
 }
 
 impl Shared {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(SharedState {
+                writers: 1,
+                ..SharedState::default()
+            }),
+        }
+    }
+
     fn push(&self, event: AssistantMessageEvent) {
         let mut state = self
             .state
@@ -332,12 +344,54 @@ impl Shared {
             waker.wake();
         }
     }
+
+    /// Called when one writer handle is dropped. When the last handle goes,
+    /// no producer can push another event, so the stream ends and waiting
+    /// consumers are woken instead of waiting forever.
+    fn writer_dropped(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.writers = state.writers.saturating_sub(1);
+        if state.writers > 0 || state.done {
+            return;
+        }
+        state.done = true;
+        let waiters = std::mem::take(&mut state.waiters);
+        if let Some(waker) = state.waker.take() {
+            waker.wake();
+        }
+        drop(state);
+        drop(waiters);
+    }
 }
 
 /// Producer handle. Cloneable; a terminal event or `end` closes the stream.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct AssistantMessageEventWriter {
     shared: Arc<Shared>,
+}
+
+impl Clone for AssistantMessageEventWriter {
+    fn clone(&self) -> Self {
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.writers = state.writers.saturating_add(1);
+        drop(state);
+        Self {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+}
+
+impl Drop for AssistantMessageEventWriter {
+    fn drop(&mut self) {
+        self.shared.writer_dropped();
+    }
 }
 
 impl AssistantMessageEventWriter {
@@ -368,9 +422,7 @@ pub struct AssistantMessageEventStream {
 impl AssistantMessageEventStream {
     #[must_use]
     pub fn new() -> (AssistantMessageEventWriter, Self) {
-        let shared = Arc::new(Shared {
-            state: Mutex::new(SharedState::default()),
-        });
+        let shared = Arc::new(Shared::new());
         (
             AssistantMessageEventWriter {
                 shared: Arc::clone(&shared),
@@ -424,6 +476,11 @@ impl AssistantMessageEventStream {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(message) = &state.resolved {
                 return message.clone();
+            }
+            if state.done {
+                // The stream ended without a terminal message (for example the
+                // producer was dropped); a wait would never resolve.
+                return initial_assistant_message("", "", "");
             }
             state.waiters.push(tx);
         }
@@ -589,6 +646,41 @@ mod tests {
         writer.end(Some(sample_message("explicit")));
         let resolved = stream.result().await;
         assert_eq!(resolved.model, "test-model");
+    }
+
+    #[tokio::test]
+    async fn dropping_the_last_writer_ends_the_stream() {
+        let (writer, mut stream) = AssistantMessageEventStream::new();
+        drop(writer);
+        let next =
+            tokio::time::timeout(std::time::Duration::from_secs(1), stream.next_event()).await;
+        assert!(
+            matches!(next, Ok(None)),
+            "the stream must end when the last writer is dropped"
+        );
+    }
+
+    #[tokio::test]
+    async fn dropping_one_writer_keeps_the_stream_open() {
+        let (writer, mut stream) = AssistantMessageEventStream::new();
+        let second = writer.clone();
+        drop(writer);
+        second.push(AssistantMessageEvent::Done {
+            reason: DoneStopReason::Stop,
+            message: sample_message("done"),
+        });
+        assert!(stream.next_event().await.is_some());
+        assert!(stream.next_event().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn result_after_writer_drop_does_not_wait_forever() {
+        let (writer, stream) = AssistantMessageEventStream::new();
+        drop(writer);
+        let resolved =
+            tokio::time::timeout(std::time::Duration::from_secs(1), stream.result()).await;
+        let message = resolved.expect("result must resolve after the writer is dropped");
+        assert_eq!(message.content, Vec::new());
     }
 
     #[test]

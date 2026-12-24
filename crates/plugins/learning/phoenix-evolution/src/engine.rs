@@ -441,6 +441,48 @@ impl EvolutionEngine {
     }
 }
 
+/// Refuse session history that cannot form an authorized evaluation dataset.
+///
+/// The caller supplies the entries, so this is the last gate before they are
+/// evaluated: an empty list is not a dataset, entries from another source
+/// would mix unrelated data into a history-backed run, and malformed or
+/// duplicate entries would produce evaluation rows that cannot be told apart.
+fn validate_session_history(examples: &[EvalExample]) -> Result<()> {
+    if examples.is_empty() {
+        return Err(EvolutionError::PolicyViolation(
+            "session history was authorized, but no history entries were supplied; refusing to \
+             optimize against an empty dataset"
+                .into(),
+        ));
+    }
+    let mut seen = std::collections::HashSet::with_capacity(examples.len());
+    for (index, example) in examples.iter().enumerate() {
+        if example.source != DatasetSource::SessionHistory {
+            return Err(EvolutionError::PolicyViolation(format!(
+                "the dataset entry {index} has source `{}`; a session-history dataset may only \
+                 contain session history",
+                example.source.as_str()
+            )));
+        }
+        if example.id.trim().is_empty()
+            || example.task_input.trim().is_empty()
+            || example.expected_behavior.trim().is_empty()
+        {
+            return Err(EvolutionError::InvalidCandidate(format!(
+                "the session history entry {index} is malformed: id, task_input and \
+                 expected_behavior are required"
+            )));
+        }
+        if !seen.insert(example.id.trim()) {
+            return Err(EvolutionError::InvalidCandidate(format!(
+                "the session history entry id `{}` is repeated",
+                example.id
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn build_dataset(
     config: &EvolutionConfig,
     source: DatasetSource,
@@ -463,6 +505,7 @@ pub fn build_dataset(
                     "using session history for optimization requires explicit authorization".into(),
                 ));
             }
+            validate_session_history(&generated)?;
             generated
         }
         DatasetSource::Synthetic => {
@@ -629,6 +672,102 @@ mod tests {
             )]
         )
         .is_ok());
+    }
+
+    fn history_example(id: &str) -> EvalExample {
+        EvalExample::new(
+            id,
+            "the recorded task",
+            "the recorded rubric",
+            DatasetSource::SessionHistory,
+        )
+    }
+
+    #[test]
+    fn authorized_history_must_not_be_empty() {
+        let mut config = config();
+        config.allow_session_history = true;
+        let error = build_dataset(
+            &config,
+            DatasetSource::SessionHistory,
+            "artifact",
+            None,
+            Vec::new(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("empty"), "{error}");
+    }
+
+    #[test]
+    fn history_cannot_mix_in_another_source() {
+        let mut config = config();
+        config.allow_session_history = true;
+        let error = build_dataset(
+            &config,
+            DatasetSource::SessionHistory,
+            "artifact",
+            None,
+            vec![
+                history_example("ex-1"),
+                EvalExample::new("ex-2", "task", "rubric", DatasetSource::Golden),
+            ],
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("session history"), "{error}");
+    }
+
+    #[test]
+    fn malformed_history_entries_are_refused() {
+        let mut config = config();
+        config.allow_session_history = true;
+        for example in [
+            EvalExample::new("", "task", "rubric", DatasetSource::SessionHistory),
+            EvalExample::new("ex-1", "  ", "rubric", DatasetSource::SessionHistory),
+            EvalExample::new("ex-1", "task", "", DatasetSource::SessionHistory),
+        ] {
+            assert!(build_dataset(
+                &config,
+                DatasetSource::SessionHistory,
+                "artifact",
+                None,
+                vec![example],
+            )
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn repeated_history_ids_are_refused() {
+        let mut config = config();
+        config.allow_session_history = true;
+        let error = build_dataset(
+            &config,
+            DatasetSource::SessionHistory,
+            "artifact",
+            None,
+            vec![history_example("same"), history_example("same")],
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("same"), "{error}");
+    }
+
+    #[test]
+    fn an_authorized_nonempty_history_builds_the_dataset() {
+        let mut config = config();
+        config.allow_session_history = true;
+        let dataset = build_dataset(
+            &config,
+            DatasetSource::SessionHistory,
+            "artifact",
+            None,
+            vec![history_example("ex-1"), history_example("ex-2")],
+        )
+        .unwrap();
+        assert_eq!(dataset.len(), 2);
+        assert!(dataset
+            .examples
+            .iter()
+            .all(|example| example.source == DatasetSource::SessionHistory));
     }
 
     #[tokio::test]

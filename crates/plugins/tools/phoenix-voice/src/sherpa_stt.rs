@@ -4,7 +4,7 @@
 //! The recognizers are constructed from resolved model files only; every
 //! failure is typed and names the engine. No cloud fallback happens here.
 
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -17,6 +17,7 @@ use crate::{SttConfig, Transcriber, VoiceError, MAX_AUDIO_BYTES};
 pub const ENGINE: &str = "sherpa";
 
 /// Convert signed 16-bit PCM to the normalised `f32` samples sherpa consumes.
+#[must_use]
 pub fn pcm16_to_f32(samples: &[i16]) -> Vec<f32> {
     samples
         .iter()
@@ -54,8 +55,19 @@ pub struct SherpaTranscriber {
     recognizer: OnlineRecognizer,
 }
 
+impl std::fmt::Debug for SherpaTranscriber {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SherpaTranscriber").finish_non_exhaustive()
+    }
+}
+
 impl SherpaTranscriber {
     /// Build the recognizer from resolved model files.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VoiceError::EngineInit`] when sherpa-onnx refuses the
+    /// recognizer configuration.
     pub fn new(files: &SttModelFiles, threads: i32) -> Result<Self, VoiceError> {
         let config = online_config(files, threads);
         let recognizer = OnlineRecognizer::create(&config).ok_or_else(|| VoiceError::EngineInit {
@@ -74,7 +86,7 @@ impl Transcriber for SherpaTranscriber {
 
     async fn transcribe(
         &self,
-        audio: &PathBuf,
+        audio: &Path,
         config: &SttConfig,
     ) -> Result<String, VoiceError> {
         // Fail closed: an empty model must never reach the native engine.
@@ -82,7 +94,7 @@ impl Transcriber for SherpaTranscriber {
         let metadata = tokio::fs::metadata(audio)
             .await
             .map_err(|error| VoiceError::Io(error.to_string()))?;
-        if metadata.len() > MAX_AUDIO_BYTES as u64 {
+        if usize::try_from(metadata.len()).map_or(true, |len| len > MAX_AUDIO_BYTES) {
             return Err(VoiceError::TooLarge);
         }
         let wave = Wave::read(&audio.display().to_string()).ok_or_else(|| {
@@ -111,8 +123,20 @@ pub struct SherpaStreamingRecognizer {
     recognizer: Arc<OnlineRecognizer>,
 }
 
+impl std::fmt::Debug for SherpaStreamingRecognizer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SherpaStreamingRecognizer")
+            .finish_non_exhaustive()
+    }
+}
+
 impl SherpaStreamingRecognizer {
     /// Build the streaming recognizer from resolved model files.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VoiceError::EngineInit`] when sherpa-onnx refuses the
+    /// recognizer configuration.
     pub fn new(files: &SttModelFiles, threads: i32) -> Result<Self, VoiceError> {
         let config = online_config(files, threads);
         let recognizer = OnlineRecognizer::create(&config).ok_or_else(|| VoiceError::EngineInit {
@@ -125,6 +149,7 @@ impl SherpaStreamingRecognizer {
     }
 
     /// One stream for one voice session.
+    #[must_use]
     pub fn stream(&self) -> SherpaStream {
         SherpaStream {
             stream: self.recognizer.create_stream(),
@@ -137,6 +162,12 @@ impl SherpaStreamingRecognizer {
 pub struct SherpaStream {
     recognizer: Arc<OnlineRecognizer>,
     stream: OnlineStream,
+}
+
+impl std::fmt::Debug for SherpaStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SherpaStream").finish_non_exhaustive()
+    }
 }
 
 impl SherpaStream {
@@ -152,6 +183,7 @@ impl SherpaStream {
     }
 
     /// Decode everything ready and return the current hypothesis.
+    #[must_use]
     pub fn partial(&self) -> String {
         while self.recognizer.is_ready(&self.stream) {
             self.recognizer.decode(&self.stream);
@@ -163,6 +195,7 @@ impl SherpaStream {
     }
 
     /// Return the final text once endpointing fires, then reset for the next turn.
+    #[must_use]
     pub fn endpoint_take_final(&self) -> Option<String> {
         if !self.recognizer.is_endpoint(&self.stream) {
             return None;

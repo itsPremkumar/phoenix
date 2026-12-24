@@ -39,7 +39,7 @@ pub enum FetchOutcome {
 
 #[derive(Debug)]
 pub struct CatalogFetcher {
-    client: OnceLock<reqwest::Client>,
+    client: OnceLock<Result<reqwest::Client, String>>,
     timeout: Duration,
     max_bytes: usize,
 }
@@ -65,13 +65,19 @@ impl CatalogFetcher {
         }
     }
 
-    fn client(&self) -> &reqwest::Client {
-        self.client.get_or_init(|| {
-            phoenix_agent_ai::utils::tls::http_client_builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .expect("catalog reqwest client")
-        })
+    fn client(&self) -> Result<&reqwest::Client, FetchError> {
+        self.client
+            .get_or_init(|| {
+                let builder = phoenix_agent_ai::utils::tls::http_client_builder()?;
+                builder
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()
+                    .map_err(|error| error.to_string())
+            })
+            .as_ref()
+            .map_err(|message| FetchError::Transport {
+                message: message.clone(),
+            })
     }
 
     pub async fn fetch(&self, url: &str, etag: Option<&str>) -> Result<FetchOutcome, FetchError> {
@@ -85,7 +91,7 @@ impl CatalogFetcher {
         extra_headers: &[(String, String)],
     ) -> Result<FetchOutcome, FetchError> {
         let mut request = self
-            .client()
+            .client()?
             .get(url)
             .timeout(self.timeout)
             .header("accept", "application/json")

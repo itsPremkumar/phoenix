@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::num::count_as_f64;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderKind {
@@ -12,7 +14,7 @@ pub enum ProviderKind {
 
 impl ProviderKind {
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             ProviderKind::OpenAiCompatible => "open_ai_compatible",
             ProviderKind::Anthropic => "anthropic",
@@ -34,12 +36,12 @@ pub enum CapabilityState {
 
 impl CapabilityState {
     #[must_use]
-    pub fn is_supported(&self) -> bool {
+    pub fn is_supported(self) -> bool {
         matches!(self, CapabilityState::Supported)
     }
 
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             CapabilityState::Supported => "supported",
             CapabilityState::Unsupported => "unsupported",
@@ -59,6 +61,10 @@ pub enum CapabilitySource {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "the shared `per_million` suffix names the unit; renaming ripples across the workspace and is tracked as a follow-up"
+)]
 pub struct Pricing {
     pub input_per_million: f64,
     pub output_per_million: f64,
@@ -89,15 +95,15 @@ impl Pricing {
         if !self.is_usable() {
             return None;
         }
-        let cached = usage.cached_input_tokens.unwrap_or(0) as f64;
-        let uncached = (usage.input_tokens.saturating_sub(cached as u64)) as f64;
+        let cached_tokens = usage.cached_input_tokens.unwrap_or(0);
+        let uncached_tokens = usage.input_tokens.saturating_sub(cached_tokens);
         let cached_rate = self
             .cached_input_per_million
             .unwrap_or(self.input_per_million);
         Some(
-            (uncached / 1_000_000.0) * self.input_per_million
-                + (cached / 1_000_000.0) * cached_rate
-                + (usage.output_tokens as f64 / 1_000_000.0) * self.output_per_million,
+            (count_as_f64(uncached_tokens) / 1_000_000.0) * self.input_per_million
+                + (count_as_f64(cached_tokens) / 1_000_000.0) * cached_rate
+                + (count_as_f64(usage.output_tokens) / 1_000_000.0) * self.output_per_million,
         )
     }
 }

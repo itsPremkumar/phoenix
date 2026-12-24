@@ -52,11 +52,14 @@ pub fn parse_scorecard(
             .and_then(serde_json::Value::as_f64)
             .map(|value| value.clamp(0.0, 100.0) as u8)
     };
-    let (goal_adherence, tool_efficiency, verification_evidence) =
-        match (score("goal_adherence"), score("tool_efficiency"), score("verification_evidence")) {
-            (Some(goal), Some(tools), Some(evidence)) => (goal, tools, evidence),
-            _ => return None,
-        };
+    let (goal_adherence, tool_efficiency, verification_evidence) = match (
+        score("goal_adherence"),
+        score("tool_efficiency"),
+        score("verification_evidence"),
+    ) {
+        (Some(goal), Some(tools), Some(evidence)) => (goal, tools, evidence),
+        _ => return None,
+    };
     let note = |key: &str| -> String {
         object
             .get(key)

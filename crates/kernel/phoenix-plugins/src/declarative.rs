@@ -18,6 +18,7 @@ pub const MAX_HEADER_VALUE_BYTES: usize = 4096;
 
 const ALLOWED_METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
 
+#[derive(Debug)]
 pub struct DeclarativePlugin {
     manifest: PackageManifest,
     egress: EgressPolicy,
@@ -62,8 +63,12 @@ impl PhoenixPlugin for DeclarativePlugin {
             .as_ref()
             .zip(self.manifest.subcategory.as_ref())
             .map(|(category, subcategory)| crate::PluginCategory::new(category, subcategory));
-        manifest.dependencies = self.manifest.dependencies.clone();
-        manifest.capabilities = self.manifest.capabilities.clone();
+        manifest
+            .dependencies
+            .clone_from(&self.manifest.dependencies);
+        manifest
+            .capabilities
+            .clone_from(&self.manifest.capabilities);
         manifest.requested_permissions = self
             .manifest
             .requested_permissions
@@ -116,8 +121,7 @@ impl DeclarativeToolRunner {
                 .tool
                 .kind
                 .http_method()
-                .map(|method| method == "GET" || method == "HEAD")
-                .unwrap_or(false);
+                .is_some_and(|method| method == "GET" || method == "HEAD");
         spec
     }
 
@@ -186,11 +190,7 @@ impl DeclarativeToolRunner {
             Err(error) => return ToolOutput::error(error.to_string()),
         };
         let truncated = bytes.len() > MAX_RESPONSE_BYTES;
-        let slice = if truncated {
-            &bytes[..MAX_RESPONSE_BYTES]
-        } else {
-            &bytes[..]
-        };
+        let slice = bytes.get(..MAX_RESPONSE_BYTES).unwrap_or(bytes.as_ref());
         let text = String::from_utf8_lossy(slice).to_string();
         let text = if truncated {
             format!("{text}\n[truncated at {MAX_RESPONSE_BYTES} bytes]")
@@ -234,6 +234,7 @@ impl ToolKind {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::collections::{BTreeMap, BTreeSet};
 
     fn manifest() -> PackageManifest {
         PackageManifest {
@@ -255,7 +256,7 @@ mod tests {
                     url: "https://example.invalid/status".into(),
                     method: None,
                     body: None,
-                    headers: Default::default(),
+                    headers: BTreeMap::default(),
                 },
             }],
         }
@@ -273,14 +274,14 @@ mod tests {
     #[tokio::test]
     async fn a_package_without_the_grant_refuses_to_activate() {
         let plugin = DeclarativePlugin::new(manifest());
-        let context = PluginContext::for_test("acme.status", Default::default());
+        let context = PluginContext::for_test("acme.status", BTreeSet::default());
         assert!(plugin.activate(context).await.is_err());
     }
 
     #[tokio::test]
     async fn a_package_with_the_grant_registers_its_tools() {
         let plugin = DeclarativePlugin::new(manifest());
-        let mut grants = std::collections::BTreeSet::new();
+        let mut grants = BTreeSet::new();
         grants.insert("tools.register".to_string());
         let context = PluginContext::for_test("acme.status", grants);
         plugin.activate(context.clone()).await.unwrap();
@@ -294,7 +295,7 @@ mod tests {
             *url = "http://169.254.169.254/latest/meta-data/".into();
         }
         let plugin = DeclarativePlugin::new(manifest);
-        let context = PluginContext::for_test("acme.status", Default::default());
+        let context = PluginContext::for_test("acme.status", BTreeSet::default());
         let runner = DeclarativeToolRunner {
             owner: "acme.status".into(),
             tool: plugin.manifest.tools[0].clone(),
@@ -302,6 +303,6 @@ mod tests {
         };
         let output = runner.run(&json!({})).await;
         assert!(output.is_error);
-        let _ = context;
+        drop(context);
     }
 }

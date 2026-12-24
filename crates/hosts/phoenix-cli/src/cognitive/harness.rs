@@ -161,7 +161,10 @@ async fn service(
 
     let (store, _) = crate::exec::open_store(config, false).await?;
     let store = Arc::new(store);
-    let models = phoenix_models::build_router(config, None, None)
+    let usage_sink = Arc::new(crate::governance::usage::StoreUsageSink::new(
+        store.as_ref().clone(),
+    ));
+    let models = phoenix_models::build_router(config, Some(usage_sink.clone()), None)
         .map_err(|error| anyhow::anyhow!("could not build the provider router: {error}"))?;
     let workspace = settings.runs_root.join("workspace");
     std::fs::create_dir_all(&workspace)?;
@@ -228,7 +231,7 @@ async fn service(
         Arc::new(adapter)
     } else {
         let judge = phoenix_harness::ModelRubricJudge::new(
-            phoenix_models::build_router(config, None, None)
+            phoenix_models::build_router(config, Some(usage_sink.clone()), None)
                 .map_err(|error| anyhow::anyhow!("could not build the provider router: {error}"))?,
             Some(config.harness.judge_model.clone()),
         );
@@ -301,9 +304,9 @@ async fn service(
             (_, None) => None,
             ("phoenix", Some(model)) => Some(Arc::new(
                 PhoenixProposer::new(
-                    phoenix_models::build_router(config, None, None).map_err(|error| {
-                        anyhow::anyhow!("could not build the provider router: {error}")
-                    })?,
+                    phoenix_models::build_router(config, Some(usage_sink.clone()), None).map_err(
+                        |error| anyhow::anyhow!("could not build the provider router: {error}"),
+                    )?,
                     Some(model),
                     settings.runs_root.join("sessions"),
                     Some(selector_audit_dir),

@@ -8,15 +8,18 @@ pub struct ScriptScan {
 }
 
 impl ScriptScan {
+    #[must_use]
     pub fn calls_tools(&self) -> bool {
         self.call_count > 0
     }
 
+    #[must_use]
     pub fn names(&self, tool: &str) -> bool {
         self.named_tools.contains(tool)
     }
 }
 
+#[must_use]
 pub fn scan_script(code: &str) -> ScriptScan {
     let bytes = code.as_bytes();
     let mut scan = ScriptScan::default();
@@ -27,14 +30,14 @@ pub fn scan_script(code: &str) -> ScriptScan {
         };
         let start = index + offset;
         index = start + "tools".len();
-        if start > 0 && is_ident_byte(bytes[start - 1]) {
+        if start > 0 && bytes.get(start - 1).is_some_and(|&byte| is_ident_byte(byte)) {
             continue;
         }
-        if index < bytes.len() && is_ident_byte(bytes[index]) {
+        if bytes.get(index).is_some_and(|&byte| is_ident_byte(byte)) {
             continue;
         }
         let mut cursor = skip_space(bytes, index);
-        if cursor >= bytes.len() || bytes[cursor] != b'.' {
+        if bytes.get(cursor) != Some(&b'.') {
             continue;
         }
         cursor = skip_space(bytes, cursor + 1);
@@ -42,10 +45,10 @@ pub fn scan_script(code: &str) -> ScriptScan {
             continue;
         }
         cursor = skip_space(bytes, cursor + "call".len());
-        if cursor < bytes.len() && is_ident_byte(bytes[cursor]) {
+        if bytes.get(cursor).is_some_and(|&byte| is_ident_byte(byte)) {
             continue;
         }
-        if cursor >= bytes.len() || bytes[cursor] != b'(' {
+        if bytes.get(cursor) != Some(&b'(') {
             scan.dynamic_calls = true;
             scan.call_count += 1;
             continue;
@@ -68,18 +71,18 @@ fn is_ident_byte(byte: u8) -> bool {
 
 fn skip_space(bytes: &[u8], mut index: usize) -> usize {
     loop {
-        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+        while bytes.get(index).is_some_and(u8::is_ascii_whitespace) {
             index += 1;
         }
-        if index + 1 < bytes.len() && bytes[index] == b'/' && bytes[index + 1] == b'/' {
-            while index < bytes.len() && bytes[index] != b'\n' {
+        if matches!(bytes.get(index..index + 2), Some(b"//")) {
+            while bytes.get(index).is_some_and(|&byte| byte != b'\n') {
                 index += 1;
             }
             continue;
         }
-        if index + 1 < bytes.len() && bytes[index] == b'/' && bytes[index + 1] == b'*' {
+        if matches!(bytes.get(index..index + 2), Some(b"/*")) {
             index += 2;
-            while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/') {
+            while index + 1 < bytes.len() && !matches!(bytes.get(index..index + 2), Some(b"*/")) {
                 index += 1;
             }
             index = (index + 2).min(bytes.len());
@@ -96,8 +99,7 @@ fn read_string_literal(bytes: &[u8], index: usize) -> Option<(String, usize)> {
     }
     let mut cursor = index + 1;
     let mut out: Vec<u8> = Vec::new();
-    while cursor < bytes.len() {
-        let byte = bytes[cursor];
+    while let Some(&byte) = bytes.get(cursor) {
         if byte == b'\\' {
             let next = *bytes.get(cursor + 1)?;
             if next == b'u' {

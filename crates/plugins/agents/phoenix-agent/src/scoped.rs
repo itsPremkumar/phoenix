@@ -85,13 +85,11 @@ impl AgentRunner {
         }
         runner.host_scoped = true;
         runner.host_original_request = Some(Arc::from(request.turn.content.as_str()));
-        runner.host_scope_key = Some(hex::encode(
-            <sha2::Sha256 as sha2::Digest>::digest(
-                serde_json::json!([request.owner_id, request.scope_id, root])
-                    .to_string()
-                    .as_bytes(),
-            ),
-        ));
+        runner.host_scope_key = Some(hex::encode(<sha2::Sha256 as sha2::Digest>::digest(
+            serde_json::json!([request.owner_id, request.scope_id, root])
+                .to_string()
+                .as_bytes(),
+        )));
         if let Some(scope) = request.scope_id.as_deref() {
             runner.tools = runner
                 .tools
@@ -111,7 +109,9 @@ impl AgentRunner {
                 .with_contained_process_policy(policy.clone())
                 .map_err(PhoenixError::PermissionDenied)?;
         }
-        std::sync::Arc::make_mut(&mut runner.config).security.workspace_roots = vec![root];
+        std::sync::Arc::make_mut(&mut runner.config)
+            .security
+            .workspace_roots = vec![root];
         if let Some(reference) = envelope.bot.as_deref() {
             if reference.trim().is_empty() || reference.len() > 256 {
                 return Err(PhoenixError::Invalid("invalid scoped bot reference".into()));
@@ -1127,7 +1127,9 @@ mod tests {
     async fn an_unpriced_first_scoped_request_is_refused_before_provider_dispatch() {
         let directory = tempfile::tempdir().unwrap();
         let (mut runner, provider, repositories) = fixture(directory.path(), "fs_read").await;
-        std::sync::Arc::make_mut(&mut runner.config).models[0].tags.clear();
+        std::sync::Arc::make_mut(&mut runner.config).models[0]
+            .tags
+            .clear();
         runner.models = ModelRouter::new(
             vec![provider.clone()],
             ModelRegistry::build(&runner.config.models, &runner.config.providers),

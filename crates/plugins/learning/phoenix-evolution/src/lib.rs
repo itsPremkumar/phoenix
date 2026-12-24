@@ -61,7 +61,8 @@ impl EvolutionPlugin {
 #[async_trait::async_trait]
 impl phoenix_plugins::PhoenixPlugin for EvolutionPlugin {
     fn manifest(&self) -> phoenix_plugins::PluginManifest {
-        let mut manifest = phoenix_plugins::PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
+        let mut manifest =
+            phoenix_plugins::PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(phoenix_plugins::PluginCategory::new(
             "cognition",
             "evolution",
@@ -85,10 +86,7 @@ impl phoenix_plugins::PhoenixPlugin for EvolutionPlugin {
         context: phoenix_plugins::PluginContext,
     ) -> std::result::Result<(), String> {
         context
-            .register_required_route(
-                format!("/api/plugins/{}/v1", Self::ID),
-                self.route_router(),
-            )
+            .register_required_route(format!("/api/plugins/{}/v1", Self::ID), self.route_router())
             .map_err(|error| error.to_string())?;
         tracing::info!(plugin = Self::ID, "evolution plugin activated");
         Ok(())
@@ -109,7 +107,9 @@ pub use bundles::{digest_of, Bundle, BundleFile};
 pub use candidate::{candidate_digest, select_best, Candidate, CandidateState};
 pub use config::{EvolutionConfig, EvolutionTarget, TargetKind};
 pub use constraints::{ConstraintResult, ConstraintValidator};
-pub use dataset::{DatasetSource, EvalDataset, EvalExample};
+pub use dataset::{
+    DatasetSource, EvalDataset, EvalExample, SessionHistoryDataset, SessionHistoryEntry,
+};
 pub use engine::{build_dataset, EvolutionEngine, EvolutionOutcome, EvolutionStage};
 pub use error::{EvolutionError, Result};
 pub use evaluator::{EvaluationEngine, EvaluationReport, Metrics};
@@ -151,9 +151,9 @@ mod plugin_tests {
         .await
         .expect("the isolated external test store opens");
         Arc::new(EvolutionService::new(
-            CandidateRegistry::new(Arc::new(repositories.store_for_owner(
-                phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
-            ))),
+            CandidateRegistry::new(Arc::new(
+                repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+            )),
             EvolutionConfig::default(),
             None,
         ))

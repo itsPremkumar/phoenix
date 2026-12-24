@@ -157,6 +157,11 @@ impl PluginRegistryHandle {
 
     /// Reloads one plugin and, when a layer was published, notifies
     /// subscribers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReloadError`] when the plugin cannot be reloaded; nothing is
+    /// published in that case.
     pub fn reload(&self, plugin_id: &str) -> Result<RegistryEvent, ReloadError> {
         let outcome = self.reloader.reload(plugin_id)?;
         let event = RegistryEvent::from_outcome(plugin_id, outcome);
@@ -328,7 +333,7 @@ mod tests {
         let handle = registry_handle(root.path());
 
         let before = handle.status();
-        assert!(before.live_ids.is_empty());
+        assert_eq!(before.live_ids.len(), 0);
         assert_eq!(before.published_layers, 0);
         assert_eq!(before.latest_event, None);
 

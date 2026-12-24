@@ -22,7 +22,7 @@ pub enum RunState {
 
 impl RunState {
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             RunState::Created => "created",
             RunState::Planning => "planning",
@@ -61,7 +61,7 @@ impl RunState {
     }
 
     #[must_use]
-    pub fn is_terminal(&self) -> bool {
+    pub fn is_terminal(self) -> bool {
         matches!(
             self,
             RunState::Completed | RunState::Failed | RunState::Cancelled
@@ -69,13 +69,16 @@ impl RunState {
     }
 
     #[must_use]
-    pub fn is_active(&self) -> bool {
+    pub fn is_active(self) -> bool {
         !self.is_terminal() && !matches!(self, RunState::Paused | RunState::Created)
     }
 
     #[must_use]
-    pub fn allowed_targets(&self) -> &'static [RunState] {
-        use RunState::*;
+    pub fn allowed_targets(self) -> &'static [RunState] {
+        use RunState::{
+            AwaitingApproval, Cancelled, Completed, Created, Failed, Paused, Planning, Ready,
+            Retrying, Running, Verifying, WaitingDependency, WaitingTool,
+        };
         match self {
             Created => &[Planning, Ready, Cancelled, Failed],
             Planning => &[AwaitingApproval, Ready, Failed, Cancelled, Paused],
@@ -102,11 +105,15 @@ impl RunState {
     }
 
     #[must_use]
-    pub fn can_transition_to(&self, next: RunState) -> bool {
+    pub fn can_transition_to(self, next: RunState) -> bool {
         self.allowed_targets().contains(&next)
     }
 
-    pub fn transition_to(&self, next: RunState) -> Result<RunState> {
+    /// # Errors
+    ///
+    /// Returns [`PhoenixError::Invalid`] when `next` is not an allowed target
+    /// of the current state.
+    pub fn transition_to(self, next: RunState) -> Result<RunState> {
         if self.can_transition_to(next) {
             Ok(next)
         } else {
@@ -137,7 +144,7 @@ pub enum TaskState {
 
 impl TaskState {
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             TaskState::Pending => "pending",
             TaskState::Ready => "ready",
@@ -172,7 +179,7 @@ impl TaskState {
     }
 
     #[must_use]
-    pub fn is_terminal(&self) -> bool {
+    pub fn is_terminal(self) -> bool {
         matches!(
             self,
             TaskState::Completed
@@ -184,13 +191,16 @@ impl TaskState {
     }
 
     #[must_use]
-    pub fn is_success(&self) -> bool {
+    pub fn is_success(self) -> bool {
         matches!(self, TaskState::Completed | TaskState::Skipped)
     }
 
     #[must_use]
-    pub fn allowed_targets(&self) -> &'static [TaskState] {
-        use TaskState::*;
+    pub fn allowed_targets(self) -> &'static [TaskState] {
+        use TaskState::{
+            Blocked, Cancelled, Completed, Failed, Pending, Ready, Retrying, Running, Skipped,
+            Verifying, WaitingDependency,
+        };
         match self {
             Pending => &[Ready, WaitingDependency, Blocked, Cancelled, Skipped],
             Ready => &[Running, Pending, Blocked, Cancelled, Skipped],
@@ -210,11 +220,15 @@ impl TaskState {
     }
 
     #[must_use]
-    pub fn can_transition_to(&self, next: TaskState) -> bool {
+    pub fn can_transition_to(self, next: TaskState) -> bool {
         self.allowed_targets().contains(&next)
     }
 
-    pub fn transition_to(&self, next: TaskState) -> Result<TaskState> {
+    /// # Errors
+    ///
+    /// Returns [`PhoenixError::Invalid`] when `next` is not an allowed target
+    /// of the current state.
+    pub fn transition_to(self, next: TaskState) -> Result<TaskState> {
         if self.can_transition_to(next) {
             Ok(next)
         } else {
@@ -241,7 +255,7 @@ pub enum GoalState {
 
 impl GoalState {
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             GoalState::Draft => "draft",
             GoalState::Planning => "planning",
@@ -268,7 +282,7 @@ impl GoalState {
     }
 
     #[must_use]
-    pub fn is_terminal(&self) -> bool {
+    pub fn is_terminal(self) -> bool {
         matches!(
             self,
             GoalState::Completed | GoalState::Failed | GoalState::Cancelled
@@ -276,8 +290,8 @@ impl GoalState {
     }
 
     #[must_use]
-    pub fn allowed_targets(&self) -> &'static [GoalState] {
-        use GoalState::*;
+    pub fn allowed_targets(self) -> &'static [GoalState] {
+        use GoalState::{Active, Cancelled, Completed, Draft, Failed, Paused, Planning};
         match self {
             Draft => &[Planning, Active, Cancelled],
             Planning => &[Active, Failed, Cancelled, Draft],
@@ -288,11 +302,15 @@ impl GoalState {
     }
 
     #[must_use]
-    pub fn can_transition_to(&self, next: GoalState) -> bool {
+    pub fn can_transition_to(self, next: GoalState) -> bool {
         self.allowed_targets().contains(&next)
     }
 
-    pub fn transition_to(&self, next: GoalState) -> Result<GoalState> {
+    /// # Errors
+    ///
+    /// Returns [`PhoenixError::Invalid`] when `next` is not an allowed target
+    /// of the current state.
+    pub fn transition_to(self, next: GoalState) -> Result<GoalState> {
         if self.can_transition_to(next) {
             Ok(next)
         } else {
@@ -313,7 +331,7 @@ mod tests {
     fn terminal_run_states_are_frozen() {
         for state in [RunState::Completed, RunState::Failed, RunState::Cancelled] {
             assert!(state.is_terminal());
-            assert!(state.allowed_targets().is_empty());
+            assert_eq!(state.allowed_targets().len(), 0);
             assert!(state.transition_to(RunState::Running).is_err());
         }
     }

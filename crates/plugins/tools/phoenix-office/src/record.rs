@@ -12,6 +12,8 @@ pub enum CommitmentStatus {
 }
 
 impl CommitmentStatus {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             CommitmentStatus::Open => "open",
@@ -22,6 +24,7 @@ impl CommitmentStatus {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "waiting" => CommitmentStatus::Waiting,
@@ -42,6 +45,8 @@ pub enum Urgency {
 }
 
 impl Urgency {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Urgency::Critical => "critical",
@@ -51,6 +56,7 @@ impl Urgency {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "critical" => Urgency::Critical,
@@ -60,6 +66,7 @@ impl Urgency {
         }
     }
 
+    #[must_use]
     pub fn from_due(due: Option<&str>, now: DateTime<Utc>) -> Self {
         let Some(due) = due else {
             return Urgency::Low;
@@ -110,6 +117,8 @@ pub enum ResolutionPath {
 }
 
 impl ResolutionPath {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             ResolutionPath::AgentCanHandle => "agent_can_handle",
@@ -119,6 +128,7 @@ impl ResolutionPath {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "needs_reply" => ResolutionPath::NeedsReply,
@@ -163,10 +173,12 @@ impl Commitment {
         }
     }
 
+    #[must_use]
     pub fn is_open(&self) -> bool {
         self.status != CommitmentStatus::Resolved
     }
 
+    #[must_use]
     pub fn is_stale(&self, now: DateTime<Utc>) -> bool {
         let Some(stale_after) = &self.stale_after else {
             return false;
@@ -180,6 +192,7 @@ impl Commitment {
         date < now.date_naive()
     }
 
+    #[must_use]
     pub fn to_markdown(&self) -> String {
         let mut document = Document::default();
         document.set("title", &self.title);
@@ -222,12 +235,10 @@ impl Commitment {
             title,
             status: document
                 .get("status")
-                .map(CommitmentStatus::parse)
-                .unwrap_or(CommitmentStatus::Open),
+                .map_or(CommitmentStatus::Open, CommitmentStatus::parse),
             urgency: document
                 .get("urgency")
-                .map(Urgency::parse)
-                .unwrap_or(Urgency::Low),
+                .map_or(Urgency::Low, Urgency::parse),
             due: document.get("due").map(str::to_string),
             stale_after: document.get("stale_after").map(str::to_string),
             owner: document.get("owner").map(str::to_string),
@@ -249,6 +260,8 @@ pub enum DebtSeverity {
 }
 
 impl DebtSeverity {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             DebtSeverity::High => "high",
@@ -257,6 +270,7 @@ impl DebtSeverity {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "high" => DebtSeverity::High,
@@ -277,6 +291,8 @@ pub enum DebtCategory {
 }
 
 impl DebtCategory {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             DebtCategory::Refactor => "refactor",
@@ -288,6 +304,7 @@ impl DebtCategory {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "performance" => DebtCategory::Performance,
@@ -326,6 +343,7 @@ impl DebtRecord {
         }
     }
 
+    #[must_use]
     pub fn to_markdown(&self) -> String {
         let mut document = Document::default();
         document.set("title", &self.title);
@@ -356,12 +374,10 @@ impl DebtRecord {
             repo: document.get("repo").map(str::to_string),
             severity: document
                 .get("severity")
-                .map(DebtSeverity::parse)
-                .unwrap_or(DebtSeverity::Medium),
+                .map_or(DebtSeverity::Medium, DebtSeverity::parse),
             category: document
                 .get("category")
-                .map(DebtCategory::parse)
-                .unwrap_or(DebtCategory::Refactor),
+                .map_or(DebtCategory::Refactor, DebtCategory::parse),
             source: document.get("source").map(str::to_string),
             source_pr: document.get("source_pr").map(str::to_string),
             body: document.body,
@@ -377,6 +393,8 @@ pub enum Relevance {
 }
 
 impl Relevance {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Relevance::High => "high",
@@ -385,6 +403,7 @@ impl Relevance {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "high" => Relevance::High,
@@ -416,6 +435,7 @@ impl ParkedIdea {
         }
     }
 
+    #[must_use]
     pub fn to_markdown(&self) -> String {
         let mut document = Document::default();
         document.set("title", &self.title);
@@ -442,8 +462,7 @@ impl ParkedIdea {
             source: document.get("source").map(str::to_string),
             relevance: document
                 .get("relevance")
-                .map(Relevance::parse)
-                .unwrap_or(Relevance::Medium),
+                .map_or(Relevance::Medium, Relevance::parse),
             tags: document.list("tags"),
             body: document.body,
         })
@@ -478,6 +497,7 @@ impl Decision {
         }
     }
 
+    #[must_use]
     pub fn to_markdown(&self) -> String {
         let mut document = Document::default();
         document.set("title", &self.title);
@@ -517,8 +537,7 @@ impl Decision {
                 .and_then(|value| value.parse().ok()),
             reversible: document
                 .get("reversible")
-                .map(|value| value.eq_ignore_ascii_case("true"))
-                .unwrap_or(false),
+                .is_some_and(|value| value.eq_ignore_ascii_case("true")),
             outcome: document.get("outcome").map(str::to_string),
             outcome_positive: document
                 .get("outcome_positive")

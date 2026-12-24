@@ -322,7 +322,7 @@ async fn consensus(config: &Config, args: MemoryScopeArgs, host: &PluginHost) ->
     Ok(())
 }
 
-fn cli_consolidation_service(
+async fn cli_consolidation_service(
     config: &Config,
     host: &PluginHost,
 ) -> Result<phoenix_memory::ConsolidationService> {
@@ -343,14 +343,16 @@ fn cli_consolidation_service(
     let Some(model) = config.default_model.clone() else {
         return Ok(service);
     };
-    let router = phoenix_models::build_router(config, None, None)
+    let (store, _) = crate::exec::open_store(config, false).await?;
+    let usage_sink = std::sync::Arc::new(crate::governance::usage::StoreUsageSink::new(store));
+    let router = phoenix_models::build_router(config, Some(usage_sink), None)
         .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?;
     Ok(service.with_detector(std::sync::Arc::new(
         phoenix_memory::ModelConflictDetector::new(std::sync::Arc::new(router), model),
     )))
 }
 
-fn cli_summary_service(
+async fn cli_summary_service(
     config: &Config,
     host: &PluginHost,
 ) -> Result<phoenix_memory::SummaryService> {
@@ -363,7 +365,9 @@ fn cli_summary_service(
     let Some(model) = config.default_model.clone() else {
         return Ok(service);
     };
-    let router = phoenix_models::build_router(config, None, None)
+    let (store, _) = crate::exec::open_store(config, false).await?;
+    let usage_sink = std::sync::Arc::new(crate::governance::usage::StoreUsageSink::new(store));
+    let router = phoenix_models::build_router(config, Some(usage_sink), None)
         .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?;
     Ok(
         service.with_summarizer(std::sync::Arc::new(phoenix_memory::ModelSummarizer::new(
@@ -454,7 +458,16 @@ where
 }
 
 pub async fn run(args: MemoryArgs) -> Result<()> {
-    let config = Config::load().unwrap_or_default();
+    let config = match Config::load() {
+        Ok(config) => config,
+        Err(phoenix_config::ConfigError::NotFound(_)) => Config::default(),
+        Err(error) => {
+            bail!(
+                "the configuration could not be loaded: {error}. Fix phoenix.toml, or point \
+                 PHOENIX_CONFIG at the file to use."
+            );
+        }
+    };
     let command = match args.command {
         MemorySubcommand::Surreal(args) => return surreal_memory(&config, args.command).await,
         command => command,
@@ -467,7 +480,9 @@ pub async fn run(args: MemoryArgs) -> Result<()> {
         .clone();
     let result = async {
         match command {
-            MemorySubcommand::Surreal(_) => unreachable!("SurrealDB memory command returned above"),
+            MemorySubcommand::Surreal(_) => {
+                bail!("SurrealDB memory commands are handled before plugin setup")
+            }
             MemorySubcommand::Pending => {
                 println!(
                     "{}",
@@ -628,7 +643,7 @@ mod tests {
 
 async fn plan(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
-    let consolidation = cli_consolidation_service(config, host)?;
+    let consolidation = cli_consolidation_service(config, host).await?;
     let proposal = consolidation.plan(&scope).await?;
     println!("consolidation proposal {} for scope {scope}:", proposal.id);
     println!(
@@ -670,7 +685,7 @@ async fn plan(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Resu
 
 async fn proposals(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
-    let consolidation = cli_consolidation_service(config, host)?;
+    let consolidation = cli_consolidation_service(config, host).await?;
     let proposals = consolidation.proposals(&scope, Some("pending")).await?;
     if proposals.is_empty() {
         println!("no pending consolidation proposals in scope {scope}");
@@ -691,7 +706,7 @@ async fn proposals(config: &Config, args: MemoryScopeArgs, host: &PluginHost) ->
 }
 
 async fn decide(args: MemoryDecideArgs, config: &Config, host: &PluginHost) -> Result<()> {
-    let consolidation = cli_consolidation_service(config, host)?;
+    let consolidation = cli_consolidation_service(config, host).await?;
     match args.action.as_str() {
         "apply" => {
             let report = consolidation.apply(&args.id, args.note.as_deref()).await?;
@@ -721,7 +736,7 @@ async fn decide(args: MemoryDecideArgs, config: &Config, host: &PluginHost) -> R
 
 async fn dream(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
-    let consolidation = cli_consolidation_service(config, host)?;
+    let consolidation = cli_consolidation_service(config, host).await?;
     let report = consolidation.dream(&scope).await?;
     println!(
         "dreaming pass on scope {scope}: {} relation(s) discovered",
@@ -906,7 +921,7 @@ async fn summarize(config: &Config, args: MemorySummarizeArgs, host: &PluginHost
     if turns.is_empty() {
         bail!("thread {} has no messages to summarize", args.thread_id);
     }
-    let summaries = cli_summary_service(config, host)?;
+    let summaries = cli_summary_service(config, host).await?;
     let summary = summaries
         .summarize(&scope, Some(&args.thread_id), &turns)
         .await?;
@@ -1161,7 +1176,7 @@ async fn resolve_conflict(
     config: &Config,
     host: &PluginHost,
 ) -> Result<()> {
-    let consolidation = cli_consolidation_service(config, host)?;
+    let consolidation = cli_consolidation_service(config, host).await?;
     let resolution = args
         .resolution
         .clone()
@@ -1178,7 +1193,7 @@ async fn resolve_conflict(
 
 async fn consolidate(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
-    let consolidation = cli_consolidation_service(config, host)?;
+    let consolidation = cli_consolidation_service(config, host).await?;
     let report = consolidation.consolidate(&scope).await?;
     println!(
         "consolidated scope {scope}: {} expired, {} deduplicated, {} promoted, {} conflicts, {} trimmed",

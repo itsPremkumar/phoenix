@@ -361,7 +361,7 @@ async fn run_stream(
     let request_id = response.headers.get("x-request-id").cloned();
 
     if response.status >= 400 {
-        let body = response.read_all_text().await.unwrap_or_default();
+        let body = response.read_all_text().await?;
         return Err(ProviderError::from_http_status_body(
             response.status,
             &body,

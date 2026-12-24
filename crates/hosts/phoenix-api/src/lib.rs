@@ -1614,7 +1614,7 @@ async fn authenticate(
     {
         match voice_tickets.resolve(request.uri(), &headers) {
             Ok(principal) => principal,
-            Err(()) => {
+            Err(_) => {
                 return api_error(
                     StatusCode::UNAUTHORIZED,
                     "invalid or expired voice session ticket",

@@ -755,11 +755,75 @@ fn valid_http_endpoint(endpoint: Option<&str>) -> bool {
 }
 
 fn configured_tts(state: &AppState) -> bool {
-    state.config.tools.tts && valid_http_endpoint(state.config.tools.tts_endpoint.as_deref())
+    (state.config.tools.tts && valid_http_endpoint(state.config.tools.tts_endpoint.as_deref()))
+        || local_speech_available(state)
 }
 
 fn configured_stt(state: &AppState) -> bool {
-    state.config.tools.stt && valid_http_endpoint(state.config.tools.stt_endpoint.as_deref())
+    (state.config.tools.stt && valid_http_endpoint(state.config.tools.stt_endpoint.as_deref()))
+        || local_speech_available(state)
+}
+
+fn local_speech_available(state: &AppState) -> bool {
+    state
+        .tools
+        .runtime_service::<phoenix_tools::audio::LocalSpeech>()
+        .is_some()
+}
+
+/// The local, in-process speech engines the voice plugin installed on the tool
+/// registry, if any. One instance serves every route; cloning it is cheap
+/// (`Arc` engines) and never loads the models twice.
+fn local_speech(state: &AppState) -> Option<phoenix_tools::audio::LocalSpeech> {
+    state
+        .tools
+        .runtime_service::<phoenix_tools::audio::LocalSpeech>()
+        .map(|speech| speech.as_ref().clone())
+}
+
+/// One speech capability row: the local engine first, then the configured
+/// HTTP provider, then an honest not-configured row naming both ways to
+/// enable it.
+fn speech_capability_row(kind: &str, local: bool, remote_configured: bool) -> Value {
+    let (tier, engine, status, executor, detail) = if local {
+        (
+            "T0",
+            "sherpa",
+            "available",
+            "local_speech_engine",
+            "The local speech engine is configured; inference runs on this machine and no audio leaves it.",
+        )
+    } else if remote_configured {
+        (
+            "T1",
+            "phoenix_openai_compatible",
+            "available",
+            "configured_endpoint",
+            "A configured OpenAI-compatible endpoint is available; endpoint reachability is not probed.",
+        )
+    } else {
+        (
+            "T1",
+            "phoenix_openai_compatible",
+            "not_configured",
+            "unconfigured",
+            if kind == "stt" {
+                "Configure tools.stt=true and tools.stt_endpoint, or enable tools.speech_local with models, to enable transcription."
+            } else {
+                "Configure tools.tts=true and tools.tts_endpoint, or enable tools.speech_local with models, to enable speech synthesis."
+            },
+        )
+    };
+    json!({
+        "kind": kind,
+        "capability": kind,
+        "tier": tier,
+        "engine": engine,
+        "status": status,
+        "requests": true,
+        "executor": executor,
+        "detail": detail,
+    })
 }
 
 fn configured_ocr(state: &AppState) -> bool {
@@ -886,7 +950,10 @@ fn valid_tts_voice(voice: &str) -> bool {
 }
 
 fn supported_tts_engine(engine: &str) -> bool {
-    matches!(engine, "phoenix_openai_compatible" | "openai_compatible")
+    matches!(
+        engine,
+        "phoenix_openai_compatible" | "openai_compatible" | "sherpa"
+    )
 }
 
 async fn begin_multimodal_execution(
@@ -983,37 +1050,16 @@ async fn multimodal_capabilities(State(state): State<AppState>, principal: Princ
     ) {
         return response;
     }
-    let tts_configured = configured_tts(&state);
-    let stt_configured = configured_stt(&state);
+    let local_speech_engine = local_speech_available(&state);
+    let remote_tts =
+        state.config.tools.tts && valid_http_endpoint(state.config.tools.tts_endpoint.as_deref());
+    let remote_stt =
+        state.config.tools.stt && valid_http_endpoint(state.config.tools.stt_endpoint.as_deref());
+    let tts_configured = remote_tts || local_speech_engine;
+    let stt_configured = remote_stt || local_speech_engine;
     let ocr = ocr_capability_row(&local_ocr_settings(&state), configured_ocr(&state));
-    let stt = json!({
-        "kind": "stt",
-        "capability": "stt",
-        "tier": "T1",
-        "engine": "phoenix_openai_compatible",
-        "status": if stt_configured { "available" } else { "not_configured" },
-        "requests": true,
-        "executor": if stt_configured { "configured_endpoint" } else { "unconfigured" },
-        "detail": if stt_configured {
-            "A configured OpenAI-compatible endpoint is available; endpoint reachability is not probed."
-        } else {
-            "Configure tools.stt=true and tools.stt_endpoint to enable transcription."
-        },
-    });
-    let tts = json!({
-        "kind": "tts",
-        "capability": "tts",
-        "tier": "T1",
-        "engine": "phoenix_openai_compatible",
-        "status": if tts_configured { "available" } else { "not_configured" },
-        "requests": true,
-        "executor": if tts_configured { "configured_endpoint" } else { "unconfigured" },
-        "detail": if tts_configured {
-            "A configured OpenAI-compatible endpoint is available; endpoint reachability is not probed."
-        } else {
-            "Configure tools.tts=true and tools.tts_endpoint to enable speech synthesis."
-        },
-    });
+    let stt = speech_capability_row("stt", local_speech_engine, remote_stt);
+    let tts = speech_capability_row("tts", local_speech_engine, remote_tts);
     let image_gen_configured = configured_image_generation(&state);
     let image_gen = json!({
         "kind": "image_gen",
@@ -1386,7 +1432,7 @@ async fn queue_stt(
     if !configured_stt(&state) {
         return multimodal_unavailable(
             "stt",
-            "configure tools.stt=true and tools.stt_endpoint to enable transcription",
+            "configure tools.stt=true and tools.stt_endpoint, or enable tools.speech_local with models, to enable transcription",
         );
     }
 
@@ -1467,9 +1513,10 @@ async fn queue_stt(
             .as_ref()
             .filter(|secret| !secret.is_empty())
             .map(|secret| secret.expose().to_owned()),
+        local: local_speech(&state),
         ..phoenix_tools::audio::AudioConfig::default()
     };
-    let transcript = match phoenix_tools::audio::transcribe(
+    let transcript = match phoenix_tools::audio::transcribe_with_report(
         &audio_config,
         &format!("audio.{suffix}"),
         media_type,
@@ -1480,15 +1527,15 @@ async fn queue_stt(
     .await
     {
         Ok(transcript) => transcript,
-        Err(_) => {
-            tracing::warn!("configured STT provider did not return a transcript");
+        Err(error) => {
+            tracing::warn!(%error, "no speech engine returned a transcript");
             return fail_multimodal_provider(
                 &state,
                 &principal,
                 &execution,
                 "stt",
-                "phoenix_openai_compatible",
-                "the configured transcription provider did not produce a transcript",
+                "speech_chain",
+                "no transcription engine produced a transcript; see the server log for the engine errors",
             )
             .await;
         }
@@ -1498,7 +1545,7 @@ async fn queue_stt(
         &principal,
         &execution,
         "succeeded",
-        json!({"engine": "phoenix_openai_compatible", "transcript_characters": transcript.chars().count()}),
+        json!({"engine": transcript.engine, "transcript_characters": transcript.text.chars().count()}),
     )
     .await
     {
@@ -1507,12 +1554,16 @@ async fn queue_stt(
     ok(json!({
         "ok": true,
         "request_id": execution.record_id,
-        "text": transcript,
+        "text": transcript.text,
         "language": Value::Null,
-        "engine": "phoenix_openai_compatible",
-        "tier": "T1",
+        "engine": transcript.engine,
+        "tier": transcript.tier,
         "attempts": [],
-        "note": "Transcription used the configured OpenAI-compatible endpoint.",
+        "note": if transcript.tier == phoenix_tools::audio::LOCAL_TIER {
+            "Transcription used the local speech engine."
+        } else {
+            "Transcription used the configured OpenAI-compatible endpoint."
+        },
     }))
 }
 
@@ -1554,13 +1605,13 @@ async fn queue_tts(
     {
         return crate::api_error(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "the requested speech engine is not the configured Phoenix provider",
+            "the requested speech engine is not a supported Phoenix speech engine",
         );
     }
     if !configured_tts(&state) {
         return multimodal_unavailable(
             "tts",
-            "configure tools.tts=true and tools.tts_endpoint to enable speech synthesis",
+            "configure tools.tts=true and tools.tts_endpoint, or enable tools.speech_local with models, to enable speech synthesis",
         );
     }
     let execution = match begin_multimodal_execution(
@@ -1586,30 +1637,36 @@ async fn queue_tts(
             .as_ref()
             .filter(|secret| !secret.is_empty())
             .map(|secret| secret.expose().to_owned()),
+        local: local_speech(&state),
         ..phoenix_tools::audio::AudioConfig::default()
     };
-    let audio =
-        match phoenix_tools::audio::synthesize(&audio_config, text, body.voice.as_deref()).await {
-            Ok(audio) => audio,
-            Err(_) => {
-                tracing::warn!("configured TTS provider did not return audio");
-                return fail_multimodal_provider(
-                    &state,
-                    &principal,
-                    &execution,
-                    "tts",
-                    "phoenix_openai_compatible",
-                    "the configured speech provider did not produce audio",
-                )
-                .await;
-            }
-        };
+    let audio = match phoenix_tools::audio::synthesize_with_report(
+        &audio_config,
+        text,
+        body.voice.as_deref(),
+    )
+    .await
+    {
+        Ok(audio) => audio,
+        Err(error) => {
+            tracing::warn!(%error, "no speech engine returned audio");
+            return fail_multimodal_provider(
+                &state,
+                &principal,
+                &execution,
+                "tts",
+                "speech_chain",
+                "no speech engine produced audio; see the server log for the engine errors",
+            )
+            .await;
+        }
+    };
     if let Err(response) = finish_multimodal_execution(
         &state,
         &principal,
         &execution,
         "succeeded",
-        json!({"engine": "phoenix_openai_compatible", "audio_bytes": audio.len()}),
+        json!({"engine": audio.engine, "audio_bytes": audio.bytes.len()}),
     )
     .await
     {
@@ -1621,14 +1678,14 @@ async fn queue_tts(
             (header::CONTENT_TYPE, HeaderValue::from_static("audio/wav")),
             (
                 HeaderName::from_static("x-alpha-engine"),
-                HeaderValue::from_static("phoenix_openai_compatible"),
+                HeaderValue::from_static(audio.engine),
             ),
             (
                 HeaderName::from_static("x-alpha-tier"),
-                HeaderValue::from_static("T1"),
+                HeaderValue::from_static(audio.tier),
             ),
         ],
-        audio,
+        audio.bytes,
     )
         .into_response()
 }
@@ -2207,5 +2264,36 @@ async fn start_run(
             created(record_json(&record))
         }
         Err(error) => map_error(error),
+    }
+}
+
+#[cfg(test)]
+mod multimodal_speech_contract_tests {
+    use super::{speech_capability_row, supported_tts_engine};
+
+    #[test]
+    fn the_speech_capability_row_reports_the_local_engine_first() {
+        let local = speech_capability_row("stt", true, false);
+        assert_eq!(local["engine"], "sherpa");
+        assert_eq!(local["tier"], "T0");
+        assert_eq!(local["status"], "available");
+        assert_eq!(local["executor"], "local_speech_engine");
+
+        let remote = speech_capability_row("tts", false, true);
+        assert_eq!(remote["engine"], "phoenix_openai_compatible");
+        assert_eq!(remote["tier"], "T1");
+        assert_eq!(remote["status"], "available");
+
+        let none = speech_capability_row("stt", false, false);
+        assert_eq!(none["status"], "not_configured");
+        let detail = none["detail"].as_str().expect("detail is a string");
+        assert!(detail.contains("speech_local"), "{detail}");
+    }
+
+    #[test]
+    fn the_sherpa_engine_label_is_accepted() {
+        assert!(supported_tts_engine("sherpa"));
+        assert!(supported_tts_engine("openai_compatible"));
+        assert!(!supported_tts_engine("elevenlabs"));
     }
 }

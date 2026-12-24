@@ -72,16 +72,18 @@ struct UnicodeEntry {
 }
 
 impl FileMatch {
+    #[must_use]
     pub fn full_path(&self) -> PathBuf {
         self.root.join(&self.path)
     }
 }
 
+#[must_use]
 pub fn file_name_from_path(path: &str) -> String {
-    Path::new(path)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.to_string())
+    Path::new(path).file_name().map_or_else(
+        || path.to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 #[derive(Debug)]
@@ -130,22 +132,33 @@ pub struct FileSearchSession {
     inner: Arc<SessionInner>,
 }
 
+impl std::fmt::Debug for FileSearchSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileSearchSession").finish_non_exhaustive()
+    }
+}
+
 impl FileSearchSession {
     pub fn update_query(&self, pattern_text: &str) {
-        let _ = self
-            .inner
-            .work_tx
-            .send(WorkSignal::QueryUpdated(pattern_text.to_string()));
+        drop(
+            self.inner
+                .work_tx
+                .send(WorkSignal::QueryUpdated(pattern_text.to_string())),
+        );
     }
 }
 
 impl Drop for FileSearchSession {
     fn drop(&mut self) {
         self.inner.shutdown.store(true, Ordering::Relaxed);
-        let _ = self.inner.work_tx.send(WorkSignal::Shutdown);
+        drop(self.inner.work_tx.send(WorkSignal::Shutdown));
     }
 }
 
+/// # Errors
+///
+/// Returns an error when no search directory is given or the exclude patterns
+/// are invalid.
 pub fn create_session(
     search_directories: Vec<PathBuf>,
     options: FileSearchOptions,
@@ -168,7 +181,7 @@ pub fn create_session(
 
     let notify_tx = work_tx.clone();
     let notify = Arc::new(move || {
-        let _ = notify_tx.send(WorkSignal::NucleoNotify);
+        drop(notify_tx.send(WorkSignal::NucleoNotify));
     });
     let nucleo = Nucleo::new(
         Config::DEFAULT.match_paths(),
@@ -193,10 +206,13 @@ pub fn create_session(
     });
 
     let matcher_inner = inner.clone();
-    thread::spawn(move || matcher_worker(matcher_inner, work_rx, nucleo));
+    thread::spawn(move || {
+        let mut nucleo = nucleo;
+        matcher_worker(&matcher_inner, &work_rx, &mut nucleo);
+    });
 
     let walker_inner = inner.clone();
-    thread::spawn(move || walker_worker(walker_inner, override_matcher, injector));
+    thread::spawn(move || walker_worker(&walker_inner, override_matcher, &injector));
 
     Ok(FileSearchSession { inner })
 }
@@ -207,6 +223,10 @@ pub trait Reporter {
     fn warn_no_search_pattern(&self, search_directory: &Path);
 }
 
+/// # Errors
+///
+/// Returns an error when the current directory cannot be read or the directory
+/// listing command fails.
 pub async fn run_main<T: Reporter>(
     Cli {
         pattern,
@@ -223,30 +243,27 @@ pub async fn run_main<T: Reporter>(
         Some(dir) => dir,
         None => std::env::current_dir()?,
     };
-    let pattern_text = match pattern {
-        Some(pattern) => pattern,
-        None => {
-            reporter.warn_no_search_pattern(&search_directory);
-            #[cfg(unix)]
-            Command::new("ls")
-                .arg("-al")
-                .current_dir(search_directory)
+    let Some(pattern_text) = pattern else {
+        reporter.warn_no_search_pattern(&search_directory);
+        #[cfg(unix)]
+        Command::new("ls")
+            .arg("-al")
+            .current_dir(search_directory)
+            .stdout(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::inherit())
+            .status()
+            .await?;
+        #[cfg(windows)]
+        {
+            Command::new("cmd")
+                .arg("/c")
+                .arg(search_directory)
                 .stdout(std::process::Stdio::inherit())
                 .stderr(std::process::Stdio::inherit())
                 .status()
                 .await?;
-            #[cfg(windows)]
-            {
-                Command::new("cmd")
-                    .arg("/c")
-                    .arg(search_directory)
-                    .stdout(std::process::Stdio::inherit())
-                    .stderr(std::process::Stdio::inherit())
-                    .status()
-                    .await?;
-            }
-            return Ok(());
         }
+        return Ok(());
     };
 
     let FileSearchResults {
@@ -254,7 +271,7 @@ pub async fn run_main<T: Reporter>(
         matches,
     } = run(
         &pattern_text,
-        vec![search_directory.to_path_buf()],
+        vec![search_directory],
         FileSearchOptions {
             limit,
             exclude,
@@ -277,6 +294,9 @@ pub async fn run_main<T: Reporter>(
     Ok(())
 }
 
+/// # Errors
+///
+/// Returns an error when the session cannot be created.
 pub fn run(
     pattern_text: &str,
     roots: Vec<PathBuf>,
@@ -370,7 +390,9 @@ fn get_file_path<'a>(path: &'a Path, search_directories: &[PathBuf]) -> Option<(
             let root_depth = root.components().count();
             match best_match {
                 Some((best_idx, _))
-                    if search_directories[best_idx].components().count() >= root_depth => {}
+                    if search_directories
+                        .get(best_idx)
+                        .is_none_or(|best| best.components().count() >= root_depth) => {}
                 _ => {
                     best_match = Some((idx, rel_path));
                 }
@@ -383,12 +405,12 @@ fn get_file_path<'a>(path: &'a Path, search_directories: &[PathBuf]) -> Option<(
 }
 
 fn walker_worker(
-    inner: Arc<SessionInner>,
+    inner: &SessionInner,
     override_matcher: Option<ignore::overrides::Override>,
-    injector: Injector<IndexedEntry>,
+    injector: &Injector<IndexedEntry>,
 ) {
     let Some(first_root) = inner.search_directories.first() else {
-        let _ = inner.work_tx.send(WorkSignal::WalkComplete);
+        drop(inner.work_tx.send(WorkSignal::WalkComplete));
         return;
     };
 
@@ -424,9 +446,8 @@ fn walker_worker(
         let shutdown = inner.shutdown.clone();
 
         Box::new(move |entry| {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(_) => return ignore::WalkState::Continue,
+            let Ok(entry) = entry else {
+                return ignore::WalkState::Continue;
             };
             let path = entry.path();
             if path.to_str().is_none() {
@@ -450,7 +471,9 @@ fn walker_worker(
                     })),
                 };
                 injector.push(indexed_entry, |_, cols| {
-                    cols[0] = column;
+                    if let Some(slot) = cols.first_mut() {
+                        *slot = column;
+                    }
                 });
             }
             n += 1;
@@ -463,14 +486,14 @@ fn walker_worker(
             ignore::WalkState::Continue
         })
     });
-    let _ = inner.work_tx.send(WorkSignal::WalkComplete);
+    drop(inner.work_tx.send(WorkSignal::WalkComplete));
 }
 
 fn matcher_worker(
-    inner: Arc<SessionInner>,
-    work_rx: Receiver<WorkSignal>,
-    mut nucleo: Nucleo<IndexedEntry>,
-) -> anyhow::Result<()> {
+    inner: &SessionInner,
+    work_rx: &Receiver<WorkSignal>,
+    nucleo: &mut Nucleo<IndexedEntry>,
+) {
     const TICK_TIMEOUT_MS: u64 = 10;
     let config = Config::DEFAULT.match_paths();
     let mut indices_matcher = inner.compute_indices.then(|| Matcher::new(config.clone()));
@@ -525,8 +548,8 @@ fn matcher_worker(
                 let status = nucleo.tick(TICK_TIMEOUT_MS);
                 if status.changed
                     && let Some(snapshot) = snapshot::for_query(
-                        &inner,
-                        &nucleo,
+                        inner,
+                        nucleo,
                         &last_query,
                         &mut indices_matcher,
                         walk_complete,
@@ -548,8 +571,6 @@ fn matcher_worker(
     }
 
     inner.reporter.on_complete();
-
-    Ok(())
 }
 
 #[derive(Default)]
@@ -563,7 +584,7 @@ impl SessionReporter for RunReporter {
         let mut guard = self
             .snapshot
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *guard = snapshot.clone();
     }
 
@@ -571,7 +592,7 @@ impl SessionReporter for RunReporter {
         let (cv, mutex) = &self.completed;
         let mut completed = mutex
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *completed = true;
         cv.notify_all();
     }
@@ -582,15 +603,15 @@ impl RunReporter {
         let (cv, mutex) = &self.completed;
         let mut completed = mutex
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         while !*completed {
             completed = cv
                 .wait(completed)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
         self.snapshot
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 }

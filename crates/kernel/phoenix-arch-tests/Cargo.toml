@@ -29,3 +29,6 @@ path = "../../../tests/crates/phoenix-arch-tests/gates.rs"
 name = "gates-integration"
 path = "../../../tests/integration/phoenix-arch-tests/gates.rs"
 
+[lints]
+workspace = true
+

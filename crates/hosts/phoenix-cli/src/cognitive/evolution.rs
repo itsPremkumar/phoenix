@@ -1,7 +1,7 @@
 use anyhow::{bail, Context, Result};
 use phoenix_config::Config;
 use phoenix_evolution::{
-    build_dataset, CandidateRegistry, DatasetSource, DecisionRecord, EvolutionConfig,
+    build_dataset, CandidateRegistry, DatasetSource, DecisionRecord, EvalExample, EvolutionConfig,
     EvolutionOutcome, EvolutionService, EvolutionTarget, StoredVersion, TargetKind,
 };
 use serde_json::{json, Value};
@@ -192,9 +192,10 @@ async fn run_until_interrupted(
     baseline: &str,
     source: DatasetSource,
     golden: Option<&str>,
+    history: Vec<EvalExample>,
     experiment_id: &str,
 ) -> Result<EvolutionOutcome> {
-    let run = service.start(target, baseline, source, golden, Vec::new(), experiment_id);
+    let run = service.start(target, baseline, source, golden, history, experiment_id);
     tokio::select! {
         result = run => result.map_err(anyhow::Error::from),
         _ = tokio::signal::ctrl_c() => {
@@ -339,6 +340,25 @@ pub async fn candidates(experiment_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Authorized session history for a run, read from the `--dataset` file.
+///
+/// The entries are attributed to the local operator's owner scope before any
+/// of them can enter a dataset: another owner's history is refused, never
+/// mixed in. The `evolution.allow_session_history` setting is checked later
+/// by `build_dataset`, which also re-validates the converted entries.
+fn session_history_examples(text: Option<&str>, owner: &str) -> Result<Vec<EvalExample>> {
+    let text = text.ok_or_else(|| {
+        anyhow::anyhow!(
+            "the session_history dataset source needs --dataset pointing at exported history"
+        )
+    })?;
+    let dataset = phoenix_evolution::SessionHistoryDataset::from_json(text)
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    dataset
+        .into_examples_for_owner(owner)
+        .map_err(|error| anyhow::anyhow!("{error}"))
+}
+
 pub async fn start(
     target_kind: &str,
     target_name: &str,
@@ -385,21 +405,25 @@ pub async fn start(
         "session_history" => DatasetSource::SessionHistory,
         other => bail!("unknown dataset source `{other}`"),
     };
-    let golden = match dataset_path {
+    let dataset_text = match dataset_path {
         Some(path) => Some(
             std::fs::read_to_string(path)
                 .with_context(|| format!("could not read the dataset at {path}"))?,
         ),
         None => None,
     };
+    let golden = dataset_text.as_deref();
+    // Session history is only usable when every entry belongs to the local
+    // operator's owner scope. `build_dataset` re-checks the converted entries
+    // (nonempty, one source, well-formed ids) before the run starts.
+    let history = match source {
+        DatasetSource::SessionHistory => {
+            session_history_examples(golden, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)?
+        }
+        _ => Vec::new(),
+    };
 
-    build_dataset(
-        service.config(),
-        source,
-        &current,
-        golden.as_deref(),
-        Vec::new(),
-    )?;
+    build_dataset(service.config(), source, &current, golden, history.clone())?;
 
     let experiment_id = format!("exp_{}", phoenix_core::EventId::new().simple());
     let outcome = match run_until_interrupted(
@@ -407,7 +431,8 @@ pub async fn start(
         &target,
         &current,
         source,
-        golden.as_deref(),
+        golden,
+        history,
         &experiment_id,
     )
     .await
@@ -850,5 +875,41 @@ mod tests {
                 "{terminal} must not be overwritten"
             );
         }
+    }
+
+    #[test]
+    fn session_history_needs_a_dataset_file() {
+        let error = session_history_examples(None, "local-user").unwrap_err();
+        assert!(error.to_string().contains("--dataset"), "{error}");
+    }
+
+    #[test]
+    fn another_owners_history_is_refused() {
+        let history = r#"[
+            {"owner_id": "local-user", "task_input": "mine", "expected_behavior": "rubric"},
+            {"owner_id": "someone-else", "task_input": "theirs", "expected_behavior": "rubric"}
+        ]"#;
+        let error = session_history_examples(Some(history), "local-user").unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("someone-else"), "{message}");
+        assert!(message.contains("local-user"), "{message}");
+    }
+
+    #[test]
+    fn malformed_history_is_refused() {
+        assert!(session_history_examples(Some("not json"), "local-user").is_err());
+        let blank = r#"[{"owner_id": "local-user", "task_input": " ", "expected_behavior": "r"}]"#;
+        assert!(session_history_examples(Some(blank), "local-user").is_err());
+    }
+
+    #[test]
+    fn authorized_history_becomes_nonempty_history_examples() {
+        let history = r#"[
+            {"owner_id": "local-user", "task_input": "cut a release", "expected_behavior": "tags first"}
+        ]"#;
+        let examples = session_history_examples(Some(history), "local-user").unwrap();
+        assert_eq!(examples.len(), 1);
+        assert_eq!(examples[0].source, DatasetSource::SessionHistory);
+        assert_eq!(examples[0].task_input, "cut a release");
     }
 }

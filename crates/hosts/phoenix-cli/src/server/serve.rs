@@ -33,6 +33,26 @@ fn configured_plugin_enabled(config: &Config, plugin_id: &str) -> bool {
         .is_none_or(|activation| activation.enabled)
 }
 
+/// Carry the local speech engines into the agent's speech tools when this
+/// build compiles the multimodal stack. The handle type exists in every
+/// feature set, so the composition signature is feature-independent.
+fn local_speech_handle(
+    speech: &Option<std::sync::Arc<phoenix_voice::LocalSpeech>>,
+) -> phoenix_tools::LocalSpeechHandle {
+    #[cfg(feature = "multimodal")]
+    {
+        speech.clone().map_or_else(
+            phoenix_tools::LocalSpeechHandle::default,
+            phoenix_tools::LocalSpeechHandle::new,
+        )
+    }
+    #[cfg(not(feature = "multimodal"))]
+    {
+        let _ = speech;
+        phoenix_tools::LocalSpeechHandle::default()
+    }
+}
+
 #[cfg(test)]
 mod plugin_activation_tests {
     use super::{configured_plugin_enabled, Config};
@@ -1291,8 +1311,12 @@ async fn run_startup(
     } else {
         None
     };
+    // The same engines serve the plugin routes, the /api/multimodal TTS/STT
+    // routes and the realtime voice socket through the tool registry's typed
+    // runtime services; one instance, one set of loaded models.
+    let local_speech_service = local_speech.map(std::sync::Arc::new);
     host_plugins.push(Arc::new(phoenix_voice::VoicePlugin::with_speech(
-        local_speech,
+        local_speech_service.as_deref().cloned(),
     )));
     // Keep the lightweight plugin declaration for host status and lifecycle,
     // but avoid resolving models and constructing its DB service when disabled.
@@ -1485,9 +1509,19 @@ async fn run_startup(
         false,
         host_plugins,
         model_config_handle.clone(),
+        local_speech_handle(&local_speech_service),
     )
     .await
     .map_err(|error| error.to_string())?;
+    let tools = match &local_speech_service {
+        Some(speech) => tools
+            .with_runtime_service(speech.clone())
+            .map_err(|error| error.to_string())?,
+        None => tools,
+    };
+    let tools = tools
+        .with_runtime_service(Arc::new(phoenix_agent::RunAdmission::from_config(&config)))
+        .map_err(|error| format!("could not register the process-wide agent run limit: {error}"))?;
     startup_phase!(
         "plugin tooling composed",
         "workers spawned and router built"
@@ -2245,72 +2279,11 @@ async fn run_startup(
     control_plane
         .clone()
         .spawn_supervisor(Duration::from_secs(10), cancellation.clone());
-    let surreal_changefeed_worker = {
-        // Arc-wrapped: the supervised closure re-runs on restart and needs to
-        // clone its captures per invocation; the workers are &self-step types.
-        let worker = std::sync::Arc::new(
-            phoenix_memory::lifecycle_jobs::changefeed_worker::IncrementalMemoryWorker::new(
-                engine.clone(),
-                "phoenix-server-memory-changefeed",
-            ),
-        );
-        let community_worker = std::sync::Arc::new(
-            phoenix_memory::lifecycle_jobs::changefeed_worker::IncrementalGraphCommunityWorker::new(
-                engine.clone(),
-                "phoenix-server-graph-community-changefeed",
-            ),
-        );
-        let cancel = cancellation.clone();
-        spawn_supervised("memory-graph-changefeed", cancel.clone(), move || {
-            let worker = worker.clone();
-            let community_worker = community_worker.clone();
-            let cancel = cancel.clone();
-            Box::pin(async move {
-                let mut ticker = tokio::time::interval(Duration::from_secs(15));
-                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                loop {
-                    tokio::select! {
-                        _ = cancel.cancelled() => break,
-                        _ = ticker.tick() => {
-                            if let Err(error) = worker
-                                .catch_up(
-                                    phoenix_storage_surrealdb::changefeed::CatchUpBudget {
-                                        page_limit: 32,
-                                        ..Default::default()
-                                    },
-                                    cancel.cancelled(),
-                                    |batches| async move {
-                                        if !batches.is_empty() {
-                                            tracing::debug!(
-                                                batch_count = batches.len(),
-                                                "processed memory_item changefeed batches"
-                                            );
-                                        }
-                                        Ok(())
-                                    },
-                                )
-                                .await
-                            {
-                                tracing::error!(%error, "memory changefeed catch-up failed");
-                            }
-                            if let Err(error) = community_worker
-                                .step(32, |dirty_count| async move {
-                                    tracing::debug!(
-                                        dirty_count,
-                                        "observed graph_entity/graph_edge changefeed batches for Leiden community refresh"
-                                    );
-                                    Ok(())
-                                })
-                                .await
-                            {
-                                tracing::error!(%error, "graph community changefeed step failed");
-                            }
-                        }
-                    }
-                }
-            })
-        })
-    };
+    // Do not register a server changefeed worker until its consumer applies a
+    // replay-safe effect and owns an authoritative full pass. The former
+    // memory callback only logged batches before advancing the cursor, while
+    // graph community work is owned by the graph/cognition plugins and has no
+    // durable changefeed table here.
     let surreal_collab_watcher = {
         // engine cloned per (re)start: the supervised closure re-runs it after
         // a failure, so a watcher that dies (or a DB that was briefly down at
@@ -2373,7 +2346,8 @@ async fn run_startup(
     #[cfg(feature = "desktop")]
     {
         let safety = phoenix_host_composition::desktop_safety_policy(&config.tools);
-        if let Err(error) = phoenix_api::routes::execution::operator::install_computer_policy(safety)
+        if let Err(error) =
+            phoenix_api::routes::execution::operator::install_computer_policy(safety)
         {
             tracing::error!(
                 %error,
@@ -2521,12 +2495,6 @@ async fn run_startup(
     }
     model_config_cancel.cancel();
     cancellation.cancel();
-    join_worker_before(
-        shutdown_deadline,
-        "memory-graph-changefeed",
-        surreal_changefeed_worker,
-    )
-    .await;
     join_worker_before(
         shutdown_deadline,
         "surreal-collab-watcher",

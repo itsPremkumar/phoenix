@@ -140,7 +140,7 @@ serde_json.workspace = true
 # The crate report reads the owners manifest, which is embedded in the binary.
 toml.workspace = true
 tokio.workspace = true
-tokio-util.workspace = true
+tokio-util = { workspace = true, features = ["codec"] }
 tracing.workspace = true
 uuid.workspace = true
 

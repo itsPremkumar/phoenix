@@ -635,7 +635,7 @@ async fn run_stream(
     }
 
     if !(200..300).contains(&response.status) {
-        let body = response.read_all_text().await.unwrap_or_default();
+        let body = response.read_all_text().await?;
         return Err(openai_http_error(
             response.status,
             &body,

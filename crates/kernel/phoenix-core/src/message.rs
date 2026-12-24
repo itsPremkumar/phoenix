@@ -15,7 +15,7 @@ pub enum Role {
 
 impl Role {
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Role::System => "system",
             Role::User => "user",
@@ -207,7 +207,9 @@ impl Message {
             .iter()
             .map(|c| c.name.chars().count() + c.arguments.to_string().chars().count())
             .sum();
-        (((text_chars + call_chars).div_ceil(4)) as u64).max(1)
+        u64::try_from((text_chars + call_chars).div_ceil(4))
+            .unwrap_or(u64::MAX)
+            .max(1)
     }
 }
 

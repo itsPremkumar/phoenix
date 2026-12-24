@@ -39,13 +39,16 @@ static EXTRA_CERTS: LazyLock<Vec<CertificateDer<'static>>> = LazyLock::new(|| {
     certs
 });
 
-pub fn http_client_builder() -> reqwest::ClientBuilder {
+pub fn http_client_builder() -> Result<reqwest::ClientBuilder, String> {
     let roots = NATIVE_CERTS
         .iter()
         .chain(EXTRA_CERTS.iter())
-        .map(|cert| reqwest::Certificate::from_der(cert).expect("native or extra CA certificate"))
-        .collect::<Vec<_>>();
-    reqwest::Client::builder().tls_certs_only(roots)
+        .map(|cert| {
+            reqwest::Certificate::from_der(cert)
+                .map_err(|error| format!("could not parse a configured CA certificate: {error}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(reqwest::Client::builder().tls_certs_only(roots))
 }
 
 static WS_CONFIG: LazyLock<anyhow::Result<Arc<rustls::ClientConfig>>> = LazyLock::new(|| {

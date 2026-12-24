@@ -4,7 +4,7 @@
 //! selected when a voices file resolved, a VITS model otherwise. Empty text or
 //! an empty voice is refused before the native engine is called.
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use async_trait::async_trait;
 use sherpa_onnx::{
@@ -45,8 +45,19 @@ pub struct SherpaSynthesizer {
     tts: OfflineTts,
 }
 
+impl std::fmt::Debug for SherpaSynthesizer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SherpaSynthesizer").finish_non_exhaustive()
+    }
+}
+
 impl SherpaSynthesizer {
     /// Build the TTS engine from resolved model files.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VoiceError::EngineInit`] when sherpa-onnx refuses the TTS
+    /// configuration.
     pub fn new(files: &TtsModelFiles, threads: i32) -> Result<Self, VoiceError> {
         let mut model = OfflineTtsModelConfig {
             num_threads: threads,
@@ -95,7 +106,7 @@ impl Synthesizer for SherpaSynthesizer {
     async fn synthesize(
         &self,
         text: &str,
-        output: &PathBuf,
+        output: &Path,
         config: &TtsConfig,
     ) -> Result<(), VoiceError> {
         let speaker_id = ensure_tts_request(text, config)?;
@@ -114,7 +125,7 @@ impl Synthesizer for SherpaSynthesizer {
             })?;
         let written = sherpa_onnx::write(
             &output.display().to_string(),
-            &audio.samples(),
+            audio.samples(),
             audio.sample_rate(),
         );
         if !written {

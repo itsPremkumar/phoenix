@@ -11,6 +11,6 @@ pub use intake::{PriorityLevel, QueuedTask, TaskIntakeQueue};
 pub use leases::{LeaseManager, WorkerLease};
 pub use locks::ResourceLockManager;
 pub use plugin::ConcurrencyPlugin;
-pub use pools::{WorkerPoolConfig, WorkerPoolManager, WorkerPoolStats};
+pub use pools::{WorkerPoolConfig, WorkerPoolError, WorkerPoolManager, WorkerPoolStats};
 pub use resources::{DynamicBackpressureController, HostVitals};
 pub use scheduler::{DagScheduler, ManagedTask, TaskExecutionState};

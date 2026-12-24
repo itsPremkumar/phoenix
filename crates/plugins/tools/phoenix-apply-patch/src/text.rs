@@ -37,8 +37,8 @@ impl SourceFile {
         let mut cursor = 0;
         let bytes = contents.as_bytes();
 
-        while cursor < bytes.len() {
-            let (ending, ending_len) = match bytes[cursor] {
+        while let Some(&byte) = bytes.get(cursor) {
+            let (ending, ending_len) = match byte {
                 b'\r' if bytes.get(cursor + 1) == Some(&b'\n') => (LineEnding::CrLf, 2),
                 b'\r' => (LineEnding::Cr, 1),
                 b'\n' => (LineEnding::Lf, 1),

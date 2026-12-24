@@ -1,4 +1,6 @@
-use crate::computer::{ElementAction, Observation, ObservedElement};
+use crate::computer::{ElementAction, Observation};
+#[cfg(windows)]
+use crate::computer::ObservedElement;
 
 #[cfg(windows)]
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
@@ -24,6 +26,9 @@ thread_local! {
 }
 
 #[cfg(windows)]
+/// # Errors
+///
+/// Returns an error when the thread-local capture state is unavailable.
 pub fn capture(
     include_screenshot: bool,
 ) -> Result<(Observation, CaptureHandles, Option<Vec<u8>>), String> {
@@ -43,11 +48,16 @@ pub fn capture(
             }
             let mut title = [0u16; 512];
             // SAFETY: `title` is a writable 512-element buffer and `window` is valid.
-            let length = unsafe { GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32) };
+            let length =
+                unsafe { GetWindowTextW(window, title.as_mut_ptr(), i32::try_from(title.len()).unwrap_or(i32::MAX)) };
             if length <= 0 {
                 return 1;
             }
-            let text = String::from_utf16_lossy(&title[..length as usize]);
+            let text = String::from_utf16_lossy(
+                title
+                    .get(..usize::try_from(length).unwrap_or(0))
+                    .unwrap_or_default(),
+            );
             if text.trim().is_empty() {
                 return 1;
             }
@@ -63,7 +73,9 @@ pub fn capture(
                 return 1;
             }
             let index = state.elements.len();
-            state.handles.push(window as isize);
+            state
+                .handles
+                .push(isize::try_from(window.expose_provenance()).unwrap_or(isize::MAX));
             state.elements.push(ObservedElement {
                 index,
                 role: "window".into(),
@@ -94,26 +106,31 @@ pub fn capture(
     let sentinel = uuid::Uuid::new_v4().simple().to_string();
     let at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as i64)
-        .unwrap_or(0);
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        });
     // SAFETY: `GetForegroundWindow` has no preconditions.
     let foreground = unsafe { GetForegroundWindow() };
-    let window = if !foreground.is_null() {
+    let window = if foreground.is_null() {
+        "desktop".into()
+    } else {
         let mut title = [0u16; 256];
         // SAFETY: `title` is a writable 256-element buffer and `foreground` is a
         // valid window handle.
         let length = unsafe { GetWindowTextW(foreground, title.as_mut_ptr(), 256) };
         if length > 0 {
-            String::from_utf16_lossy(&title[..length as usize])
+            String::from_utf16_lossy(
+                title
+                    .get(..usize::try_from(length).unwrap_or(0))
+                    .unwrap_or_default(),
+            )
         } else {
             "desktop".into()
         }
-    } else {
-        "desktop".into()
     };
     let observation = Observation::capture(&sentinel, at, &window, elements);
     let screenshot = if include_screenshot {
-        capture_desktop_bmp().map(Some).unwrap_or(None)
+        capture_desktop_bmp().ok()
     } else {
         None
     };
@@ -144,26 +161,38 @@ fn capture_desktop_bmp() -> Result<Vec<u8>, String> {
     // Convert RGBA rows to the 24-bit BGR rows (padded to four bytes) that
     // `bmp_bytes` writes.
     let mut pixels = Vec::new();
-    let stride = width as usize * 4;
+    let stride = usize::try_from(width).unwrap_or(usize::MAX).saturating_mul(4);
     for row in image.as_raw().chunks_exact(stride) {
         for pixel in row.chunks_exact(4) {
-            pixels.push(pixel[2]);
-            pixels.push(pixel[1]);
-            pixels.push(pixel[0]);
+            let [red, green, blue, _] = *pixel else {
+                continue;
+            };
+            pixels.push(blue);
+            pixels.push(green);
+            pixels.push(red);
         }
         while !pixels.len().is_multiple_of(4) {
             pixels.push(0);
         }
     }
-    Ok(bmp_bytes(pixels, width, height))
+    Ok(bmp_bytes(&pixels, width, height))
 }
 
 #[cfg(windows)]
-fn bmp_bytes(pixels: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
-    let row = (width as usize * 3).div_ceil(4) * 4;
-    let image_size = (row * height as usize) as u32;
+fn bmp_bytes(pixels: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let row = usize::try_from(width)
+        .unwrap_or(usize::MAX)
+        .saturating_mul(3)
+        .div_ceil(4)
+        .saturating_mul(4);
+    let image_size = u32::try_from(row.saturating_mul(usize::try_from(height).unwrap_or(usize::MAX)))
+        .unwrap_or(u32::MAX);
     let header_size = 14u32 + 40u32;
-    let mut file = Vec::with_capacity(header_size as usize + image_size as usize);
+    let mut file = Vec::with_capacity(
+        usize::try_from(header_size)
+            .unwrap_or(usize::MAX)
+            .saturating_add(usize::try_from(image_size).unwrap_or(usize::MAX)),
+    );
     file.extend_from_slice(b"BM");
     file.extend_from_slice(&(header_size + image_size).to_le_bytes());
     file.extend_from_slice(&0u32.to_le_bytes());
@@ -179,21 +208,26 @@ fn bmp_bytes(pixels: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
     file.extend_from_slice(&2835u32.to_le_bytes());
     file.extend_from_slice(&0u32.to_le_bytes());
     file.extend_from_slice(&0u32.to_le_bytes());
-    file.extend_from_slice(&pixels);
+    file.extend_from_slice(pixels);
     file
 }
 
 #[cfg(windows)]
+/// # Errors
+///
+/// Returns an error when paste is not allowed or the input backend refuses the
+/// action.
 pub fn perform(action: &ElementAction, handle: isize, allow_paste: bool) -> Result<(), String> {
     if matches!(action, ElementAction::PasteClipboard { .. }) && !allow_paste {
         return Err("paste through the model is not enabled".into());
     }
-    let window: Hwnd = handle as *mut core::ffi::c_void;
+    let window: Hwnd =
+        std::ptr::with_exposed_provenance_mut(usize::try_from(handle).unwrap_or_default());
     let Some(rect) = window_rect(window) else {
         return Err("the window is gone".into());
     };
-    let x = (rect.left + rect.right) / 2;
-    let y = (rect.top + rect.bottom) / 2;
+    let x = rect.left.midpoint(rect.right);
+    let y = rect.top.midpoint(rect.bottom);
     let mut enigo = input_backend()?;
     match action {
         ElementAction::Hover { .. } => {
@@ -251,7 +285,7 @@ fn window_rect(window: Hwnd) -> Option<Rect> {
     let mut rect = Rect::default();
     // SAFETY: `rect` is a writable out-parameter and `window` is a handle the caller
     // obtained from the OS; `GetWindowRect` reports failure through its return value.
-    if unsafe { GetWindowRect(window, &mut rect) } == 0 {
+    if unsafe { GetWindowRect(window, std::ptr::from_mut(&mut rect)) } == 0 {
         return None;
     }
     Some(rect)
@@ -277,47 +311,53 @@ fn truncate_chars(text: &str, max: usize) -> String {
         return text.to_string();
     }
     let mut end = max;
-    while !text.is_char_boundary(end) {
+    while end > 0 && !text.is_char_boundary(end) {
         end -= 1;
     }
-    text[..end].to_string()
+    text.get(..end).unwrap_or_default().to_string()
 }
 
 #[cfg(windows)]
 mod ffi {
-    pub type Bool = i32;
-    pub type Hwnd = *mut core::ffi::c_void;
+    pub(crate) type Bool = i32;
+    pub(crate) type Hwnd = *mut core::ffi::c_void;
     #[repr(C)]
-    pub struct Lparam(pub isize);
+    pub(crate) struct Lparam(pub(crate) isize);
     #[repr(C)]
     #[derive(Default, Clone, Copy)]
-    pub struct Rect {
-        pub left: i32,
-        pub top: i32,
-        pub right: i32,
-        pub bottom: i32,
+    pub(crate) struct Rect {
+        pub(crate) left: i32,
+        pub(crate) top: i32,
+        pub(crate) right: i32,
+        pub(crate) bottom: i32,
     }
 
     #[link(name = "user32")]
     // SAFETY: Every declaration matches the documented Win32 C ABI; call sites pass
     // valid window handles and initialized out-parameters with their exact lengths.
     extern "system" {
-        pub fn EnumWindows(
+        pub(crate) fn EnumWindows(
             callback: Option<extern "system" fn(Hwnd, Lparam) -> Bool>,
             state: Lparam,
         ) -> Bool;
-        pub fn IsWindowVisible(window: Hwnd) -> Bool;
-        pub fn GetWindowTextW(window: Hwnd, buffer: *mut u16, maximum: i32) -> i32;
-        pub fn GetWindowRect(window: Hwnd, rect: *mut Rect) -> Bool;
-        pub fn GetForegroundWindow() -> Hwnd;
-        pub fn SetForegroundWindow(window: Hwnd) -> Bool;
+        pub(crate) fn IsWindowVisible(window: Hwnd) -> Bool;
+        pub(crate) fn GetWindowTextW(window: Hwnd, buffer: *mut u16, maximum: i32) -> i32;
+        pub(crate) fn GetWindowRect(window: Hwnd, rect: *mut Rect) -> Bool;
+        pub(crate) fn GetForegroundWindow() -> Hwnd;
+        pub(crate) fn SetForegroundWindow(window: Hwnd) -> Bool;
     }
 }
 
 #[cfg(windows)]
-use ffi::*;
+use ffi::{
+    Bool, EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowTextW, Hwnd, IsWindowVisible,
+    Lparam, Rect, SetForegroundWindow,
+};
 
 #[cfg(not(windows))]
+/// # Errors
+///
+/// Always fails on non-Windows targets: the desktop backend is Windows-only.
 pub fn capture(
     _include_screenshot: bool,
 ) -> Result<(Observation, CaptureHandles, Option<Vec<u8>>), String> {
@@ -329,6 +369,9 @@ pub fn capture(
 }
 
 #[cfg(not(windows))]
+/// # Errors
+///
+/// Always fails on non-Windows targets: the desktop backend is Windows-only.
 pub fn perform(_action: &ElementAction, _handle: isize, _allow_paste: bool) -> Result<(), String> {
     Err("the desktop-control backend is compiled for Windows".into())
 }
@@ -340,7 +383,7 @@ mod tests {
     #[test]
     fn bmp_bytes_writes_a_24_bit_header_and_appends_the_pixels() {
         let pixels = vec![1u8, 2, 3, 4, 5, 6, 7, 8];
-        let file = bmp_bytes(pixels.clone(), 1, 2);
+        let file = bmp_bytes(&pixels, 1, 2);
 
         assert_eq!(file[0], b'B');
         assert_eq!(file[1], b'M');
@@ -367,7 +410,7 @@ mod tests {
     #[test]
     fn bmp_bytes_pads_each_scan_line_to_a_four_byte_boundary() {
         // A 3-pixel-wide 24-bit row is 9 bytes and is padded to 12.
-        let file = bmp_bytes(vec![0u8; 12], 3, 1);
+        let file = bmp_bytes(&[0u8; 12], 3, 1);
         assert_eq!(u32::from_le_bytes(file[34..38].try_into().unwrap()), 12);
         assert_eq!(file.len(), 54 + 12);
     }
@@ -421,7 +464,7 @@ mod tests {
             assert_eq!(*index, element.index);
             assert_eq!(element.role, "window");
             assert!(element.actionable);
-            assert!(!element.label.is_empty());
+            assert_ne!(element.label.len(), 0);
             assert!(element.label.chars().count() <= 120);
         }
     }
@@ -434,7 +477,8 @@ mod tests {
         match capture_desktop_bmp() {
             Ok(bmp) => {
                 assert!(bmp.starts_with(b"BM"));
-                let declared = u32::from_le_bytes(bmp[2..6].try_into().unwrap()) as usize;
+                let declared = usize::try_from(u32::from_le_bytes(bmp[2..6].try_into().unwrap()))
+                    .unwrap_or(usize::MAX);
                 assert_eq!(declared, bmp.len(), "the BMP header covers the whole file");
                 assert!(bmp.len() > 54, "the capture carries pixel rows");
             }

@@ -32,6 +32,29 @@ fn repair_dedupe_key(goal_id: &str) -> String {
     format!("{REPAIR_DEDUPE_KEY_PREFIX}{goal_id}")
 }
 
+fn goal_brief_from_notes(notes: Option<&str>) -> Result<intake::GoalBrief> {
+    notes.map_or_else(
+        || Ok(intake::GoalBrief::default()),
+        |raw| {
+            serde_json::from_str(raw).map_err(|error| {
+                PhoenixError::Storage(format!("stored autopilot recon brief is invalid: {error}"))
+            })
+        },
+    )
+}
+
+async fn create_thread_for_owner(
+    conversations: &dyn ConversationRepository,
+    owner_id: &str,
+    thread_id: ThreadId,
+    title: &str,
+) -> Result<()> {
+    conversations
+        .scoped_to(owner_id)
+        .create_thread(thread_id, Some(title), None)
+        .await
+}
+
 /// Read the durable dedupe set. A corrupt record fails closed rather than
 /// pretending nothing was ever repaired.
 async fn load_repaired_ids(store: &Store, goal_id: &str) -> Result<HashSet<String>> {
@@ -186,11 +209,16 @@ impl GoalEngine {
 
     pub async fn status(&self) -> EngineStatus {
         let mut status = self.status.lock().await.clone();
-        let last = status.last_tick_at.as_deref().and_then(|at| {
-            chrono::DateTime::parse_from_rfc3339(at)
-                .ok()
-                .map(|parsed| parsed.with_timezone(&chrono::Utc))
-        });
+        let last =
+            status.last_tick_at.as_deref().and_then(
+                |at| match chrono::DateTime::parse_from_rfc3339(at) {
+                    Ok(parsed) => Some(parsed.with_timezone(&chrono::Utc)),
+                    Err(error) => {
+                        tracing::warn!(%error, "the autopilot heartbeat timestamp is invalid");
+                        None
+                    }
+                },
+            );
         status.stale = status.running
             && match last {
                 Some(at) => {
@@ -286,10 +314,18 @@ impl GoalEngine {
             }
             if let Err(error) = self.drive_goal(&row).await {
                 tracing::warn!(goal = %row.goal_id, %error, "the autopilot hit an error driving a goal");
-                let _ = self
+                if let Err(record_error) = self
                     .store
                     .autopilot_set_stage(&row.goal_id, &row.stage, None, Some(&error.to_string()))
-                    .await;
+                    .await
+                {
+                    tracing::error!(
+                        goal = %row.goal_id,
+                        %error,
+                        %record_error,
+                        "the autopilot could not persist the goal failure"
+                    );
+                }
             }
         }
         let mut status = self.status.lock().await;
@@ -408,9 +444,7 @@ impl GoalEngine {
         owner_id: &str,
     ) -> Result<String> {
         let thread_id = ThreadId::new();
-        self.conversations
-            .create_thread(thread_id, Some(title), None)
-            .await?;
+        create_thread_for_owner(self.conversations.as_ref(), owner_id, thread_id, title).await?;
         // Autopilot turns are background work owned by the goal's owner: the
         // envelope sets `Origin::Automation` and the owner's memory scope
         // instead of running as the operator under `Origin::LoopRun`.
@@ -452,7 +486,11 @@ impl GoalEngine {
                 })
             }) {
             Ok(brief) => {
-                let brief_json = serde_json::to_string(&brief).unwrap_or_else(|_| "{}".to_string());
+                let brief_json = serde_json::to_string(&brief).map_err(|error| {
+                    PhoenixError::Internal(format!(
+                        "could not serialize autopilot recon brief: {error}"
+                    ))
+                })?;
                 self.store
                     .autopilot_set_brief(&row.goal_id, Some(&brief_json))
                     .await?;
@@ -476,11 +514,7 @@ impl GoalEngine {
     async fn run_decomposition(&self, row: &AutopilotGoalRow) -> Result<()> {
         let goal = self.goal(row).await?;
         let manifest = self.capabilities().await?;
-        let brief = row
-            .recon_notes
-            .as_deref()
-            .and_then(|json| serde_json::from_str::<intake::GoalBrief>(json).ok())
-            .unwrap_or_default();
+        let brief = goal_brief_from_notes(row.recon_notes.as_deref())?;
         let prompt =
             intake::plan_prompt(&goal.title, goal.description.as_deref(), &brief, &manifest);
         match self
@@ -607,15 +641,17 @@ impl GoalEngine {
         let goal_id = GoalId::from_str(&row.goal_id)
             .map_err(|_| PhoenixError::Invalid("invalid goal id".to_string()))?;
         let goal = self.goal(row).await?;
-        let plan_summary = goal
-            .plan
-            .as_deref()
-            .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
-            .and_then(|plan| {
+        let plan_summary = match goal.plan.as_deref() {
+            Some(raw) => {
+                let plan: serde_json::Value = serde_json::from_str(raw).map_err(|error| {
+                    PhoenixError::Storage(format!("stored goal plan is invalid JSON: {error}"))
+                })?;
                 plan.get("summary")
-                    .and_then(|item| item.as_str())
+                    .and_then(serde_json::Value::as_str)
                     .map(str::to_string)
-            });
+            }
+            None => None,
+        };
         if self.config.autonomy.auto_staff {
             self.store
                 .autopilot_set_stage(&row.goal_id, "staffing", Some("staffing the plan"), None)
@@ -683,17 +719,17 @@ impl GoalEngine {
         let mut created = Vec::new();
         for (role, count) in deficits {
             for index in 0..count {
+                let specialist_role = match SpecialistRole::parse(&role) {
+                    Some(role) => role,
+                    None => SpecialistRole::General,
+                };
                 let bot = self
                     .bots
                     .create_bot(phoenix_storage_surrealdb::BotSpec {
                         name: &staff::autopilot_bot_name(&role, &row.goal_id, index),
                         display_name: None,
                         role: &role,
-                        soul: Some(
-                            SpecialistRole::parse(&role)
-                                .map(SpecialistRole::instruction)
-                                .unwrap_or_default(),
-                        ),
+                        soul: Some(specialist_role.instruction()),
                         model: None,
                         department: Some("engineering"),
                         capabilities: &[],
@@ -735,11 +771,8 @@ impl GoalEngine {
             .max_concurrency
             .clamp(1, members.len().max(1))
             .min(16) as u32;
-        let plan_summary: String = plan_summary
-            .unwrap_or_default()
-            .chars()
-            .take(4096)
-            .collect();
+        let plan_summary: String =
+            plan_summary.map_or_else(String::new, |summary| summary.chars().take(4096).collect());
         let swarm = self
             .store
             .create_swarm(
@@ -1066,6 +1099,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_autopilot_recon_notes_use_an_empty_brief() {
+        let brief = goal_brief_from_notes(None);
+
+        assert!(brief.is_ok());
+        assert!(brief.is_ok_and(|brief| brief.summary.is_empty()));
+    }
+
+    #[test]
+    fn malformed_autopilot_recon_notes_are_reported() {
+        assert!(goal_brief_from_notes(Some("not-json")).is_err());
+    }
+
+    #[tokio::test]
+    async fn autopilot_thread_is_created_in_the_goal_owners_scope() -> Result<()> {
+        let owner_id = "autopilot-thread-owner";
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(owner_id)
+            .await
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        let conversations = repositories.conversations();
+        let thread_id = ThreadId::new();
+
+        create_thread_for_owner(
+            conversations.as_ref(),
+            owner_id,
+            thread_id,
+            "autopilot test",
+        )
+        .await?;
+
+        assert!(conversations
+            .scoped_to(owner_id)
+            .get_thread(thread_id)
+            .await?
+            .is_some());
+        assert!(conversations
+            .scoped_to(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+            .get_thread(thread_id)
+            .await?
+            .is_none());
+        Ok(())
+    }
+
+    #[test]
     fn staffing_deficits_respect_existing_bots_and_caps() {
         let required = [("coder".to_string(), 2usize)].into_iter().collect();
         let active = vec![("bot-1", "coder"), ("bot-2", "reviewer")];
@@ -1106,44 +1182,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn repair_dedupe_survives_a_fresh_engine_after_restart() {
-        let home = std::env::temp_dir().join(format!(
-            "phoenix-goal-dedupe-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
-        let db = home.join("store.db");
+    async fn repair_dedupe_survives_a_fresh_store_facade() -> Result<()> {
+        let owner_id = "autopilot-dedupe-owner";
         let goal_id = "goal_dedupe_regression";
         let attempted: HashSet<String> = ["task-a".into(), "task-b".into()].into_iter().collect();
-
-        {
-            // First engine instance: the only copy of the RAM cache.
-            let store = Store::new(&db).expect("a store");
-            persist_repaired_ids(&store, goal_id, &attempted)
-                .await
-                .expect("the dedupe set is durable");
-        } // simulate process exit — the in-memory cache is gone
-
-        // Fresh process: new Store, new (empty) `repaired` map, same data file.
-        let store = Store::new(&db).expect("the reopened store");
-        let loaded = load_repaired_ids(&store, goal_id)
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(owner_id)
             .await
-            .expect("a durable read");
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        let store = repositories.store_for_owner(owner_id);
+        persist_repaired_ids(&store, goal_id, &attempted).await?;
+
+        // A new Store facade uses the same isolated external database.
+        let reopened_store = repositories.store_for_owner(owner_id);
+        let loaded = load_repaired_ids(&reopened_store, goal_id).await?;
         assert_eq!(loaded, attempted);
         assert!(
             loaded.contains("task-a"),
             "a still-failed task must not get a second repair round"
         );
         assert!(
-            load_repaired_ids(&store, "another_goal")
-                .await
-                .expect("a scoped read")
+            load_repaired_ids(&reopened_store, "another_goal")
+                .await?
                 .is_empty(),
             "dedupe is scoped per goal"
         );
-        let _ = std::fs::remove_dir_all(&home);
+        Ok(())
     }
 }

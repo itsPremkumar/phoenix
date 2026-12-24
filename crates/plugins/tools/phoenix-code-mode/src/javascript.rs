@@ -50,6 +50,7 @@ const ERROR_TRUNCATED: &str = "\n[Error truncated: output limit exceeded]";
 
 pub const SCRIPT_PATH: &str = "code_mode.js";
 
+#[must_use]
 pub fn limit_error(mut error: String) -> String {
     if error.len() > OUTPUT_LIMIT {
         let mut end = OUTPUT_LIMIT - ERROR_TRUNCATED.len();
@@ -139,7 +140,8 @@ fn json_value(value: &JsValue, context: &mut Context) -> JsResult<Option<Value>>
                 .into());
         }
         let result = if object.is_array() {
-            let length = object.get(js_string!("length"), context)?.to_u32(context)? as usize;
+            let length = usize::try_from(object.get(js_string!("length"), context)?.to_u32(context)?)
+                .unwrap_or(usize::MAX);
             if length > *remaining {
                 return Err(JsNativeError::range()
                     .with_message("JSON array exceeds the item limit")
@@ -147,7 +149,7 @@ fn json_value(value: &JsValue, context: &mut Context) -> JsResult<Option<Value>>
             }
             let mut array = Vec::with_capacity(length);
             for index in 0..length {
-                let item = object.get(index as u32, context)?;
+                let item = object.get(u32::try_from(index).unwrap_or(u32::MAX), context)?;
                 array.push(
                     convert(&item, context, seen, remaining, depth + 1)?.unwrap_or(Value::Null),
                 );
@@ -384,6 +386,10 @@ async fn evaluate(
     result
 }
 
+/// # Errors
+///
+/// Returns an error when a worker cannot be acquired or the JavaScript
+/// execution fails, is cancelled or times out.
 pub async fn execute(
     code: String,
     callback: ToolCallback,
@@ -397,8 +403,8 @@ pub async fn execute(
     let deadline = tokio::time::Instant::now() + timeout;
     let permit = tokio::select! {
         biased;
-        _ = cancellation.cancelled() => return Err("Execution cancelled".into()),
-        _ = tokio::time::sleep_until(deadline) => {
+        () = cancellation.cancelled() => return Err("Execution cancelled".into()),
+        () = tokio::time::sleep_until(deadline) => {
             return Err(format!(
                 "Execution timed out after {} seconds while waiting for a JavaScript worker",
                 timeout.as_secs_f64()
@@ -430,34 +436,34 @@ pub async fn execute(
                         tokio::pin!(execution);
                         let result = tokio::select! {
                             biased;
-                            _ = worker_cancellation.cancelled() => Err("Execution cancelled".into()),
-                            _ = tokio::time::sleep_until(deadline) => Err(format!("Execution timed out after {} seconds", timeout.as_secs_f64())),
+                            () = worker_cancellation.cancelled() => Err("Execution cancelled".into()),
+                            () = tokio::time::sleep_until(deadline) => Err(format!("Execution timed out after {} seconds", timeout.as_secs_f64())),
                             result = &mut execution => {
                                 worker_dispatch.cancel();
                                 return result;
                             }
                         };
                         worker_dispatch.cancel();
-                        let _ = tokio::time::timeout(DRAIN_TIMEOUT, &mut execution).await;
+                        drop(tokio::time::timeout(DRAIN_TIMEOUT, &mut execution).await);
                         result
                     })
                 });
-            let _ = sender.send(result);
+            drop(sender.send(result));
         })
         .map_err(|error| format!("Could not start JavaScript worker: {error}"))?;
     tokio::pin!(receiver);
     let result = tokio::select! {
         biased;
-        _ = cancellation.cancelled() => {
+        () = cancellation.cancelled() => {
             dispatch.cancel();
             stop_worker.cancel();
-            let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, receiver).await;
+            drop(tokio::time::timeout(SHUTDOWN_TIMEOUT, receiver).await);
             Err("Execution cancelled".into())
         }
-        _ = tokio::time::sleep_until(deadline) => {
+        () = tokio::time::sleep_until(deadline) => {
             dispatch.cancel();
             stop_worker.cancel();
-            let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, receiver).await;
+            drop(tokio::time::timeout(SHUTDOWN_TIMEOUT, receiver).await);
             Err(format!("Execution timed out after {} seconds", timeout.as_secs_f64()))
         }
         result = &mut receiver => result.map_err(|error| format!("JavaScript worker failed: {error}"))?,
@@ -699,7 +705,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(30)).await;
             token.cancel();
         };
-        let (result, _, normal) =
+        let (result, (), normal) =
             tokio::join!(execution, cancel, run("async function run() { return 7; }"));
         assert_eq!(result.unwrap_err(), "Execution cancelled");
         assert!(observed.load(Ordering::SeqCst));
@@ -710,7 +716,7 @@ mod tests {
     #[tokio::test]
     async fn worker_capacity_bounds_concurrency_and_waiting_is_cancellable() -> Result<(), String> {
         let pool = slots(2);
-        let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let active = Arc::new(AtomicUsize::new(0));
         let started = Arc::new(tokio::sync::Notify::new());
         let release = CancellationToken::new();
         let callback: ToolCallback = Arc::new({

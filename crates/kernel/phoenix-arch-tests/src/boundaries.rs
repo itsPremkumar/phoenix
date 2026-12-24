@@ -311,7 +311,7 @@ mod tests {
             "phoenix-agent".to_string(),
             BTreeSet::from(["phoenix-core".to_string()]),
         );
-        assert!(violations(&matrix, &edges).is_empty());
+        assert_eq!(violations(&matrix, &edges), Vec::<Violation>::new());
     }
 
     #[test]

@@ -3,12 +3,8 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 use serde_json::{json, Value};
 
-pub const CONTEXT_FILE_NAMES: &[&str] = &[
-    "AGENTS.md",
-    ".cursorrules",
-    "CLAUDE.md",
-    ".windsurfrules",
-];
+pub const CONTEXT_FILE_NAMES: &[&str] =
+    &["AGENTS.md", ".cursorrules", "CLAUDE.md", ".windsurfrules"];
 
 #[derive(Debug, Clone)]
 pub struct ContextFileConfig {

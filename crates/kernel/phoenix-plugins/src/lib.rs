@@ -38,6 +38,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use futures_util::FutureExt;
 use serde_json::Value;
 
 pub use phoenix_plugin_sdk::{
@@ -75,10 +76,29 @@ pub struct SharedServicePlugin<T> {
     service: Arc<T>,
 }
 
+impl<T> std::fmt::Debug for SharedServicePlugin<T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SharedServicePlugin")
+            .field("manifest", &self.manifest)
+            .field("service_name", &self.service_name)
+            .field(
+                "service",
+                &format_args!("Arc<{}>", std::any::type_name::<T>()),
+            )
+            .finish()
+    }
+}
+
 impl<T> SharedServicePlugin<T>
 where
     T: Any + Send + Sync + 'static,
 {
+    /// Build a shared-service plugin and its manifest.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when `service_name` is not a valid service name.
     pub fn new(
         id: impl Into<String>,
         version: impl Into<String>,
@@ -133,7 +153,7 @@ where
     }
 
     fn validate_settings(&self, settings: &Value) -> Result<(), String> {
-        if settings.as_object().is_some_and(|object| object.is_empty()) {
+        if settings.as_object().is_some_and(serde_json::Map::is_empty) {
             Ok(())
         } else {
             Err("shared-service adapters do not accept plugin-specific settings".into())
@@ -157,6 +177,18 @@ pub struct PluginHealthChecker {
     timeout: std::time::Duration,
 }
 
+impl std::fmt::Debug for PluginHealthChecker {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PluginHealthChecker")
+            .field("plugins", &self.plugins.len())
+            .field("external_transports", &self.external_transports.len())
+            .field("seam_inventory", &self.seam_inventory)
+            .field("timeout", &self.timeout)
+            .finish()
+    }
+}
+
 impl Default for PluginHealthChecker {
     fn default() -> Self {
         Self {
@@ -169,6 +201,11 @@ impl Default for PluginHealthChecker {
 }
 
 impl PluginHealthChecker {
+    /// Set the health-check timeout.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError::InvalidHealthTimeout`] when `timeout` is zero.
     pub fn with_timeout(mut self, timeout: std::time::Duration) -> Result<Self, PluginError> {
         if timeout.is_zero() {
             return Err(PluginError::InvalidHealthTimeout);
@@ -206,8 +243,6 @@ impl PluginHealthChecker {
     }
 
     pub async fn check(&self) -> Vec<PluginHealth> {
-        use futures_util::FutureExt;
-
         let checks = self.plugins.iter().map(|(plugin_id, plugin)| {
             let id = plugin_id.clone();
             let plugin = plugin.clone();
@@ -311,6 +346,52 @@ pub struct PluginHost {
     kernel: PluginKernel,
 }
 
+impl std::fmt::Debug for PluginHost {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PluginHost")
+            .field(
+                "services",
+                &self
+                    .services
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .values
+                    .len(),
+            )
+            .field(
+                "host_services",
+                &self
+                    .host_services
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .len(),
+            )
+            .field(
+                "tools",
+                &self
+                    .tools
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .len(),
+            )
+            .field(
+                "routes",
+                &self
+                    .routes
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .len(),
+            )
+            .field("active", &self.active.len())
+            .field("pending", &self.pending.is_some())
+            .field("statuses", &self.statuses.len())
+            .field("limits", &self.limits)
+            .field("kernel", &self.kernel)
+            .finish()
+    }
+}
+
 #[derive(Default)]
 pub struct PluginSet {
     plugins: Vec<Arc<dyn PhoenixPlugin>>,
@@ -319,12 +400,30 @@ pub struct PluginSet {
     required: BTreeSet<String>,
 }
 
+impl std::fmt::Debug for PluginSet {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PluginSet")
+            .field("plugins", &self.plugins.len())
+            .field("ids", &self.ids)
+            .field("activation", &self.activation)
+            .field("required", &self.required)
+            .finish()
+    }
+}
+
 impl PluginSet {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Add a plugin to the set.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the plugin manifest is invalid or a plugin
+    /// with the same id is already registered.
     pub fn register(&mut self, plugin: Arc<dyn PhoenixPlugin>) -> Result<(), PluginError> {
         let manifest = plugin.manifest();
         validate_manifest(&manifest)?;
@@ -335,10 +434,22 @@ impl PluginSet {
         Ok(())
     }
 
+    /// Register the plugin produced by `factory`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the factory manifest is invalid or its
+    /// plugin id is already registered.
     pub fn register_factory(&mut self, factory: Arc<dyn PluginFactory>) -> Result<(), PluginError> {
         self.register(Arc::new(FactoryPlugin::new(factory)?))
     }
 
+    /// Require `plugin_id` to be enabled in the mounted composition.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError::UnknownPluginConfiguration`] when the set holds
+    /// no plugin with that id.
     pub fn require(&mut self, plugin_id: &str) -> Result<(), PluginError> {
         if !self.ids.contains(plugin_id) {
             return Err(PluginError::UnknownPluginConfiguration(plugin_id.into()));
@@ -365,6 +476,12 @@ impl PluginSet {
         Ok(())
     }
 
+    /// Compile a composition against this set's manifests and activation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the composition cannot be compiled or a
+    /// required plugin is disabled.
     pub fn compile_composition(
         &self,
         defaults: &BTreeMap<String, PluginActivation>,
@@ -379,6 +496,12 @@ impl PluginSet {
         Ok(compiled)
     }
 
+    /// Compile `composition` and mount the set on `host`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the composition cannot be compiled or the
+    /// host refuses the mount.
     pub async fn mount_composition(
         self,
         host: &mut PluginHost,
@@ -395,6 +518,12 @@ impl PluginSet {
         self.ids.contains(plugin_id)
     }
 
+    /// Set the activation for `plugin_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError::UnknownPluginConfiguration`] when the set holds
+    /// no plugin with that id.
     pub fn configure(
         &mut self,
         plugin_id: &str,
@@ -417,11 +546,23 @@ impl PluginSet {
             .collect()
     }
 
+    /// Mount the set on `host` with its own activation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when a required plugin is disabled or the host
+    /// refuses the mount.
     pub async fn mount(self, host: &mut PluginHost) -> Result<(), PluginError> {
         self.check_required(&self.activation)?;
         host.mount(self.plugins, &self.activation).await
     }
 
+    /// Mount the set on `host`, layering `configuration` over its activation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when a required plugin is disabled or the host
+    /// refuses the mount.
     pub async fn mount_with_config(
         self,
         host: &mut PluginHost,
@@ -469,6 +610,57 @@ impl Default for PluginHost {
     }
 }
 
+/// One declared plugin and the manifest it announced.
+type DeclaredPlugin = (Arc<dyn PhoenixPlugin>, PluginManifest);
+/// Declared plugins keyed by plugin id.
+type DeclaredPlugins = BTreeMap<String, DeclaredPlugin>;
+
+fn declare_plugins(plugins: Vec<Arc<dyn PhoenixPlugin>>) -> Result<DeclaredPlugins, PluginError> {
+    let mut declared = BTreeMap::new();
+    for plugin in plugins {
+        let manifest = plugin.manifest();
+        validate_manifest(&manifest)?;
+        if declared
+            .insert(manifest.id.clone(), (plugin, manifest.clone()))
+            .is_some()
+        {
+            return Err(PluginError::DuplicatePlugin(manifest.id));
+        }
+    }
+    Ok(declared)
+}
+
+/// Reject a mount configuration whose dependencies or grants are incomplete.
+fn validate_enabled(
+    declared: &DeclaredPlugins,
+    enabled: &BTreeSet<String>,
+    config: &BTreeMap<String, PluginActivation>,
+) -> Result<(), PluginError> {
+    for id in enabled {
+        let Some((_, manifest)) = declared.get(id) else {
+            return Err(PluginError::UnknownPluginConfiguration(id.clone()));
+        };
+        for dependency in &manifest.dependencies {
+            if !enabled.contains(dependency) {
+                return Err(PluginError::MissingDependency {
+                    plugin: id.clone(),
+                    dependency: dependency.clone(),
+                });
+            }
+        }
+        let grants = config.get(id).map(|cfg| &cfg.grants);
+        for permission in &manifest.requested_permissions {
+            if !grants.is_some_and(|set| set.contains(permission)) {
+                return Err(PluginError::PermissionDenied {
+                    plugin: id.clone(),
+                    permission: permission.clone(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 impl PluginHost {
     #[must_use]
     pub fn new() -> Self {
@@ -485,6 +677,11 @@ impl PluginHost {
         }
     }
 
+    /// Build a host with explicit resource limits.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the limits are invalid.
     pub fn with_limits(limits: PluginHostLimits) -> Result<Self, PluginError> {
         limits.validate()?;
         let mut host = Self::new();
@@ -492,6 +689,15 @@ impl PluginHost {
         Ok(host)
     }
 
+    /// Mount `plugins` on this host with `config`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the host is already mounted, a manifest is
+    /// invalid, a plugin is declared twice, the configuration names an unknown
+    /// plugin, a dependency is missing, a permission is not granted, the
+    /// activation order cannot be planned, settings are invalid, or a plugin
+    /// activation fails.
     pub async fn mount(
         &mut self,
         plugins: Vec<Arc<dyn PhoenixPlugin>>,
@@ -502,46 +708,16 @@ impl PluginHost {
                 "plugin host is already mounted".into(),
             ));
         }
-        let mut declared = BTreeMap::new();
-        for plugin in plugins {
-            let manifest = plugin.manifest();
-            validate_manifest(&manifest)?;
-            if declared
-                .insert(manifest.id.clone(), (plugin, manifest.clone()))
-                .is_some()
-            {
-                return Err(PluginError::DuplicatePlugin(manifest.id));
-            }
-        }
+        let declared = declare_plugins(plugins)?;
         if let Some(unknown) = config.keys().find(|id| !declared.contains_key(*id)) {
             return Err(PluginError::UnknownPluginConfiguration(unknown.clone()));
         }
-
         let enabled = declared
             .keys()
             .filter(|id| config.get(*id).is_none_or(|cfg| cfg.enabled))
             .cloned()
             .collect::<BTreeSet<_>>();
-        for id in &enabled {
-            let (_, manifest) = &declared[id];
-            for dependency in &manifest.dependencies {
-                if !enabled.contains(dependency) {
-                    return Err(PluginError::MissingDependency {
-                        plugin: id.clone(),
-                        dependency: dependency.clone(),
-                    });
-                }
-            }
-            let grants = config.get(id).map(|cfg| &cfg.grants);
-            for permission in &manifest.requested_permissions {
-                if !grants.is_some_and(|set| set.contains(permission)) {
-                    return Err(PluginError::PermissionDenied {
-                        plugin: id.clone(),
-                        permission: permission.clone(),
-                    });
-                }
-            }
-        }
+        validate_enabled(&declared, &enabled, config)?;
         let manifests = declared
             .values()
             .map(|(_, manifest)| manifest.clone())
@@ -570,7 +746,9 @@ impl PluginHost {
             .collect();
 
         for id in &order {
-            let (plugin, _) = &declared[id];
+            let Some((plugin, _)) = declared.get(id) else {
+                return Err(PluginError::UnknownPluginConfiguration(id.clone()));
+            };
             let activation = config.get(id).cloned().unwrap_or_default();
             if let Err(message) = plugin.validate_settings(&activation.settings) {
                 if let Some(status) = self
@@ -589,7 +767,10 @@ impl PluginHost {
         }
 
         for id in order {
-            let (plugin, manifest) = declared[&id].clone();
+            let (plugin, manifest) = declared
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| PluginError::UnknownPluginConfiguration(id.clone()))?;
             let mut activation = config.get(&id).cloned().unwrap_or_default();
             activation
                 .grants
@@ -614,7 +795,6 @@ impl PluginHost {
                 context: backend,
                 armed: true,
             };
-            use futures_util::FutureExt;
             let result = std::panic::AssertUnwindSafe(plugin.activate(context))
                 .catch_unwind()
                 .await
@@ -645,7 +825,9 @@ impl PluginHost {
                     message: reported_message,
                 });
             }
-            self.statuses.iter_mut().find(|s| s.id == id).unwrap().state = PluginState::Active;
+            if let Some(status) = self.statuses.iter_mut().find(|status| status.id == id) {
+                status.state = PluginState::Active;
+            }
             if let Some(active) = self.pending.take() {
                 self.active.push(active);
             }
@@ -653,6 +835,14 @@ impl PluginHost {
         Ok(())
     }
 
+    /// Activate one more plugin on an already mounted host.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the host is not mounted or an activation is
+    /// in progress, the manifest is invalid, the plugin is already registered,
+    /// a dependency is missing, a permission is not granted, settings are
+    /// invalid, or the activation fails.
     pub async fn mount_additional(
         &mut self,
         plugin: Arc<dyn PhoenixPlugin>,
@@ -702,7 +892,7 @@ impl PluginHost {
             version: manifest.version.clone(),
             category: manifest.category.clone(),
             dependencies: manifest.dependencies.clone(),
-            capabilities: manifest.capabilities.to_vec(),
+            capabilities: manifest.capabilities.clone(),
             requested_permissions,
             granted_permissions: activation.grants.iter().cloned().collect(),
             state: if activation.enabled {
@@ -748,7 +938,6 @@ impl PluginHost {
             context: backend,
             armed: true,
         };
-        use futures_util::FutureExt;
         let result = std::panic::AssertUnwindSafe(plugin.activate(context))
             .catch_unwind()
             .await
@@ -796,6 +985,13 @@ impl PluginHost {
         &self.kernel
     }
 
+    /// Resolve a registered service by name and type.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError::MissingService`] when no service has that name,
+    /// or [`PluginError::ServiceTypeMismatch`] when it exists with another
+    /// type.
     pub fn service<T: Any + Send + Sync>(&self, name: &str) -> Result<Arc<T>, PluginError> {
         let store = self
             .services
@@ -905,7 +1101,7 @@ impl PluginHost {
     pub fn tools(&self) -> Vec<Arc<dyn PhoenixTool>> {
         self.tools
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .map(|(_, tool)| tool.clone())
             .collect()
@@ -918,6 +1114,12 @@ impl PluginHost {
             .clone()
     }
 
+    /// Deactivate every mounted plugin and collect the first failure.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError::Shutdown`] for the first plugin whose
+    /// deactivation failed; the remaining plugins are still shut down.
     pub async fn shutdown(&mut self) -> Result<(), PluginError> {
         let mut first_error = None;
         if let Some(pending) = self.pending.take() {
@@ -1606,7 +1808,7 @@ mod tests {
     struct EchoTool;
     #[async_trait]
     impl PhoenixTool for EchoTool {
-        fn plugin_id(&self) -> &str {
+        fn plugin_id(&self) -> &'static str {
             "tools.echo"
         }
         fn spec(&self) -> ToolSpec {

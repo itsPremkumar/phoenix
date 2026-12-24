@@ -32,6 +32,7 @@ impl fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::enum_variant_names, reason = "public API; variant rename ripples across the workspace and is tracked as a follow-up")]
 pub enum Hunk {
     AddFile {
         path: String,
@@ -48,10 +49,12 @@ pub enum Hunk {
 }
 
 impl Hunk {
+    #[must_use]
     pub fn path(&self) -> &str {
         match self {
-            Hunk::AddFile { path, .. } | Hunk::DeleteFile { path } => path,
-            Hunk::UpdateFile { path, .. } => path,
+            Hunk::AddFile { path, .. }
+            | Hunk::DeleteFile { path }
+            | Hunk::UpdateFile { path, .. } => path,
         }
     }
 }
@@ -84,6 +87,9 @@ pub struct ParsedPatch {
     pub environment_id: Option<String>,
 }
 
+/// # Errors
+///
+/// Returns the parse error when the patch text is malformed.
 pub fn parse_patch(patch: &str) -> Result<ParsedPatch, ParseError> {
     let lines: Vec<&str> = patch.trim().lines().collect();
     let body = strip_heredoc_wrapper(&lines)?;
@@ -97,7 +103,7 @@ fn strip_heredoc_wrapper<'a>(lines: &'a [&'a str]) -> Result<&'a [&'a str], Pars
                 && last.ends_with("EOF")
                 && lines.len() >= 4
             {
-                let inner = &lines[1..lines.len() - 1];
+                let inner = lines.get(1..lines.len() - 1).unwrap_or_default();
                 check_boundaries(inner)?;
                 return Ok(inner);
             }
@@ -173,7 +179,7 @@ impl Parser {
                     "The first line of the patch must be '*** Begin Patch'".to_string(),
                 ))
             }
-            Mode::StartedPatch => {
+            Mode::StartedPatch | Mode::DeleteFile => {
                 if self.handle_headers(trimmed)? {
                     return Ok(());
                 }
@@ -189,12 +195,6 @@ impl Parser {
                         contents.push('\n');
                         return Ok(());
                     }
-                }
-                Err(self.invalid_hunk_header(trimmed))
-            }
-            Mode::DeleteFile => {
-                if self.handle_headers(trimmed)? {
-                    return Ok(());
                 }
                 Err(self.invalid_hunk_header(trimmed))
             }
@@ -485,7 +485,7 @@ mod tests {
     #[test]
     fn empty_patch_parses_without_hunks() {
         let parsed = parse_patch("*** Begin Patch\n*** End Patch").unwrap();
-        assert!(parsed.hunks.is_empty());
+        assert_eq!(parsed.hunks.len(), 0);
     }
 
     #[test]

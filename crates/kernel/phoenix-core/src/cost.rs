@@ -64,6 +64,10 @@ fn catalog() -> &'static PricingCatalog {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "the shared `per_million` suffix names the unit; renaming ripples across the workspace and is tracked as a follow-up"
+)]
 pub struct ModelCost {
     pub input_per_million: f64,
     pub output_per_million: f64,
@@ -212,7 +216,7 @@ impl<T: RuntimePricingHandle + ?Sized> RuntimePricingHandle for &T {
     }
 }
 
-impl<T: RuntimePricingHandle + ?Sized> RuntimePricingHandle for std::sync::Arc<T> {
+impl<T: RuntimePricingHandle + ?Sized> RuntimePricingHandle for Arc<T> {
     fn exact_cost(&self, canonical_id: &str) -> Option<ModelCost> {
         (**self).exact_cost(canonical_id)
     }
@@ -325,8 +329,10 @@ pub const GENERATED_PRICING_FILE_ENV: &str = "PHOENIX_MODEL_PRICING_FILE";
 fn runtime_pricing_path() -> std::path::PathBuf {
     std::env::var_os(GENERATED_PRICING_FILE_ENV)
         .filter(|value| !value.is_empty())
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(GENERATED_PRICING_FILE))
+        .map_or_else(
+            || std::path::PathBuf::from(GENERATED_PRICING_FILE),
+            std::path::PathBuf::from,
+        )
 }
 
 /// Identity of the pricing file a cached handle was parsed from.
@@ -426,6 +432,11 @@ fn pricing_cache() -> &'static PricingCache {
 impl GeneratedPricingHandle {
     /// Parses the `{ "canonical/id": { input, output, cache_read, cache_write } }`
     /// artifact. Keys are used verbatim — no aliases, no substring matching.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `json` is not a JSON object, when a rate is
+    /// missing or not a number, or when a rate is non-finite or negative.
     pub fn from_json(json: &str) -> Result<Self, String> {
         let raw: serde_json::Value = serde_json::from_str(json)
             .map_err(|error| format!("invalid generated pricing: {error}"))?;
@@ -485,11 +496,21 @@ impl GeneratedPricingHandle {
     /// A missing or unreadable file is an error exactly like a fresh read: the
     /// cache never masks it with an older parse. Invalid JSON is also an error
     /// and drops the cached entry instead of poisoning it with partial prices.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file cannot be stat'd or read, or when its
+    /// contents are not valid generated pricing.
     pub fn cached_from_file(path: &std::path::Path) -> Result<Arc<Self>, String> {
         pricing_cache().load(path)
     }
 
     /// Cached variant of [`Self::from_runtime_disk`] for the default hot path.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the same read, parse and cache errors as
+    /// [`Self::cached_from_file`] for the resolved runtime path.
     pub fn cached_from_runtime_disk() -> Result<Arc<Self>, String> {
         Self::cached_from_file(&runtime_pricing_path())
     }
@@ -533,11 +554,11 @@ impl RunCost {
             return None;
         }
         let micros = (usd * 1_000_000.0).round();
-        if !micros.is_finite() || micros < 0.0 || micros > u64::MAX as f64 {
+        if !micros.is_finite() || micros < 0.0 || micros > crate::num::count_as_f64(u64::MAX) {
             return None;
         }
         Some(Self {
-            micros: micros as u64,
+            micros: crate::num::rounded_to_u64(micros),
         })
     }
 
@@ -547,13 +568,13 @@ impl RunCost {
     }
 
     #[must_use]
-    pub fn micros(&self) -> u64 {
+    pub fn micros(self) -> u64 {
         self.micros
     }
 
     #[must_use]
-    pub fn usd(&self) -> f64 {
-        self.micros as f64 / 1_000_000.0
+    pub fn usd(self) -> f64 {
+        crate::num::count_as_f64(self.micros) / 1_000_000.0
     }
 
     pub fn add(&mut self, other: RunCost) {
@@ -561,15 +582,15 @@ impl RunCost {
     }
 
     #[must_use]
-    pub fn format_usd(&self) -> String {
+    pub fn format_usd(self) -> String {
         let usd = self.usd();
         if usd == 0.0 {
             return "$0.00".to_string();
         }
         if usd < 0.01 {
-            return format!("${:.6}", usd);
+            return format!("${usd:.6}");
         }
-        format!("${:.2}", usd)
+        format!("${usd:.2}")
     }
 }
 
@@ -748,7 +769,7 @@ mod tests {
     fn a_cost_is_formatted_without_scientific_notation() {
         assert_eq!(RunCost::from_usd(1.5).expect("known").format_usd(), "$1.50");
         assert_eq!(RunCost::from_usd(0.0).expect("known").format_usd(), "$0.00");
-        let tiny = RunCost::from_usd(0.000002).expect("known").format_usd();
+        let tiny = RunCost::from_usd(0.000_002).expect("known").format_usd();
         assert!(
             !tiny.contains('e'),
             "a cost must not be in scientific notation: {tiny}"

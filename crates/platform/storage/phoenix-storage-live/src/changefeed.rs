@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::future::{Future, Ready};
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -36,20 +36,28 @@ pub const DEFAULT_CATCHUP_PAGE_LIMIT: usize = 500;
 
 /// Names of the catch-up metrics. This crate does not depend on
 /// `phoenix-observability`, so it cannot register them itself: a host forwards
-/// [`super::CatchUpMetrics`] values into `phoenix_observability::Metrics`
-/// under these names (`Metrics` prefixes `phoenix_` when rendering Prometheus).
+/// [`super::CatchUpMetricsForwarder`] samples into
+/// `phoenix_observability::Metrics` under these names (`Metrics` prefixes
+/// `phoenix_` when rendering Prometheus).
 pub mod metric_names {
     pub const RUNS: &str = "changefeed_catchup_runs_total";
     pub const PAGES: &str = "changefeed_catchup_pages_total";
     pub const PROCESSED: &str = "changefeed_catchup_processed_total";
     pub const QUARANTINED: &str = "changefeed_catchup_quarantined_total";
     pub const FULL_PASSES: &str = "changefeed_catchup_full_passes_total";
+    /// Gauge: age in seconds of the cursor's last advance, or -1 while the
+    /// consumer has no cursor row. A missing row is not "age 0".
     pub const CURSOR_AGE_SECONDS: &str = "changefeed_cursor_age_seconds";
     /// Gauge of [`super::DeliveryState::gauge_value`]: 0 caught up, 1 behind,
-    /// 2 gap, 3 backfilling. An exact backlog count is not exposed:
-    /// `SHOW CHANGES` only reads forward, so head - cursor cannot be read
-    /// cheaply.
+    /// 2 gap, 3 backfilling.
     pub const DEGRADED: &str = "changefeed_degraded";
+    /// Gauge: exact entries left to consume, set by the host from
+    /// [`super::BacklogCount`]'s `entries` after an on-demand
+    /// [`super::ChangefeedPipeline::backlog_count`]. It is not part of
+    /// [`super::CatchUpMetrics`]: one count costs a read page per
+    /// [`super::DEFAULT_CATCHUP_PAGE_LIMIT`] backlog entries, so it must not
+    /// run on every tick.
+    pub const BACKLOG_ENTRIES: &str = "changefeed_backlog_entries";
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
@@ -75,6 +83,10 @@ pub struct PoisonedBatch {
     pub table_name: String,
     pub versionstamp: u64,
     pub attempts: u32,
+    /// Static classification of the last handler error
+    /// ([`SurrealError::kind`]); the message itself is not kept because it may
+    /// embed statement text or record contents.
+    pub error_kind: &'static str,
     pub batches: Vec<ChangefeedBatch>,
 }
 
@@ -182,8 +194,34 @@ pub struct CatchUpOutcome {
     pub state: DeliveryState,
 }
 
-/// Snapshot of the catch-up counters and the last delivery state. A host can
-/// forward it through [`metric_names`] into the observability metrics.
+/// Exact backlog of one consumer at one point in time, measured by reading
+/// the changefeed forward from its cursor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BacklogCount {
+    /// The durable cursor the count started from.
+    pub cursor: u64,
+    /// Highest versionstamp read, `None` when nothing is pending.
+    pub head: Option<u64>,
+    /// Changefeed entries not yet consumed.
+    pub entries: u64,
+    /// Individual record changes inside those entries.
+    pub changes: u64,
+    /// `SHOW CHANGES` pages read to compute the count.
+    pub pages: u64,
+}
+
+impl BacklogCount {
+    /// Gauge value published under [`metric_names::BACKLOG_ENTRIES`].
+    pub fn gauge_value(&self) -> i64 {
+        i64::try_from(self.entries).unwrap_or(i64::MAX)
+    }
+}
+
+/// Snapshot of the catch-up counters and the last delivery state.
+///
+/// A host forwards it into `phoenix_observability::Metrics` through
+/// [`CatchUpMetricsForwarder`], which turns successive snapshots into counter
+/// deltas and absolute gauges.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CatchUpMetrics {
     pub runs: u64,
@@ -192,8 +230,104 @@ pub struct CatchUpMetrics {
     pub quarantined: u64,
     pub full_passes: u64,
     /// Age of the cursor's last advance when last observed, in seconds.
+    /// Meaningless while `cursor_present` is false.
     pub cursor_age_seconds: u64,
+    /// Whether the consumer has a cursor row. A consumer that never consumed
+    /// anything has no age to report; the forwarded gauge is -1, not 0.
+    pub cursor_present: bool,
     pub state: DeliveryState,
+}
+
+/// Kind-tagged value of one forwarded metric.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MetricValue {
+    /// Monotonic counter: the value is a delta since the previous snapshot.
+    Counter(u64),
+    /// Point-in-time gauge: the value is absolute.
+    Gauge(i64),
+}
+
+/// One metric ready to be written into `phoenix_observability::Metrics`:
+/// `Counter` samples go through `Metrics::incr`, `Gauge` samples through
+/// `Metrics::gauge_set`, both under `name`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MetricSample {
+    pub name: &'static str,
+    pub value: MetricValue,
+}
+
+/// Turns successive [`CatchUpMetrics`] snapshots into metric samples.
+///
+/// `phoenix_observability::Metrics` counters are additive while
+/// [`CatchUpMetrics`] carries pipeline totals, so a host owns one forwarder
+/// per pipeline and forwards each sample once per observation:
+///
+/// ```text
+/// for sample in forwarder.observe(pipeline.catch_up_metrics()) {
+///     match sample.value {
+///         MetricValue::Counter(by) => metrics.incr(sample.name, by),
+///         MetricValue::Gauge(value) => metrics.gauge_set(sample.name, value),
+///     }
+/// }
+/// ```
+///
+/// The first observation forwards every counter in full: a forwarder created
+/// after the pipeline already ran must not lose those totals.
+#[derive(Debug, Default)]
+pub struct CatchUpMetricsForwarder {
+    previous: Option<CatchUpMetrics>,
+}
+
+impl CatchUpMetricsForwarder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Samples for everything observed since the previous call. Counters are
+    /// differences (saturating, so a stale snapshot can never underflow) and
+    /// gauges are the current absolute values.
+    pub fn observe(&mut self, current: CatchUpMetrics) -> Vec<MetricSample> {
+        let previous = match self.previous.replace(current) {
+            Some(previous) => previous,
+            None => CatchUpMetrics::default(),
+        };
+        let counter = |name: &'static str, now: u64, before: u64| MetricSample {
+            name,
+            value: MetricValue::Counter(now.saturating_sub(before)),
+        };
+        let age = if current.cursor_present {
+            i64::try_from(current.cursor_age_seconds).unwrap_or(i64::MAX)
+        } else {
+            -1
+        };
+        vec![
+            counter(metric_names::RUNS, current.runs, previous.runs),
+            counter(metric_names::PAGES, current.pages, previous.pages),
+            counter(
+                metric_names::PROCESSED,
+                current.processed,
+                previous.processed,
+            ),
+            counter(
+                metric_names::QUARANTINED,
+                current.quarantined,
+                previous.quarantined,
+            ),
+            counter(
+                metric_names::FULL_PASSES,
+                current.full_passes,
+                previous.full_passes,
+            ),
+            MetricSample {
+                name: metric_names::CURSOR_AGE_SECONDS,
+                value: MetricValue::Gauge(age),
+            },
+            MetricSample {
+                name: metric_names::DEGRADED,
+                value: MetricValue::Gauge(current.state.gauge_value()),
+            },
+        ]
+    }
 }
 
 #[derive(Default)]
@@ -204,6 +338,7 @@ struct CatchUpCounters {
     quarantined: AtomicU64,
     full_passes: AtomicU64,
     cursor_age_seconds: AtomicU64,
+    cursor_present: AtomicBool,
     state: AtomicI64,
 }
 
@@ -399,6 +534,43 @@ impl ChangefeedPipeline {
             if page.len() < DEFAULT_CATCHUP_PAGE_LIMIT {
                 return Ok(head);
             }
+            since = next;
+        }
+    }
+
+    /// Exact number of changefeed entries the consumer has not consumed yet.
+    ///
+    /// The datastore only reads the feed forward, so an exact count costs one
+    /// `SHOW CHANGES` page per [`DEFAULT_CATCHUP_PAGE_LIMIT`] backlog entries.
+    /// Retention bounds the window, so the scan is bounded even for a large
+    /// backlog, but it is an on-demand diagnostic (see
+    /// [`metric_names::BACKLOG_ENTRIES`]), not a per-tick operation. It reads
+    /// until the feed is exhausted, so on a feed under continuous writes it
+    /// keeps following the head exactly like [`Self::head_versionstamp`];
+    /// wrap it in a caller-side timeout where that matters.
+    ///
+    /// A cursor that predates retention is a typed
+    /// [`SurrealError::RetentionGap`]: the dropped entries cannot be counted,
+    /// so reporting a number would be a lie.
+    pub async fn backlog_count(
+        &self,
+        consumer_id: &str,
+        table_name: &str,
+    ) -> SurrealResult<BacklogCount> {
+        let cursor = self.get_cursor(consumer_id, table_name).await?;
+        self.ensure_cursor_retained(table_name, cursor).await?;
+        let mut count = BacklogCount {
+            cursor,
+            ..BacklogCount::default()
+        };
+        let mut since = cursor;
+        loop {
+            let page = self
+                .read_changes_since(table_name, since, DEFAULT_CATCHUP_PAGE_LIMIT)
+                .await?;
+            let Some(next) = fold_backlog_page(&mut count, &page, since)? else {
+                return Ok(count);
+            };
             since = next;
         }
     }
@@ -661,6 +833,9 @@ impl ChangefeedPipeline {
         self.catchup
             .cursor_age_seconds
             .store(final_cursor.age_seconds.unwrap_or(0), Ordering::Relaxed);
+        self.catchup
+            .cursor_present
+            .store(final_cursor.age_seconds.is_some(), Ordering::Relaxed);
 
         if outcome.drained {
             tracing::debug!(
@@ -695,7 +870,8 @@ impl ChangefeedPipeline {
     /// Snapshot of the catch-up counters and the last delivery state.
     ///
     /// This crate has no `phoenix-observability` dependency, so nothing is
-    /// registered here: a host forwards these values through [`metric_names`].
+    /// registered here: a host forwards these values through
+    /// [`CatchUpMetricsForwarder`].
     pub fn catch_up_metrics(&self) -> CatchUpMetrics {
         CatchUpMetrics {
             runs: self.catchup.runs.load(Ordering::Relaxed),
@@ -704,6 +880,7 @@ impl ChangefeedPipeline {
             quarantined: self.catchup.quarantined.load(Ordering::Relaxed),
             full_passes: self.catchup.full_passes.load(Ordering::Relaxed),
             cursor_age_seconds: self.catchup.cursor_age_seconds.load(Ordering::Relaxed),
+            cursor_present: self.catchup.cursor_present.load(Ordering::Relaxed),
             state: DeliveryState::from_gauge(self.catchup.state.load(Ordering::Relaxed)),
         }
     }
@@ -766,7 +943,7 @@ impl ChangefeedPipeline {
                 if attempts < self.poison_attempts {
                     return Err(error);
                 }
-                self.quarantine(&key, attempts, batches);
+                self.quarantine(&key, attempts, error.kind(), batches);
                 tracing::error!(
                     consumer = %consumer_id,
                     table = %table_name,
@@ -835,6 +1012,7 @@ impl ChangefeedPipeline {
         &self,
         key: &(String, String, u64),
         attempts: u32,
+        error_kind: &'static str,
         batches: Vec<ChangefeedBatch>,
     ) {
         let mut state = self
@@ -855,9 +1033,37 @@ impl ChangefeedPipeline {
             table_name: key.1.clone(),
             versionstamp: key.2,
             attempts,
+            error_kind,
             batches,
         });
     }
+}
+
+/// Fold one read page into a backlog count. Returns the next `since` to read,
+/// or `None` when the feed is exhausted (an empty page, or the maximum
+/// versionstamp).
+fn fold_backlog_page(
+    count: &mut BacklogCount,
+    page: &[ChangefeedBatch],
+    since: u64,
+) -> SurrealResult<Option<u64>> {
+    let Some(page_max) = page.iter().map(|batch| batch.versionstamp).max() else {
+        return Ok(None);
+    };
+    if page_max < since {
+        return Err(SurrealError::Query(format!(
+            "the changefeed returned versionstamp {page_max} below the requested {since}"
+        )));
+    }
+    for batch in page {
+        count.entries = count.entries.saturating_add(1);
+        count.changes = count
+            .changes
+            .saturating_add(u64::try_from(batch.changes.len()).unwrap_or(u64::MAX));
+    }
+    count.pages = count.pages.saturating_add(1);
+    count.head = Some(page_max);
+    Ok(page_max.checked_add(1))
 }
 
 /// Age of a cursor row's last advance in whole seconds. A clock skew that puts
@@ -1092,6 +1298,10 @@ mod tests {
         let quarantined = pipeline.quarantined();
         assert_eq!(quarantined.len(), 1);
         assert_eq!(quarantined[0].attempts, 2);
+        assert_eq!(
+            quarantined[0].error_kind, "record",
+            "the quarantine keeps the static error kind for inspection"
+        );
         assert!(
             !quarantined[0].batches.is_empty(),
             "the payload is kept with the quarantine record"
@@ -1316,11 +1526,25 @@ mod tests {
         let metrics = pipeline.catch_up_metrics();
         assert_eq!(metrics.state, DeliveryState::Behind);
         assert!(metrics.state.is_degraded());
-        assert!(
-            metrics.cursor_age_seconds < 60,
-            "the age is measured, not fabricated: {}",
-            metrics.cursor_age_seconds
+        // A 1 ms budget can expire before any page is applied, so the age is
+        // known only when the durable cursor row exists - it is never
+        // fabricated.
+        let durable_cursor = pipeline
+            .get_cursor("slow_consumer", "memory_item")
+            .await
+            .unwrap();
+        assert_eq!(
+            metrics.cursor_present,
+            durable_cursor > 0,
+            "the age is reported as known exactly when a cursor row exists"
         );
+        if metrics.cursor_present {
+            assert!(
+                metrics.cursor_age_seconds < 60,
+                "the age is measured, not fabricated: {}",
+                metrics.cursor_age_seconds
+            );
+        }
 
         // A later run with a real budget resumes from the durable cursor.
         let second = pipeline
@@ -1334,6 +1558,10 @@ mod tests {
             .await
             .unwrap();
         assert!(second.drained);
+        assert!(
+            pipeline.catch_up_metrics().cursor_present,
+            "the drained run left a durable cursor, so its age is known"
+        );
     }
 
     #[tokio::test]
@@ -1592,5 +1820,211 @@ mod tests {
         for invalid in ["", "memory item", "memory; DROP TABLE x", "a-b"] {
             assert!(changefeed_table_identifier(invalid).is_err());
         }
+    }
+
+    fn sample_value(samples: &[MetricSample], name: &str) -> Option<MetricValue> {
+        samples
+            .iter()
+            .find(|sample| sample.name == name)
+            .map(|sample| sample.value)
+    }
+
+    #[test]
+    fn the_forwarder_emits_counter_deltas_and_absolute_gauges() {
+        let mut forwarder = CatchUpMetricsForwarder::new();
+        let first = CatchUpMetrics {
+            runs: 2,
+            pages: 3,
+            processed: 7,
+            quarantined: 1,
+            full_passes: 1,
+            cursor_age_seconds: 12,
+            cursor_present: true,
+            state: DeliveryState::Behind,
+        };
+        let samples = forwarder.observe(first);
+        assert_eq!(
+            sample_value(&samples, metric_names::RUNS),
+            Some(MetricValue::Counter(2))
+        );
+        assert_eq!(
+            sample_value(&samples, metric_names::PAGES),
+            Some(MetricValue::Counter(3))
+        );
+        assert_eq!(
+            sample_value(&samples, metric_names::PROCESSED),
+            Some(MetricValue::Counter(7))
+        );
+        assert_eq!(
+            sample_value(&samples, metric_names::QUARANTINED),
+            Some(MetricValue::Counter(1))
+        );
+        assert_eq!(
+            sample_value(&samples, metric_names::FULL_PASSES),
+            Some(MetricValue::Counter(1))
+        );
+        assert_eq!(
+            sample_value(&samples, metric_names::CURSOR_AGE_SECONDS),
+            Some(MetricValue::Gauge(12))
+        );
+        assert_eq!(
+            sample_value(&samples, metric_names::DEGRADED),
+            Some(MetricValue::Gauge(1))
+        );
+
+        let second = CatchUpMetrics {
+            runs: 5,
+            pages: 3,
+            processed: 10,
+            quarantined: 1,
+            full_passes: 2,
+            cursor_age_seconds: 4,
+            cursor_present: true,
+            state: DeliveryState::CaughtUp,
+        };
+        let samples = forwarder.observe(second);
+        assert_eq!(
+            sample_value(&samples, metric_names::RUNS),
+            Some(MetricValue::Counter(3)),
+            "a counter is forwarded as its delta"
+        );
+        assert_eq!(
+            sample_value(&samples, metric_names::PAGES),
+            Some(MetricValue::Counter(0)),
+            "an unchanged counter forwards a zero delta"
+        );
+        assert_eq!(
+            sample_value(&samples, metric_names::PROCESSED),
+            Some(MetricValue::Counter(3))
+        );
+        assert_eq!(
+            sample_value(&samples, metric_names::QUARANTINED),
+            Some(MetricValue::Counter(0))
+        );
+        assert_eq!(
+            sample_value(&samples, metric_names::FULL_PASSES),
+            Some(MetricValue::Counter(1))
+        );
+        assert_eq!(
+            sample_value(&samples, metric_names::CURSOR_AGE_SECONDS),
+            Some(MetricValue::Gauge(4)),
+            "a gauge is absolute, not a delta"
+        );
+        assert_eq!(
+            sample_value(&samples, metric_names::DEGRADED),
+            Some(MetricValue::Gauge(0))
+        );
+    }
+
+    #[test]
+    fn the_forwarder_reports_an_unknown_cursor_age_as_minus_one() {
+        let mut forwarder = CatchUpMetricsForwarder::new();
+        let samples = forwarder.observe(CatchUpMetrics::default());
+        assert_eq!(
+            sample_value(&samples, metric_names::CURSOR_AGE_SECONDS),
+            Some(MetricValue::Gauge(-1)),
+            "a consumer without a cursor row must not look freshly advanced"
+        );
+        assert_eq!(
+            sample_value(&samples, metric_names::DEGRADED),
+            Some(MetricValue::Gauge(0))
+        );
+    }
+
+    #[test]
+    fn the_forwarder_saturates_a_stale_snapshot() {
+        let mut forwarder = CatchUpMetricsForwarder::new();
+        forwarder.observe(CatchUpMetrics {
+            runs: 5,
+            ..CatchUpMetrics::default()
+        });
+        let samples = forwarder.observe(CatchUpMetrics {
+            runs: 3,
+            ..CatchUpMetrics::default()
+        });
+        assert_eq!(
+            sample_value(&samples, metric_names::RUNS),
+            Some(MetricValue::Counter(0)),
+            "a stale snapshot must not underflow the counter delta"
+        );
+    }
+
+    fn batch(versionstamp: u64, changes: usize) -> ChangefeedBatch {
+        ChangefeedBatch {
+            versionstamp,
+            changes: vec![serde_json::json!({ "op": "CREATE" }); changes],
+        }
+    }
+
+    #[test]
+    fn a_backlog_page_counts_entries_and_changes() {
+        let page = vec![batch(10, 2), batch(12, 1)];
+        let mut count = BacklogCount::default();
+        assert_eq!(
+            fold_backlog_page(&mut count, &page, 10).map_err(|error| error.kind()),
+            Ok(Some(13))
+        );
+        assert_eq!(count.entries, 2);
+        assert_eq!(count.changes, 3);
+        assert_eq!(count.head, Some(12));
+        assert_eq!(count.pages, 1);
+        assert_eq!(count.gauge_value(), 2);
+    }
+
+    #[test]
+    fn a_backlog_page_below_the_requested_versionstamp_is_an_error() {
+        let page = vec![batch(4, 1)];
+        let mut count = BacklogCount::default();
+        assert_eq!(
+            fold_backlog_page(&mut count, &page, 5).map_err(|error| error.kind()),
+            Err("query")
+        );
+        assert_eq!(count.entries, 0, "a rejected page is not counted");
+    }
+
+    #[test]
+    fn the_backlog_stops_at_the_maximum_versionstamp() {
+        let page = vec![batch(u64::MAX, 1)];
+        let mut count = BacklogCount::default();
+        assert_eq!(
+            fold_backlog_page(&mut count, &page, u64::MAX).map_err(|error| error.kind()),
+            Ok(None)
+        );
+        assert_eq!(count.entries, 1);
+    }
+
+    #[test]
+    fn an_empty_backlog_page_is_exhausted() {
+        let mut count = BacklogCount::default();
+        assert_eq!(
+            fold_backlog_page(&mut count, &[], 7).map_err(|error| error.kind()),
+            Ok(None)
+        );
+        assert_eq!(count.pages, 0);
+    }
+
+    #[tokio::test]
+    async fn backlog_count_matches_the_entries_a_full_read_returns() -> SurrealResult<()> {
+        let engine = SurrealEngine::open_isolated().await?;
+        let pipeline = ChangefeedPipeline::new(engine.clone());
+        seed_memory_items(&engine, 3).await;
+
+        let expected = pipeline.read_changes_since("memory_item", 0, 500).await?;
+        let expected_head = expected.iter().map(|batch| batch.versionstamp).max();
+        let expected_changes: u64 = expected
+            .iter()
+            .map(|batch| u64::try_from(batch.changes.len()).unwrap_or(u64::MAX))
+            .sum();
+        let count = pipeline
+            .backlog_count("backlog_consumer", "memory_item")
+            .await?;
+        assert_eq!(count.cursor, 0);
+        assert_eq!(
+            count.entries,
+            u64::try_from(expected.len()).unwrap_or(u64::MAX)
+        );
+        assert_eq!(count.changes, expected_changes);
+        assert_eq!(count.head, expected_head);
+        Ok(())
     }
 }

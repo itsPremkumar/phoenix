@@ -20,6 +20,44 @@ use support::{json as response_json, request_simple as request};
 
 use phoenix_api::workflow_executor::WorkflowExecutor;
 
+struct BlockingWorkflowTool {
+    started: Arc<tokio::sync::Notify>,
+    owner_id: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+#[async_trait::async_trait]
+impl phoenix_plugin_sdk::PhoenixTool for BlockingWorkflowTool {
+    fn plugin_id(&self) -> &str {
+        "tests.workflow_blocking"
+    }
+
+    fn spec(&self) -> phoenix_core::ToolSpec {
+        phoenix_core::ToolSpec::new(
+            "workflow_blocking_probe",
+            "A test-only workflow tool that waits until its invocation is cancelled",
+            json!({"type": "object", "properties": {}}),
+            phoenix_core::RiskLevel::ReadOnly,
+        )
+    }
+
+    async fn execute(&self, _: &Value) -> phoenix_core::ToolOutput {
+        self.started.notify_one();
+        std::future::pending().await
+    }
+
+    async fn execute_with_context(
+        &self,
+        arguments: &Value,
+        context: &phoenix_plugin_sdk::PhoenixToolContext,
+    ) -> phoenix_core::ToolOutput {
+        match self.owner_id.lock() {
+            Ok(mut owner_id) => *owner_id = context.owner_id.clone(),
+            Err(_) => return phoenix_core::ToolOutput::error("owner probe was poisoned"),
+        }
+        self.execute(arguments).await
+    }
+}
+
 struct Fixture {
     app: Router,
     repositories: SurrealRepositories,
@@ -520,4 +558,76 @@ async fn an_admitted_run_survives_restart_and_executes_its_pinned_plan() {
     assert!(results.get("first").is_none(), "{results}");
     assert!(results.get("current").is_none(), "{results}");
     fixture.cleanup().await;
+}
+
+/// Cancelling a workflow must reach a tool node that is already running.
+#[tokio::test]
+async fn cancellation_aborts_an_in_flight_tool_node() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = fixture_without_dispatch().await;
+    let started = Arc::new(tokio::sync::Notify::new());
+    let observed_owner = Arc::new(std::sync::Mutex::new(None));
+    let mut tools = fixture.tools.clone();
+    tools
+        .register_plugin_tool(Arc::new(BlockingWorkflowTool {
+            started: Arc::clone(&started),
+            owner_id: Arc::clone(&observed_owner),
+        }))
+        .map_err(std::io::Error::other)?;
+    let executor = Arc::new(WorkflowExecutor::new(
+        fixture.repositories.workflows.clone(),
+        fixture.store.clone(),
+        fixture.agent.clone(),
+        tools,
+    ));
+    let workflow = fixture
+        .create_workflow(json!({"nodes": {}, "edges": []}))
+        .await;
+    let workflow_owner = fixture
+        .repositories
+        .workflows
+        .get_workflow(&workflow)
+        .await?
+        .ok_or_else(|| std::io::Error::other("created workflow could not be read"))?
+        .owner_id
+        .ok_or_else(|| std::io::Error::other("created workflow has no owner"))?;
+    fixture
+        .create_plan(
+            &workflow,
+            json!({
+                "nodes": {
+                    "blocked": {
+                        "type": "tool",
+                        "prompt": json!({
+                            "tool": "workflow_blocking_probe",
+                            "input": {}
+                        })
+                        .to_string()
+                    }
+                },
+                "edges": []
+            }),
+        )
+        .await;
+    let run = fixture.start_run(&workflow, None).await;
+    let run_id = run["id"]
+        .as_str()
+        .ok_or_else(|| std::io::Error::other("workflow run response omitted its id"))?
+        .to_string();
+
+    let advancing_executor = Arc::clone(&executor);
+    let advancing_run_id = run_id.clone();
+    let advance =
+        tokio::spawn(async move { advancing_executor.advance_run(&advancing_run_id).await });
+    tokio::time::timeout(Duration::from_secs(5), started.notified()).await?;
+    executor.cancel(&run_id);
+    let state = tokio::time::timeout(Duration::from_secs(2), advance).await??;
+    assert_eq!(state, "cancelled");
+    let recorded_owner = match observed_owner.lock() {
+        Ok(owner_id) => owner_id.clone(),
+        Err(_) => return Err(std::io::Error::other("owner probe was poisoned").into()),
+    };
+    assert_eq!(recorded_owner.as_deref(), Some(workflow_owner.as_str()));
+
+    fixture.cleanup().await;
+    Ok(())
 }

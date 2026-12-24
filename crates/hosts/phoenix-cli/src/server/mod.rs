@@ -1,6 +1,7 @@
 pub mod acp;
 pub mod app_server;
 pub mod app_server_client;
+mod dynamic_tools;
 pub mod runtime_config_boot;
 pub mod serve;
 pub mod service;

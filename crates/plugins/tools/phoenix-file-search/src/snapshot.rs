@@ -19,7 +19,9 @@ pub(super) fn for_query(
     if pattern.atoms != nucleo.pattern.column_pattern(0).atoms {
         return None;
     }
-    let limit = inner.limit.min(snapshot.matched_item_count() as usize);
+    let limit = inner
+        .limit
+        .min(usize::try_from(snapshot.matched_item_count()).unwrap_or(usize::MAX));
     let matches = snapshot
         .matches()
         .iter()
@@ -31,7 +33,7 @@ pub(super) fn for_query(
                     root_idx,
                     match_type,
                 } => {
-                    let Utf32String::Ascii(path) = &item.matcher_columns[0] else {
+                    let Some(Utf32String::Ascii(path)) = item.matcher_columns.first() else {
                         return None;
                     };
                     (*root_idx, path.as_ref(), *match_type)
@@ -44,7 +46,7 @@ pub(super) fn for_query(
             };
             let indices = if let Some(indices_matcher) = indices_matcher.as_mut() {
                 let mut indices = Vec::<u32>::new();
-                let haystack = item.matcher_columns[0].slice(..);
+                let haystack = item.matcher_columns.first()?.slice(..);
                 let _ = pattern.indices(haystack, indices_matcher, &mut indices);
                 indices.sort_unstable();
                 indices.dedup();
@@ -56,7 +58,7 @@ pub(super) fn for_query(
                 score: match_.score,
                 path: PathBuf::from(relative_path),
                 match_type,
-                root: inner.search_directories[root_idx].clone(),
+                root: inner.search_directories.get(root_idx)?.clone(),
                 indices,
             })
         })
@@ -64,8 +66,8 @@ pub(super) fn for_query(
     Some(FileSearchSnapshot {
         query: query.to_string(),
         matches,
-        total_match_count: snapshot.matched_item_count() as usize,
-        scanned_file_count: snapshot.item_count() as usize,
+        total_match_count: usize::try_from(snapshot.matched_item_count()).unwrap_or(usize::MAX),
+        scanned_file_count: usize::try_from(snapshot.item_count()).unwrap_or(usize::MAX),
         walk_complete,
     })
 }

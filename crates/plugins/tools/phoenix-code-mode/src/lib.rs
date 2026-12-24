@@ -19,6 +19,7 @@ pub enum CodeModeMode {
 }
 
 impl CodeModeMode {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             CodeModeMode::Off => "off",
@@ -27,6 +28,7 @@ impl CodeModeMode {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "off" | "false" | "disabled" => Some(CodeModeMode::Off),
@@ -36,6 +38,7 @@ impl CodeModeMode {
         }
     }
 
+    #[must_use]
     pub fn is_enabled(self) -> bool {
         !matches!(self, CodeModeMode::Off)
     }
@@ -50,6 +53,7 @@ pub enum DynamicCallPolicy {
 }
 
 impl DynamicCallPolicy {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             DynamicCallPolicy::Allow => "allow",
@@ -58,6 +62,7 @@ impl DynamicCallPolicy {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().replace('-', "_").as_str() {
             "allow" => Some(DynamicCallPolicy::Allow),
@@ -94,10 +99,12 @@ impl Default for CodeModeConfig {
 }
 
 impl CodeModeConfig {
+    #[must_use]
     pub fn timeout(&self) -> Duration {
         Duration::from_millis(self.timeout_ms)
     }
 
+    #[must_use]
     pub fn slots(&self) -> usize {
         self.worker_slots.max(1)
     }
@@ -119,6 +126,7 @@ pub struct ExecutionReport {
 }
 
 impl ExecutionReport {
+    #[must_use]
     pub fn to_value(&self) -> serde_json::Value {
         serde_json::json!({
             "scan": {
@@ -131,6 +139,10 @@ impl ExecutionReport {
     }
 }
 
+/// # Errors
+///
+/// Returns an error when the JavaScript execution fails, is cancelled or times
+/// out.
 pub async fn execute(
     code: String,
     callback: ToolCallback,
@@ -143,6 +155,10 @@ pub async fn execute(
         .map(|(output, _)| output)
 }
 
+/// # Errors
+///
+/// Returns an error when the program exceeds the code limit or the JavaScript
+/// execution fails, is cancelled or times out.
 pub async fn execute_with_report(
     code: String,
     callback: ToolCallback,
@@ -157,7 +173,7 @@ pub async fn execute_with_report(
             config.max_code_bytes
         ));
     }
-    let scan = scan::scan_script(&code);
+    let scan = scan_script(&code);
     let output = javascript::execute(
         code,
         callback,
@@ -178,7 +194,9 @@ fn slots(count: usize) -> std::sync::Arc<tokio::sync::Semaphore> {
     static REGISTRY: OnceLock<Mutex<HashMap<usize, std::sync::Arc<tokio::sync::Semaphore>>>> =
         OnceLock::new();
     let registry = REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut registry = registry.lock().unwrap_or_else(|error| error.into_inner());
+    let mut registry = registry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     registry
         .entry(count)
         .or_insert_with(|| std::sync::Arc::new(tokio::sync::Semaphore::new(count)))
@@ -228,12 +246,12 @@ mod tests {
         let callback: ToolCallback = std::sync::Arc::new(|_, _| {
             Box::pin(async { Ok(serde_json::Value::Null) })
         });
-        let result = crate::execute_with_report(
+        let result = execute_with_report(
             "async function run() { return 'hello'; }".into(),
             callback,
             &config,
-            tokio_util::sync::CancellationToken::new(),
-            tokio_util::sync::CancellationToken::new(),
+            CancellationToken::new(),
+            CancellationToken::new(),
         )
         .await;
         assert!(result.is_ok());
@@ -254,12 +272,12 @@ mod tests {
             max_code_bytes: 10,
             ..CodeModeConfig::default()
         };
-        let result = crate::execute(
+        let result = execute(
             "async function run() { return 1; }".into(),
             std::sync::Arc::new(|_, _| Box::pin(async { Ok(serde_json::Value::Null) })),
             &config,
-            tokio_util::sync::CancellationToken::new(),
-            tokio_util::sync::CancellationToken::new(),
+            CancellationToken::new(),
+            CancellationToken::new(),
         )
         .await;
         assert!(result.unwrap_err().contains("byte limit"));

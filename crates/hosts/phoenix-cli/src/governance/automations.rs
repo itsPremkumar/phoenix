@@ -34,7 +34,9 @@ async fn runtime_service(
     let (tools, _host, _statuses) = crate::setup::build_tooling(config, store.clone(), false)
         .await
         .map_err(|error| anyhow::anyhow!("cannot assemble the tools: {error}"))?;
-    let models = phoenix_models::build_router(config, None, None)
+    let usage_sink =
+        std::sync::Arc::new(crate::governance::usage::StoreUsageSink::new(store.clone()));
+    let models = phoenix_models::build_router(config, Some(usage_sink), None)
         .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?;
     let agent =
         phoenix_agent::AgentRunner::new(store.clone(), config.clone(), models, tools.clone());

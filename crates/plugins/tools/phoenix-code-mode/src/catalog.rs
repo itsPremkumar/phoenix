@@ -24,6 +24,7 @@ impl CallableTool {
         }
     }
 
+    #[must_use]
     pub fn summary(&self) -> String {
         self.description
             .lines()
@@ -35,6 +36,7 @@ impl CallableTool {
     }
 }
 
+#[must_use]
 pub fn list_functions(tools: &[CallableTool]) -> Value {
     Value::Array(
         tools
@@ -50,6 +52,9 @@ pub fn list_functions(tools: &[CallableTool]) -> Value {
     )
 }
 
+/// # Errors
+///
+/// Returns an error when a requested tool name is not callable.
 pub fn function_details(tools: &[CallableTool], names: &[String]) -> Result<Value, String> {
     let mut details = Vec::with_capacity(names.len());
     for name in names {
@@ -66,6 +71,7 @@ pub fn function_details(tools: &[CallableTool], names: &[String]) -> Result<Valu
     Ok(Value::Array(details))
 }
 
+#[must_use]
 pub fn unknown_tool(name: &str) -> String {
     format!(
         "Unknown tool {name:?}; use list_functions and get_function_details to discover the callable tools"

@@ -7,7 +7,7 @@ pub use phoenix_plugin_sdk::{
     PluginBundle, PluginComposition, PluginPatch, PluginProfile, COMPOSITION_SCHEMA_VERSION,
 };
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct CompiledComposition {
     pub profile_id: Option<String>,
     pub activation: BTreeMap<String, PluginActivation>,
@@ -78,6 +78,13 @@ impl CompiledComposition {
     }
 }
 
+/// Compile the layered composition into concrete activations.
+///
+/// # Errors
+///
+/// Returns [`PluginError`] when the composition is invalid, references an
+/// unknown bundle or plugin, a required plugin is disabled, or the activation
+/// order cannot be planned.
 pub fn compile_composition(
     manifests: &[PluginManifest],
     defaults: &BTreeMap<String, PluginActivation>,

@@ -20,7 +20,7 @@ pub use server::{
     default_config_options, default_modes, default_permission_options, pending_tool_call,
     session_info, tool_call_status, AcpBackend, AcpEvent, AcpEventStream, AcpRole, AcpServer,
 };
-pub use transport::serve;
+pub use transport::{serve, serve_with_prompt_limit};
 
 /// Plugin id preserved for the stdio ACP surface (alias used by the A2A HTTP plugin).
 pub const ACP_PLUGIN_ID: &str = "phoenix.protocols.acp";

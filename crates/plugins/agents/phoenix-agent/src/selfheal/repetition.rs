@@ -60,9 +60,13 @@ impl SelfHealDetector for TextRepetitionDetector {
             return None;
         }
         Some(SelfHealAction::Retry {
-            reason: format!("the response repeated itself ({:.0}% repeated)", ratio * 100.0),
+            reason: format!(
+                "the response repeated itself ({:.0}% repeated)",
+                ratio * 100.0
+            ),
             inject: Some(
-                "Your previous response repeated itself. Answer once, concisely, and stop.".to_string(),
+                "Your previous response repeated itself. Answer once, concisely, and stop."
+                    .to_string(),
             ),
             attempt: 0,
         })

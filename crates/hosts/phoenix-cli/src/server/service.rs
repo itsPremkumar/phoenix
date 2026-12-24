@@ -1454,6 +1454,7 @@ async fn wait_for_exit(pid: u32, timeout: Duration) -> bool {
 // This bounds task-dispatch and process-start delay without waiting through
 // the server's separate startup grace period.
 const SUPERVISOR_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+const SUPERVISOR_SCHEDULED_START_TIMEOUT: Duration = Duration::from_secs(5);
 const SUPERVISOR_STARTUP_POLL: Duration = Duration::from_millis(100);
 
 async fn start_supervisor(paths: &ServicePaths, heartbeat_max_age: Duration) -> Result<()> {
@@ -1472,21 +1473,37 @@ async fn start_supervisor(paths: &ServicePaths, heartbeat_max_age: Duration) -> 
     } else {
         false
     };
-    if !scheduled {
-        let exe = std::env::current_exe().context("the Phoenix program could not be located")?;
-        let working_dir =
-            std::env::current_dir().context("the Phoenix workspace could not be located")?;
-        let args = vec!["service".to_string(), "run".to_string()];
-        crate::server::tray::spawn_detached_with_env(
-            &exe.to_string_lossy(),
-            &args,
-            &working_dir,
-            &config_environment(),
+    let startup_deadline = std::time::Instant::now() + SUPERVISOR_STARTUP_TIMEOUT;
+    if scheduled
+        && wait_until_ready(
+            SUPERVISOR_SCHEDULED_START_TIMEOUT,
+            SUPERVISOR_STARTUP_POLL,
+            || supervisor_startup_confirmed(paths, previous_heartbeat, heartbeat_max_age),
         )
-        .context("the supervisor launcher could not be started")?;
+        .await?
+    {
+        return Ok(());
     }
+    if scheduled {
+        tracing::warn!(
+            timeout_seconds = SUPERVISOR_SCHEDULED_START_TIMEOUT.as_secs(),
+            "the scheduler accepted the supervisor start but no ready process appeared; trying a direct launch"
+        );
+    }
+    let exe = std::env::current_exe().context("the Phoenix program could not be located")?;
+    let working_dir =
+        std::env::current_dir().context("the Phoenix workspace could not be located")?;
+    let args = vec!["service".to_string(), "run".to_string()];
+    crate::server::tray::spawn_detached_with_env(
+        &exe.to_string_lossy(),
+        &args,
+        &working_dir,
+        &config_environment(),
+    )
+    .context("the supervisor launcher could not be started")?;
 
-    let ready = wait_until_ready(SUPERVISOR_STARTUP_TIMEOUT, SUPERVISOR_STARTUP_POLL, || {
+    let remaining = startup_deadline.saturating_duration_since(std::time::Instant::now());
+    let ready = wait_until_ready(remaining, SUPERVISOR_STARTUP_POLL, || {
         supervisor_startup_confirmed(paths, previous_heartbeat, heartbeat_max_age)
     })
     .await?;
@@ -1891,6 +1908,25 @@ mod tests {
             !ready,
             "a launcher must not be considered ready without a readiness signal"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_acknowledged_schedule_without_readiness_can_retry_directly(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let scheduled_ready =
+            wait_until_ready(Duration::ZERO, SUPERVISOR_STARTUP_POLL, || Ok(false)).await?;
+        assert!(!scheduled_ready);
+
+        let mut direct_observations = 0;
+        let direct_ready =
+            wait_until_ready(Duration::from_secs(1), SUPERVISOR_STARTUP_POLL, || {
+                direct_observations += 1;
+                Ok(direct_observations == 1)
+            })
+            .await?;
+        assert!(direct_ready);
+        assert_eq!(direct_observations, 1);
         Ok(())
     }
 

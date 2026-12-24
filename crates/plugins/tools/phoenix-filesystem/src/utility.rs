@@ -35,10 +35,12 @@ const ALL_TOOLS: &[&str] = &[
     URL_TOOL,
 ];
 
+#[must_use]
 pub fn is_tool(name: &str) -> bool {
     ALL_TOOLS.contains(&name)
 }
 
+#[must_use]
 pub fn specs(workspace_available: bool) -> Vec<ToolSpec> {
     if !workspace_available {
         return Vec::new();
@@ -166,6 +168,7 @@ pub fn specs(workspace_available: bool) -> Vec<ToolSpec> {
     specs
 }
 
+#[must_use]
 pub fn execute(name: &str, arguments: &Value, jail: Option<&PathJail>) -> ToolOutput {
     let Some(object) = arguments.as_object() else {
         return ToolOutput::error("arguments must be a JSON object");
@@ -342,9 +345,8 @@ fn text_base64(object: &Map<String, Value>) -> ToolOutput {
         Ok(mode) => mode,
         Err(error) => return error,
     };
-    let text = match object.get("text").and_then(Value::as_str) {
-        Some(text) => text,
-        None => return ToolOutput::error("`text` must be a string"),
+    let Some(text) = object.get("text").and_then(Value::as_str) else {
+        return ToolOutput::error("`text` must be a string");
     };
     if text.len() > MAX_TEXT_BYTES {
         return ToolOutput::error("`text` must be at most 256 KiB");
@@ -363,9 +365,8 @@ fn text_base64(object: &Map<String, Value>) -> ToolOutput {
                 Ok(decoded) => decoded,
                 Err(error) => return ToolOutput::error(format!("invalid base64: {error}")),
             };
-            let decoded = match String::from_utf8(decoded) {
-                Ok(decoded) => decoded,
-                Err(_) => return ToolOutput::error("the decoded bytes are not UTF-8 text"),
+            let Ok(decoded) = String::from_utf8(decoded) else {
+                return ToolOutput::error("the decoded bytes are not UTF-8 text");
             };
             ToolOutput::ok(decoded.clone()).with_structured(json!({
                 "mode": "decode",
@@ -380,9 +381,8 @@ fn text_base64(object: &Map<String, Value>) -> ToolOutput {
 }
 
 fn text_hash(object: &Map<String, Value>) -> ToolOutput {
-    let text = match object.get("text").and_then(Value::as_str) {
-        Some(text) => text,
-        None => return ToolOutput::error("`text` must be a string"),
+    let Some(text) = object.get("text").and_then(Value::as_str) else {
+        return ToolOutput::error("`text` must be a string");
     };
     if text.len() > MAX_TEXT_BYTES {
         return ToolOutput::error("`text` must be at most 256 KiB");
@@ -404,13 +404,11 @@ fn text_hash(object: &Map<String, Value>) -> ToolOutput {
 }
 
 fn text_json_query(object: &Map<String, Value>) -> ToolOutput {
-    let document = match object.get("json").and_then(Value::as_str) {
-        Some(document) => document,
-        None => return ToolOutput::error("`json` must be a string"),
+    let Some(document) = object.get("json").and_then(Value::as_str) else {
+        return ToolOutput::error("`json` must be a string");
     };
-    let pointer = match object.get("pointer").and_then(Value::as_str) {
-        Some(pointer) => pointer,
-        None => return ToolOutput::error("`pointer` must be a string"),
+    let Some(pointer) = object.get("pointer").and_then(Value::as_str) else {
+        return ToolOutput::error("`pointer` must be a string");
     };
     if document.len() > MAX_TEXT_BYTES {
         return ToolOutput::error("`json` must be at most 256 KiB");
@@ -434,18 +432,20 @@ fn text_regex(object: &Map<String, Value>) -> ToolOutput {
         Ok(pattern) => pattern,
         Err(error) => return error,
     };
-    let text = match object.get("text").and_then(Value::as_str) {
-        Some(text) => text,
-        None => return ToolOutput::error("`text` must be a string"),
+    let Some(text) = object.get("text").and_then(Value::as_str) else {
+        return ToolOutput::error("`text` must be a string");
     };
     if text.len() > MAX_TEXT_BYTES {
         return ToolOutput::error("`text` must be at most 256 KiB");
     }
-    let limit = object
-        .get("limit")
-        .and_then(Value::as_u64)
-        .unwrap_or(20)
-        .clamp(1, 100) as usize;
+    let limit = usize::try_from(
+        object
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(20)
+            .clamp(1, 100),
+    )
+    .unwrap_or(100);
     let compiled = match regex::RegexBuilder::new(pattern)
         .size_limit(1 << 20)
         .dfa_size_limit(1 << 20)
@@ -489,11 +489,14 @@ fn time_now() -> ToolOutput {
 }
 
 fn uuid_generate(object: &Map<String, Value>) -> ToolOutput {
-    let count = object
-        .get("count")
-        .and_then(Value::as_u64)
-        .unwrap_or(1)
-        .clamp(1, 16) as usize;
+    let count = usize::try_from(
+        object
+            .get("count")
+            .and_then(Value::as_u64)
+            .unwrap_or(1)
+            .clamp(1, 16),
+    )
+    .unwrap_or(16);
     let uuids: Vec<String> = (0..count)
         .map(|_| uuid::Uuid::new_v4().to_string())
         .collect();
@@ -658,7 +661,7 @@ mod tests {
 
     #[test]
     fn the_group_is_advertised_only_with_a_workspace() {
-        assert!(specs(false).is_empty());
+        assert_eq!(specs(false).len(), 0);
         assert_eq!(specs(true).len(), ALL_TOOLS.len());
     }
 }

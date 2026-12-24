@@ -63,9 +63,9 @@ impl SurrealError {
     /// - only `query` and `transaction` kinds can be conflicts; a connection,
     ///   record or backup error is never retried as one;
     /// - only the phrasings the server uses for a concurrent write are
-    ///   matched, plus the unique-key "already exists" race that idempotent
-    ///   create paths resolve by re-reading the winning row;
-    /// - validation, syntax and constraint failures are never conflicts.
+    ///   matched, plus unique-key "already exists" and "already contains"
+    ///   errors that callers resolve by re-reading the winning row;
+    /// - validation, syntax and other constraint failures are never conflicts.
     pub fn is_conflict(&self) -> bool {
         if !matches!(self.kind(), "query" | "transaction") {
             return false;
@@ -78,6 +78,7 @@ impl SurrealError {
             "concurrent transaction",
             "too many concurrent",
             "already exists",
+            "already contains",
         ]
         .iter()
         .any(|needle| message.contains(needle))
@@ -129,13 +130,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn conflict_detection_is_typed_not_string_based() {
+    fn conflict_detection_requires_a_query_or_transaction_kind() {
         // A lost write race is a conflict whether it surfaces from a statement
         // or from the transaction wrapper.
         let transaction = SurrealError::Transaction("cannot commit: Transaction conflict".into());
         assert_eq!(transaction.kind(), "transaction");
         assert!(transaction.is_conflict());
         assert!(SurrealError::Query("Write conflict: can be retried".into()).is_conflict());
+        assert!(SurrealError::Query(
+            "Database index `phoenix_workflow_plan_version` already contains 2, with record `plan:1`"
+                .into()
+        )
+        .is_conflict());
+        assert!(!SurrealError::Query(
+            "Database index `phoenix_workflow_plan_version` failed to build, so it cannot enforce UNIQUE"
+                .into()
+        )
+        .is_conflict());
 
         // The same text on a non-conflict kind is not a conflict: the kind is
         // part of the classification, not just the message.

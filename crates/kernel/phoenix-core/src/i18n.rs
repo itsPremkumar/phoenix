@@ -55,9 +55,15 @@ impl Catalog {
         }
     }
 
+    /// Parses a catalog from a JSON string map.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `json` is not a JSON object whose values are all
+    /// strings.
     pub fn from_json(locale: Locale, json: &str) -> Result<Self, String> {
         let parsed: BTreeMap<String, String> = serde_json::from_str(json)
-            .map_err(|error| format!("the {} catalog is not a JSON string map: {error}", locale))?;
+            .map_err(|error| format!("the {locale} catalog is not a JSON string map: {error}"))?;
         Ok(Self {
             locale,
             messages: parsed,
@@ -99,11 +105,15 @@ impl Catalog {
             "ja" => JAPANESE,
             _ => return None,
         };
+        Some(Self::from_pairs(locale, strings))
+    }
+
+    fn from_pairs(locale: Locale, strings: &[(&str, &str)]) -> Self {
         let mut catalog = Self::new(locale);
         for (key, value) in strings {
             catalog.insert(*key, *value);
         }
-        Some(catalog)
+        catalog
     }
 }
 
@@ -122,8 +132,13 @@ impl Default for Translator {
 impl Translator {
     #[must_use]
     pub fn english() -> Self {
-        let english = Locale::parse(DEFAULT_LOCALE).expect("`en` is a valid locale");
-        let fallback = Catalog::builtin(english.clone()).expect("English is built in");
+        // `DEFAULT_LOCALE` is the constant `en`, so the default locale is
+        // built directly instead of parsing (and the English catalog exists).
+        let locale = Locale {
+            tag: DEFAULT_LOCALE.to_owned(),
+            language: DEFAULT_LOCALE.to_owned(),
+        };
+        let fallback = Catalog::from_pairs(locale, ENGLISH);
         Self {
             active: fallback.clone(),
             fallback,

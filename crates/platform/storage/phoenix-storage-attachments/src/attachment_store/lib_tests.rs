@@ -38,7 +38,7 @@ fn attachment_metadata_debug_output_redacts_file_url() {
 }
 
 #[tokio::test]
-async fn inline_store_preserves_image_bytes() {
+async fn inline_store_preserves_image_bytes() -> Result<(), Box<dyn std::error::Error>> {
     let cases: [(&str, &[u8]); 2] = [
         ("image.png", b"\x89PNG\r\n\x1a\n"),
         ("image.jpg", b"\xff\xd8\xff\xe0JFIF\x00\xff\xd9"),
@@ -53,26 +53,36 @@ async fn inline_store_preserves_image_bytes() {
                 tags: HashMap::new(),
                 data: data.to_vec(),
             })
-            .await
-            .expect("inline attachment");
-        let UploadResult::Inline { bytes } = attachment else {
-            panic!("inline store returned a file reference");
+            .await?;
+        let bytes = match attachment {
+            UploadResult::Inline { bytes } => bytes,
+            UploadResult::File { .. } => {
+                return Err(std::io::Error::other("inline store returned a file reference").into());
+            }
         };
 
         assert_eq!(bytes, data);
     }
+    Ok(())
 }
 
 #[tokio::test]
-async fn inline_store_cannot_resolve_file_references() {
-    let error = InlineAttachmentStore
+async fn inline_store_cannot_resolve_file_references() -> Result<(), Box<dyn std::error::Error>> {
+    let result = InlineAttachmentStore
         .resolve(ResolveRequest {
             file_id: "file_123",
+            thread_id: "thread-1",
             tags: HashMap::new(),
             download_url_ttl: None,
         })
-        .await
-        .expect_err("inline store cannot resolve file references");
+        .await;
+    let error = match result {
+        Err(error) => error,
+        Ok(_) => {
+            return Err(std::io::Error::other("inline store resolved a file reference").into());
+        }
+    };
 
     assert_eq!(error.kind(), AttachmentStoreErrorKind::NotFound);
+    Ok(())
 }

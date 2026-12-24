@@ -479,7 +479,8 @@ mod tests {
 
     #[test]
     fn a_review_verdict_is_read() {
-        let text = r#"{"reviews":[{"label":"human","accept":true,"evidence":"always use pnpm here"}]}"#;
+        let text =
+            r#"{"reviews":[{"label":"human","accept":true,"evidence":"always use pnpm here"}]}"#;
         let verdicts = parse_review(text);
         assert_eq!(verdicts.len(), 1);
         assert!(verdicts[0].accept);
@@ -488,7 +489,8 @@ mod tests {
 
     #[test]
     fn a_review_without_evidence_is_rejected_by_the_caller() {
-        let verdicts = parse_review(r#"{"reviews":[{"label":"human","accept":true,"evidence":""}]}"#);
+        let verdicts =
+            parse_review(r#"{"reviews":[{"label":"human","accept":true,"evidence":""}]}"#);
         assert_eq!(verdicts.len(), 1);
         assert!(verdicts[0].evidence.is_empty());
     }

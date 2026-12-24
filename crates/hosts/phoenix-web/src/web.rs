@@ -19,7 +19,7 @@ pub struct WebStackConfig {
 }
 
 impl WebStackConfig {
-    pub fn to_web_options(&self) -> WebOptions {
+    pub fn to_web_options(&self) -> Result<WebOptions, String> {
         let mut options = WebOptions::default();
         if let Some(user_agent) = self
             .user_agent
@@ -40,19 +40,20 @@ impl WebStackConfig {
         if self.crawl_max_pages > 0 {
             options.crawl_max_pages = self.crawl_max_pages.min(50);
         }
-        if let Some(mode) = search::SearchMode::parse(&self.search_mode) {
-            options.search.mode = mode;
+        if !self.search_mode.trim().is_empty() {
+            options.search.mode = search::SearchMode::parse(&self.search_mode)
+                .ok_or_else(|| format!("unknown web search mode `{}`", self.search_mode.trim()))?;
         }
         for provider in &self.search_providers {
-            if let Some(id) = search::ProviderId::parse(provider) {
-                options
-                    .search
-                    .providers
-                    .get_or_insert_with(Vec::new)
-                    .push(id);
-            }
+            let id = search::ProviderId::parse(provider)
+                .ok_or_else(|| format!("unknown web search provider `{}`", provider.trim()))?;
+            options
+                .search
+                .providers
+                .get_or_insert_with(Vec::new)
+                .push(id);
         }
-        options
+        Ok(options)
     }
 }
 
@@ -222,14 +223,21 @@ pub async fn search_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
         }
     }
     if let Some(provider) = object.get("provider").and_then(Value::as_str) {
-        match ProviderId::parse(provider) {
-            Some(id) => options.providers = Some(vec![id]),
-            None => {
-                return ToolOutput::error(format!(
-                    "`{provider}` is not a backend; use `web_sources` for the list"
-                ));
-            }
+        let Some(id) = ProviderId::parse(provider) else {
+            return ToolOutput::error(format!(
+                "`{provider}` is not a backend; use `web_sources` for the list"
+            ));
+        };
+        if options
+            .providers
+            .as_ref()
+            .is_some_and(|configured| !configured.contains(&id))
+        {
+            return ToolOutput::error(format!(
+                "`{provider}` is not enabled by the configured web provider list"
+            ));
         }
+        options.providers = Some(vec![id]);
     }
     if let Some(mode) = object.get("mode").and_then(Value::as_str) {
         match SearchMode::parse(mode) {
@@ -682,11 +690,62 @@ mod tests {
         assert!(!output.content.contains("Wiby"));
     }
 
+    #[test]
+    fn an_unknown_search_provider_is_rejected_instead_of_selecting_all_providers() {
+        let config = WebStackConfig {
+            search_providers: vec!["wikipediia".into()],
+            ..Default::default()
+        };
+
+        assert!(matches!(
+            config.to_web_options(),
+            Err(error) if error.contains("unknown web search provider `wikipediia`")
+        ));
+    }
+
+    #[test]
+    fn an_unknown_search_mode_is_rejected() {
+        let config = WebStackConfig {
+            search_mode: "instant-ish".into(),
+            ..Default::default()
+        };
+
+        assert!(matches!(
+            config.to_web_options(),
+            Err(error) if error.contains("unknown web search mode `instant-ish`")
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_explicit_search_provider_cannot_override_the_configured_provider_list(
+    ) -> Result<(), String> {
+        let options = WebStackConfig {
+            search_providers: vec!["wikipedia".into()],
+            ..Default::default()
+        }
+        .to_web_options()?;
+        let web = live_web(&options)?;
+        let output = search_tool(
+            &web,
+            &json!({
+                "query": "Rust programming language",
+                "provider": "wiby"
+            }),
+        )
+        .await;
+
+        assert!(output.is_error);
+        assert!(output
+            .content
+            .contains("not enabled by the configured web provider list"));
+        Ok(())
+    }
+
     #[tokio::test]
     #[ignore = "requires outbound Internet; run explicitly for live web acceptance"]
-    async fn live_search_tool_returns_structured_citable_results() {
-        let web = live_web(&WebStackConfig::default().to_web_options())
-            .expect("the configured live web client should initialize");
+    async fn live_search_tool_returns_structured_citable_results() -> Result<(), String> {
+        let options = WebStackConfig::default().to_web_options()?;
+        let web = live_web(&options)?;
         let output = search_tool(
             &web,
             &json!({
@@ -699,18 +758,23 @@ mod tests {
         .await;
 
         assert!(!output.is_error, "{}", output.content);
-        let structured = output.structured.expect("search results are structured");
+        let structured = output
+            .structured
+            .ok_or_else(|| "search results are missing structured output".to_string())?;
         let results = structured["results"]
             .as_array()
-            .expect("results is an array");
+            .ok_or_else(|| "search results are not an array".to_string())?;
         assert!(!results.is_empty(), "the live search returned no citations");
         for result in results {
-            assert!(result["title"].as_str().is_some_and(|title| !title.is_empty()));
+            assert!(result["title"]
+                .as_str()
+                .is_some_and(|title| !title.is_empty()));
             assert!(result["url"]
                 .as_str()
                 .is_some_and(|url| url.starts_with("https://en.wikipedia.org/wiki/")));
             assert_eq!(result["provider"], "wikipedia");
         }
         assert!(output.content.contains("(via wikipedia)"));
+        Ok(())
     }
 }

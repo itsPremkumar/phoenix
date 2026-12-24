@@ -235,7 +235,10 @@ mod tests {
                 .unwrap_or_else(|| panic!("{language} was not detected"));
             match action {
                 SelfHealAction::Retry { reason, .. } => {
-                    assert!(reason.contains(language), "{language} was not named in {reason}");
+                    assert!(
+                        reason.contains(language),
+                        "{language} was not named in {reason}"
+                    );
                 }
                 other => panic!("expected a retry, got {other:?}"),
             }

@@ -230,3 +230,322 @@ Notes: several outer PowerShell pipelines report exit 1 because cargo's "Blockin
 | Batch repository | `Run-IsolatedDbTests.ps1` -> `cargo test -p phoenix-storage-work-repos --lib batch_repository -j 1` | 8 passed / 0 failed (cancelled counter + LIF3-14 pins) |
 
 Also: `/api/swarms` no longer fans out per row (PERF-8 pin `a_swarm_page_reads_each_shared_goal_once` 1 passed); the duplicate subagent-id guard answers Conflict; migration 0122 adds the batch `cancelled` counter; `workforce.rs` and `company_workforce.rs` Clippy findings were reduced to zero in the owned files (ratchet lints fixed at the cause, no suppressions). Still BLOCKED: the DB-backed `tests/crates/phoenix-api/workforce.rs` target, and rendered proof for controls that have no mountable component.
+
+## 2026-12-22 stability campaign checkpoint
+
+Candidate revision at discovery: `06d4ab22b569ba6b9d17842aeaa407648299c8c7`.
+Concurrent application edits observed and preserved are in
+`config/catalogs/voice_models.json`,
+`crates/hosts/phoenix-api-parity-rest/src/office.rs`,
+`crates/hosts/phoenix-api/src/routes/integrations/multimodal_voice.rs`,
+`crates/hosts/phoenix-cli/src/server/serve.rs`,
+`crates/hosts/phoenix-host-composition/src/lib.rs`,
+`crates/plugins/tools/phoenix-multimodal/src/audio.rs` and
+`crates/plugins/tools/phoenix-tools/src/lib.rs`. Their ownership and
+verification are not established in this campaign. This campaign also changed
+`crates/platform/runtime/phoenix-utils/src/concurrency/pools.rs` to return typed
+errors instead of panicking when worker permits or blocking-task joins fail;
+its tests have not run.
+
+| Check | Command and environment | Result |
+|---|---|---|
+| Chat stream, replay and restore unit tests | `node --test --test-concurrency=1 frontend/tests/unit/chat-stream.test.mjs frontend/tests/unit/chat-run-replay.test.mjs frontend/tests/unit/chat-restore.test.mjs`; Node 24.21.0 | exit 0; 28 passed / 0 failed. Advisory for this checkout because `config/versions.json` pins Node 26.15.1. |
+| Provider stream test process observed from an earlier session | `cargo nextest run -p phoenix-ai-providers --locked -j 1`; test child was built before candidate revision above | INCONCLUSIVE. `providers::anthropic::stream_tests::stream_events_snapshot_current_content` stayed alive from 12:41 to 20:31 local time, with negligible CPU and only an unaccepted loopback listener. The child was stopped after recording process identity; the parent runner then exited. Its command exit code was not captured. This is not a result for the candidate revision. |
+| Later overlapping provider run observed during this campaign | `cargo nextest run -p phoenix-ai-providers --locked -j 1 --no-fail-fast`; process started at 20:32 local time | INCONCLUSIVE. The stale pre-candidate child had negligible CPU and only a listening loopback socket, with no accepted client connection. After recording identity and state, the child and its exact Cargo/nextest runner were stopped with user authorization. The command's exit code was not captured; this is not a test result. |
+| Overlapping targeted workspace check | `cargo check -p phoenix-multimodal -p phoenix-tools -p phoenix-api-parity-rest -p phoenix-api -p phoenix-cli --locked -j 1`; observed starts at 20:45 and 20:54 local time | IN PROGRESS at last observation for the second run; its output and exit code are unavailable. It belongs to another process tree and is not counted as verification. |
+| Independent provider discovery/build | `cargo nextest list -p phoenix-ai-providers --locked`, which spawned `cargo test --no-run --message-format=json-render-diagnostics --package=phoenix-ai-providers --locked` | IN PROGRESS at last observation. The user asked to leave this process tree running. Available RAM fell to about 170 MB while it overlapped the targeted check; no campaign Cargo command was started. |
+| Workspace formatting | `CARGO_TARGET_DIR=C:\phx-t; cargo fmt --all -- --check` | exit 1; 1,967 formatting diff headers. No mass formatting was applied to concurrent edits. |
+| Rust integrity ratchet | `node scripts/integrity/check-integrity.mjs` | exit 1; 73 unsafe occurrences vs baseline 71, and 106 allow/expect attributes vs baseline 81. The worker-pool edit removed five `#[expect]` attributes and four `.expect()` calls from its file, but the workspace ratchet remains over baseline. |
+| Rust lint-inheritance ratchet | `node scripts/qa/rust-strictness-ratchet.mjs` | exit 0; 175 members, 34 lint inheritors, 141 non-inheritors, 5 missing-forbid crates, 8 crates with unsafe, 76 unsafe sites. This script result does not override the failing integrity ratchet. |
+| Current-revision Rust stability and workspace gates launched by this campaign | NOT RUN | An earlier snapshot showed about 159 MB free and 0.45 GB available RAM. A later snapshot showed about 127 GB free, then 86–170 MB available RAM while independent Cargo processes were active. No build cache was deleted and no additional Cargo command was started. |
+| Gateway and database journeys | NOT RUN | The installed Phoenix service and production store were present. The isolated-store listener was already occupied. Neither endpoint was used by this campaign. |
+| F04 no-op graph and memory changefeed poll removal | Static source/schema search; `git diff --check` | IMPLEMENTED, NOT VERIFIED. `git diff --check` exit 0. The server no longer schedules or joins graph or memory workers whose callbacks discarded batches and advanced cursors; migration 0109 has no changefeed on `graph_entity` and no durable `graph_edge` table definition. Community detection still has plugin and maintenance callers. The memory consumer effect/full-pass contract remains open. `cargo check -p phoenix-cli --locked -j 1` remains unrun for this slice. |
+| Realtime speech failure log redaction | Static source review; `git diff --check` | IMPLEMENTED, NOT VERIFIED. Both websocket transcription failure paths now log only engine and direction, not the error string that can include remote response text. The generic client failure detail remains available. API crate verification has not run for this slice. |
+| Speech response and temp-file resource hardening | `rustfmt --edition 2024 --check crates/plugins/tools/phoenix-multimodal/src/audio.rs`; `git diff --check` | IMPLEMENTED, NOT VERIFIED. Focused formatter exit 0 and whitespace exit 0. Remote success bodies accumulate at most 32 MiB; error bodies at most 16 KiB; local WAV reads stop at 32 MiB plus one byte; temporary WAV cleanup runs from a drop guard. Buffer-limit, local-read-limit and temp cleanup regressions are present but not run. |
+| Provider stream test, latest process snapshot | `cargo nextest run -p phoenix-ai-providers --locked -j 1 --no-fail-fast`; pre-candidate test binary | INCONCLUSIVE and still running. Child PID 5908 is in `providers::anthropic::stream_tests::stream_events_snapshot_current_content`; at about 21:30 local it had 0 CPU seconds, about 0.7 MB working set and one listening loopback socket with no accepted connection. No exit code or test summary is available. Leave the process untouched; do not count it as candidate evidence. |
+| Shared Cargo pressure, latest snapshot | Provider nextest and Phoenix CLI check; speech/multimodal test tree no longer visible | BLOCKED for this campaign. These jobs are using or waiting for `C:\phx-t`; about 227 MB RAM was free at the latest snapshot. The speech test output/exit code and active tree outputs/exits were not recovered. Start no additional Cargo command until the shared jobs finish. |
+
+The provider stall is a reproduction lead, not a confirmed code defect: the pre-candidate test binary has a local fixture listening but no accepted connection. Rebuild and rerun the exact test on the candidate revision with the CI nextest profile before filing or closing a provider defect.
+
+### 2026-12-22 continuation — working-tree fixes
+
+Candidate base: `06d4ab22b569ba6b9d17842aeaa407648299c8c7`; the checks below ran
+against local changes on that base, not a rebuilt Phoenix artifact.
+
+| Check | Command | Result |
+|---|---|---|
+| Bot liveness, task counters and strip layout | `node --test tests/unit/bot-liveness-honesty.test.mjs tests/unit/bot-task-stats-honesty.test.mjs tests/unit/fleet-strip-layout.test.mjs` (from `frontend`) | exit 0; 33 passed / 0 failed |
+| Workflow approval client contract | `node --test tests/unit/workflows.test.mjs` (from `frontend`) | exit 0; 27 passed / 0 failed |
+| Frontend TypeScript | `bun run typecheck` (from `frontend`) | exit 0 (`tsc --noEmit`) |
+| Focused Rust formatting | `rustfmt --edition 2021 --check crates/hosts/phoenix-api-execution/src/execution/workflow_approvals.rs crates/hosts/phoenix-api-execution/src/execution/workflows.rs crates/hosts/phoenix-api/tests/workflow_approval_integration.rs` | exit 0 |
+| Whitespace integrity | `git diff --check` | exit 0 |
+| Combined targeted frontend regressions | `node --test tests/unit/bot-liveness-honesty.test.mjs tests/unit/bot-task-stats-honesty.test.mjs tests/unit/fleet-strip-layout.test.mjs tests/unit/workflows.test.mjs` (from `frontend`) | exit 0; 60 passed / 0 failed |
+| Final frontend typecheck after workflow wiring | `bun run typecheck` (from `frontend`) | exit 0 (`tsc --noEmit`) |
+| Provider, approval and speech Cargo regressions | Current-tree Cargo commands | NOT RUN. The pre-candidate provider nextest tree, API parity test tree, and separate `phoenix-utils` check and Clippy trees were active; about 228 MB RAM was free. No active process is counted as verification. |
+
+F03 route integration cases for omitted/malformed approval revisions and failed
+event reads are added but unrun. No live workflow approval, browser-width, real
+provider, stability soak or packaged-artifact journey was performed.
+
+### 2026-12-22 continuation — workflow storage failure paths
+
+Candidate base: `06d4ab22b569ba6b9d17842aeaa407648299c8c7`; source changes are
+uncommitted and the API binary was not rebuilt.
+
+| Check | Command | Result |
+|---|---|---|
+| Workflow source format | `rustfmt --edition 2021 --check crates/hosts/phoenix-api-execution/src/execution/workflows.rs crates/hosts/phoenix-api/tests/workflow_approval_integration.rs` | exit 0 |
+| Whitespace integrity | `git diff --check` | exit 0 |
+| Workflow storage failure regressions | `$env:CARGO_TARGET_DIR='C:\phx-t'; powershell/tests/Run-IsolatedDbTests.ps1 -Command 'cargo test --locked -p phoenix-api --test workflow_approval_integration -j 1'` | NOT RUN. Cargo slots are occupied by a provider nextest tree and a `cargo check -p phoenix-cli --no-default-features --locked -j 1` tree. No test count or runtime result is claimed. |
+
+The API now preserves 404 for confirmed absence and reports repository errors as
+500 across workflow/plan/run/trigger reads. Plan creation does not proceed when
+version discovery fails and returns conflict at `i64::MAX`. Run mutations reject
+malformed stored results/signals instead of replacing them with empty values;
+workflow, plan, run, event, trigger and quarantine serializers return a server
+error for malformed stored JSON instead of serializing it as `null`; event append failures are
+visible to callers; signal counts count items.
+Twelve route-level regression tests cover workflow reads, plan listing, plan
+version exhaustion, uniqueness conflict mapping and bounded retry after a
+concurrent version insert, both plan-diff reads, trigger reads, malformed
+persisted workflow/plan/run JSON across reads and run mutations, event-append
+failure and the signal count. Two unit tests
+cover typed conflict and ordinary storage error classification. These tests
+remain unrun. The migration defines a unique index and plan creation retries
+after a conflict, but the migrated schema and concurrent route behavior remain
+unverified. The concurrent Cargo commands are not evidence for this candidate.
+
+### 2026-12-23 F02 unique plan-version conflict follow-up
+
+Candidate base `06d4ab22b569ba6b9d17842aeaa407648299c8c7` plus the existing shared
+worktree changes. This follow-up updates workflow storage error classification
+and plan creation's response for unique-index conflicts.
+
+| Check | Command | Result |
+|---|---|---|
+| Edited Rust formatting | `rustfmt --edition 2024 --check crates/platform/storage/phoenix-storage-work-repos/src/repositories/workflow_repository.rs crates/platform/storage/phoenix-surreal-engine/src/error.rs crates/hosts/phoenix-api-execution/src/execution/workflows.rs crates/hosts/phoenix-api/tests/workflow_approval_integration.rs` | exit 0 after formatting. |
+| Whitespace integrity | `git diff --check` | exit 0. |
+| Storage conflict unit regressions | `$env:CARGO_TARGET_DIR='C:\phx-t'; cargo test -p phoenix-storage-work-repos --lib tests::workflow_storage_errors --locked -j 1` | NOT RUN. The active Cargo trees occupy the shared Cargo run. |
+| Workflow API isolated route regressions | `$env:CARGO_TARGET_DIR='C:\phx-t'; powershell/tests/Run-IsolatedDbTests.ps1 -Command 'cargo test --locked -p phoenix-api --test workflow_approval_integration -j 1'` | NOT RUN. The active Cargo trees occupy the shared Cargo run. |
+
+### 2026-12-23 stability continuation — worker pool, event-stream wedge, provider stall
+
+Candidate base `06d4ab22b569ba6b9d17842aeaa407648299c8c7` plus local changes;
+all Rust runs below used `CARGO_TARGET_DIR=C:\phx-t` and `-j 1`, one at a time.
+The long-running provider test tree left over from the earlier session was
+stopped with user authorization after preserving its identity and state.
+
+| Check | Command | Result |
+|---|---|---|
+| Worker pool regressions | `cargo test -p phoenix-utils --lib concurrency::pools -j 1 --locked` | exit 0; 4 passed / 0 failed (26 filtered out, so the filter selected tests) |
+| Worker pool Clippy | `cargo clippy -p phoenix-utils --all-targets --locked -j 1 -- -D warnings` | exit 0; only the pre-existing Cargo manifest warning `unused dependency parking_lot` |
+| Worker pool strict check | `CARGO_BUILD_WARNINGS=deny cargo check -p phoenix-utils --all-targets --locked -j 1` | exit 101, BLOCKED by that pre-existing manifest warning. Removing the unused dependency forces a `Cargo.lock` update (integrator-owned), so the manifest was left unchanged. |
+| Event-stream wedge regressions | `cargo test -p phoenix-ai-types --lib event_stream -j 1 --locked` | exit 0; 6 passed / 0 failed (15 filtered out). Three new tests cover last-writer drop, one-of-two writer drop and `result()` after writer drop. |
+| Event-stream Clippy | `cargo clippy -p phoenix-ai-types --all-targets --locked -j 1 -- -D warnings` | exit 0; only the pre-existing manifest warning `unused dependency phoenix-provider-types` |
+| Provider consumer compile | `cargo check -p phoenix-ai-providers --all-targets --locked -j 1`; `cargo check -p phoenix-agent-ai --lib --locked -j 1` | both exit 0 (agent-ai finished in 4m 25s) |
+| Edited-file format and whitespace | `rustfmt --edition 2021 --check` on `event_stream.rs`; `rustfmt --edition 2024 --check` on `pools.rs`; `git diff --check` | all exit 0 |
+| Provider stream family, timeout-bounded rerun | `cargo nextest run -p phoenix-ai-providers --locked -j 1 --no-fail-fast -E 'test(providers::anthropic::stream_tests)' --config-file <%TEMP%\opencode\nextest-timeout.toml>` (slow-timeout 30 s, terminate-after 2) | exit 100; 3 run, 0 passed, 1 failed, 2 timed out, 251 skipped. `stream_events_snapshot_current_content` now FAILS in 0.042 s (before the fix it never terminated); the two `wire_*` tests time out at 60 s waiting for a mock-server connection that never arrives. |
+
+Root cause proven from captured stderr: the provider client task panics at
+`reqwest-0.13.5/src/async_impl/client.rs:2501` with "No rustls crypto provider
+is configured". The old `AssistantMessageEventWriter` had no `Drop` behavior, so
+after the producer task panicked the reader waited forever. The fix in
+`crates/plugins/agents/phoenix-ai-types/src/event_stream.rs` counts live writer
+handles, ends the stream and wakes consumers when the last one drops, and makes
+`result()` return a degraded empty message instead of hanging (also removing an
+`expect`).
+
+The provider tests themselves still cannot pass: they need a process-level
+rustls provider, and `phoenix_utils::rustls_provider::ensure_rustls_crypto_provider()`
+is not reachable from `phoenix-ai-providers` without a manifest/`Cargo.lock`
+change; the only public constructor `rustls::crypto::ring::default_provider()`
+is deprecated and a new `#[expect]` is forbidden. This needs an integrator
+decision. The identical latent writer-drop behavior exists in
+`phoenix-provider-contracts::events`; the bridge at
+`phoenix-agent-ai/src/canonical_bridge.rs` does call `end(None)`, so that path did
+not reproduce.
+
+### 2026-12-23 stability continuation 2 — canonical stream, intake, stale env test
+
+| Check | Command | Result |
+|---|---|---|
+| Canonical event-stream regressions | `cargo test -p phoenix-provider-contracts --lib events -j 1 --locked` | exit 0; 9 passed / 0 failed (297 filtered; 3 new writer-drop regressions) |
+| Canonical crate Clippy | `cargo clippy -p phoenix-provider-contracts --all-targets --locked -j 1 -- -D warnings` | exit 0 after rewriting one new assertion to satisfy the pedantic `assert_is_empty` lint; only the pre-existing manifest warning `unused dependency async-stream` |
+| Canonical crate full lib suite | `cargo test -p phoenix-provider-contracts --lib -j 1 --locked` | exit 101; 286 passed / 20 failed. All 20 failures are pre-existing and outside `events` (`base`, `canonical`, `cost`, `images`, `model`) |
+| `phoenix-ai-types` full lib suite | `cargo test -p phoenix-ai-types --lib -j 1 --locked` | exit 0; 21 passed / 0 failed after correcting a stale env-order expectation (`ANTHROPIC_API_KEY` is intentionally first per `config/providers.toml`; the legacy OAuth alias follows) |
+| `phoenix-utils` full lib suite | `cargo test -p phoenix-utils --lib -j 1 --locked` | exit 0; 31 passed / 0 failed |
+| Task intake zero-interval regression | `cargo test -p phoenix-utils --lib concurrency::intake -j 1 --locked` | exit 0; 1 passed / 0 failed (30 filtered) |
+| Edited-file format and whitespace | `rustfmt --check` on `events.rs`, `intake.rs`, `env_api_keys.rs`; `git diff --check` | all exit 0 |
+
+### 2026-12-23 ACP cancellation correction — implementation pending verification
+
+Candidate base: `06d4ab22b569ba6b9d17842aeaa407648299c8c7` plus shared local
+changes. The static route trace found that `PhoenixBackend::cancel` discarded a
+valid session ID and `prompt` used the non-cancellable agent stream API.
+
+| Check | Command | Result |
+|---|---|---|
+| Focused formatting | `rustfmt --edition 2024 --check crates/hosts/phoenix-cli/src/server/acp.rs` | exit 0 |
+| Whitespace integrity | `git diff --check` | exit 0 |
+| ACP cancellation regressions | `$env:CARGO_TARGET_DIR='C:\phx-t'; cargo test --locked -p phoenix-cli --no-default-features --bin phoenix server::acp::tests:: -j 1` | Interrupted with Ctrl+C, exit 1, before test discovery. Cargo had reported a package-cache lock and another storage test plus skills check/Clippy trees were active. No compile or test result is claimed. |
+
+The current code tracks cancellation per ACP session, cancels the prior turn
+when a replacement prompt starts, and cancels/cleans up work when its event
+stream is dropped. Three pure unit regressions were added. The ACP
+`permission_request` helper remains unused and is a separate open F01 item.
+
+### 2026-12-23 Scheduled-agent shutdown cancellation — implementation pending verification
+
+Candidate base: `06d4ab22b569ba6b9d17842aeaa407648299c8c7` plus shared local
+changes. Static caller tracing found that `CronScheduler::run` awaited a full
+tick after checking shutdown only at the ticker boundary, and active agent
+turns did not receive the scheduler's cancellation token. The existing
+configured-model override and store owner scoping were verified in the current
+implementation.
+
+| Check | Command | Result |
+|---|---|---|
+| Focused formatting | `rustfmt --edition 2024 --check crates/plugins/delegation/phoenix-orchestrator/src/scheduler.rs` | exit 0 |
+| Whitespace integrity | `git diff --check` | exit 0 |
+| Scheduler regressions and compile | `$env:CARGO_TARGET_DIR='C:\phx-t'; cargo test --locked -p phoenix-orchestrator --lib scheduler::tests:: -j 1` | Not run; independent shared Cargo processes are active. No Rust compile or test result is claimed. |
+
+The scheduler now propagates shutdown cancellation through active turns and
+records interruption. Added pure shutdown, timeout, completion, error, and
+missing-terminal regressions; no Cargo test count is available yet.
+
+### 2026-12-23 Harness stability and CLI usage accounting — pending verification
+
+Static caller tracing found that the Phoenix harness ignored its per-run
+timeout, used a non-cancellable stream, and returned successful rollout results
+after agent stream errors or an unexpected channel close. Workspace file walk
+and `files.json` serialization failures were also discarded. The harness now
+uses a cancellable turn with a drop guard, enforces its request timeout,
+requires a terminal completion event, and propagates errors. Pure terminal and
+cancellation guard regressions were added.
+
+Active CLI automation, harness/proposer/judge/selector, evolution, and memory
+model paths built routers without `StoreUsageSink`; they now use Phoenix's
+existing usage sink and external store. Evolution/memory CLI config loading
+now preserves malformed-config failures instead of substituting defaults.
+
+| Check | Command | Result |
+|---|---|---|
+| Focused formatting | `rustfmt --edition 2024 --check` on `scheduler.rs`, `phoenix-harness/src/substrate/phoenix.rs`, `cognitive/harness.rs`, `cognitive/evolution.rs`, `cognitive/memory.rs`, and `governance/automations.rs` | exit 0 |
+| Whitespace integrity | `git diff --check` | exit 0 |
+| Orchestrator regressions | `powershell/tests/Run-IsolatedDbTests.ps1 -Command 'cargo test --locked -p phoenix-orchestrator --lib scheduler::tests:: -j 1'` | Not run; shared Cargo processes are active. |
+| Harness regressions | `powershell/tests/Run-IsolatedDbTests.ps1 -Command 'cargo test --locked -p phoenix-harness --lib substrate::phoenix::tests:: -j 1'` | Not run; shared Cargo processes are active. |
+| CLI feature check | `$env:CARGO_TARGET_DIR='C:\phx-t'; cargo check -p phoenix-cli --no-default-features --locked -j 1` | Not run; shared Cargo processes are active. |
+
+No Rust compilation, test count, CLI provider journey, or usage persistence
+journey is claimed for these working-tree changes.
+
+### 2026-12-23 ACP cancelled-terminal and TLS helper follow-up
+
+Candidate base: `06d4ab22b569ba6b9d17842aeaa407648299c8c7` plus shared local
+changes. ACP cancellation previously emitted a failure and then a cancelled
+completion for the same cancelled agent error. The mapper now emits only the
+cancelled completion, with a regression asserting exactly one terminal event.
+
+| Check | Command | Result |
+|---|---|---|
+| ACP formatting | `rustfmt --edition 2024 crates/hosts/phoenix-cli/src/server/acp.rs` | exit 0 |
+| ACP whitespace | `git diff --check -- crates/hosts/phoenix-cli/src/server/acp.rs` | exit 0 |
+| First dependent check | `$env:CARGO_TARGET_DIR='C:\phx-t'; cargo check -p phoenix-harness --lib --offline -j 1` | exit 101: model catalog called `.and_then` on `ClientBuilder` |
+| Recheck after caller adjustment | `$env:CARGO_TARGET_DIR='C:\phx-t'; cargo check -p phoenix-harness --lib --offline -j 1` | exit 101: compiler still saw the old infallible helper signature |
+| TLS helper crate check | `$env:CARGO_TARGET_DIR='C:\phx-t'; cargo check -p phoenix-ai-utils --lib --offline --locked -j 1 -vv` | exit 0 |
+| Provider facade check | `$env:CARGO_TARGET_DIR='C:\phx-t'; cargo check -p phoenix-agent-ai --lib --offline --locked -j 1` | exit 0 |
+| Model catalog check | `$env:CARGO_TARGET_DIR='C:\phx-t'; cargo check -p phoenix-models --lib --offline --locked -j 1` | exit 0; caller/helper API mismatch no longer reproduces |
+| ACP and Phoenix package regressions | targeted `cargo test` commands | Not run; shared `phoenix-documents` Clippy/check jobs are active. |
+
+The helper, provider facade and model catalog all compile with the fallible
+builder API. No ACP/scheduler/harness Rust test count or broader workspace
+result is claimed; an independent `phoenix-documents` Clippy/check pair became
+active before targeted tests could start.
+
+### 2026-12-23 Stability, app-server framing and web configuration — pending verification
+
+Candidate revision: `06d4ab22b569ba6b9d17842aeaa407648299c8c7` plus shared local
+changes. Profile: local pure/unit regressions; no live provider or production
+data was used. Static review fixed these cases:
+
+- App-server JSONL request frames are capped at 1 MiB. Oversized client input
+  closes that connection while daemon mode continues accepting clients.
+- Bot structured-result encoding failures now surface as errors and ask the
+  caller to reread state before retrying a possibly completed mutation.
+- Enabled live-web client initialization failures now propagate through tool
+  registry construction. Unknown configured web provider/mode strings now
+  fail instead of broadening an unset provider selection to all providers.
+  Ordinary search now rejects a requested provider outside the configured
+  provider list instead of overriding that list.
+
+| Check | Command | Result |
+|---|---|---|
+| Focused format checks | `rustfmt --edition 2024 --check` on app-server, ACP server, dynamic tools, Phoenix agent, and Phoenix web config sources | exit 0 for each |
+| Whitespace check | `git diff --check` | exit 0 |
+| Bot crate format traversal | `rustfmt --edition 2024 --check crates/plugins/work/phoenix-bot/src/lib.rs` | exit 1; reports formatting differences only in untouched child modules |
+| Tools crate format traversal | `rustfmt --edition 2024 --check crates/plugins/tools/phoenix-tools/src/lib.rs` | exit 1; reports existing root/child formatting differences outside the edited helper and regression |
+| Rust regressions and package checks | Cargo tests/checks for app-server, bot, tools and web changes | Not run; an independent `cargo test -p phoenix-ticket-worker -j 1` tree is still active (PID 2056, test child PID 21968). No compile result or test count is claimed. |
+
+Latest process snapshot: about 417 MB free physical memory. Keep Cargo serialized;
+after the active tree exits, run the new regressions and the affected package
+checks one command at a time with `CARGO_TARGET_DIR=C:\phx-t` and `-j 1`.
+
+### 2026-12-23 ACP transport framing and cancellation — pending verification
+
+Candidate revision: `06d4ab22b569ba6b9d17842aeaa407648299c8c7` plus shared local
+changes. Case: F01 ACP prompt/approval transport. Profile: protocol unit tests
+over a synthetic duplex stream; no datastore or provider is involved. Source
+trace found that the serial input loop awaited each prompt, preventing it from
+reading a permission response or `session/cancel`. Its size check also ran
+after an unbounded `lines()` read.
+
+- Added bounded `LinesCodec` input with the existing 8 MiB frame limit.
+- Prompt handlers now run concurrently up to the existing configured
+  `orchestrator.max_concurrency`; excess requests get an explicit refusal.
+- Prompt cancellation is registered before scheduling. Permission and
+  elicitation waits select cancellation and clean up the pending request.
+- Added regressions for a permission reply while waiting, overload refusal,
+  cancellation during approval, immediate cancel before the task is polled,
+  zero concurrency and recovery after an oversized frame. A server regression
+  also verifies that a `Completed` event ends a prompt when its backend stream
+  remains open.
+
+| Check | Command | Result |
+|---|---|---|
+| Focused formatting | `rustfmt --edition 2024 --check crates/plugins/protocols/phoenix-acp/src/server.rs crates/plugins/protocols/phoenix-acp/src/transport.rs crates/hosts/phoenix-cli/src/server/acp.rs` | exit 0 |
+| Whitespace | `git diff --check` | exit 0 |
+| ACP crate unit tests | `$env:CARGO_TARGET_DIR='C:\phx-t'; cargo test --locked -p phoenix-acp -j 1` | 51 unit tests passed, 0 failed, 0 ignored. Overall exit 1 because pinned Rust 1.100.1 has no `rustdoc.exe`; doctests did not run. `rustup component add --toolchain 1.100.1-x86_64-pc-windows-msvc rustc` also exited 1 because the existing `bin/rustc.exe` conflicts. |
+| CLI ACP integration | `$env:CARGO_TARGET_DIR='C:\phx-t'; cargo test --locked -p phoenix-cli --no-default-features --bin phoenix server::acp::tests:: -j 1` | Not run; the ACP package unit tests passed, but full package completion is blocked by missing rustdoc and shared Cargo jobs. |
+| Phoenix toolset regressions | `$env:CARGO_TARGET_DIR='C:\phx-t'; cargo test --locked -p phoenix-tools --lib toolset -j 1` and the new unselected-call regression | Not run; source changes cover direct invocation plus deferred search/describe/call and remain unverified. |
+
+The ACP unit-test portion passed, but no doctest or CLI integration result is
+claimed. The pinned toolchain's missing rustdoc component could not be added
+because rustup detected a conflict with the existing rustc binary. Shared Cargo
+checks/tests continue to start independently; leave those trees untouched and
+run each remaining Phoenix gate only when the Cargo slot is clear.
+
+### 2026-12-23 Toolset catalogue and browser stability — pending Cargo verification
+
+Candidate revision: `06d4ab22b569ba6b9d17842aeaa407648299c8c7` plus shared
+worktree edits. These are source-level defect fixes with local regression
+coverage; no external provider or production data was used.
+
+- Code Mode derives its catalogue from the active toolset selection, so
+  selected-out tools are not disclosed through the list/details surface.
+- Chromium discovery uses the raw client only for the generated local target,
+  caps and validates the response, validates the returned CDP endpoint, and
+  applies one deadline to command send and response. Browser profiles are
+  unique and cleaned up through a drop guard. Chrome now allocates its own
+  debugging port and Phoenix reads it from `DevToolsActivePort`, eliminating
+  the gap between releasing a selected port and Chrome binding it.
+- Added tests for Code Mode selection, local target discovery, endpoint
+  validation, port-file parsing, command deadlines and profile
+  uniqueness/cleanup.
+
+| Check | Command | Result |
+|---|---|---|
+| Browser formatting | `rustfmt --edition 2024 --check crates/hosts/phoenix-web/src/browser.rs` | exit 0 |
+| Changed-file whitespace | `git diff --check -- crates/hosts/phoenix-web/src/browser.rs crates/plugins/tools/phoenix-tools/src/lib.rs` | exit 0 |
+| Rust regressions and package checks | Cargo tests/checks for `phoenix-web` and `phoenix-tools` | Not run; independent API execution, proactive/ticket-worker and isolated supervisor Cargo trees are active. No test count or compile result is claimed. |
+
+The next verification commands are recorded in `PHOENIX_AGENT_HANDOFF.md`.

@@ -582,6 +582,7 @@ fn tls_builders_construct_clients() {
 
     assert!(
         phoenix_agent_ai::utils::tls::http_client_builder()
+            .expect("TLS client builder")
             .build()
             .is_ok(),
         "old TLS builder must construct a client"

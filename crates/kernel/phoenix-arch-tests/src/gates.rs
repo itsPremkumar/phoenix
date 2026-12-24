@@ -2489,7 +2489,10 @@ phoenix-storage-surrealdb = { workspace = true, default-features = false, featur
             crates: BTreeSet::from(["phoenix-host".to_string()]),
         };
         let current = BTreeSet::from(["phoenix-host".to_string()]);
-        assert!(engine_dep_findings(&baseline, &current).is_empty());
+        assert_eq!(
+            engine_dep_findings(&baseline, &current),
+            Vec::<EngineDepViolation>::new()
+        );
         let grown = BTreeSet::from(["phoenix-host".to_string(), "phoenix-new".to_string()]);
         let found = engine_dep_findings(&baseline, &grown);
         assert_eq!(found.len(), 1);
@@ -2590,7 +2593,10 @@ phoenix-storage-surrealdb = { workspace = true, default-features = false, featur
             )]),
         };
         let current = BTreeMap::new();
-        assert!(unused_dep_findings(&baseline, &current).is_empty());
+        assert_eq!(
+            unused_dep_findings(&baseline, &current),
+            Vec::<UnusedDepViolation>::new()
+        );
     }
 
     #[test]

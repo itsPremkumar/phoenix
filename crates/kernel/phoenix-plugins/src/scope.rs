@@ -166,8 +166,8 @@ impl PluginScope {
             std::panic::AssertUnwindSafe(async move {
                 tokio::select! {
                     biased;
-                    _ = cancellation.cancelled() => (),
-                    _ = task => (),
+                    () = cancellation.cancelled() => (),
+                    () = task => (),
                 }
             })
             .catch_unwind()

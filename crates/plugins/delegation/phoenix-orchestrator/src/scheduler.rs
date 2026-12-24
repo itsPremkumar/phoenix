@@ -79,7 +79,7 @@ impl CronScheduler {
             tokio::select! {
                 _ = cancellation.cancelled() => break,
                 _ = ticker.tick() => {
-                    if let Err(error) = self.tick_once().await {
+                    if let Err(error) = self.tick_once_with_cancellation(cancellation.clone()).await {
                         tracing::warn!(error = %error, "the scheduler tick failed");
                     }
                 }
@@ -88,10 +88,24 @@ impl CronScheduler {
     }
 
     pub async fn tick_once(&self) -> Result<SchedulerTick> {
+        self.tick_once_with_cancellation(CancellationToken::new())
+            .await
+    }
+
+    async fn tick_once_with_cancellation(
+        &self,
+        cancellation: CancellationToken,
+    ) -> Result<SchedulerTick> {
         let now = Utc::now();
-        let jobs = match &self.cron_repository {
-            Some(repository) => repository.due_cron_jobs(now, 100).await?,
-            None => self.store.due_cron_jobs(now, 100).await?,
+        let jobs_future = async {
+            match &self.cron_repository {
+                Some(repository) => repository.due_cron_jobs(now, 100).await,
+                None => self.store.due_cron_jobs(now, 100).await,
+            }
+        };
+        let jobs = tokio::select! {
+            _ = cancellation.cancelled() => return Ok(SchedulerTick::default()),
+            result = jobs_future => result?,
         };
         if jobs.is_empty() {
             return Ok(SchedulerTick::default());
@@ -104,25 +118,50 @@ impl CronScheduler {
         let semaphore = Arc::new(tokio::sync::Semaphore::new(permits));
         let mut handles = Vec::new();
         for job in jobs {
-            let permit = match semaphore.clone().acquire_owned().await {
-                Ok(permit) => permit,
-                Err(_) => break,
+            let permit = tokio::select! {
+                _ = cancellation.cancelled() => {
+                    tick.skipped.push((job.id, "scheduler shutdown before dispatch".into()));
+                    continue;
+                }
+                result = semaphore.clone().acquire_owned() => match result {
+                    Ok(permit) => permit,
+                    Err(_) => break,
+                }
             };
             let store = self.store.clone();
             let cron_repository = self.cron_repository.clone();
             let agent = self.agent.clone();
             let settings = self.settings.clone();
+            let job_cancellation = cancellation.clone();
             handles.push(tokio::spawn(async move {
                 let _permit = permit;
                 let job_id = job.id.clone();
-                let outcome =
-                    run_job(&store, cron_repository.as_deref(), &agent, &settings, job).await;
+                let outcome = run_job(
+                    &store,
+                    cron_repository.as_deref(),
+                    &agent,
+                    &settings,
+                    job,
+                    job_cancellation,
+                )
+                .await;
                 (job_id, outcome)
             }));
         }
         for handle in handles {
             match handle.await {
-                Ok((_, Ok(()))) => tick.ran += 1,
+                Ok((_, Ok(CronJobOutcome::Completed))) => tick.ran += 1,
+                Ok((id, Ok(CronJobOutcome::Interrupted))) => {
+                    tick.skipped
+                        .push((id, "the scheduler shut down during this run".into()));
+                }
+                Ok((id, Ok(CronJobOutcome::Skipped(reason)))) => {
+                    tick.skipped.push((id, reason));
+                }
+                Ok((id, Ok(CronJobOutcome::Failed(error)))) => {
+                    tick.failed += 1;
+                    tracing::warn!(job = %id, %error, "a scheduled job failed");
+                }
                 Ok((id, Err(error))) => {
                     tick.failed += 1;
                     tracing::warn!(job = %id, error = %error, "a scheduled job failed");
@@ -143,7 +182,8 @@ async fn run_job(
     agent: &AgentRunner,
     settings: &SchedulerSettings,
     job: CronJobRow,
-) -> Result<()> {
+    shutdown: CancellationToken,
+) -> Result<CronJobOutcome> {
     let schedule = CronSchedule::parse(&job.expression, &job.timezone)
         .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
     let now = Utc::now();
@@ -168,7 +208,9 @@ async fn run_job(
             next.map(|at| at.to_rfc3339()),
         )
         .await?;
-        return Ok(());
+        return Ok(CronJobOutcome::Skipped(
+            "the job was overdue and catch-up is off".into(),
+        ));
     }
 
     // Keep the re-arm timestamp for the outcome record too. Passing None to
@@ -212,38 +254,19 @@ async fn run_job(
 
     // The cancellation token must reach the turn: on timeout it is cancelled
     // so the run stops instead of continuing unobserved in the background.
-    let cancellation = CancellationToken::new();
-    let mut events = agent.execute_turn_stream_cancellable(
-        thread_id,
-        job.prompt.clone(),
+    let cancellation = shutdown.child_token();
+    let mut events =
+        agent.execute_turn_stream_cancellable(thread_id, job.prompt.clone(), cancellation.clone());
+    let outcome = wait_for_turn(
+        &mut events,
+        settings.run_timeout,
+        shutdown,
         cancellation.clone(),
-    );
-    let outcome = match tokio::time::timeout(settings.run_timeout, async {
-        let mut failure = None;
-        while let Some(event) = events.recv().await {
-            if let AgentStreamEvent::Error { message, .. } = event {
-                failure = Some(message);
-            }
-        }
-        match failure {
-            Some(message) => Err(PhoenixError::Internal(message)),
-            None => Ok(()),
-        }
-    })
-    .await
-    {
-        Ok(result) => result,
-        Err(_) => {
-            cancellation.cancel();
-            Err(PhoenixError::Internal(format!(
-                "the scheduled run exceeded its {} second budget",
-                settings.run_timeout.as_secs()
-            )))
-        }
-    };
+    )
+    .await;
 
-    match &outcome {
-        Ok(()) => {
+    match outcome {
+        CronJobOutcome::Completed => {
             record_cron_run(
                 store,
                 cron_repository,
@@ -255,8 +278,9 @@ async fn run_job(
                 next_run_at.clone(),
             )
             .await?;
+            Ok(CronJobOutcome::Completed)
         }
-        Err(error) => {
+        CronJobOutcome::Failed(error) => {
             record_cron_run(
                 store,
                 cron_repository,
@@ -264,13 +288,81 @@ async fn run_job(
                 Some(thread_id),
                 None,
                 "failed",
-                Some(&error.to_string()),
+                Some(error.as_str()),
                 next_run_at,
             )
             .await?;
+            Ok(CronJobOutcome::Failed(error))
+        }
+        CronJobOutcome::Skipped(reason) => Ok(CronJobOutcome::Skipped(reason)),
+        CronJobOutcome::Interrupted => {
+            record_cron_run(
+                store,
+                cron_repository,
+                &job.id,
+                Some(thread_id),
+                None,
+                "interrupted",
+                Some("the scheduler shut down while the agent turn was active"),
+                next_run_at,
+            )
+            .await?;
+            Ok(CronJobOutcome::Interrupted)
         }
     }
-    outcome
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CronJobOutcome {
+    Completed,
+    Failed(String),
+    Skipped(String),
+    Interrupted,
+}
+
+async fn wait_for_turn(
+    events: &mut tokio::sync::mpsc::Receiver<AgentStreamEvent>,
+    timeout: Duration,
+    shutdown: CancellationToken,
+    turn_cancellation: CancellationToken,
+) -> CronJobOutcome {
+    let completion = async {
+        loop {
+            match events.recv().await {
+                Some(AgentStreamEvent::Completed { .. }) => return CronJobOutcome::Completed,
+                Some(AgentStreamEvent::Error {
+                    cancelled: true, ..
+                }) => return CronJobOutcome::Interrupted,
+                Some(AgentStreamEvent::Error {
+                    message,
+                    cancelled: false,
+                }) => return CronJobOutcome::Failed(message),
+                Some(_) => {}
+                None => {
+                    return CronJobOutcome::Failed(
+                        "the agent event stream ended without a terminal event".into(),
+                    );
+                }
+            }
+        }
+    };
+    tokio::select! {
+        biased;
+        outcome = tokio::time::timeout(timeout, completion) => match outcome {
+            Ok(outcome) => outcome,
+            Err(_) => {
+                turn_cancellation.cancel();
+                CronJobOutcome::Failed(format!(
+                    "the scheduled run exceeded its {} second budget",
+                    timeout.as_secs()
+                ))
+            }
+        },
+        _ = shutdown.cancelled() => {
+            turn_cancellation.cancel();
+            CronJobOutcome::Interrupted
+        }
+    }
 }
 
 async fn update_cron_job(
@@ -325,23 +417,12 @@ mod tests {
     use super::*;
     use phoenix_storage_surrealdb::NewCronJob;
 
-    fn settings() -> SchedulerSettings {
-        SchedulerSettings {
-            tick: Duration::from_millis(50),
-            max_concurrency: 2,
-            run_timeout: Duration::from_secs(30),
-            catch_up: false,
-            max_catch_up_age: Duration::from_secs(3600),
-        }
-    }
-
-    async fn test_store() -> Store {
-        phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+    async fn test_store() -> Result<Store> {
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
             phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
         )
-        .await
-        .expect("the isolated SurrealDB test store is configured")
-        .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+        .await?;
+        Ok(repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE))
     }
 
     #[test]
@@ -352,10 +433,116 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_job_is_due_only_after_its_next_run_time() {
-        let store = test_store().await;
-        let schedule = CronSchedule::parse("0 3 * * *", "UTC").unwrap();
-        let next = schedule.next_after(Utc::now()).unwrap();
+    async fn scheduler_shutdown_interrupts_an_active_turn() {
+        let (_sender, mut events) = tokio::sync::mpsc::channel(1);
+        let shutdown = CancellationToken::new();
+        let turn_cancellation = shutdown.child_token();
+        let shutdown_signal = shutdown.clone();
+        let signal_task = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            shutdown_signal.cancel();
+        });
+
+        let outcome = wait_for_turn(
+            &mut events,
+            Duration::from_secs(60),
+            shutdown,
+            turn_cancellation.clone(),
+        )
+        .await;
+        let signal_result = signal_task.await;
+
+        assert_eq!(outcome, CronJobOutcome::Interrupted);
+        assert!(turn_cancellation.is_cancelled());
+        assert!(signal_result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn run_timeout_cancels_the_turn() {
+        let (_sender, mut events) = tokio::sync::mpsc::channel(1);
+        let shutdown = CancellationToken::new();
+        let turn_cancellation = CancellationToken::new();
+
+        let outcome = wait_for_turn(
+            &mut events,
+            Duration::from_millis(1),
+            shutdown,
+            turn_cancellation.clone(),
+        )
+        .await;
+
+        assert!(matches!(outcome, CronJobOutcome::Failed(_)));
+        assert!(turn_cancellation.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn completed_turns_end_the_event_wait() {
+        let (sender, mut events) = tokio::sync::mpsc::channel(1);
+        let sent = sender
+            .send(AgentStreamEvent::Completed {
+                message_id: "message-1".into(),
+                run_id: "run-1".into(),
+            })
+            .await;
+        assert!(sent.is_ok());
+
+        let outcome = wait_for_turn(
+            &mut events,
+            Duration::from_secs(1),
+            CancellationToken::new(),
+            CancellationToken::new(),
+        )
+        .await;
+
+        assert_eq!(outcome, CronJobOutcome::Completed);
+    }
+
+    #[tokio::test]
+    async fn failed_turn_errors_are_not_reported_as_success() {
+        let (sender, mut events) = tokio::sync::mpsc::channel(1);
+        let sent = sender
+            .send(AgentStreamEvent::Error {
+                message: "provider failed".into(),
+                cancelled: false,
+            })
+            .await;
+        assert!(sent.is_ok());
+
+        let outcome = wait_for_turn(
+            &mut events,
+            Duration::from_secs(1),
+            CancellationToken::new(),
+            CancellationToken::new(),
+        )
+        .await;
+
+        assert_eq!(outcome, CronJobOutcome::Failed("provider failed".into()));
+    }
+
+    #[tokio::test]
+    async fn a_stream_without_a_terminal_event_is_a_failure() {
+        let (sender, mut events) = tokio::sync::mpsc::channel(1);
+        drop(sender);
+
+        let outcome = wait_for_turn(
+            &mut events,
+            Duration::from_secs(1),
+            CancellationToken::new(),
+            CancellationToken::new(),
+        )
+        .await;
+
+        assert!(matches!(outcome, CronJobOutcome::Failed(_)));
+    }
+
+    #[tokio::test]
+    async fn a_job_is_due_only_after_its_next_run_time() -> Result<()> {
+        let store = test_store().await?;
+        let schedule = CronSchedule::parse("0 3 * * *", "UTC")
+            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
+        let next = schedule.next_after(Utc::now()).ok_or_else(|| {
+            PhoenixError::Invalid("the valid cron schedule has no next run time".into())
+        })?;
         store
             .create_cron_job(NewCronJob {
                 name: "nightly".into(),
@@ -366,16 +553,16 @@ mod tests {
                 next_run_at: Some(next.to_rfc3339()),
                 ..NewCronJob::default()
             })
-            .await
-            .unwrap();
+            .await?;
 
-        let not_due = store.due_cron_jobs(Utc::now(), 10).await.unwrap();
+        let not_due = store.due_cron_jobs(Utc::now(), 10).await?;
         assert!(not_due.is_empty(), "the job is not due yet");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn a_past_job_is_due() {
-        let store = test_store().await;
+    async fn a_past_job_is_due() -> Result<()> {
+        let store = test_store().await?;
         store
             .create_cron_job(NewCronJob {
                 name: "nightly".into(),
@@ -386,10 +573,10 @@ mod tests {
                 next_run_at: Some((Utc::now() - chrono::Duration::minutes(1)).to_rfc3339()),
                 ..NewCronJob::default()
             })
-            .await
-            .unwrap();
+            .await?;
 
-        let due = store.due_cron_jobs(Utc::now(), 10).await.unwrap();
+        let due = store.due_cron_jobs(Utc::now(), 10).await?;
         assert_eq!(due.len(), 1);
+        Ok(())
     }
 }

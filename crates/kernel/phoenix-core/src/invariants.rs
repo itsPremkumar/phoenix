@@ -137,7 +137,7 @@ mod tests {
     fn a_registry_with_no_checks_is_healthy() {
         let report = InvariantRegistry::new().check_all();
         assert!(report.healthy);
-        assert!(report.failures.is_empty());
+        assert_eq!(report.failures.len(), 0);
     }
 
     #[test]

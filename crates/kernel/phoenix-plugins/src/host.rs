@@ -71,8 +71,20 @@ pub enum HostError {
 }
 
 pub trait PluginTransport: Send + Sync {
+    /// Send one JSON-RPC request to the plugin and return its result.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError`] when the request cannot be written, the plugin
+    /// does not answer in time, or the reply is not a valid result.
     fn call(&self, method: &str, params: Value) -> Result<Value, HostError>;
 
+    /// Probe whether the plugin behind this transport is healthy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError`] when the plugin has failed or the transport does
+    /// not provide a health probe.
     fn health_check(&self, plugin_id: &str) -> Result<(), HostError> {
         Err(HostError::Failed(
             plugin_id.to_owned(),
@@ -91,6 +103,29 @@ pub struct StdioTransport {
     responses: Mutex<Receiver<Result<Value, String>>>,
     request_lock: Mutex<()>,
     next_id: AtomicU64,
+}
+
+impl std::fmt::Debug for StdioTransport {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StdioTransport")
+            .field("plugin", &self.plugin)
+            .field("child", &self.child)
+            .field("process_tree", &format_args!("Mutex<Option<ProcessTree>>"))
+            .field("stdin", &format_args!("Arc<Mutex<ChildStdin>>"))
+            .field(
+                "responses",
+                &format_args!("Mutex<Receiver<Result<Value, String>>>"),
+            )
+            .field("request_lock", &self.request_lock)
+            .field("next_id", &self.next_id)
+            .finish()
+    }
+}
+
+/// The per-call timeout in milliseconds, saturated if it ever exceeds `u64`.
+fn call_timeout_ms() -> u64 {
+    u64::try_from(CALL_TIMEOUT.as_millis()).unwrap_or(u64::MAX)
 }
 
 fn decode_protocol_frame(line: &str) -> Result<Value, String> {
@@ -121,6 +156,12 @@ fn validate_response_envelope(response: &Value, expected_id: u64) -> Result<(), 
 }
 
 impl StdioTransport {
+    /// Start a plugin process in the current directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError`] when the id or command is empty, the process cannot
+    /// be launched or contained, or its pipes are unavailable.
     pub fn start(
         plugin: &str,
         command: &str,
@@ -130,6 +171,12 @@ impl StdioTransport {
         Self::start_in(plugin, command, args, env, None)
     }
 
+    /// Start a plugin process in `working_directory` (or the current one).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError`] when the id or command is empty, the process cannot
+    /// be launched or contained, or its pipes are unavailable.
     pub fn start_in(
         plugin: &str,
         command: &str,
@@ -203,7 +250,7 @@ impl StdioTransport {
                 loop {
                     let mut line = String::new();
                     let read = (&mut stdout)
-                        .take((MAX_PROTOCOL_FRAME_BYTES + 1) as u64)
+                        .take(u64::try_from(MAX_PROTOCOL_FRAME_BYTES + 1).unwrap_or(u64::MAX))
                         .read_line(&mut line);
                     match read {
                         Ok(0) => break,
@@ -238,7 +285,7 @@ impl StdioTransport {
                 loop {
                     let mut chunk = Vec::with_capacity(512);
                     let read = (&mut stderr)
-                        .take(MAX_PLUGIN_STDERR_CHUNK_BYTES as u64)
+                        .take(u64::try_from(MAX_PLUGIN_STDERR_CHUNK_BYTES).unwrap_or(u64::MAX))
                         .read_until(b'\n', &mut chunk);
                     match read {
                         Ok(0) => break,
@@ -319,7 +366,7 @@ impl PluginTransport for StdioTransport {
                     return Err(HostError::Timeout {
                         plugin: self.plugin.clone(),
                         method: method.to_string(),
-                        timeout_ms: CALL_TIMEOUT.as_millis() as u64,
+                        timeout_ms: call_timeout_ms(),
                     });
                 }
             }
@@ -374,7 +421,7 @@ impl PluginTransport for StdioTransport {
                 return Err(HostError::Timeout {
                     plugin: self.plugin.clone(),
                     method: method.to_string(),
-                    timeout_ms: CALL_TIMEOUT.as_millis() as u64,
+                    timeout_ms: call_timeout_ms(),
                 });
             }
             Err(RecvTimeoutError::Disconnected) => {
@@ -406,7 +453,7 @@ impl PluginTransport for StdioTransport {
                 return Err(HostError::Timeout {
                     plugin: self.plugin.clone(),
                     method: method.to_string(),
-                    timeout_ms: CALL_TIMEOUT.as_millis() as u64,
+                    timeout_ms: call_timeout_ms(),
                 });
             }
             Err(RecvTimeoutError::Disconnected) => {
@@ -514,7 +561,7 @@ impl HostedTool {
         .with_source(ToolSource::Plugin {
             plugin: plugin_id.to_string(),
         })
-        .with_timeout_ms(CALL_TIMEOUT.as_millis() as u64)
+        .with_timeout_ms(call_timeout_ms())
         .with_max_output_bytes(MAX_HOSTED_TOOL_OUTPUT_BYTES)
         .with_categories(&["plugin"])
     }
@@ -551,10 +598,22 @@ pub struct HostedPlugin {
 }
 
 impl HostedPlugin {
+    /// Start a plugin process from `manifest`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError`] when the manifest is invalid, the process cannot be
+    /// started, or the initialize or tool-list exchange fails.
     pub fn start(manifest: ExternalPluginManifest) -> Result<Self, HostError> {
         Self::start_in(manifest, None)
     }
 
+    /// Start a plugin process from `manifest` in `working_directory`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError`] when the manifest is invalid, the process cannot be
+    /// started, or the initialize or tool-list exchange fails.
     pub fn start_in(
         manifest: ExternalPluginManifest,
         working_directory: Option<&Path>,
@@ -578,6 +637,12 @@ impl HostedPlugin {
         Ok(plugin)
     }
 
+    /// Build a hosted plugin over an already started `transport`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError`] when the manifest is invalid or the initialize or
+    /// tool-list exchange fails.
     pub fn with_transport(
         manifest: ExternalPluginManifest,
         transport: Box<dyn PluginTransport>,
@@ -599,7 +664,7 @@ impl HostedPlugin {
             .transport
             .call("initialize", json!({ "apiVersion": HOST_PROTOCOL_VERSION }))?;
         if result.get("protocolVersion").and_then(Value::as_u64)
-            != Some(HOST_PROTOCOL_VERSION as u64)
+            != Some(u64::from(HOST_PROTOCOL_VERSION))
         {
             return Err(HostError::Protocol {
                 plugin: self.manifest.id.clone(),
@@ -657,6 +722,12 @@ impl HostedPlugin {
         Ok(())
     }
 
+    /// Call one advertised tool through the plugin.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::UnknownTool`] when the plugin does not advertise
+    /// `name`, or [`HostError`] when the call fails.
     pub fn call(&self, name: &str, arguments: &Value) -> Result<ToolOutput, HostError> {
         if !self.tools.iter().any(|tool| tool.name == name) {
             return Err(HostError::UnknownTool(
@@ -699,13 +770,14 @@ impl HostedPlugin {
 impl std::fmt::Debug for HostedPlugin {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HostedPlugin")
-            .field("id", &self.manifest.id)
+            .field("manifest", &self.manifest)
+            .field("transport", &format_args!("Arc<dyn PluginTransport>"))
             .field("tools", &self.tools.len())
             .finish()
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct ExternalPluginHost {
     plugins: Vec<HostedPlugin>,
     failed_plugins: Vec<crate::PluginStatus>,
@@ -738,10 +810,24 @@ impl ExternalPluginHost {
         self
     }
 
+    /// Mount one plugin process.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError`] when the plugin id is already mounted, its
+    /// manifest is invalid, a dependency is missing or failed, the process
+    /// cannot start, or the mount is refused.
     pub fn mount(&mut self, manifest: ExternalPluginManifest) -> Result<(), HostError> {
         self.mount_with_working_directory(manifest, None)
     }
 
+    /// Mount one plugin process whose files live in `plugin_directory`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError`] when the plugin id is already mounted, its
+    /// manifest is invalid, a dependency is missing or failed, the process
+    /// cannot start, or the mount is refused.
     pub fn mount_in(
         &mut self,
         manifest: ExternalPluginManifest,
@@ -765,16 +851,26 @@ impl ExternalPluginHost {
             self.record_failure(&manifest, error.to_string());
             return Err(error);
         }
-        let plugin = match HostedPlugin::start_in(manifest.clone(), working_directory) {
+        // The error path still needs the manifest after the process start has
+        // consumed it, so keep one clone for that path only.
+        let failure_manifest = manifest.clone();
+        let plugin = match HostedPlugin::start_in(manifest, working_directory) {
             Ok(plugin) => plugin,
             Err(error) => {
-                self.record_failure(&manifest, error.to_string());
+                self.record_failure(&failure_manifest, error.to_string());
                 return Err(error);
             }
         };
         self.try_mount_plugin(plugin)
     }
 
+    /// Mount one catalog-verified plugin.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError`] when the plugin id is already mounted, catalog
+    /// verification fails, a dependency is missing or failed, the process
+    /// cannot start, or the mount is refused.
     pub fn mount_verified(
         &mut self,
         catalog: &crate::Catalog,
@@ -1023,6 +1119,13 @@ impl ExternalPluginHost {
         }
     }
 
+    /// Mount one already started plugin.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError`] when the plugin is unverified under a
+    /// verification-required host, the id is already mounted, or a dependency
+    /// is missing or failed.
     pub fn try_mount_plugin(&mut self, plugin: HostedPlugin) -> Result<(), HostError> {
         if self.catalog_required && !self.verified_ids.contains(&plugin.manifest.id) {
             let error = HostError::UnverifiedMount(plugin.manifest.id.clone());
@@ -1090,6 +1193,12 @@ impl ExternalPluginHost {
             .collect()
     }
 
+    /// Call a qualified tool name (`plugin_id.tool_name`) on a mounted plugin.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::UnknownTool`] when no mounted plugin provides that
+    /// name, or [`HostError`] when the call fails.
     pub fn call(&self, qualified_name: &str, arguments: &Value) -> Result<ToolOutput, HostError> {
         for plugin in &self.plugins {
             for tool in &plugin.tools {
@@ -1268,15 +1377,18 @@ fn external_dependency_cycle_nodes(
         let mut stack = vec![(root.clone(), 0usize)];
         while let Some((node, next_neighbor)) = stack.last_mut() {
             let neighbors = graph.get(node).map(Vec::as_slice).unwrap_or_default();
-            if *next_neighbor < neighbors.len() {
-                let neighbor = neighbors[*next_neighbor].clone();
-                *next_neighbor += 1;
-                if visited.insert(neighbor.clone()) {
-                    stack.push((neighbor, 0));
+            match neighbors.get(*next_neighbor) {
+                Some(neighbor) => {
+                    let neighbor = neighbor.clone();
+                    *next_neighbor += 1;
+                    if visited.insert(neighbor.clone()) {
+                        stack.push((neighbor, 0));
+                    }
                 }
-            } else {
-                if let Some((node, _)) = stack.pop() {
-                    finished.push(node);
+                None => {
+                    if let Some((node, _)) = stack.pop() {
+                        finished.push(node);
+                    }
                 }
             }
         }
@@ -1300,10 +1412,12 @@ fn external_dependency_cycle_nodes(
                 }
             }
         }
-        let self_cycle = component.len() == 1
-            && graph
-                .get(&component[0])
-                .is_some_and(|neighbors| neighbors.contains(&component[0]));
+        let self_cycle = match component.as_slice() {
+            [only] => graph
+                .get(only)
+                .is_some_and(|neighbors| neighbors.contains(only)),
+            _ => false,
+        };
         if component.len() > 1 || self_cycle {
             cycle_nodes.extend(component);
         }
@@ -1540,7 +1654,7 @@ mod tests {
         second.version = "2.0.0".into();
         let mut host = ExternalPluginHost::new();
 
-        let errors = host.mount_all_in(vec![first, second], std::path::Path::new("unused"));
+        let errors = host.mount_all_in(vec![first, second], Path::new("unused"));
 
         assert_eq!(errors.len(), 1);
         assert!(matches!(
@@ -1574,7 +1688,7 @@ mod tests {
             &BTreeMap::new(),
         );
 
-        assert!(order.is_empty());
+        assert_eq!(order.len(), 0);
         assert_eq!(failures.len(), 2);
         assert!(failures
             .iter()
@@ -1601,7 +1715,7 @@ mod tests {
             &previous_failures,
         );
 
-        assert!(order.is_empty());
+        assert_eq!(order.len(), 0);
         assert_eq!(failures.len(), 1);
         assert!(failures.iter().any(|(id, error)| {
             id == "demo.consumer"
@@ -1824,7 +1938,7 @@ mod tests {
             statuses[0].requested_permissions,
             vec!["tools.register".to_string()]
         );
-        assert!(statuses[0].granted_permissions.is_empty());
+        assert_eq!(statuses[0].granted_permissions.len(), 0);
     }
 
     #[test]
@@ -1869,7 +1983,7 @@ mod tests {
         let mut host = ExternalPluginHost::new();
         host.record_plugin_failure("demo.provider", "manifest could not be parsed".to_string());
 
-        let errors = host.mount_all_in(vec![dependent], std::path::Path::new("unused"));
+        let errors = host.mount_all_in(vec![dependent], Path::new("unused"));
 
         assert_eq!(errors.len(), 1);
         assert!(matches!(
@@ -1910,7 +2024,7 @@ mod tests {
             .capabilities
             .iter()
             .any(|capability| capability == "tool.echo"));
-        assert!(statuses[0].granted_permissions.is_empty());
+        assert_eq!(statuses[0].granted_permissions.len(), 0);
     }
 
     #[test]
@@ -2113,7 +2227,7 @@ mod tests {
                 plugin: "demo".into()
             }
         );
-        assert_eq!(spec.timeout_ms, CALL_TIMEOUT.as_millis() as u64);
+        assert_eq!(spec.timeout_ms, call_timeout_ms());
         assert_eq!(spec.max_output_bytes, MAX_HOSTED_TOOL_OUTPUT_BYTES);
     }
 

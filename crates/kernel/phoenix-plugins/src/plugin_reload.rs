@@ -39,6 +39,10 @@ const EXTERNAL_MANIFEST_FILE: &str = crate::manifest::MANIFEST_FILE;
 /// order they were written or read in. Build output (`.git`, `target`,
 /// `node_modules`) is not plugin content and is skipped, and symbolic links
 /// are refused rather than followed outside the tree.
+///
+/// # Errors
+///
+/// Returns a message when the tree cannot be walked or a file cannot be read.
 pub fn fingerprint_plugin_tree(root: &Path) -> Result<String, String> {
     hash_directory(root).map_err(|error| error.to_string())
 }
@@ -72,6 +76,18 @@ pub struct PluginRegistration {
     tools: Vec<Arc<dyn PhoenixTool>>,
     routes: Vec<ApiRouteContribution>,
     service_names: Vec<String>,
+}
+
+impl std::fmt::Debug for PluginRegistration {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PluginRegistration")
+            .field("plugin", &self.plugin.manifest().id)
+            .field("tools", &self.tools.len())
+            .field("routes", &self.routes.len())
+            .field("service_names", &self.service_names)
+            .finish()
+    }
 }
 
 impl PluginRegistration {
@@ -271,6 +287,8 @@ impl std::fmt::Debug for PluginLayer {
             .field("plugin_id", &self.plugin_id)
             .field("fingerprint", &self.fingerprint)
             .field("layer_name", &self.layer_name)
+            .field("manifest", &self.manifest)
+            .field("plugin", &self.plugin.manifest().id)
             .field("tools", &self.tools.len())
             .field("routes", &self.routes.len())
             .field("services", &self.service_names.len())
@@ -285,6 +303,12 @@ impl std::fmt::Debug for PluginLayer {
 /// reloadable. It must return either a complete registration set or an error;
 /// the reloader publishes nothing from a partial set.
 pub trait PluginLoader: Send + Sync {
+    /// Build the registration set for `plugin_id` from `directory`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the plugin cannot be loaded or its registration
+    /// set is incomplete.
     fn load(&self, plugin_id: &str, directory: &Path) -> Result<PluginRegistration, String>;
 
     /// Plugin ids available under `root`, in stable order. The default lists
@@ -313,6 +337,14 @@ pub trait PluginLoader: Send + Sync {
 /// registration set inline.
 pub struct FnPluginLoader<F>(F);
 
+impl<F> std::fmt::Debug for FnPluginLoader<F> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FnPluginLoader")
+            .finish_non_exhaustive()
+    }
+}
+
 impl<F> FnPluginLoader<F>
 where
     F: Fn(&str, &Path) -> Result<PluginRegistration, String> + Send + Sync,
@@ -335,6 +367,7 @@ where
 ///
 /// Root a [`PluginReloader`] at [`crate::Registry::packages_dir`] to reload
 /// the packages a registry installed.
+#[derive(Debug)]
 pub struct PackagePluginLoader;
 
 impl PluginLoader for PackagePluginLoader {
@@ -353,7 +386,7 @@ impl PluginLoader for PackagePluginLoader {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct ReloaderState {
     /// Plugin id -> the layer currently serving it.
     live: BTreeMap<String, String>,
@@ -375,6 +408,17 @@ pub struct PluginReloader {
     state: Mutex<ReloaderState>,
 }
 
+impl std::fmt::Debug for PluginReloader {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PluginReloader")
+            .field("root", &self.root)
+            .field("loader", &format_args!("dyn PluginLoader"))
+            .field("state", &self.state)
+            .finish()
+    }
+}
+
 impl PluginReloader {
     /// Creates a reloader over `root`, the directory holding one plugin tree
     /// per plugin id. Tests inject a temporary directory here.
@@ -392,7 +436,10 @@ impl PluginReloader {
 
     /// The layer currently serving `plugin_id`, if any.
     pub fn layer(&self, plugin_id: &str) -> Option<Arc<PluginLayer>> {
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let name = state.live.get(plugin_id)?;
         state.layers.get(name).cloned()
     }
@@ -401,20 +448,29 @@ impl PluginReloader {
     /// no longer live. This is how a caller holding only a layer name (rather
     /// than an `Arc`) reaches an old version.
     pub fn layer_by_name(&self, layer_name: &str) -> Option<Arc<PluginLayer>> {
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.layers.get(layer_name).cloned()
     }
 
     /// Ids with a live layer, in stable order.
     pub fn live_plugin_ids(&self) -> Vec<String> {
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.live.keys().cloned().collect()
     }
 
     /// The number of layers published in this process, including versions
     /// that are no longer live.
     pub fn published_layer_count(&self) -> usize {
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.layers.len()
     }
 
@@ -425,6 +481,12 @@ impl PluginReloader {
     /// loader builds the complete new registration set, and only then is the
     /// registry entry swapped. On any error the live layer is untouched and
     /// `plugin.reload.failed` is emitted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReloadError`] when the id is invalid, the tree cannot be
+    /// fingerprinted or read, the loader fails, the registration is invalid, or
+    /// the tree changed while it was being staged.
     pub fn reload(&self, plugin_id: &str) -> Result<ReloadOutcome, ReloadError> {
         let outcome = self.reload_inner(plugin_id);
         if let Err(error) = &outcome {
@@ -470,7 +532,7 @@ impl PluginReloader {
             Err(payload) => {
                 return Err(ReloadError::Registration {
                     plugin: plugin_id.to_string(),
-                    reason: panic_message(payload),
+                    reason: panic_message(payload.as_ref()),
                 })
             }
         });
@@ -491,7 +553,10 @@ impl PluginReloader {
         }
 
         // Publish: swap the live entry for the complete layer in one step.
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let previous = state
             .live
             .get(plugin_id)
@@ -510,30 +575,27 @@ impl PluginReloader {
             .insert(plugin_id.to_string(), layer.layer_name.clone());
         drop(state);
 
-        let outcome = match &previous {
-            Some(previous) => {
-                tracing::info!(
-                    event = "plugin.reload.applied",
-                    plugin = %plugin_id,
-                    from = %previous.fingerprint,
-                    to = %layer.fingerprint,
-                    layer = %layer.layer_name,
-                );
-                ReloadOutcome::Replaced {
-                    from: previous.fingerprint.clone(),
-                    to: layer.fingerprint.clone(),
-                }
+        let outcome = if let Some(previous) = &previous {
+            tracing::info!(
+                event = "plugin.reload.applied",
+                plugin = %plugin_id,
+                from = %previous.fingerprint,
+                to = %layer.fingerprint,
+                layer = %layer.layer_name,
+            );
+            ReloadOutcome::Replaced {
+                from: previous.fingerprint.clone(),
+                to: layer.fingerprint.clone(),
             }
-            None => {
-                tracing::info!(
-                    event = "plugin.reload.applied",
-                    plugin = %plugin_id,
-                    from = "none",
-                    to = %layer.fingerprint,
-                    layer = %layer.layer_name,
-                );
-                ReloadOutcome::Added
-            }
+        } else {
+            tracing::info!(
+                event = "plugin.reload.applied",
+                plugin = %plugin_id,
+                from = "none",
+                to = %layer.fingerprint,
+                layer = %layer.layer_name,
+            );
+            ReloadOutcome::Added
         };
         Ok(outcome)
     }
@@ -569,7 +631,10 @@ impl PluginReloader {
         // Hold the lock only while reading the manifests, never across a
         // reload: a reload takes the same lock to publish.
         let dependencies = {
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state
                 .live
                 .iter()
@@ -614,7 +679,7 @@ impl PluginReloader {
     }
 }
 
-fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(message) = payload.downcast_ref::<&str>() {
         (*message).to_string()
     } else if let Some(message) = payload.downcast_ref::<String>() {

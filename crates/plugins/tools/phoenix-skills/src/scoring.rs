@@ -29,6 +29,7 @@ pub struct ActivationScore {
 }
 
 impl ActivationScore {
+    #[must_use]
     pub fn is_active(&self) -> bool {
         !self.vetoed && self.score > 0
     }
@@ -45,7 +46,7 @@ const STOP_WORDS: &[&str] = &[
 fn tokenize(text: &str) -> Vec<String> {
     text.split(|character: char| !character.is_alphanumeric() && character != '_')
         .filter(|token| !token.is_empty())
-        .map(|token| token.to_lowercase())
+        .map(str::to_lowercase)
         .collect()
 }
 
@@ -69,15 +70,13 @@ fn contains_phrase(haystack: &str, phrase: &str) -> bool {
             || !haystack[..absolute]
                 .chars()
                 .next_back()
-                .map(char::is_alphanumeric)
-                .unwrap_or(false);
+                .is_some_and(char::is_alphanumeric);
         let after = absolute + phrase.len();
         let after_ok = after >= haystack.len()
             || !haystack[after..]
                 .chars()
                 .next()
-                .map(char::is_alphanumeric)
-                .unwrap_or(false);
+                .is_some_and(char::is_alphanumeric);
         if before_ok && after_ok {
             return true;
         }
@@ -91,6 +90,7 @@ fn contains_word(haystack: &[String], needle: &str) -> bool {
     haystack.iter().any(|token| token == &needle)
 }
 
+#[must_use]
 pub fn score_skill(
     name: &str,
     description: &str,
@@ -201,6 +201,7 @@ pub fn score_skill(
     result
 }
 
+#[must_use]
 pub fn select_activated(
     skills: &[(String, String, ActivationCriteria)],
     query: &str,
@@ -211,7 +212,7 @@ pub fn select_activated(
         .map(|(name, description, criteria)| {
             score_skill(name, description, criteria, query, strategy)
         })
-        .filter(|score| score.is_active())
+        .filter(ActivationScore::is_active)
         .collect();
     scored.sort_by(|left, right| {
         right

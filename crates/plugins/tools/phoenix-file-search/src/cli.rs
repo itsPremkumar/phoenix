@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use clap::ArgAction;
 use clap::Parser;
 
-#[derive(Parser)]
+#[derive(Debug, Parser)]
 #[command(version)]
 pub struct Cli {
     #[clap(long, default_value = "false")]

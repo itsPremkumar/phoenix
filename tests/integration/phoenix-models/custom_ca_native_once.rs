@@ -19,6 +19,7 @@ async fn the_native_trust_store_is_read_once_per_process() {
 
     ca_env.delete_bundle();
     let client = phoenix_agent_ai::utils::tls::http_client_builder()
+        .expect("TLS client builder")
         .build()
         .expect("plain client");
     let response = client

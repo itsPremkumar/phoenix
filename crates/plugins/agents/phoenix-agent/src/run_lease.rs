@@ -69,11 +69,23 @@ impl RunLeaseGuard {
                     run = %run_id,
                     "the run lease was not claimed; recovery may settle this run if it appears interrupted"
                 );
-                return Self { runs: None, run_id, owner, cancel: None, renewal: None };
+                return Self {
+                    runs: None,
+                    run_id,
+                    owner,
+                    cancel: None,
+                    renewal: None,
+                };
             }
             Err(error) => {
                 tracing::warn!(run = %run_id, %error, "the run lease could not be claimed");
-                return Self { runs: None, run_id, owner, cancel: None, renewal: None };
+                return Self {
+                    runs: None,
+                    run_id,
+                    owner,
+                    cancel: None,
+                    renewal: None,
+                };
             }
         }
         let cancel = CancellationToken::new();
@@ -166,7 +178,10 @@ mod tests {
         let store = repositories.store_for_owner(LOCAL_OWNER_SCOPE);
         let runs: Arc<dyn RunRepository> = Arc::new(store.clone());
         let thread = ThreadId::new();
-        store.create_thread(thread, None, None).await.expect("create thread");
+        store
+            .create_thread(thread, None, None)
+            .await
+            .expect("create thread");
         let run_id = RunId::new();
         store
             .create_run(run_id, thread, "lease test")
@@ -206,7 +221,10 @@ mod tests {
 
         lease.release().await;
         let summary = runs.recover_in_flight_runs().await.expect("recover");
-        assert_eq!(summary.failed, 1, "a released lease no longer protects the run");
+        assert_eq!(
+            summary.failed, 1,
+            "a released lease no longer protects the run"
+        );
     }
 
     /// Releasing clears the lease, so the same owner can no longer renew it.
@@ -221,8 +239,7 @@ mod tests {
         )
         .await;
         assert!(
-            runs
-                .renew_run_lease(run_id, lease.owner(), Duration::from_secs(60))
+            runs.renew_run_lease(run_id, lease.owner(), Duration::from_secs(60))
                 .await
                 .expect("renew while held"),
             "the guard owns the lease"

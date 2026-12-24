@@ -22,7 +22,7 @@ pub enum RiskLevel {
 
 impl RiskLevel {
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             RiskLevel::ReadOnly => "read_only",
             RiskLevel::Mutating => "mutating",
@@ -45,7 +45,7 @@ impl RiskLevel {
     }
 
     #[must_use]
-    pub fn requires_approval_by_default(&self) -> bool {
+    pub fn requires_approval_by_default(self) -> bool {
         matches!(self, RiskLevel::Destructive | RiskLevel::Privileged)
     }
 }
@@ -170,7 +170,7 @@ impl ToolSpec {
 
     #[must_use]
     pub fn with_categories(mut self, categories: &[&str]) -> Self {
-        self.categories = categories.iter().map(|c| c.to_string()).collect();
+        self.categories = categories.iter().map(ToString::to_string).collect();
         self
     }
 
@@ -292,7 +292,7 @@ impl ToolOutput {
         }
 
         let remaining = content_budget - marker.len();
-        let head_budget = remaining / 2;
+        let head_budget = remaining.div_euclid(2);
         let tail_budget = remaining - head_budget;
         let mut head_end = head_budget;
         while head_end > 0 && !self.content.is_char_boundary(head_end) {
@@ -386,13 +386,13 @@ mod tests {
         );
         let def = spec.to_function_definition();
         assert_eq!(def["name"], "fs_read");
-        assert!(def["parameters"]["type"] == "object");
+        assert_eq!(def["parameters"]["type"], "object");
     }
 
     #[test]
     fn a_new_tool_spec_declares_no_capabilities() {
         let spec = ToolSpec::new("t", "d", serde_json::json!({}), RiskLevel::ReadOnly);
-        assert!(spec.capabilities.is_empty());
+        assert_eq!(spec.capabilities.len(), 0);
         assert!(!spec.has_capability(&ToolCapability::web_search()));
     }
 
@@ -420,6 +420,6 @@ mod tests {
             "source": {"type": "builtin"}
         });
         let decoded: ToolSpec = serde_json::from_value(legacy).unwrap();
-        assert!(decoded.capabilities.is_empty());
+        assert_eq!(decoded.capabilities.len(), 0);
     }
 }

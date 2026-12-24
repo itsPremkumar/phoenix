@@ -51,8 +51,8 @@ use phoenix_storage_surrealdb::memory_substrate::{
     DEFAULT_CONFIDENCE as HEURISTIC_CONFIDENCE, DEFAULT_SALIENCE as HEURISTIC_SALIENCE,
     DEFAULT_TRUST as HEURISTIC_TRUST,
 };
-use selfheal::{SelfHealAction, SelfHealContext};
 use run_lease::RunLeaseGuard;
+use selfheal::{SelfHealAction, SelfHealContext};
 
 /// Auto-captured memories have no judge or measurement behind their scores.
 /// The storage contract requires concrete f64 values, so we use its canonical
@@ -83,8 +83,8 @@ pub mod personality;
 pub mod presets;
 mod profile;
 pub mod recipes;
-mod run_lease;
 pub mod roles;
+mod run_lease;
 pub mod runs_surface;
 mod scoped;
 pub mod scorecard;
@@ -94,17 +94,11 @@ pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
 };
-pub use phoenix_bot::modes::{
-    BotFocusMode, BotFocusModePlugin, BotFocusModeRegistry, BotFocusModeRegistryPlugin,
-    StaticBotFocusMode,
-};
-pub use phoenix_bot::storage::{BotDirectory, BotDirectoryPlugin};
 pub use experts::ExpertPanelPlugin;
 pub use loop_contract::{
     AgentLoop, AgentLoopService, AgentRunnerPlugin, AgentTurnOutput, AgentTurnRequest,
     AGENT_LOOP_SERVICE, AGENT_LOOP_SERVICE_KEY,
 };
-pub use profile::RunnerProfile;
 pub use middleware::AgentMiddlewareRegistry;
 pub use middleware::{
     AgentMiddleware, MiddlewareContext, MiddlewareRunGuard, MiddlewareStack, ToolGate,
@@ -113,11 +107,17 @@ pub use middleware_builtins::{
     InputSanitizationMiddleware, LoopDetectionMiddleware, SubagentLimitMiddleware,
     SystemMessageCoalescingMiddleware, TokenBudgetMiddleware,
 };
+pub use phoenix_bot::modes::{
+    BotFocusMode, BotFocusModePlugin, BotFocusModeRegistry, BotFocusModeRegistryPlugin,
+    StaticBotFocusMode,
+};
+pub use phoenix_bot::storage::{BotDirectory, BotDirectoryPlugin};
 pub use phoenix_subagents::{
     SubagentExtension, SubagentExtensionInfo, SubagentExtensionKind, SubagentExtensionPlugin,
     SubagentExtensionRegistry, SubagentExtensionRegistryPlugin, SubagentPresetDefinition,
     SubagentRoleDefinition,
 };
+pub use profile::RunnerProfile;
 pub use recipes::{RecipeRunOutcome, RecipeRunner, RecipeStepOutcome};
 pub use roles::SpecialistRoleExtension;
 pub use scoped::ScopedAgentTurnRequest;
@@ -439,7 +439,9 @@ fn bot_bound_tools(
     let declared = phoenix_mcp::grants::McpGrants::from_servers(declared_servers);
     let granted = match ceiling {
         Some(ceiling) => phoenix_mcp::grants::McpGrants::from_servers(
-            declared.server_ids().filter(|server| ceiling.allows(server)),
+            declared
+                .server_ids()
+                .filter(|server| ceiling.allows(server)),
         ),
         None => declared,
     };
@@ -762,7 +764,7 @@ impl AgentRunner {
             .map(|registry| registry.build_stack())
             .unwrap_or_default();
         let delegation_concurrency = config.orchestrator.max_concurrency.clamp(1, 128);
-        let run_admission = RunAdmission::from_config(&config);
+        let run_admission = RunAdmission::for_runner(&config, &tools);
         let audit = tools
             .runtime_service::<phoenix_storage_surrealdb::AuditRecorder>()
             .map(|service| (*service).clone())
@@ -1363,6 +1365,22 @@ impl AgentRunner {
         &self.tools
     }
 
+    /// Add plugin tools to the runtime registry while retaining its existing
+    /// policy, runtime services and other registered tools.
+    #[must_use]
+    pub fn with_plugin_tools(
+        mut self,
+        plugins: Vec<Arc<dyn phoenix_plugins::PhoenixTool>>,
+    ) -> std::result::Result<Self, String> {
+        let mut tools = self.tools.clone();
+        for plugin in plugins {
+            tools.register_plugin_tool(plugin)?;
+        }
+        self.run_admission = RunAdmission::for_runner(&self.config, &tools);
+        self.tools = tools;
+        Ok(self)
+    }
+
     pub fn store(&self) -> &Store {
         &self.store
     }
@@ -1377,9 +1395,13 @@ impl AgentRunner {
         if let Some(identity) = identity {
             runner.identity = Some(identity);
         }
-        if let Some(model) = model.filter(|model| !model.trim().is_empty()) {
-            std::sync::Arc::make_mut(&mut runner.config).default_model = Some(model);
-        }
+        // A model choice from a bot profile, route or request is read exactly
+        // like every other context reads it: `inherit` and blank leave the
+        // inherited default in place instead of becoming a dispatched model id.
+        apply_model_choice(
+            std::sync::Arc::make_mut(&mut runner.config),
+            model.as_deref(),
+        );
         if let Some(budget) = budget.filter(|budget| !budget.is_unlimited()) {
             let merged_budget = runner.config.agent.budget.most_restrictive(budget);
             std::sync::Arc::make_mut(&mut runner.config).agent.budget = merged_budget;
@@ -1388,6 +1410,16 @@ impl AgentRunner {
     }
 
     pub fn specialize_for_bot(&self, bot: &BotRow) -> Result<Self> {
+        let plan = self.bot_plan(bot)?;
+        self.specialize_for_bot_plan(bot, &plan, None)
+    }
+
+    fn specialize_for_bot_plan(
+        &self,
+        bot: &BotRow,
+        plan: &phoenix_bot::BotSpecialization,
+        mcp_ceiling: Option<&phoenix_mcp::grants::McpGrants>,
+    ) -> Result<Self> {
         if !BotState::parse(&bot.state).is_some_and(|state| state.is_dispatchable())
             || bot.paused_reason.is_some()
             || bot.archived_at.is_some()
@@ -1401,7 +1433,6 @@ impl AgentRunner {
             .parse::<AgentId>()
             .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         let profile = phoenix_bot::profile_from_row(bot);
-        let plan = self.bot_plan(bot)?;
         let mut runner = self.specialize(
             Some(TaskIdentity {
                 agent_id,
@@ -1422,9 +1453,16 @@ impl AgentRunner {
         // The bot's own MCP grants and sandbox policy reach its tools here: an
         // ungranted server is hidden and refused, and an unregistered bot is
         // sandboxed with `NoPolicy` instead of another bot's policy.
-        runner.tools = bot_bound_tools(&runner.tools, &profile.id, profile.mcp_servers(), None);
+        runner.tools = bot_bound_tools(
+            &runner.tools,
+            &profile.id,
+            profile.mcp_servers(),
+            mcp_ceiling,
+        );
         if let Some(effort) = plan.reasoning_effort.clone() {
-            std::sync::Arc::make_mut(&mut runner.config).agent.reasoning_effort = Some(effort);
+            std::sync::Arc::make_mut(&mut runner.config)
+                .agent
+                .reasoning_effort = Some(effort);
         }
         if let Some(preset) = runner.bot_subagent_preset(bot)? {
             apply_subagent_preset_limits(std::sync::Arc::make_mut(&mut runner.config), &preset)?;
@@ -1448,7 +1486,11 @@ impl AgentRunner {
             soul: preset.soul.clone(),
             guidelines: preset.guidelines.clone(),
         });
-        Ok(phoenix_bot::plan_for(&profile, &focus, preset_for_plan.as_ref()))
+        Ok(phoenix_bot::plan_for(
+            &profile,
+            &focus,
+            preset_for_plan.as_ref(),
+        ))
     }
 
     fn bot_focus(
@@ -1711,7 +1753,10 @@ impl AgentRunner {
         self.letta.as_ref()
     }
 
-    pub fn with_cognition(mut self, service: phoenix_memory::cognition_engine::CognitionService) -> Self {
+    pub fn with_cognition(
+        mut self,
+        service: phoenix_memory::cognition_engine::CognitionService,
+    ) -> Self {
         let service = if let Some(default) = self.config.default_model.as_deref() {
             let model = self
                 .config
@@ -1727,7 +1772,9 @@ impl AgentRunner {
                 .as_ref()
                 .map(|capability| capability.bind_service(service.clone()))
                 .unwrap_or_else(|| {
-                    phoenix_memory::cognition_engine::CognitionContextCapability::from_service(service.clone())
+                    phoenix_memory::cognition_engine::CognitionContextCapability::from_service(
+                        service.clone(),
+                    )
                 }),
         );
         self.cognition_capture = Some(
@@ -1735,7 +1782,9 @@ impl AgentRunner {
                 .as_ref()
                 .map(|capability| capability.bind_service(service.clone()))
                 .unwrap_or_else(|| {
-                    phoenix_memory::cognition_engine::CognitionCaptureCapability::from_service(service.clone())
+                    phoenix_memory::cognition_engine::CognitionCaptureCapability::from_service(
+                        service.clone(),
+                    )
                 }),
         );
         self.cognition_dream = Some(
@@ -1743,7 +1792,9 @@ impl AgentRunner {
                 .as_ref()
                 .map(|capability| capability.bind_service(service.clone()))
                 .unwrap_or_else(|| {
-                    phoenix_memory::cognition_engine::CognitionDreamCapability::from_service(service.clone())
+                    phoenix_memory::cognition_engine::CognitionDreamCapability::from_service(
+                        service.clone(),
+                    )
                 }),
         );
         self.cognition = Some(service);
@@ -2387,10 +2438,6 @@ impl AgentRunner {
                 Err(_) => return Err("delegation capacity is unavailable".into()),
             }
         };
-        let target_id = match bot.id.parse::<AgentId>() {
-            Ok(id) => id,
-            Err(error) => return Err(format!("invalid specialist identity: {error}")),
-        };
         let budget = match configured_delegation_budget(bot.budget.as_deref()) {
             Ok(budget) => budget,
             Err(error) => return Err(error.public_message()),
@@ -2400,24 +2447,10 @@ impl AgentRunner {
             Err(error) => return Err(error),
         };
         let plan = self.bot_plan(bot).map_err(|error| error.to_string())?;
-        let child = self.specialize(
-            Some(TaskIdentity {
-                agent_id: target_id,
-                name: bot.name.clone(),
-                display_name: bot.display_name.clone(),
-                soul: plan.soul.clone(),
-                toolsets: plan.toolsets.clone(),
-                allowed_subagents: plan.allowed_subagents.clone(),
-                allowed_skills: plan.allowed_skills.clone(),
-                temperature: plan.temperature,
-                max_output_tokens: plan.max_output_tokens,
-                reasoning_effort: plan.reasoning_effort.clone(),
-                thinking_enabled: plan.thinking_enabled,
-            }),
-            model,
-            Some(budget),
-        );
-        let mut child = child;
+        let child = self
+            .specialize_for_bot_plan(bot, &plan, self.tools.mcp_grants())
+            .map_err(|error| error.to_string())?;
+        let mut child = child.specialize(None, model, Some(budget));
         // A child's MCP surface is its own declaration contained by the
         // parent bot's grants: it never inherits a tool the parent was not
         // granted, and its sandbox is its own policy (or `NoPolicy`).
@@ -2428,14 +2461,9 @@ impl AgentRunner {
             self.tools.mcp_grants(),
         );
         if let Some(effort) = plan.reasoning_effort.clone() {
-            std::sync::Arc::make_mut(&mut child.config).agent.reasoning_effort = Some(effort);
-        }
-        if let Some(preset) = self
-            .bot_subagent_preset(bot)
-            .map_err(|error| error.to_string())?
-        {
-            apply_subagent_preset_limits(std::sync::Arc::make_mut(&mut child.config), &preset)
-                .map_err(|error| error.to_string())?;
+            std::sync::Arc::make_mut(&mut child.config)
+                .agent
+                .reasoning_effort = Some(effort);
         }
         if let Some(effort) = route
             .route
@@ -2455,7 +2483,9 @@ impl AgentRunner {
                     route.route.backend
                 ));
             }
-            std::sync::Arc::make_mut(&mut child.config).agent.reasoning_effort = Some(effort.to_string());
+            std::sync::Arc::make_mut(&mut child.config)
+                .agent
+                .reasoning_effort = Some(effort.to_string());
         }
         // The child's memory is its own scope, exactly as `specialize_for_bot`
         // establishes for a directly dispatched bot. The delegation fork above
@@ -2476,7 +2506,9 @@ impl AgentRunner {
                 .tools
                 .with_workspace_roots(vec![path.clone()])
                 .map_err(|error| format!("cannot isolate the child tools: {error}"))?;
-            std::sync::Arc::make_mut(&mut child.config).security.workspace_roots = vec![path.clone()];
+            std::sync::Arc::make_mut(&mut child.config)
+                .security
+                .workspace_roots = vec![path.clone()];
             child_worktree = Some(path);
         }
         let title = format!(
@@ -3687,7 +3719,11 @@ impl AgentRunner {
             if settings.trigger != phoenix_memory::letta::DreamTrigger::Steps {
                 return;
             }
-            let counter = match service.dreaming().record_step(&self.letta_owner, &scope).await {
+            let counter = match service
+                .dreaming()
+                .record_step(&self.letta_owner, &scope)
+                .await
+            {
                 Ok(counter) => counter,
                 Err(error) => {
                     tracing::warn!(%error, "could not record the dream step");
@@ -3731,7 +3767,10 @@ impl AgentRunner {
                     .collect();
                 match cognition_dream.run(&episodes).await {
                     Ok(report) => {
-                        tracing::info!("{}", phoenix_memory::cognition_engine::dream::render(&report));
+                        tracing::info!(
+                            "{}",
+                            phoenix_memory::cognition_engine::dream::render(&report)
+                        );
                     }
                     Err(error) => {
                         tracing::warn!(%error, "the cognition dreaming pass failed");
@@ -3876,7 +3915,8 @@ impl AgentRunner {
             .with_max_tokens(1024);
             let review_answer = match tokio::time::timeout(
                 std::time::Duration::from_secs(60),
-                self.models.complete_auxiliary(&review_request, Some(&model)),
+                self.models
+                    .complete_auxiliary(&review_request, Some(&model)),
             )
             .await
             {
@@ -3905,7 +3945,10 @@ impl AgentRunner {
                 }
             }
         } else {
-            accepted = drafts.into_iter().map(|draft| (draft, String::new())).collect();
+            accepted = drafts
+                .into_iter()
+                .map(|draft| (draft, String::new()))
+                .collect();
         }
 
         let max = settings.max_proposals.max(1);
@@ -3991,7 +4034,11 @@ impl AgentRunner {
         Ok(())
     }
 
-    async fn letta_context(&self, service: &phoenix_memory::letta::LettaService, scope: &str) -> String {
+    async fn letta_context(
+        &self,
+        service: &phoenix_memory::letta::LettaService,
+        scope: &str,
+    ) -> String {
         let mut out = String::new();
 
         match service.blocks().list(&self.letta_owner, scope).await {
@@ -5706,10 +5753,15 @@ impl AgentRunner {
                     Some(profile_budget),
                 );
                 if let Some(effort) = plan.reasoning_effort.clone() {
-                    std::sync::Arc::make_mut(&mut runner.config).agent.reasoning_effort = Some(effort);
+                    std::sync::Arc::make_mut(&mut runner.config)
+                        .agent
+                        .reasoning_effort = Some(effort);
                 }
                 if let Some(preset) = self.bot_subagent_preset(&bot)? {
-                    apply_subagent_preset_limits(std::sync::Arc::make_mut(&mut runner.config), &preset)?;
+                    apply_subagent_preset_limits(
+                        std::sync::Arc::make_mut(&mut runner.config),
+                        &preset,
+                    )?;
                 }
                 // A resumed child is contained by whatever grants its resumer
                 // was bound to, and is sandboxed by its own bot policy.
@@ -6505,13 +6557,8 @@ impl AgentRunner {
         content: &str,
         attachments: Vec<phoenix_core::ContentPart>,
     ) -> Result<MessageRow> {
-        self.execute_turn_cancellable(
-            thread_id,
-            content,
-            attachments,
-            CancellationToken::new(),
-        )
-        .await
+        self.execute_turn_cancellable(thread_id, content, attachments, CancellationToken::new())
+            .await
     }
 
     /// The typed `AgentLoop` contract passes a caller-owned cancellation token.
@@ -8192,9 +8239,10 @@ impl AgentRunner {
             // The action is computed in its own scope so the borrow of
             // `response` ends before any corrective mutation.
             let selfheal_action = {
-                let current_tool_key = response.tool_calls.first().map(|call| {
-                    format!("{}:{}", call.name, call.arguments)
-                });
+                let current_tool_key = response
+                    .tool_calls
+                    .first()
+                    .map(|call| format!("{}:{}", call.name, call.arguments));
                 let context = SelfHealContext {
                     text: &response.content,
                     tool_calls: &response.tool_calls,
@@ -8206,9 +8254,7 @@ impl AgentRunner {
             };
             if let Some(action) = selfheal_action {
                 match action {
-                    SelfHealAction::Retry {
-                        reason, inject, ..
-                    } => {
+                    SelfHealAction::Retry { reason, inject, .. } => {
                         if selfheal_retries < max_selfheal_retries {
                             selfheal_retries += 1;
                             record_model_event(
@@ -8224,9 +8270,8 @@ impl AgentRunner {
                             let guidance = inject.unwrap_or_else(|| {
                                 "Answer once, concisely, and from verified evidence.".to_string()
                             });
-                            let injection = Message::user(format!(
-                                "Self-check: {reason}. {guidance}"
-                            ));
+                            let injection =
+                                Message::user(format!("Self-check: {reason}. {guidance}"));
                             self.conversations()
                                 .insert_message(&message_row(thread_id, Some(run_id), &injection)?)
                                 .await?;
@@ -8466,7 +8511,8 @@ impl AgentRunner {
                 .insert_message(&message_row(thread_id, Some(run_id), &assistant_call)?)
                 .await?;
             history.push(assistant_call);
-            self.maybe_dream(&history, phoenix_memory::letta::DreamTrigger::Steps).await;
+            self.maybe_dream(&history, phoenix_memory::letta::DreamTrigger::Steps)
+                .await;
             for (index, call) in calls.iter().enumerate() {
                 self.check_budget_hierarchy(&budget)?;
                 self.record_tool_call_hierarchy(&budget);
@@ -8883,45 +8929,75 @@ fn subagent_model(
     runner: &AgentRunner,
     bot_model: Option<String>,
 ) -> Result<Option<String>, String> {
-    if let Some(model) = bot_model.filter(|model| !model.trim().is_empty()) {
+    subagent_model_choice(
+        bot_model.as_deref(),
+        runner.config.orchestrator.subagent_model.as_deref(),
+        runner.config.orchestrator.subagent_provider.as_deref(),
+        &runner.config.models,
+    )
+}
+
+/// One reading of a configured model choice, shared by the parent, child and
+/// route-hint selection paths: surrounding whitespace is not part of a model
+/// id, and a blank value or `inherit` is not an answer at that level. This is
+/// the rule `phoenix_bot::ResolvedBotModel` owns for the bot model precedence,
+/// reused here so a sentinel is never dispatched as a model id.
+fn configured_model(value: Option<&str>) -> Option<String> {
+    phoenix_bot::ResolvedBotModel::resolve(None, None, value, None).model
+}
+
+/// Apply one model choice to a runner configuration. A non-answer leaves the
+/// inherited default untouched, which is what `inherit` promises.
+fn apply_model_choice(config: &mut phoenix_config::Config, model: Option<&str>) {
+    if let Some(model) = configured_model(model) {
+        config.default_model = Some(model);
+    }
+}
+
+/// A configured provider name, trimmed; a blank name is not a provider.
+fn configured_provider(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
+}
+
+/// The model a delegated child runs on. This is the child context's own
+/// precedence, narrower than the bot's parent plan: the bot's model first,
+/// then the host orchestrator's model/provider. `inherit` and blank values are
+/// not answers. The bot model is trusted as given (it may name a saved runtime
+/// model); the host orchestrator's model must exist in `[[models]]`, and a
+/// named provider must serve the selected model.
+fn subagent_model_choice(
+    bot_model: Option<&str>,
+    orchestrator_model: Option<&str>,
+    orchestrator_provider: Option<&str>,
+    models: &[phoenix_config::ModelConfig],
+) -> Result<Option<String>, String> {
+    if let Some(model) = configured_model(bot_model) {
         return Ok(Some(model));
     }
-    let configured = runner
-        .config
-        .orchestrator
-        .subagent_model
-        .clone()
-        .filter(|model| !model.trim().is_empty());
-    let provider = runner
-        .config
-        .orchestrator
-        .subagent_provider
-        .clone()
-        .filter(|provider| !provider.trim().is_empty());
-    match (provider, configured) {
-        (None, model) => Ok(model),
-        (Some(provider), Some(model)) => {
-            let matches = runner.config.models.iter().any(|candidate| {
-                candidate.provider == provider
-                    && (candidate.id == model
-                        || candidate.aliases.iter().any(|alias| alias == &model))
-            });
-            if matches {
-                Ok(Some(model))
-            } else {
-                Err(format!(
-                    "subagent model `{model}` is not served by provider `{provider}`"
-                ))
-            }
+    let configured = configured_model(orchestrator_model);
+    let provider = configured_provider(orchestrator_provider);
+    if let Some(model) = configured.as_deref() {
+        let candidate = models
+            .iter()
+            .find(|candidate| {
+                candidate.id == model || candidate.aliases.iter().any(|alias| alias == model)
+            })
+            .ok_or_else(|| format!("subagent model `{model}` is not configured in `[[models]]`"))?;
+        if let Some(provider) = provider.filter(|provider| candidate.provider != *provider) {
+            return Err(format!(
+                "subagent model `{model}` is not served by provider `{provider}`"
+            ));
         }
-        (Some(provider), None) => runner
-            .config
-            .models
+        return Ok(Some(model.to_string()));
+    }
+    if let Some(provider) = provider {
+        return models
             .iter()
             .find(|candidate| candidate.provider == provider)
             .map(|candidate| Some(candidate.id.clone()))
-            .ok_or_else(|| format!("no configured model is served by provider `{provider}`")),
+            .ok_or_else(|| format!("no configured model is served by provider `{provider}`"));
     }
+    Ok(None)
 }
 
 fn routed_subagent_model(
@@ -8936,16 +9012,11 @@ fn routed_subagent_model(
         ));
     }
     let configured = subagent_model(runner, bot_model)?;
-    let route_model = route
-        .model
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let route_provider = route
-        .provider
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
+    // A route hint is a model choice like any other: `inherit`, blank and
+    // surrounding whitespace are not a model or provider named by the ticket.
+    let route_model = configured_model(route.model.as_deref());
+    let route_provider = configured_provider(route.provider.as_deref());
+    let route_model = route_model.as_deref();
     let routed_config = route_model
         .map(|model| {
             runner.config.models.iter().find(|candidate| {
@@ -9844,11 +9915,8 @@ impl AgentRunner {
     }
 
     fn runtime_tool_guidance(tools: &[ToolSpec]) -> String {
-        let has = |capability: &ToolCapability| {
-            tools
-                .iter()
-                .any(|tool| tool.has_capability(capability))
-        };
+        let has =
+            |capability: &ToolCapability| tools.iter().any(|tool| tool.has_capability(capability));
         let can_search_web = has(&ToolCapability::web_search());
         let can_read_web = has(&ToolCapability::web_read());
         let can_run_process = has(&ToolCapability::process_execution());
@@ -9939,7 +10007,11 @@ impl AgentRunner {
             context_file_load_ms = started.elapsed().as_millis() as u64,
             loaded_file_count = files.loaded.len(),
             blocked_file_count = files.blocked.len(),
-            loaded_bytes = files.loaded.iter().map(|file| file.content.len()).sum::<usize>(),
+            loaded_bytes = files
+                .loaded
+                .iter()
+                .map(|file| file.content.len())
+                .sum::<usize>(),
             "agent context files loaded"
         );
         files
@@ -10228,11 +10300,8 @@ fn audit_outcome_for(kind: &EventKind) -> phoenix_core::AuditOutcome {
 }
 
 fn runtime_tool_capabilities(tools: &[&ToolSpec]) -> serde_json::Value {
-    let has = |capability: &ToolCapability| {
-        tools
-            .iter()
-            .any(|tool| tool.has_capability(capability))
-    };
+    let has =
+        |capability: &ToolCapability| tools.iter().any(|tool| tool.has_capability(capability));
     json!({
         "web_search": has(&ToolCapability::web_search()),
         "web_read": has(&ToolCapability::web_read()),
@@ -10643,10 +10712,8 @@ mod tests {
 
     #[test]
     fn a_background_memory_proposal_without_scores_does_not_invent_them() {
-        let proposal: BackgroundLearningProposal = serde_json::from_str(
-            r#"{"decision":"memory","content":"an unsourced fact"}"#,
-        )
-        .unwrap();
+        let proposal: BackgroundLearningProposal =
+            serde_json::from_str(r#"{"decision":"memory","content":"an unsourced fact"}"#).unwrap();
         assert_eq!(proposal.confidence, None);
         assert_eq!(proposal.salience, None);
         assert!(proposal_scores(&proposal).is_none());
@@ -10948,15 +11015,21 @@ mod tests {
             "agent-a",
         );
         let hosted_cognition = Arc::new(cognition);
-        let hosted_context = Arc::new(phoenix_memory::cognition_engine::CognitionContextCapability::from_service(
-            hosted_cognition.as_ref().clone(),
-        ));
-        let hosted_capture = Arc::new(phoenix_memory::cognition_engine::CognitionCaptureCapability::from_service(
-            hosted_cognition.as_ref().clone(),
-        ));
-        let hosted_dream = Arc::new(phoenix_memory::cognition_engine::CognitionDreamCapability::from_service(
-            hosted_cognition.as_ref().clone(),
-        ));
+        let hosted_context = Arc::new(
+            phoenix_memory::cognition_engine::CognitionContextCapability::from_service(
+                hosted_cognition.as_ref().clone(),
+            ),
+        );
+        let hosted_capture = Arc::new(
+            phoenix_memory::cognition_engine::CognitionCaptureCapability::from_service(
+                hosted_cognition.as_ref().clone(),
+            ),
+        );
+        let hosted_dream = Arc::new(
+            phoenix_memory::cognition_engine::CognitionDreamCapability::from_service(
+                hosted_cognition.as_ref().clone(),
+            ),
+        );
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[])
             .unwrap()
@@ -11031,7 +11104,13 @@ mod tests {
         assert_eq!(dropped, dropped_again);
         assert_eq!(dropped, 9);
         let names: Vec<&str> = first.iter().map(|spec| spec.name.as_str()).collect();
-        assert_eq!(names, second.iter().map(|spec| spec.name.as_str()).collect::<Vec<_>>());
+        assert_eq!(
+            names,
+            second
+                .iter()
+                .map(|spec| spec.name.as_str())
+                .collect::<Vec<_>>()
+        );
         // Core tools survive even when they sit late in the catalogue.
         assert!(names.contains(&"fs_read"));
         assert!(names.contains(&"fs_write"));
@@ -11109,7 +11188,8 @@ mod tests {
     }
 
     #[test]
-    fn mounted_subagent_preset_changes_the_real_child_profile_prompt() {
+    fn mounted_subagent_preset_changes_the_real_child_profile_prompt(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let extensions = Arc::new(SubagentExtensionRegistry::new());
@@ -11155,6 +11235,8 @@ mod tests {
             soul.contains("Every claim is followed by the source"),
             "{soul}"
         );
+        let plan = agent.bot_plan(&bot)?;
+        assert!(agent.specialize_for_bot_plan(&bot, &plan, None).is_ok());
         let specialized = agent.specialize_for_bot(&bot).unwrap();
         let identity = specialized
             .identity()
@@ -11169,6 +11251,20 @@ mod tests {
         let mut suspended = bot.clone();
         suspended.state = "suspended".into();
         assert!(agent.specialize_for_bot(&suspended).is_err());
+        assert!(agent
+            .specialize_for_bot_plan(&suspended, &plan, None)
+            .is_err());
+
+        let mut paused = bot.clone();
+        paused.paused_reason = Some("operator pause".into());
+        assert!(agent.specialize_for_bot(&paused).is_err());
+        assert!(agent.specialize_for_bot_plan(&paused, &plan, None).is_err());
+
+        let mut archived = bot.clone();
+        archived.archived_at = Some(chrono::Utc::now().to_rfc3339());
+        assert!(agent
+            .specialize_for_bot_plan(&archived, &plan, None)
+            .is_err());
 
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
@@ -11178,6 +11274,7 @@ mod tests {
             .unwrap();
         let without_preset = AgentRunner::new(store, config, models, tools);
         assert!(without_preset.bot_profile_soul(&bot).is_err());
+        Ok(())
     }
 
     struct McpProbe(&'static str);
@@ -12745,7 +12842,10 @@ mod tests {
         let first_thread = ThreadId::new();
         let second_thread = ThreadId::new();
         store.create_thread(first_thread, None, None).await.unwrap();
-        store.create_thread(second_thread, None, None).await.unwrap();
+        store
+            .create_thread(second_thread, None, None)
+            .await
+            .unwrap();
         let mut config = budget_config(Budget::default());
         config.learning.background_review_enabled = false;
         let provider = config
@@ -12798,9 +12898,11 @@ mod tests {
 
     #[tokio::test]
     async fn approval_continuation_rebinds_facade_owner_and_retains_the_saved_model() {
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
-            .await
-            .unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
         let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let alice = store.scoped_to("alice");
         let thread = ThreadId::new();
@@ -14779,7 +14881,10 @@ mod tests {
             "an empty completion must not be presented as a successful collection: {:?}",
             collected.output()
         );
-        assert!(collected.output().content.contains("without producing output"));
+        assert!(collected
+            .output()
+            .content
+            .contains("without producing output"));
     }
 
     #[tokio::test]
@@ -15105,6 +15210,98 @@ mod tests {
         let children = store.list_child_runs(parent_run_id, 10).await.unwrap();
         assert_eq!(children.len(), 1);
         assert_eq!(children[0].agent_id.as_deref(), Some(bot.id.as_str()));
+    }
+
+    fn model_catalog() -> Vec<phoenix_config::ModelConfig> {
+        vec![
+            phoenix_config::ModelConfig {
+                id: "child-model".into(),
+                provider: "mock".into(),
+                ..Default::default()
+            },
+            phoenix_config::ModelConfig {
+                id: "other-model".into(),
+                provider: "other".into(),
+                ..Default::default()
+            },
+        ]
+    }
+
+    /// One reading for every context: blank and `inherit` are not model ids and
+    /// surrounding whitespace is not part of one.
+    #[test]
+    fn a_configured_model_choice_ignores_sentinels_and_whitespace() {
+        assert_eq!(configured_model(None), None);
+        assert_eq!(configured_model(Some("")), None);
+        assert_eq!(configured_model(Some("   ")), None);
+        assert_eq!(configured_model(Some("inherit")), None);
+        assert_eq!(configured_model(Some(" inherit ")), None);
+        assert_eq!(
+            configured_model(Some(" child-model ")),
+            Some("child-model".to_string())
+        );
+        assert_eq!(configured_provider(Some("  ")), None);
+        assert_eq!(configured_provider(Some(" mock ")), Some("mock"));
+    }
+
+    /// The parent decision table: an explicit model replaces the inherited
+    /// default, while `inherit` and blank keep it.
+    #[test]
+    fn a_parent_model_choice_never_dispatches_a_sentinel() {
+        let mut config = phoenix_config::Config::default();
+        config.default_model = Some("host-default".into());
+        apply_model_choice(&mut config, Some("inherit"));
+        assert_eq!(config.default_model.as_deref(), Some("host-default"));
+        apply_model_choice(&mut config, Some("   "));
+        assert_eq!(config.default_model.as_deref(), Some("host-default"));
+        apply_model_choice(&mut config, Some(" bot-model "));
+        assert_eq!(config.default_model.as_deref(), Some("bot-model"));
+        apply_model_choice(&mut config, None);
+        assert_eq!(config.default_model.as_deref(), Some("bot-model"));
+    }
+
+    /// The child decision table: the bot model wins, sentinels fall through to
+    /// the orchestrator settings, and an unavailable host model or provider is
+    /// a typed refusal, never a silent replacement.
+    #[test]
+    fn the_child_model_decision_table_is_explicit() {
+        let models = model_catalog();
+        // The bot's own model wins over the host settings.
+        assert_eq!(
+            subagent_model_choice(Some("bot-model"), Some("child-model"), None, &models),
+            Ok(Some("bot-model".to_string()))
+        );
+        // `inherit` and blank are not answers: the host model applies.
+        assert_eq!(
+            subagent_model_choice(Some("inherit"), Some("child-model"), None, &models),
+            Ok(Some("child-model".to_string()))
+        );
+        assert_eq!(
+            subagent_model_choice(Some("  "), Some("child-model"), None, &models),
+            Ok(Some("child-model".to_string()))
+        );
+        // Every name is read once, trimmed.
+        assert_eq!(
+            subagent_model_choice(Some(" child-model "), None, None, &models),
+            Ok(Some("child-model".to_string()))
+        );
+        // A provider alone selects its first configured model.
+        assert_eq!(
+            subagent_model_choice(None, None, Some(" other "), &models),
+            Ok(Some("other-model".to_string()))
+        );
+        // A host model the provider does not serve is refused.
+        assert_eq!(
+            subagent_model_choice(None, Some("child-model"), Some("other"), &models),
+            Err("subagent model `child-model` is not served by provider `other`".to_string())
+        );
+        // An unknown host model is refused, not silently dropped.
+        assert_eq!(
+            subagent_model_choice(None, Some("missing-model"), None, &models),
+            Err("subagent model `missing-model` is not configured in `[[models]]`".to_string())
+        );
+        // No setting at all stays "no answer" so the runner keeps its default.
+        assert_eq!(subagent_model_choice(None, None, None, &models), Ok(None));
     }
 
     #[tokio::test]
@@ -16352,7 +16549,10 @@ mod tests {
 
         let mut rules = phoenix_security::execpolicy::Policy::empty();
         rules
-            .add_prefix_rule(&[program.to_string()], phoenix_security::execpolicy::Decision::Prompt)
+            .add_prefix_rule(
+                &[program.to_string()],
+                phoenix_security::execpolicy::Decision::Prompt,
+            )
             .unwrap();
         let tools = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],

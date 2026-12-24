@@ -84,6 +84,11 @@ pub struct Source {
     pub status: CitationStatus,
     #[serde(default)]
     pub content: String,
+    /// Why the page could not be read, when a read was attempted and failed.
+    /// The source keeps its search snippet in the report but is never
+    /// presented as evidence.
+    #[serde(default)]
+    pub read_error: Option<String>,
 }
 
 impl Source {
@@ -161,6 +166,13 @@ impl ResearchReport {
             out.push_str("_No source was found._\n");
         }
         for source in &self.sources {
+            let read = if source.was_read() {
+                "read".to_string()
+            } else if let Some(error) = &source.read_error {
+                format!("not read: {}", error.chars().take(120).collect::<String>())
+            } else {
+                "not read".to_string()
+            };
             out.push_str(&format!(
                 "- [{}] {} — {} ({}, {}, {})\n",
                 source.anchor,
@@ -168,11 +180,7 @@ impl ResearchReport {
                 source.url,
                 source.pass.as_str(),
                 source.status.as_str(),
-                if source.was_read() {
-                    "read"
-                } else {
-                    "not read"
-                }
+                read
             ));
         }
         out.push_str("\n## Claims\n\n");
@@ -239,6 +247,11 @@ pub trait Reader: Send + Sync {
 pub struct SourceContent {
     pub title: String,
     pub text: String,
+    /// The URL the text was actually served from after redirects, when the
+    /// reader followed any. The citation is updated to it so it points at the
+    /// content's real location, never at a stale pre-redirect result.
+    #[serde(default)]
+    pub final_url: Option<String>,
 }
 
 impl SourceContent {
@@ -325,33 +338,51 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
         }
     }
 
-    async fn read_sources(&self, sources: &mut [Source], limits: &ResearchLimits) {
+    async fn read_sources(
+        &self,
+        sources: &mut [Source],
+        limits: &ResearchLimits,
+        budget: &mut usize,
+    ) {
         let Some(reader) = self.reader.as_ref() else {
             return;
         };
-        let mut budget = limits.max_reads;
         for source in sources.iter_mut() {
-            if budget == 0 {
+            if *budget == 0 {
                 break;
             }
             if source.url.trim().is_empty() {
                 continue;
             }
-            budget -= 1;
+            *budget -= 1;
             match reader.read(&source.url).await {
                 Ok(content) => {
                     let text = content.trimmed(limits.read_chars);
                     if text.trim().is_empty() {
+                        source.status = CitationStatus::NotChecked;
+                        source.read_error = Some("the page had no readable text".to_string());
                         continue;
+                    }
+                    if let Some(final_url) = content
+                        .final_url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|url| !url.is_empty())
+                    {
+                        source.url = final_url.to_string();
                     }
                     if !content.title.trim().is_empty() {
                         source.title = content.title;
                     }
                     source.excerpt = text.chars().take(400).collect();
                     source.content = text;
+                    source.read_error = None;
+                    source.status = CitationStatus::Unverified;
                 }
-                Err(_) => {
-                    source.content = String::new();
+                Err(error) => {
+                    source.content.clear();
+                    source.status = CitationStatus::NotChecked;
+                    source.read_error = Some(error.to_string());
                 }
             }
         }
@@ -372,17 +403,14 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
         let limits = &request.limits;
         let mut sources: Vec<Source> = Vec::new();
         let mut anchors: u32 = 0;
+        let mut read_budget = limits.max_reads;
 
         let discovery = self
             .searcher
             .search(&format!("{question} overview"), limits.max_sources_per_pass)
             .await?;
-        for mut source in discovery {
-            anchors += 1;
-            source.anchor = format!("S{anchors}");
-            source.pass = ResearchPass::Discovery;
-            source.status = CitationStatus::Unverified;
-            push_source(&mut sources, source);
+        for source in discovery {
+            add_source(&mut sources, &mut anchors, source, ResearchPass::Discovery);
         }
 
         let evidence = self
@@ -392,12 +420,13 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
                 limits.max_sources_per_pass,
             )
             .await?;
-        for mut source in evidence {
-            anchors += 1;
-            source.anchor = format!("S{anchors}");
-            source.pass = ResearchPass::SpecificEvidence;
-            source.status = CitationStatus::Unverified;
-            push_source(&mut sources, source);
+        for source in evidence {
+            add_source(
+                &mut sources,
+                &mut anchors,
+                source,
+                ResearchPass::SpecificEvidence,
+            );
         }
 
         let contradiction = self
@@ -407,17 +436,20 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
                 limits.max_sources_per_pass,
             )
             .await?;
-        for mut source in contradiction {
-            anchors += 1;
-            source.anchor = format!("S{anchors}");
-            source.pass = ResearchPass::AdversarialContradiction;
-            source.status = CitationStatus::Unverified;
-            push_source(&mut sources, source);
+        for source in contradiction {
+            add_source(
+                &mut sources,
+                &mut anchors,
+                source,
+                ResearchPass::AdversarialContradiction,
+            );
         }
 
-        self.read_sources(&mut sources, limits).await;
+        self.read_sources(&mut sources, limits, &mut read_budget)
+            .await;
 
         let claims = self.verify_claims(question, &sources, limits).await?;
+        apply_claim_statuses(&mut sources, &claims);
         let mut gaps = detect_gaps(&claims, &sources);
 
         if !gaps.is_empty() && limits.max_gap_follow_ups > 0 {
@@ -433,14 +465,20 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
                 .search(&gap_query, limits.max_sources_per_pass)
                 .await
             {
+                let first_new = sources.len();
                 let mut addressed = false;
-                for mut source in follow_up {
-                    anchors += 1;
-                    source.anchor = format!("S{anchors}");
-                    source.pass = ResearchPass::SpecificEvidence;
-                    source.status = CitationStatus::Unverified;
-                    addressed = true;
-                    push_source(&mut sources, source);
+                for source in follow_up {
+                    if add_source(
+                        &mut sources,
+                        &mut anchors,
+                        source,
+                        ResearchPass::SpecificEvidence,
+                    ) {
+                        addressed = true;
+                    }
+                }
+                if let Some(fresh) = sources.get_mut(first_new..) {
+                    self.read_sources(fresh, limits, &mut read_budget).await;
                 }
                 for gap in gaps.iter_mut() {
                     gap.addressed = addressed;
@@ -479,23 +517,21 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
         sources: &[Source],
         limits: &ResearchLimits,
     ) -> Result<Vec<Claim>, ResearchError> {
-        if sources.is_empty() || limits.max_model_calls == 0 {
+        let read: Vec<Source> = sources
+            .iter()
+            .filter(|source| source.was_read())
+            .cloned()
+            .collect();
+        if read.is_empty() || limits.max_model_calls == 0 {
             return Ok(Vec::new());
         }
-        let listing = sources
+        let listing = read
             .iter()
             .map(|source| {
-                if source.was_read() {
-                    format!(
-                        "[{}] {} — {}\n\n{}",
-                        source.anchor, source.title, source.url, source.content
-                    )
-                } else {
-                    format!(
-                        "[{}] {} — {} (not read; only the search snippet is available)\n\n{}",
-                        source.anchor, source.title, source.url, source.excerpt
-                    )
-                }
+                format!(
+                    "[{}] {} — {}\n\n{}",
+                    source.anchor, source.title, source.url, source.content
+                )
             })
             .collect::<Vec<_>>()
             .join("\n\n");
@@ -510,7 +546,7 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
                 },
             )
             .await?;
-        parse_claims(&response.content, sources)
+        parse_claims(&response.content, &read)
     }
 
     async fn synthesize(
@@ -584,11 +620,93 @@ that support each statement, write [S1] style citations inline, state what the \
 evidence does not show, and never state a claim the evidence does not support. \
 Prefer short paragraphs over a list of restated claims.";
 
-fn push_source(sources: &mut Vec<Source>, source: Source) {
-    if sources.iter().any(|existing| existing.url == source.url) {
-        return;
+/// Whether two stage results name the same page.
+///
+/// The comparison reuses the live search's URL normalization, so research
+/// treats `http://www.example/page/` and `https://example/page` as one source
+/// exactly like ordinary search does, instead of duplicating a citation.
+fn same_source(left: &Source, right: &Source) -> bool {
+    let left_url = phoenix_web::search::normalize_url(&left.url);
+    let right_url = phoenix_web::search::normalize_url(&right.url);
+    if !left_url.is_empty() && !right_url.is_empty() {
+        return left_url == right_url;
     }
+    left.url.trim() == right.url.trim() && left.title.trim() == right.title.trim()
+}
+
+/// Fills what the first copy of a page lacked without moving it.
+///
+/// The earlier copy keeps its anchor, pass and position: research ranks by
+/// the stage that found a page first, which is deliberately different from
+/// the live search's relevance merge. Only empty metadata is taken from the
+/// duplicate.
+fn merge_source(existing: &mut Source, incoming: Source) {
+    if existing.title.trim().is_empty() {
+        existing.title = incoming.title;
+    }
+    if existing.excerpt.trim().is_empty() {
+        existing.excerpt = incoming.excerpt;
+    }
+    if existing.content.trim().is_empty() {
+        existing.content = incoming.content;
+    }
+    if existing.read_error.is_none() {
+        existing.read_error = incoming.read_error;
+    }
+}
+
+/// Adds one stage result and returns whether it was a new source.
+///
+/// The anchor is assigned only after the duplicate check, so the report's
+/// `[S1]`-style anchors stay contiguous. The returned flag drives the gap
+/// follow-up accounting: a duplicate follow-up result addresses no gap.
+fn add_source(
+    sources: &mut Vec<Source>,
+    anchors: &mut u32,
+    mut source: Source,
+    pass: ResearchPass,
+) -> bool {
+    source.pass = pass;
+    // Search metadata is unread until this run opens the page, whatever the
+    // backend claimed: no citation starts out verified.
+    source.status = CitationStatus::NotChecked;
+    let duplicate = sources.iter().position(|held| same_source(held, &source));
+    if let Some(existing) = duplicate.and_then(|index| sources.get_mut(index)) {
+        merge_source(existing, source);
+        return false;
+    }
+    *anchors += 1;
+    source.anchor = format!("S{}", *anchors);
     sources.push(source);
+    true
+}
+
+/// Maps the verifier's per-claim outcome back onto the cited sources.
+///
+/// A source cited by a rejected claim is `Unsupported` even when another
+/// claim cited it successfully: an ambiguous source must not be presented as
+/// verified evidence. This also makes the unresolved-contradiction gap
+/// reachable, because it looks at the status of the adversarial pass.
+fn apply_claim_statuses(sources: &mut [Source], claims: &[Claim]) {
+    for source in sources.iter_mut() {
+        let mut supported = false;
+        let mut unsupported = false;
+        for claim in claims {
+            if !claim.sources.contains(&source.anchor) {
+                continue;
+            }
+            if claim.supported {
+                supported = true;
+            } else {
+                unsupported = true;
+            }
+        }
+        if unsupported {
+            source.status = CitationStatus::Unsupported;
+        } else if supported {
+            source.status = CitationStatus::Verified;
+        }
+    }
 }
 
 fn parse_claims(content: &str, sources: &[Source]) -> Result<Vec<Claim>, ResearchError> {
@@ -731,6 +849,7 @@ mod tests {
                 pass: ResearchPass::Discovery,
                 status: CitationStatus::NotChecked,
                 content: String::new(),
+                read_error: None,
             }]
             .into_iter()
             .take(limit)
@@ -758,6 +877,7 @@ mod tests {
     struct StubReader {
         read: Mutex<Vec<String>>,
         fails: bool,
+        final_url: Option<String>,
     }
 
     impl StubReader {
@@ -765,6 +885,7 @@ mod tests {
             Self {
                 read: Mutex::new(Vec::new()),
                 fails: false,
+                final_url: None,
             }
         }
 
@@ -772,6 +893,15 @@ mod tests {
             Self {
                 read: Mutex::new(Vec::new()),
                 fails: true,
+                final_url: None,
+            }
+        }
+
+        fn redirecting(final_url: &str) -> Self {
+            Self {
+                read: Mutex::new(Vec::new()),
+                fails: false,
+                final_url: Some(final_url.to_string()),
             }
         }
     }
@@ -786,7 +916,41 @@ mod tests {
             Ok(SourceContent {
                 title: format!("read title for {url}"),
                 text: format!("the full text of {url}"),
+                final_url: self.final_url.clone(),
             })
+        }
+    }
+
+    fn staged_source(url: &str, title: &str, excerpt: &str) -> Source {
+        Source {
+            anchor: String::new(),
+            title: title.into(),
+            url: url.into(),
+            excerpt: excerpt.into(),
+            pass: ResearchPass::Discovery,
+            status: CitationStatus::NotChecked,
+            content: String::new(),
+            read_error: None,
+        }
+    }
+
+    struct ScriptedSearcher {
+        responses: Mutex<std::collections::VecDeque<Vec<Source>>>,
+    }
+
+    impl ScriptedSearcher {
+        fn new(responses: Vec<Vec<Source>>) -> Self {
+            Self {
+                responses: Mutex::new(responses.into()),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl Searcher for ScriptedSearcher {
+        async fn search(&self, _query: &str, _limit: usize) -> Result<Vec<Source>, ResearchError> {
+            let mut responses = self.responses.lock().unwrap();
+            Ok(responses.pop_front().unwrap_or_default())
         }
     }
 
@@ -848,12 +1012,13 @@ mod tests {
 
     #[tokio::test]
     async fn the_report_carries_deterministic_anchors_and_a_digest() {
-        let engine = ResearchEngine::new(
+        let engine = ResearchEngine::with_reader(
             StubSearcher::new(),
             StubCompleter {
                 answer: "{\"claims\":[{\"text\":\"the claim\",\"sources\":[\"S1\"],\"supported\":true}]}"
                     .into(),
             },
+            Box::new(StubReader::new()),
             "test-model",
         );
         let report = engine
@@ -872,13 +1037,14 @@ mod tests {
 
     #[tokio::test]
     async fn a_claim_without_a_known_anchor_is_not_supported() {
-        let engine = ResearchEngine::new(
+        let engine = ResearchEngine::with_reader(
             StubSearcher::new(),
             StubCompleter {
                 answer:
                     "{\"claims\":[{\"text\":\"invented\",\"sources\":[\"S9\"],\"supported\":true}]}"
                         .into(),
             },
+            Box::new(StubReader::new()),
             "test-model",
         );
         let report = engine.run(&ResearchRequest::new("question")).await.unwrap();
@@ -920,5 +1086,196 @@ mod tests {
         );
         let error = engine.run(&ResearchRequest::new("  ")).await.unwrap_err();
         assert!(matches!(error, ResearchError::Invalid(_)));
+    }
+
+    #[tokio::test]
+    async fn a_search_snippet_alone_cannot_support_a_claim() {
+        let engine = ResearchEngine::new(
+            StubSearcher::new(),
+            StubCompleter {
+                answer: "{\"claims\":[{\"text\":\"the claim\",\"sources\":[\"S1\"],\"supported\":true}]}"
+                    .into(),
+            },
+            "test-model",
+        );
+        let report = engine.run(&ResearchRequest::new("question")).await.unwrap();
+
+        assert!(report.claims.is_empty(), "a snippet is not evidence");
+        assert!(report.sources.iter().all(|source| !source.was_read()));
+    }
+
+    #[tokio::test]
+    async fn a_duplicate_page_keeps_one_contiguous_anchor_and_its_richest_metadata() {
+        let searcher = ScriptedSearcher::new(vec![
+            vec![staged_source(
+                "https://example.test/page",
+                "first title",
+                "",
+            )],
+            vec![
+                staged_source("https://www.example.test/page/", "", "the detail"),
+                staged_source("https://example.test/second", "second", "snippet"),
+            ],
+        ]);
+        let engine = ResearchEngine::new(
+            searcher,
+            StubCompleter {
+                answer: "{\"claims\":[]}".into(),
+            },
+            "test-model",
+        );
+        let report = engine.run(&ResearchRequest::new("question")).await.unwrap();
+
+        let anchors: Vec<&str> = report
+            .sources
+            .iter()
+            .map(|source| source.anchor.as_str())
+            .collect();
+        assert_eq!(
+            anchors,
+            ["S1", "S2"],
+            "a dropped duplicate left an anchor gap"
+        );
+        assert_eq!(report.sources[0].title, "first title");
+        assert_eq!(
+            report.sources[0].excerpt, "the detail",
+            "the missing metadata of the first copy must be filled from the duplicate"
+        );
+        assert_eq!(report.sources[0].pass, ResearchPass::Discovery);
+        assert_eq!(report.sources[1].pass, ResearchPass::SpecificEvidence);
+    }
+
+    #[tokio::test]
+    async fn an_unread_source_is_not_checked_and_keeps_the_read_error() {
+        let engine = ResearchEngine::with_reader(
+            StubSearcher::new(),
+            StubCompleter {
+                answer: "{\"claims\":[]}".into(),
+            },
+            Box::new(StubReader::failing()),
+            "test-model",
+        );
+        let report = engine.run(&ResearchRequest::new("question")).await.unwrap();
+
+        assert!(report
+            .sources
+            .iter()
+            .all(|source| source.status == CitationStatus::NotChecked));
+        assert!(report.sources.iter().all(|source| source
+            .read_error
+            .as_deref()
+            .is_some_and(|reason| reason.contains("the page is gone"))));
+        let markdown = report.to_markdown();
+        assert!(markdown.contains("not_checked"));
+        assert!(markdown.contains("not read: search failed: the page is gone"));
+    }
+
+    #[tokio::test]
+    async fn a_read_source_is_unverified_until_a_claim_cites_it() {
+        let engine = ResearchEngine::with_reader(
+            StubSearcher::new(),
+            StubCompleter {
+                answer: "{\"claims\":[{\"text\":\"the claim\",\"sources\":[\"S1\"],\"supported\":true}]}"
+                    .into(),
+            },
+            Box::new(StubReader::new()),
+            "test-model",
+        );
+        let report = engine.run(&ResearchRequest::new("question")).await.unwrap();
+
+        assert_eq!(report.sources[0].status, CitationStatus::Verified);
+        assert!(report.sources[1..]
+            .iter()
+            .all(|source| source.status == CitationStatus::Unverified));
+    }
+
+    #[tokio::test]
+    async fn a_rejected_claim_marks_its_source_unsupported_and_opens_the_contradiction_gap() {
+        let engine = ResearchEngine::with_reader(
+            StubSearcher::new(),
+            StubCompleter {
+                answer: "{\"claims\":[{\"text\":\"the claim\",\"sources\":[\"S3\"],\"supported\":false}]}"
+                    .into(),
+            },
+            Box::new(StubReader::new()),
+            "test-model",
+        );
+        let report = engine.run(&ResearchRequest::new("question")).await.unwrap();
+
+        assert_eq!(
+            report.sources[2].pass,
+            ResearchPass::AdversarialContradiction
+        );
+        assert_eq!(report.sources[2].status, CitationStatus::Unsupported);
+        assert!(report
+            .gaps
+            .iter()
+            .any(|gap| gap.kind == GapKind::UnresolvedContradiction));
+    }
+
+    #[tokio::test]
+    async fn a_source_cited_by_a_supported_and_a_rejected_claim_fails_closed() {
+        let engine = ResearchEngine::with_reader(
+            StubSearcher::new(),
+            StubCompleter {
+                answer: "{\"claims\":[{\"text\":\"yes\",\"sources\":[\"S1\"],\"supported\":true},{\"text\":\"no\",\"sources\":[\"S1\"],\"supported\":false}]}"
+                    .into(),
+            },
+            Box::new(StubReader::new()),
+            "test-model",
+        );
+        let report = engine.run(&ResearchRequest::new("question")).await.unwrap();
+
+        assert_eq!(report.sources[0].status, CitationStatus::Unsupported);
+    }
+
+    #[tokio::test]
+    async fn a_read_that_redirects_cites_the_final_url() {
+        let searcher = ScriptedSearcher::new(vec![vec![staged_source(
+            "https://example.test/old",
+            "title",
+            "snippet",
+        )]]);
+        let engine = ResearchEngine::with_reader(
+            searcher,
+            StubCompleter {
+                answer: "{\"claims\":[]}".into(),
+            },
+            Box::new(StubReader::redirecting("https://final.test/page")),
+            "test-model",
+        );
+        let report = engine.run(&ResearchRequest::new("question")).await.unwrap();
+
+        assert_eq!(report.sources.len(), 1);
+        assert_eq!(report.sources[0].url, "https://final.test/page");
+    }
+
+    #[tokio::test]
+    async fn a_follow_up_that_only_repeats_a_page_addresses_no_gap() {
+        let searcher = ScriptedSearcher::new(vec![
+            vec![staged_source(
+                "https://example.test/page",
+                "title",
+                "snippet",
+            )],
+            Vec::new(),
+            Vec::new(),
+            vec![staged_source(
+                "https://example.test/page",
+                "title",
+                "snippet",
+            )],
+        ]);
+        let engine = ResearchEngine::new(
+            searcher,
+            StubCompleter {
+                answer: "{\"claims\":[]}".into(),
+            },
+            "test-model",
+        );
+        let report = engine.run(&ResearchRequest::new("question")).await.unwrap();
+
+        assert_eq!(report.sources.len(), 1);
+        assert!(report.gaps.iter().all(|gap| !gap.addressed));
     }
 }

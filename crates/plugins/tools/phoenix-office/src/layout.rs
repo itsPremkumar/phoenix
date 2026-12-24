@@ -24,59 +24,78 @@ impl OfficeLayout {
         Self { root: root.into() }
     }
 
+    #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
     }
 
+    #[must_use]
     pub fn dir(&self, relative: &str) -> PathBuf {
         self.root.join(relative)
     }
 
+    #[must_use]
     pub fn open_dir(&self) -> PathBuf {
         self.dir(OPEN)
     }
 
+    #[must_use]
     pub fn resolved_dir(&self) -> PathBuf {
         self.dir(RESOLVED)
     }
 
+    #[must_use]
     pub fn signals_pending_dir(&self) -> PathBuf {
         self.dir(SIGNALS_PENDING)
     }
 
+    #[must_use]
     pub fn signals_expired_dir(&self) -> PathBuf {
         self.dir(SIGNALS_EXPIRED)
     }
 
+    #[must_use]
     pub fn parked_ideas_dir(&self) -> PathBuf {
         self.dir(PARKED_IDEAS)
     }
 
+    #[must_use]
     pub fn decisions_dir(&self) -> PathBuf {
         self.dir(DECISIONS)
     }
 
+    #[must_use]
     pub fn tech_debt_dir(&self) -> PathBuf {
         self.dir(TECH_DEBT)
     }
 
+    #[must_use]
     pub fn calibration_file(&self) -> PathBuf {
         self.dir(CALIBRATION)
     }
 
+    #[must_use]
     pub fn intel_dir(&self) -> PathBuf {
         self.dir(INTEL)
     }
 
+    #[must_use]
     pub fn tasks_dir(&self) -> PathBuf {
         self.dir(TASKS)
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the slug is unusable or too long.
     pub fn record_path(&self, directory: &str, slug: &str) -> Result<PathBuf, LayoutError> {
         let slug = slugify(slug)?;
         Ok(self.dir(directory).join(format!("{slug}.md")))
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the owner, repository or branch slug is unusable
+    /// or too long.
     pub fn readiness_path(
         &self,
         owner: &str,
@@ -94,6 +113,7 @@ impl OfficeLayout {
             .join(format!("{branch}.md")))
     }
 
+    #[must_use]
     pub fn directories(&self) -> Vec<PathBuf> {
         [
             OPEN,
@@ -120,6 +140,10 @@ pub enum LayoutError {
     SlugTooLong(String),
 }
 
+/// # Errors
+///
+/// Returns an error when the title produces no usable slug or the slug exceeds
+/// [`MAX_SLUG_LENGTH`].
 pub fn slugify(title: &str) -> Result<String, LayoutError> {
     let slug = phoenix_utils::text::collapse_slug(title);
     if slug.is_empty() {

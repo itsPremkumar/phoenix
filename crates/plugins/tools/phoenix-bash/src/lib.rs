@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Shell execution settings. The mountable shell tool is registered by
-/// `phoenix-tools`; this crate used to ship a `BashPlugin` whose activate()
+/// `phoenix-tools`; this crate used to ship a `BashPlugin` whose `activate()`
 /// only logged and was never constructed by a host (PA-05).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BashConfig {
@@ -29,7 +29,7 @@ mod tests {
     fn the_default_config_is_self_consistent() {
         let config = BashConfig::default();
         assert!(config.allow_shell);
-        assert!(!config.allowlist.is_empty());
+        assert_ne!(config.allowlist.len(), 0);
         assert!(config.timeout_seconds > 0);
     }
 }

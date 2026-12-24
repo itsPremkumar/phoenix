@@ -318,7 +318,7 @@ async fn run_stream(
     }
 
     if response.status >= 400 {
-        let body = response.read_all_text().await.unwrap_or_default();
+        let body = response.read_all_text().await?;
         let mut error =
             ProviderError::from_http_status_body(response.status, &body, response.headers.clone());
         if let ProviderError::Http(http) = &mut error {

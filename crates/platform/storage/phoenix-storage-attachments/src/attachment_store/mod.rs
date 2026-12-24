@@ -51,6 +51,9 @@ impl fmt::Debug for UploadRequest {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResolveRequest<'a> {
     pub file_id: &'a str,
+    /// The authorized thread scope the attachment must belong to.
+    pub thread_id: &'a str,
+    /// Every supplied tag must match the stored attachment tags.
     pub tags: HashMap<String, String>,
     pub download_url_ttl: Option<Duration>,
 }
@@ -102,12 +105,8 @@ pub struct ImageMetadata {
 
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 pub enum UploadResult {
-    Inline {
-        bytes: Vec<u8>,
-    },
-    File {
-        file_id: String,
-    },
+    Inline { bytes: Vec<u8> },
+    File { file_id: String },
 }
 
 impl fmt::Debug for UploadResult {

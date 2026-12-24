@@ -147,19 +147,68 @@ impl AttachmentStore for SurrealAttachmentStore {
                 updated_at: now,
             };
 
-            let id = RecordId::new(ATTACHMENT_TABLE, file_id.clone());
-            let _: Option<AttachmentRecord> = self
+            let write_result: Result<Option<AttachmentRecord>, _> = self
                 .engine
                 .db()
-                .upsert(id)
-                .content(record)
-                .await
-                .map_err(|error| {
-                    AttachmentStoreError::new(
-                        AttachmentStoreErrorKind::Backend,
-                        format!("cannot store the attachment: {error}"),
-                    )
-                })?;
+                .upsert(RecordId::new(ATTACHMENT_TABLE, file_id.clone()))
+                .content(record.clone())
+                .await;
+
+            if let Err(write_error) = write_result {
+                // Bucket writes are not part of SurrealDB record transactions.
+                // First reconcile the row in case the server committed it but
+                // the response was lost; deleting the object before that read
+                // could leave a durable row pointing at missing bytes.
+                let persisted: Result<Option<AttachmentRecord>, _> = self
+                    .engine
+                    .db()
+                    .select(RecordId::new(ATTACHMENT_TABLE, file_id.clone()))
+                    .await;
+                match persisted {
+                    Ok(Some(stored)) if same_attachment_record(&stored, &record) => {
+                        return Ok(UploadResult::File { file_id });
+                    }
+                    Ok(Some(_)) => {
+                        return Err(AttachmentStoreError::new(
+                            AttachmentStoreErrorKind::Backend,
+                            format!(
+                                "cannot store attachment `{file_id}`: {write_error}; a different row exists and the bucket object was retained for reconciliation"
+                            ),
+                        ));
+                    }
+                    Err(read_error) => {
+                        return Err(AttachmentStoreError::new(
+                            AttachmentStoreErrorKind::Backend,
+                            format!(
+                                "cannot store attachment `{file_id}`: {write_error}; the commit outcome could not be verified ({read_error}), so the bucket object was retained for reconciliation"
+                            ),
+                        ));
+                    }
+                    Ok(None) => {
+                        if !write_failure_is_definitive(&write_error) {
+                            return Err(AttachmentStoreError::new(
+                                AttachmentStoreErrorKind::Backend,
+                                format!(
+                                    "cannot store attachment `{file_id}`: {write_error}; the commit outcome is ambiguous, so the bucket object was retained for reconciliation"
+                                ),
+                            ));
+                        }
+                        let cleanup = self.bucket.delete_file(&bucket_key).await;
+                        let detail = match cleanup {
+                            Ok(()) => format!(
+                                "cannot store attachment `{file_id}`: {write_error}; the uploaded bucket object was removed"
+                            ),
+                            Err(cleanup_error) => format!(
+                                "cannot store attachment `{file_id}`: {write_error}; removing the uploaded bucket object also failed ({cleanup_error})"
+                            ),
+                        };
+                        return Err(AttachmentStoreError::new(
+                            AttachmentStoreErrorKind::Backend,
+                            detail,
+                        ));
+                    }
+                }
+            }
 
             Ok(UploadResult::File { file_id })
         })
@@ -271,6 +320,36 @@ impl AttachmentStore for SurrealAttachmentStore {
     }
 }
 
+fn same_attachment_record(stored: &AttachmentRecord, expected: &AttachmentRecord) -> bool {
+    stored.file_id == expected.file_id
+        && stored.thread_id == expected.thread_id
+        && stored.ephemeral == expected.ephemeral
+        && stored.file_name == expected.file_name
+        && stored.tags_json == expected.tags_json
+        && stored.data == expected.data
+        && stored.file_ref == expected.file_ref
+        && stored.size_bytes == expected.size_bytes
+        && stored.created_at == expected.created_at
+        && stored.updated_at == expected.updated_at
+}
+
+fn write_failure_is_definitive(error: &surrealdb::Error) -> bool {
+    use surrealdb::types::{ErrorDetails, QueryError};
+
+    matches!(
+        error.details(),
+        ErrorDetails::Validation(_)
+            | ErrorDetails::Configuration(_)
+            | ErrorDetails::NotAllowed(_)
+            | ErrorDetails::NotFound(_)
+            | ErrorDetails::AlreadyExists(_)
+            | ErrorDetails::Thrown
+            | ErrorDetails::Query(Some(
+                QueryError::NotExecuted | QueryError::TransactionConflict
+            ))
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -279,6 +358,37 @@ mod tests {
     use crate::bucket_store::DEFAULT_BUCKET;
 
     use super::*;
+
+    #[test]
+    fn attachment_cleanup_requires_a_definitive_record_write_failure() {
+        use surrealdb::types::QueryError;
+
+        let thrown = surrealdb::Error::thrown("the attachment event rejected the row".to_string());
+        let not_executed = surrealdb::Error::query(
+            "the attachment write was not executed".to_string(),
+            QueryError::NotExecuted,
+        );
+        let transaction_conflict = surrealdb::Error::query(
+            "the attachment transaction conflicted".to_string(),
+            QueryError::TransactionConflict,
+        );
+        let cancelled = surrealdb::Error::query(
+            "the attachment write was cancelled".to_string(),
+            QueryError::Cancelled,
+        );
+        let timed_out = surrealdb::Error::query(
+            "the attachment write timed out".to_string(),
+            QueryError::TimedOut {
+                duration: Duration::from_secs(1),
+            },
+        );
+
+        assert!(write_failure_is_definitive(&thrown));
+        assert!(write_failure_is_definitive(&not_executed));
+        assert!(write_failure_is_definitive(&transaction_conflict));
+        assert!(!write_failure_is_definitive(&cancelled));
+        assert!(!write_failure_is_definitive(&timed_out));
+    }
 
     /// The isolated test store does not allowlist a folder for `file:` buckets
     /// (`SURREAL_BUCKET_FOLDER_ALLOWLIST`), so a durable bucket cannot be
@@ -577,6 +687,47 @@ mod tests {
             }
         };
         assert_eq!(error.kind(), AttachmentStoreErrorKind::Backend);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn upload_removes_bucket_file_when_the_record_write_fails(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use crate::engine::value;
+
+        let engine = isolated_engine_with_bucket().await?;
+        let store = SurrealAttachmentStore::from_engine(engine.clone()).await?;
+        engine
+            .execute(
+                "DEFINE EVENT IF NOT EXISTS injected_attachment_create_failure \
+                 ON TABLE attachment WHEN $event = 'CREATE' \
+                 THEN { THROW 'injected attachment creation failure'; };",
+            )
+            .await?;
+
+        let result = store.upload(upload_request(b"orphan cleanup")).await;
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => {
+                return Err(std::io::Error::other(
+                    "the injected attachment write failure was reported as success",
+                )
+                .into());
+            }
+        };
+        assert_eq!(error.kind(), AttachmentStoreErrorKind::Backend);
+        assert!(
+            error.to_string().contains("bucket object was removed"),
+            "cleanup success should be included in the upload error: {error}"
+        );
+
+        let remaining: Vec<i64> = engine
+            .query_with(
+                "RETURN array::len(file::list($bucket, {}));",
+                vec![("bucket", value(DEFAULT_BUCKET.to_string()))],
+            )
+            .await?;
+        assert_eq!(remaining, [0], "no bucket object should remain orphaned");
         Ok(())
     }
 

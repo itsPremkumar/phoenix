@@ -119,7 +119,10 @@ impl RecipeRunner {
         let mut final_output: Option<String> = None;
         if let Some(run_id) = run_id {
             if let Some(record) = self.agent.store().get_recipe_run(run_id).await? {
-                for state in record.try_step_states().map_err(phoenix_core::PhoenixError::from)? {
+                for state in record
+                    .try_step_states()
+                    .map_err(phoenix_core::PhoenixError::from)?
+                {
                     if state.succeeded {
                         finished.insert(state.id.clone());
                         outcomes.push(RecipeStepOutcome {

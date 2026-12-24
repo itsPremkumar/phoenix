@@ -172,7 +172,7 @@ mod tests {
     fn serializes_as_prefixed_string() {
         let id = ThreadId::new();
         let json = serde_json::to_string(&id).unwrap();
-        assert_eq!(json, format!("\"{}\"", id));
+        assert_eq!(json, format!("\"{id}\""));
         let back: ThreadId = serde_json::from_str(&json).unwrap();
         assert_eq!(id, back);
     }

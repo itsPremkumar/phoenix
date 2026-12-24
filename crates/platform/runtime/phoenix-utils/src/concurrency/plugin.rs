@@ -21,9 +21,8 @@ impl ConcurrencyPlugin {
     fn routes() -> axum::Router {
         let intake = crate::concurrency::TaskIntakeQueue::default();
         let scheduler = std::sync::Arc::new(crate::concurrency::DagScheduler::new(intake.clone()));
-        let pools = crate::concurrency::WorkerPoolManager::new(
-            crate::concurrency::WorkerPoolConfig::default(),
-        );
+        let pool_config = crate::concurrency::WorkerPoolConfig::default();
+        let pools = crate::concurrency::WorkerPoolManager::new(&pool_config);
         let backpressure =
             std::sync::Arc::new(crate::concurrency::DynamicBackpressureController::default());
         let leases = std::sync::Arc::new(crate::concurrency::LeaseManager::default());

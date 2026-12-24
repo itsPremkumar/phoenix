@@ -70,7 +70,7 @@ pub enum EffectiveTrustClass {
     System,
 }
 ";
-        let problems = check_file(std::path::Path::new("trust.rs"), source);
+        let problems = check_file(Path::new("trust.rs"), source);
         assert_eq!(problems.len(), 1);
         assert!(problems[0].contains("EffectiveTrustClass"));
     }
@@ -83,7 +83,8 @@ pub enum EffectiveTrustClass {
     System,
 }
 ";
-        assert!(check_file(std::path::Path::new("trust.rs"), source).is_empty());
+        let problems = check_file(Path::new("trust.rs"), source);
+        assert_eq!(problems, Vec::<String>::new());
     }
 
     #[test]
@@ -94,6 +95,7 @@ pub enum SomethingElse {
     A,
 }
 ";
-        assert!(check_file(std::path::Path::new("trust.rs"), source).is_empty());
+        let problems = check_file(Path::new("trust.rs"), source);
+        assert_eq!(problems, Vec::<String>::new());
     }
 }

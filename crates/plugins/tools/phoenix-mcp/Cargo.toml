@@ -53,3 +53,6 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 umya-spreadsheet = { version = "4.0.0-beta.1", default-features = false, optional = true }
 shell-words = "1"
 process-wrap = { version = "11", default-features = false, features = ["std", "process-session"] }
+
+[lints]
+workspace = true

@@ -2,8 +2,6 @@ pub mod memory;
 #[cfg(feature = "surrealdb")]
 pub mod surrealdb;
 
-#[cfg(feature = "surrealdb")]
-use ::surrealdb::types::SurrealValue;
 use async_trait::async_trait;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};

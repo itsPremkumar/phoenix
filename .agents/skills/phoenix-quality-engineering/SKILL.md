@@ -7,7 +7,7 @@ description: >-
   automation, proactive agents, recovery drills and release evidence. Supports
   scoped fixes and resuming multi-session engineering campaigns.
 metadata:
-  version: "3.1.0"
+  version: "3.2.0"
 ---
 
 # Phoenix quality engineering
@@ -108,6 +108,7 @@ acceptance checks and a single integrator. Serialize Cargo and isolated DB use.
 | Sequential live prompts, screenshots and grading | [D1–D10](references/journeys.md) |
 | Worker coordination, budgets and recovery | [F1–F10](references/coordination.md) |
 | RELEASE GATE, evidence, promotion and rollback | [G1–G11](references/evidence.md) |
+| Full-project sweeps and production-readiness reviews | [Phoenix quality gates](references/quality-gates.md) |
 | Historical paths and command examples to recheck | [G12–G14](references/snapshot.md) |
 | Further reading | [E1–E2](references/sources.md) |
 

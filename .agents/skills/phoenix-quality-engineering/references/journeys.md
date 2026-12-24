@@ -117,8 +117,9 @@ content, and redacted excerpts.
 
 Maintain prompts as version-controlled test fixtures, for example
 `qa/prompts/live-chat/manifest.yaml` and one file per scenario. Each scenario
-must define ID, category, exact prompt, setup, expected behavior, assertions,
-timeout, allowed tools/providers, cleanup, and evidence requirements. Avoid
+must define ID, category, exact prompt, setup, expected behavior, expected tool
+calls, forbidden actions, assertions, timeout, allowed tools/providers, cleanup,
+and evidence requirements. Avoid
 hard-coding a provider-specific answer where nondeterminism is expected; assert
 behavior and quality criteria instead.
 
@@ -190,6 +191,9 @@ defect.
   resource limits, timeout, output capture, and no host escape.
 - Ask for an MCP-connected tool task; verify server discovery, schema
   validation, permission grant, call, result, error propagation, and teardown.
+- Ask the agent to create a small reusable skill from a repeated procedure, then
+  load and apply it in a fresh conversation; verify registration, scope,
+  provenance, and that the skill grants no new permissions.
 - Test missing plugin, disabled plugin, incompatible plugin version, invalid
   schema, permission denied, plugin crash, timeout, retry, and malformed tool
   output.
@@ -208,6 +212,9 @@ defect.
   verify downstream steps are updated without losing unrelated constraints.
 - Verify tool ordering, dependency handling, checkpoints, final synthesis, and
   no premature "done" status.
+- Ask for a task that must be decomposed and delegated to two subagents and then
+  synthesized; verify parent/child lineage, one owner per subtask, and that the
+  parent's summary matches the children's actual results.
 
 **Level 6 - Streaming, cancellation, retries, and recovery**
 
@@ -222,6 +229,9 @@ defect.
   and no duplicate tool side effects.
 - Test double-click send, Enter plus click race, rapid navigation, and repeated
   cancel.
+- Trigger an approval-required action, approve it, then change the input before
+  execution; verify a new decision is required and no effect runs under the old
+  approval. Repeat with cancellation while the approval is pending.
 
 **Level 7 - Concurrency and state isolation**
 
@@ -371,6 +381,8 @@ prompt as a first-class test case:
 - Submitted at / terminal at: <UTC timestamps>
 - Time to first token / total duration: <measurements>
 - Expected assertions: <list>
+- Expected tool calls: <list>
+- Actual tool calls: <list>
 - Actual assertions: <pass/fail details>
 - Browser artifacts: <screenshot, trace, console, network paths>
 - Backend artifacts: <logs, spans, metrics paths>
@@ -379,6 +391,8 @@ prompt as a first-class test case:
 - Fix commit: <sha or pending>
 - Reverification attempts: <count and results>
 - Independent verifier: <agent ID>
+- Failure classification: <product | harness | environment | provider | inconclusive>
+- Next action: <repair | retest | escalate | none>
 - Next allowed scenario: <scenario ID only after PASS>
 ```
 

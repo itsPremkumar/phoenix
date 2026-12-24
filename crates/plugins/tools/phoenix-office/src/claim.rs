@@ -19,6 +19,7 @@ pub struct ClaimLedger {
 }
 
 impl ClaimLedger {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             claims: Mutex::new(Vec::new()),
@@ -77,7 +78,7 @@ impl ClaimLedger {
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Claim>> {
         self.claims
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -98,6 +99,7 @@ fn normalise(text: &str) -> String {
     output.trim().to_string()
 }
 
+#[must_use]
 pub fn contains_confirmation(text: &str) -> bool {
     let lowered = text.to_lowercase();
     CONFIRMATION_PHRASES.iter().any(|phrase| {
@@ -109,15 +111,13 @@ pub fn contains_confirmation(text: &str) -> bool {
                 || !lowered[..absolute]
                     .chars()
                     .next_back()
-                    .map(char::is_alphanumeric)
-                    .unwrap_or(false);
+                    .is_some_and(char::is_alphanumeric);
             let after = absolute + needle.len();
             let after_ok = after >= lowered.len()
                 || !lowered[after..]
                     .chars()
                     .next()
-                    .map(char::is_alphanumeric)
-                    .unwrap_or(false);
+                    .is_some_and(char::is_alphanumeric);
             if before_ok && after_ok {
                 return true;
             }
@@ -127,6 +127,7 @@ pub fn contains_confirmation(text: &str) -> bool {
     })
 }
 
+#[must_use]
 pub fn unfulfilled_confirmation(text: &str, pending: &[Claim]) -> Option<Claim> {
     if pending.is_empty() {
         return None;
@@ -174,7 +175,7 @@ mod tests {
     fn an_unrelated_write_resolves_nothing() {
         let ledger = ClaimLedger::new();
         ledger.begin("ship the release");
-        assert!(ledger.resolve_matching("write a haiku").is_empty());
+        assert_eq!(ledger.resolve_matching("write a haiku").len(), 0);
         assert_eq!(ledger.pending().len(), 1);
     }
 

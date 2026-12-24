@@ -196,6 +196,9 @@ pub struct ToolPolicyConfig {
     pub stt_endpoint: Option<String>,
     pub stt_model: String,
     pub stt_api_key: Option<phoenix_security::Secret>,
+    /// The local speech engines the voice plugin built, when the host
+    /// supplies them; the speech tools try them before any HTTP endpoint.
+    pub local_speech: LocalSpeechHandle,
     pub deep_research_enabled: bool,
     /// Phoenix Link — worldwide E2E agent-to-agent messaging (gated network tool).
     pub phoenix_link_enabled: bool,
@@ -230,6 +233,34 @@ pub struct ToolPolicyConfig {
 pub struct ToolBundlePlugin {
     manifest: PluginManifest,
     tools: Vec<Arc<dyn PhoenixTool>>,
+}
+
+/// Feature-independent carrier for the host's local speech engines.
+///
+/// The tool-policy and composition signatures must not depend on the
+/// `multimodal` feature: callers built with different feature sets share them
+/// and Cargo unifies features per build. With `multimodal` compiled in the
+/// handle carries the engines the voice plugin built; otherwise it stays
+/// empty and the audio tools simply see none.
+#[derive(Clone, Debug, Default)]
+pub struct LocalSpeechHandle {
+    #[cfg(feature = "multimodal")]
+    speech: Option<Arc<audio::LocalSpeech>>,
+}
+
+impl LocalSpeechHandle {
+    /// Carry the host's engines into the audio tools.
+    #[cfg(feature = "multimodal")]
+    pub fn new(speech: Arc<audio::LocalSpeech>) -> Self {
+        Self { speech: Some(speech) }
+    }
+
+    /// The engines, when this build has the multimodal stack and the host
+    /// supplied them.
+    #[cfg(feature = "multimodal")]
+    pub fn speech(&self) -> Option<&Arc<audio::LocalSpeech>> {
+        self.speech.as_ref()
+    }
 }
 
 impl ToolBundlePlugin {
@@ -456,6 +487,13 @@ fn strictest_decision(left: ToolDecision, right: ToolDecision) -> ToolDecision {
     }
 }
 
+/// True when the host supplied local speech engines. They enable the speech
+/// tools without a remote endpoint: inference runs in-process, free and offline.
+#[cfg(feature = "multimodal")]
+fn local_speech_configured(config: &ToolPolicyConfig) -> bool {
+    config.local_speech.speech().is_some()
+}
+
 #[cfg(feature = "multimodal")]
 fn audio_config(config: &ToolPolicyConfig) -> audio::AudioConfig {
     audio::AudioConfig {
@@ -475,8 +513,11 @@ fn audio_config(config: &ToolPolicyConfig) -> audio::AudioConfig {
             .filter(|secret| !secret.is_empty())
             .map(|secret| secret.expose().to_string()),
         // Local speech engines are owned by the voice plugin and wired in the
-        // CLI, not carried on the tool policy configuration.
-        local: None,
+        // CLI; the handle carries them when this build has the multimodal stack.
+        local: config
+            .local_speech
+            .speech()
+            .map(|speech| speech.as_ref().clone()),
     }
 }
 
@@ -572,18 +613,21 @@ fn build_toolsets(config: &ToolPolicyConfig) -> ToolsetRegistry {
 fn allowed_tools(
     config: &ToolPolicyConfig,
 ) -> Result<Option<std::collections::BTreeSet<String>>, String> {
-    let Some(selection) = config.enabled_toolsets.as_ref() else {
+    if config.enabled_toolsets.is_none() && config.disabled_toolsets.is_empty() {
         return Ok(None);
-    };
-    let registry = build_toolsets(config);
-    let mut allowed = std::collections::BTreeSet::new();
-    for name in selection {
-        let tools = registry
-            .resolve(name)
-            .map_err(|error| format!("toolset selection is invalid: {error}"))?;
-        allowed.extend(tools);
     }
-    Ok(Some(allowed))
+    let registry = build_toolsets(config);
+    if let Some(selection) = &config.enabled_toolsets {
+        for name in selection {
+            registry
+                .resolve(name)
+                .map_err(|error| format!("toolset selection is invalid: {error}"))?;
+        }
+    }
+    registry
+        .resolve_active()
+        .map(Some)
+        .map_err(|error| format!("toolset selection is invalid: {error}"))
 }
 
 impl ToolPolicyConfig {
@@ -638,12 +682,20 @@ fn opt_in_web_and_browser_specs(config: &ToolPolicyConfig) -> Vec<ToolSpec> {
     specs
 }
 
-fn build_live_web(config: &ToolPolicyConfig) -> Option<std::sync::Arc<phoenix_web::LiveWeb>> {
+fn build_live_web(
+    config: &ToolPolicyConfig,
+) -> Result<Option<std::sync::Arc<phoenix_web::LiveWeb>>, String> {
     if !config.web_enabled() {
-        return None;
+        return Ok(None);
     }
-    let options = config.web.to_web_options();
-    crate::web::live_web(&options).ok().map(std::sync::Arc::new)
+    let options = config
+        .web
+        .to_web_options()
+        .map_err(|error| format!("invalid live web configuration: {error}"))?;
+    crate::web::live_web(&options)
+        .map(std::sync::Arc::new)
+        .map(Some)
+        .map_err(|error| format!("cannot initialize the live web client: {error}"))
 }
 
 pub fn untrusted_mcp_refusal(
@@ -770,15 +822,15 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
         ),
         #[cfg(feature = "multimodal")]
         (
-            config.tts_enabled,
+            config.tts_enabled || local_speech_configured(config),
             audio::TTS_TOOL,
-            "text-to-speech was explicitly enabled in [tools] tts",
+            "text-to-speech was explicitly enabled in [tools] tts or the local speech engine is configured",
         ),
         #[cfg(feature = "multimodal")]
         (
-            config.stt_enabled,
+            config.stt_enabled || local_speech_configured(config),
             audio::STT_TOOL,
-            "transcription was explicitly enabled in [tools] stt",
+            "transcription was explicitly enabled in [tools] stt or the local speech engine is configured",
         ),
     ] {
         if !enabled {
@@ -1366,7 +1418,7 @@ impl ToolRegistry {
             mixture_models: config.mixture_models.clone(),
             syntax_guard: config.syntax_guard,
             web_search_backend: config.web_search_backend.clone(),
-            web: build_live_web(config),
+            web: build_live_web(config)?,
             models: None,
             image_model_id: config
                 .image_model_id
@@ -1635,11 +1687,11 @@ impl ToolRegistry {
             specs.push(vision::spec());
         }
         #[cfg(feature = "multimodal")]
-        if config.tts_enabled {
+        if config.tts_enabled || local_speech_configured(config) {
             specs.push(audio::tts_spec());
         }
         #[cfg(feature = "multimodal")]
-        if config.stt_enabled {
+        if config.stt_enabled || local_speech_configured(config) {
             specs.push(audio::stt_spec());
         }
         #[cfg(feature = "computer")]
@@ -1839,7 +1891,7 @@ impl ToolRegistry {
             mixture_models: config.mixture_models.clone(),
             syntax_guard: config.syntax_guard,
             web_search_backend: config.web_search_backend.clone(),
-            web: build_live_web(config),
+            web: build_live_web(config)?,
             models: None,
             image_model_id: config
                 .image_model_id
@@ -2402,12 +2454,20 @@ impl ToolRegistry {
 
     fn narrowed_specs(&self) -> Vec<ToolSpec> {
         let policy_visible = self.specs();
+        policy_visible
+            .into_iter()
+            .filter(|spec| self.toolset_allows(&spec.name))
+            .collect()
+    }
+
+    fn toolset_allows(&self, name: &str) -> bool {
         match &self.allowed_tools {
-            Some(allowed_names) => policy_visible
-                .into_iter()
-                .filter(|spec| allowed_names.contains(&spec.name))
-                .collect(),
-            None => policy_visible,
+            Some(allowed_names) => {
+                allowed_names.contains(name)
+                    || name == REQUEST_PERMISSIONS_TOOL
+                    || is_bridge_tool(name)
+            }
+            None => true,
         }
     }
 
@@ -2464,11 +2524,11 @@ impl ToolRegistry {
         if spec.name == tool_search::TOOL_CALL_NAME {
             if let Some(inner) = arguments.get("name").and_then(Value::as_str) {
                 if let Some(inner_spec) = self
-                    .specs
-                    .iter()
+                    .narrowed_specs()
+                    .into_iter()
                     .find(|inner_spec| inner_spec.name == inner)
                 {
-                    return match self.policy.evaluate(inner_spec) {
+                    return match self.policy.evaluate(&inner_spec) {
                         ToolDecision::Deny { reason } => ToolDecision::Deny { reason },
                         ToolDecision::Ask { .. } => ToolDecision::Ask {
                             reason: format!(
@@ -2645,6 +2705,18 @@ impl ToolRegistry {
                 result: ToolCallResult::Denied { reason },
             });
         };
+        if !self.toolset_allows(&tool) {
+            let reason = format!("tool `{tool}` is not in the active toolsets");
+            return Err(ToolOutcome {
+                call_id,
+                tool,
+                decision: ToolDecision::Deny {
+                    reason: reason.clone(),
+                },
+                approval,
+                result: ToolCallResult::Denied { reason },
+            });
+        }
         if let Err(reason) = self.check_host_constraints(invocation, &spec) {
             return Err(ToolOutcome {
                 call_id,
@@ -3010,7 +3082,7 @@ impl ToolRegistry {
             .min(self.tool_search.max_search_limit)
             .max(1);
         let catalogue: Vec<ToolSpec> = self
-            .specs()
+            .narrowed_specs()
             .into_iter()
             .filter(|spec| !is_bridge_tool(&spec.name))
             .collect();
@@ -3040,7 +3112,7 @@ impl ToolRegistry {
             return ToolOutput::error("`name` is required");
         };
         let Some(spec) = self
-            .specs()
+            .narrowed_specs()
             .into_iter()
             .find(|spec| spec.name == name && !is_bridge_tool(&spec.name))
         else {
@@ -3068,7 +3140,7 @@ impl ToolRegistry {
             Some(_) => return ToolOutput::error("`arguments` must be a JSON object"),
         };
         if !self
-            .specs()
+            .narrowed_specs()
             .iter()
             .any(|spec| spec.name == name && !is_bridge_tool(&spec.name))
         {
@@ -3086,13 +3158,7 @@ impl ToolRegistry {
 
     #[cfg(feature = "code-mode")]
     pub fn code_mode_catalog(&self) -> Vec<phoenix_code_mode::CallableTool> {
-        let mut specs: Vec<ToolSpec> = self
-            .specs
-            .iter()
-            .filter(|spec| !matches!(self.policy.evaluate(spec), ToolDecision::Deny { .. }))
-            .cloned()
-            .collect();
-        specs.extend(self.external_tool_specs());
+        let specs = self.narrowed_specs();
         code_mode::catalog(&specs)
     }
 
@@ -8021,6 +8087,24 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     #[test]
+    fn live_web_initialization_errors_are_not_reported_as_disabled() {
+        let config = ToolPolicyConfig {
+            web: crate::web::WebStackConfig {
+                enabled: true,
+                user_agent: Some("Phoenix\nInvalid agent".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let result = ToolRegistry::with_policy(&config);
+        assert!(matches!(
+            result,
+            Err(error) if error.contains("cannot initialize the live web client")
+        ));
+    }
+
+    #[test]
     fn permission_requests_require_approval_and_validated_capabilities() {
         let supported = json!({"permissions": ["escalated_shell"]});
         assert!(execute_request_permissions(&supported, ApprovalState::NotRequired).is_error);
@@ -11568,6 +11652,88 @@ mod tests {
         assert!(registry.specs().iter().any(|spec| spec.name == "fs_write"));
     }
 
+    #[cfg(feature = "code-mode")]
+    #[test]
+    fn code_mode_catalog_obeys_the_active_toolset_selection() -> Result<(), String> {
+        let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![directory.path().to_path_buf()],
+            enabled_toolsets: Some(vec!["read".into()]),
+            ..Default::default()
+        })?;
+        let names: std::collections::BTreeSet<String> = registry
+            .code_mode_catalog()
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect();
+
+        if !names.contains("fs_read") {
+            return Err("code mode omitted the selected read tool".into());
+        }
+        if names.contains("fs_write") {
+            return Err("code mode exposed the unselected write tool".into());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_unselected_tool_cannot_be_discovered_or_invoked() -> Result<(), String> {
+        let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![directory.path().to_path_buf()],
+            enabled_toolsets: Some(vec!["read".into()]),
+            tool_search: ToolSearchConfig {
+                mode: ToolSearchMode::On,
+                ..Default::default()
+            },
+            ..Default::default()
+        })?;
+
+        if registry
+            .visible_specs()
+            .iter()
+            .any(|spec| spec.name == "fs_write")
+        {
+            return Err("the unselected write tool was sent to the model".into());
+        }
+        if registry
+            .execute_tool_search(&json!({"query": "fs_write"}))
+            .content
+            .contains("fs_write")
+        {
+            return Err("tool search returned the unselected write tool".into());
+        }
+        if !registry
+            .execute_tool_describe(&json!({"name": "fs_write"}))
+            .content
+            .contains("no tool named")
+        {
+            return Err("tool description exposed the unselected write tool".into());
+        }
+        if !registry
+            .execute_tool_call(
+                &json!({"name": "fs_write", "arguments": {}}),
+                ApprovalState::NotRequired,
+            )
+            .await
+            .content
+            .contains("no tool named")
+        {
+            return Err("the deferred call bridge exposed the unselected write tool".into());
+        }
+        let Some(outcome) = registry.preflight(&ToolInvocation::new(
+            "unselected-write",
+            "fs_write",
+            json!({}),
+        )) else {
+            return Err("the tool registry authorized the unselected write tool".into());
+        };
+        if !matches!(outcome.result, ToolCallResult::Denied { .. }) {
+            return Err("the unselected write tool was not denied".into());
+        }
+        Ok(())
+    }
+
     #[test]
     fn an_unknown_toolset_in_the_selection_is_refused_at_build_time() {
         let dir = tempfile::tempdir().unwrap();
@@ -11607,6 +11773,8 @@ mod tests {
         let resolved = registry.toolsets().resolve_active().unwrap();
         assert!(!resolved.contains("memory_read"));
         assert!(resolved.contains("fs_read"));
+        assert!(!registry.toolset_allows("memory_read"));
+        assert!(registry.toolset_allows("fs_read"));
     }
 
     #[test]

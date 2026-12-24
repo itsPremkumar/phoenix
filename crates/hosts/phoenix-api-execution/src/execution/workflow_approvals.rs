@@ -8,6 +8,7 @@
 //! fail with a typed error instead of opening the gate.
 
 use phoenix_core::{PhoenixError, Result};
+use phoenix_security::identity::PrincipalKind;
 use phoenix_storage_surrealdb::{
     WorkflowApprovalCommit, WorkflowApprovalCommitOutcome, WorkflowRepository, WorkflowRunEventRow,
     WorkflowRunUpdate,
@@ -91,7 +92,9 @@ pub async fn decide_approval(
     run_id: &str,
     node_id: &str,
     decision: ApprovalDecision,
-    expected_revision: Option<i64>,
+    expected_revision: i64,
+    actor_id: &str,
+    actor_kind: PrincipalKind,
     note: Option<&str>,
 ) -> Result<ApprovalOutcome> {
     // Read the event log BEFORE the run row: the decision binds to the
@@ -134,9 +137,9 @@ pub async fn decide_approval(
             "the run has no current waiting step for this node; advance it first".to_string(),
         )
     })?;
-    if let Some(expected) = expected_revision.filter(|expected| *expected != awaiting_seq) {
+    if expected_revision != awaiting_seq {
         return Err(PhoenixError::Conflict(format!(
-            "stale approval: the current waiting step is revision {awaiting_seq}, not {expected}"
+            "stale approval: the current waiting step is revision {awaiting_seq}, not {expected_revision}"
         )));
     }
     if let Some(existing) = ledger.decision(awaiting_seq) {
@@ -178,6 +181,8 @@ pub async fn decide_approval(
         payload: json!({
             "node": node_id,
             "decision": decision.as_str(),
+            "actor_id": actor_id,
+            "actor_kind": actor_kind,
             "awaiting_seq": awaiting_seq,
             "reason": reason,
         })
@@ -500,7 +505,9 @@ mod tests {
         }
         async fn append_workflow_run_event(&self, event: &WorkflowRunEventRow) -> Result<i64> {
             if self.fail_appends.load(Ordering::SeqCst) {
-                return Err(PhoenixError::Storage("injected approval write failure".into()));
+                return Err(PhoenixError::Storage(
+                    "injected approval write failure".into(),
+                ));
             }
             let mut events = self
                 .events
@@ -529,11 +536,7 @@ mod tests {
             run_id: &str,
             limit: usize,
         ) -> Result<Vec<WorkflowRunEventRow>> {
-            Ok(self
-                .events_for(run_id)
-                .into_iter()
-                .take(limit)
-                .collect())
+            Ok(self.events_for(run_id).into_iter().take(limit).collect())
         }
         async fn insert_workflow_trigger(&self, _row: &WorkflowTriggerRow) -> Result<()> {
             unmodelled()
@@ -567,10 +570,7 @@ mod tests {
         async fn delete_workflow_trigger(&self, _id: &str) -> Result<bool> {
             unmodelled()
         }
-        async fn insert_workflow_quarantine(
-            &self,
-            _row: &WorkflowQuarantineRow,
-        ) -> Result<()> {
+        async fn insert_workflow_quarantine(&self, _row: &WorkflowQuarantineRow) -> Result<()> {
             unmodelled()
         }
         async fn list_workflow_quarantine(
@@ -591,10 +591,7 @@ mod tests {
         async fn insert_workflow_worktree(&self, _row: &WorkflowWorktreeRow) -> Result<()> {
             unmodelled()
         }
-        async fn list_workflow_worktrees(
-            &self,
-            _run_id: &str,
-        ) -> Result<Vec<WorkflowWorktreeRow>> {
+        async fn list_workflow_worktrees(&self, _run_id: &str) -> Result<Vec<WorkflowWorktreeRow>> {
             unmodelled()
         }
         async fn release_workflow_worktree(&self, _run_id: &str, _node: &str) -> Result<bool> {
@@ -646,7 +643,17 @@ mod tests {
         decision: &str,
     ) -> Result<ApprovalOutcome> {
         let decision = parse_decision(&json!({"decision": decision})).expect("a known decision");
-        decide_approval(repository, "run-1", "node-a", decision, None, None).await
+        decide_approval(
+            repository,
+            "run-1",
+            "node-a",
+            decision,
+            1,
+            "owner-1",
+            PrincipalKind::Session,
+            None,
+        )
+        .await
     }
 
     #[test]
@@ -682,7 +689,16 @@ mod tests {
         let events = repository.events_for("run-1");
         assert_eq!(events.len(), 2);
         assert_eq!(events[1].id, "wre_appr_run-1_1");
-        assert!(decide(&repository, "approved").await.is_err(), "no double approval");
+        let payload = serde_json::from_str::<Value>(&events[1].payload);
+        assert!(payload.is_ok(), "approval event payload must be valid JSON");
+        if let Ok(payload) = payload.as_ref() {
+            assert_eq!(payload["actor_id"], "owner-1");
+            assert_eq!(payload["actor_kind"], "session");
+        }
+        assert!(
+            decide(&repository, "approved").await.is_err(),
+            "no double approval"
+        );
     }
 
     #[tokio::test]
@@ -693,7 +709,9 @@ mod tests {
             "run-1",
             "node-a",
             ApprovalDecision::Approved,
-            Some(0),
+            0,
+            "owner-1",
+            PrincipalKind::Session,
             None,
         )
         .await
@@ -721,7 +739,9 @@ mod tests {
             "run-1",
             "node-b",
             ApprovalDecision::Approved,
-            None,
+            1,
+            "owner-1",
+            PrincipalKind::Session,
             None,
         )
         .await
@@ -768,7 +788,9 @@ mod tests {
             "run-1",
             "node-a",
             decision,
-            None,
+            1,
+            "owner-1",
+            PrincipalKind::Session,
             Some("  too risky  "),
         )
         .await

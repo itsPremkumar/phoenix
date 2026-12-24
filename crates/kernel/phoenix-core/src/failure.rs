@@ -163,15 +163,18 @@ impl NodeFailureClass {
 pub fn classify(error: &PhoenixError) -> NodeFailureClass {
     match error {
         PhoenixError::Config(_) => NodeFailureClass::ConfigurationError,
-        PhoenixError::Invalid(_) => NodeFailureClass::InvalidInput,
+        PhoenixError::Invalid(_)
+        | PhoenixError::Conflict(_)
+        | PhoenixError::UnsupportedCapability { .. }
+        | PhoenixError::Serde(_) => NodeFailureClass::InvalidInput,
         PhoenixError::NotFound { .. } => NodeFailureClass::NotFound,
-        PhoenixError::Storage(_) => NodeFailureClass::StorageError,
+        PhoenixError::Storage(_) | PhoenixError::Io(_) => NodeFailureClass::StorageError,
         PhoenixError::Provider {
             status, retryable, ..
         } => {
             if *retryable {
                 NodeFailureClass::ProviderUnavailable
-            } else if matches!(status, Some(401) | Some(403)) {
+            } else if matches!(status, Some(401 | 403)) {
                 NodeFailureClass::Auth
             } else if matches!(status, Some(429)) {
                 NodeFailureClass::RateLimit
@@ -189,13 +192,9 @@ pub fn classify(error: &PhoenixError) -> NodeFailureClass {
                 NodeFailureClass::ToolDenied
             }
         }
-        PhoenixError::Conflict(_) => NodeFailureClass::InvalidInput,
         PhoenixError::ApprovalRequired { .. } => NodeFailureClass::ApprovalRequired,
-        PhoenixError::UnsupportedCapability { .. } => NodeFailureClass::InvalidInput,
         PhoenixError::Tool { .. } => NodeFailureClass::ToolFailed,
         PhoenixError::BudgetExhausted(_) => NodeFailureClass::BudgetExhausted,
-        PhoenixError::Io(_) => NodeFailureClass::StorageError,
-        PhoenixError::Serde(_) => NodeFailureClass::InvalidInput,
         PhoenixError::Unavailable(_) => NodeFailureClass::ProviderUnavailable,
         PhoenixError::Internal(message) => {
             if message.contains("context") {

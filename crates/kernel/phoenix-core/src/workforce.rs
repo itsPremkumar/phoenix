@@ -15,7 +15,7 @@ pub enum BotState {
 
 impl BotState {
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             BotState::Active => "active",
             BotState::Sleeping => "sleeping",
@@ -36,18 +36,18 @@ impl BotState {
     }
 
     #[must_use]
-    pub fn is_dispatchable(&self) -> bool {
+    pub fn is_dispatchable(self) -> bool {
         matches!(self, BotState::Active | BotState::Sleeping)
     }
 
     #[must_use]
-    pub fn is_terminal(&self) -> bool {
+    pub fn is_terminal(self) -> bool {
         matches!(self, BotState::Archived)
     }
 
     #[must_use]
-    pub fn allowed_targets(&self) -> &'static [BotState] {
-        use BotState::*;
+    pub fn allowed_targets(self) -> &'static [BotState] {
+        use BotState::{Active, Archived, Sleeping, Suspended};
         match self {
             Active => &[Sleeping, Suspended, Archived],
             Sleeping => &[Active, Suspended, Archived],
@@ -57,11 +57,15 @@ impl BotState {
     }
 
     #[must_use]
-    pub fn can_transition_to(&self, next: BotState) -> bool {
+    pub fn can_transition_to(self, next: BotState) -> bool {
         self.allowed_targets().contains(&next)
     }
 
-    pub fn transition_to(&self, next: BotState) -> Result<BotState> {
+    /// # Errors
+    ///
+    /// Returns [`PhoenixError::Invalid`] when `next` is not an allowed target
+    /// of the current state.
+    pub fn transition_to(self, next: BotState) -> Result<BotState> {
         if self.can_transition_to(next) {
             Ok(next)
         } else {
@@ -91,7 +95,7 @@ pub enum SwarmState {
 
 impl SwarmState {
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             SwarmState::Planning => "planning",
             SwarmState::Running => "running",
@@ -124,7 +128,7 @@ impl SwarmState {
     }
 
     #[must_use]
-    pub fn is_terminal(&self) -> bool {
+    pub fn is_terminal(self) -> bool {
         matches!(
             self,
             SwarmState::Completed
@@ -137,8 +141,11 @@ impl SwarmState {
     }
 
     #[must_use]
-    pub fn allowed_targets(&self) -> &'static [SwarmState] {
-        use SwarmState::*;
+    pub fn allowed_targets(self) -> &'static [SwarmState] {
+        use SwarmState::{
+            Aggregating, BudgetExhausted, Cancelled, Completed, Failed, PartialSuccess, Paused,
+            Planning, Running, Stalled,
+        };
         match self {
             Planning => &[Running, Failed, Cancelled],
             Running => &[
@@ -165,11 +172,15 @@ impl SwarmState {
     }
 
     #[must_use]
-    pub fn can_transition_to(&self, next: SwarmState) -> bool {
+    pub fn can_transition_to(self, next: SwarmState) -> bool {
         self.allowed_targets().contains(&next)
     }
 
-    pub fn transition_to(&self, next: SwarmState) -> Result<SwarmState> {
+    /// # Errors
+    ///
+    /// Returns [`PhoenixError::Invalid`] when `next` is not an allowed target
+    /// of the current state.
+    pub fn transition_to(self, next: SwarmState) -> Result<SwarmState> {
         if self.can_transition_to(next) {
             Ok(next)
         } else {
@@ -212,7 +223,7 @@ pub enum AgentMessageKind {
 
 impl AgentMessageKind {
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             AgentMessageKind::Note => "note",
             AgentMessageKind::Observation => "observation",
@@ -254,7 +265,7 @@ pub enum AgentMessageStatus {
 
 impl AgentMessageStatus {
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             AgentMessageStatus::Unread => "unread",
             AgentMessageStatus::Read => "read",
@@ -275,6 +286,12 @@ impl AgentMessageStatus {
 
 pub const MAX_MESSAGE_CHARS: usize = 16_000;
 
+/// Normalizes a bot name to its canonical lowercase form.
+///
+/// # Errors
+///
+/// Returns [`PhoenixError::Invalid`] when the trimmed name is empty, longer
+/// than 64 characters, or contains anything but `a-z`, `0-9`, `_` and `-`.
 pub fn normalize_bot_name(raw: &str) -> Result<String> {
     let name = raw.trim().to_ascii_lowercase();
     if name.is_empty() || name.len() > 64 {
@@ -309,7 +326,7 @@ mod tests {
         assert!(BotState::Sleeping.is_dispatchable());
         assert!(!BotState::Suspended.is_dispatchable());
         assert!(!BotState::Archived.is_dispatchable());
-        assert!(BotState::parse("archived") == Some(BotState::Archived));
+        assert_eq!(BotState::parse("archived"), Some(BotState::Archived));
         assert!(BotState::parse("paused").is_none());
     }
 
@@ -342,7 +359,7 @@ mod tests {
             SwarmState::Stalled,
         ] {
             assert!(state.is_terminal(), "{}", state.as_str());
-            assert!(state.allowed_targets().is_empty());
+            assert_eq!(state.allowed_targets().len(), 0);
         }
         assert!(SwarmState::Planning.can_transition_to(SwarmState::Running));
         assert!(SwarmState::Running.can_transition_to(SwarmState::Paused));

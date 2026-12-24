@@ -1,3 +1,5 @@
+#![expect(clippy::print_stdout, clippy::print_stderr, reason = "gate CLI reports results to the operator on stdout and stderr")]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 

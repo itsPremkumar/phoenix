@@ -11,6 +11,31 @@ use sysinfo::{
 mod plugin;
 pub use plugin::VitalsPlugin;
 
+/// The single documented boundary for approximate metric samples.
+///
+/// Byte counts, percentages and rates cross here instead of being cast at each
+/// call site. Exact conversions are used where they exist (`f64::from` widens
+/// a `f32` exactly); the remaining casts live only in this module.
+mod samples {
+    /// A byte, packet or rate count as a wide sample.
+    #[expect(clippy::cast_precision_loss, clippy::as_conversions, reason = "metric samples are approximate by definition; one documented boundary instead of per-site casts")]
+    pub(super) fn wide(value: u64) -> f64 {
+        value as f64
+    }
+
+    /// A computed percentage as the `f32` the wire types carry.
+    #[expect(clippy::cast_possible_truncation, clippy::as_conversions, reason = "metric samples are approximate by definition; one documented boundary instead of per-site casts")]
+    pub(super) fn narrow(value: f64) -> f32 {
+        value as f32
+    }
+
+    /// A percentage as the integer an alert carries.
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::as_conversions, reason = "metric samples are approximate by definition; one documented boundary instead of per-site casts")]
+    pub(super) fn count(value: f32) -> u64 {
+        f64::from(value) as u64
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiskSpace {
     pub path: String,
@@ -179,19 +204,21 @@ pub struct Vitals {
 }
 
 impl Vitals {
+    #[must_use]
     pub fn disk_below(&self, free_bytes: u64) -> bool {
         self.disk
             .as_ref()
             .is_some_and(|disk| disk.available_bytes < free_bytes)
     }
 
+    #[must_use]
     pub fn history_point(&self) -> HistoryPoint {
         HistoryPoint {
             timestamp: self.epoch_seconds,
             ram_percent: self.memory.used_percent,
             swap_percent: self.swap.used_percent,
             cpu_percent: self.cpu.used_percent,
-            disk_percent: self.disk.as_ref().map(|d| d.used_percent).unwrap_or(0.0),
+            disk_percent: self.disk.as_ref().map_or(0.0, |d| d.used_percent),
             upload_mbps: self.network.upload_mbps,
             download_mbps: self.network.download_mbps,
             gpu_percent: self.gpus.first().and_then(|gpu| gpu.utilization_percent),
@@ -226,6 +253,15 @@ pub struct Sampler {
     history: VecDeque<HistoryPoint>,
 }
 
+impl std::fmt::Debug for Sampler {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sampler")
+            .field("disk_refresh_interval", &self.disk_refresh_interval)
+            .field("history_len", &self.history.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for Sampler {
     fn default() -> Self {
         Self::new()
@@ -233,10 +269,12 @@ impl Default for Sampler {
 }
 
 impl Sampler {
+    #[must_use]
     pub fn new() -> Self {
         Self::with_disk_refresh_interval(Duration::from_secs(30))
     }
 
+    #[must_use]
     pub fn with_disk_refresh_interval(disk_refresh_interval: Duration) -> Self {
         let system = System::new_with_specifics(
             RefreshKind::nothing()
@@ -283,11 +321,11 @@ impl Sampler {
         vitals
     }
 
+    #[must_use]
     pub fn history(&self, minutes: u64) -> Vec<HistoryPoint> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+            .map_or(0, |d| d.as_secs());
         let cutoff = now.saturating_sub(minutes.saturating_mul(60));
         self.history
             .iter()
@@ -296,6 +334,7 @@ impl Sampler {
             .collect()
     }
 
+    #[must_use]
     pub fn top_processes(&self, limit: usize, by_memory: bool) -> Vec<ProcessUsage> {
         let total_memory = self.system.total_memory();
         let mut processes: Vec<ProcessUsage> = self
@@ -304,7 +343,7 @@ impl Sampler {
             .values()
             .map(|process| {
                 let start = process.start_time();
-                let uptime_seconds = sysinfo::System::boot_time().saturating_sub(start);
+                let uptime_seconds = System::boot_time().saturating_sub(start);
                 ProcessUsage {
                     pid: process.pid().as_u32(),
                     name: process.name().to_string_lossy().trim().to_string(),
@@ -312,7 +351,7 @@ impl Sampler {
                     memory_percent: if total_memory == 0 {
                         0.0
                     } else {
-                        (process.memory() as f64 / total_memory as f64 * 100.0) as f32
+                        samples::narrow(samples::wide(process.memory()) / samples::wide(total_memory) * 100.0)
                     },
                     cpu_percent: process.cpu_usage().clamp(0.0, 100.0),
                     uptime_seconds,
@@ -362,8 +401,8 @@ impl Sampler {
         self.refresh_internet(now);
         let network = self.network_snapshot(now);
         let cpus = self.system.cpus();
-        let sys_load = sysinfo::System::load_average();
-        let frequencies: Vec<u64> = cpus.iter().map(|cpu| cpu.frequency()).collect();
+        let sys_load = System::load_average();
+        let frequencies: Vec<u64> = cpus.iter().map(sysinfo::Cpu::frequency).collect();
         let per_core: Vec<CpuCoreUsage> = cpus
             .iter()
             .enumerate()
@@ -376,13 +415,12 @@ impl Sampler {
         let memory = self.memory();
         let swap = self.swap();
         let disk = self.disk_for(watched_path);
-        let disk_percent = disk.as_ref().map(|d| d.used_percent).unwrap_or(0.0);
+        let disk_percent = disk.as_ref().map_or(0.0, |d| d.used_percent);
         let gpus = self.gpus.clone();
         let internet = self.internet.clone();
         let epoch_seconds = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+            .map_or(0, |d| d.as_secs());
         let uptime_seconds = System::uptime();
         let vitals = Vitals {
             collected_at: chrono::Utc::now().to_rfc3339(),
@@ -399,9 +437,9 @@ impl Sampler {
                 min_frequency_mhz: frequencies.iter().copied().min(),
                 max_frequency_mhz: frequencies.iter().copied().max(),
                 load: SystemLoadAverage {
-                    one: sys_load.one as f32,
-                    five: sys_load.five as f32,
-                    fifteen: sys_load.fifteen as f32,
+                    one: samples::narrow(sys_load.one),
+                    five: samples::narrow(sys_load.five),
+                    fifteen: samples::narrow(sys_load.fifteen),
                 },
                 per_core,
             },
@@ -410,9 +448,9 @@ impl Sampler {
             network,
             internet,
             system: SystemHostInfo {
-                hostname: sysinfo::System::host_name().unwrap_or_default(),
-                os: sysinfo::System::name().unwrap_or_default(),
-                os_version: sysinfo::System::os_version().unwrap_or_default(),
+                hostname: System::host_name().unwrap_or_default(),
+                os: System::name().unwrap_or_default(),
+                os_version: System::os_version().unwrap_or_default(),
                 uptime_seconds,
             },
             psutil_available: true,
@@ -441,7 +479,7 @@ impl Sampler {
                     used_percent: if total == 0 {
                         0.0
                     } else {
-                        (used as f64 / total as f64 * 100.0) as f32
+                        samples::narrow(samples::wide(used) / samples::wide(total) * 100.0)
                     },
                     read_only: Some(disk.is_read_only()),
                 }
@@ -530,12 +568,16 @@ impl Sampler {
                     (0.0, 0.0)
                 } else {
                     (
-                        ((bytes_sent.saturating_sub(previous_sent)) as f64 * 8.0
-                            / elapsed
-                            / 1_000_000.0) as f32,
-                        ((bytes_recv.saturating_sub(previous_recv)) as f64 * 8.0
-                            / elapsed
-                            / 1_000_000.0) as f32,
+                        samples::narrow(
+                            samples::wide(bytes_sent.saturating_sub(previous_sent)) * 8.0
+                                / elapsed
+                                / 1_000_000.0,
+                        ),
+                        samples::narrow(
+                            samples::wide(bytes_recv.saturating_sub(previous_recv)) * 8.0
+                                / elapsed
+                                / 1_000_000.0,
+                        ),
                     )
                 }
             }
@@ -551,6 +593,7 @@ impl Sampler {
         }
     }
 
+    #[must_use]
     pub fn memory(&self) -> MemoryUsage {
         let total = self.system.total_memory();
         let used = self.system.used_memory();
@@ -558,7 +601,7 @@ impl Sampler {
         let used_percent = if total == 0 {
             0.0
         } else {
-            (used as f64 / total as f64 * 100.0) as f32
+            samples::narrow(samples::wide(used) / samples::wide(total) * 100.0)
         };
         MemoryUsage {
             total_bytes: total,
@@ -575,7 +618,7 @@ impl Sampler {
         let used_percent = if total == 0 {
             0.0
         } else {
-            (used as f64 / total as f64 * 100.0) as f32
+            samples::narrow(samples::wide(used) / samples::wide(total) * 100.0)
         };
         SwapUsage {
             total_bytes: total,
@@ -585,11 +628,12 @@ impl Sampler {
         }
     }
 
+    #[must_use]
     pub fn cpu(&self) -> CpuUsage {
         let cpus = self.system.cpus();
-        let sys_load = sysinfo::System::load_average();
+        let sys_load = System::load_average();
         let physical_cores = self.system.physical_core_count();
-        let frequencies: Vec<u64> = cpus.iter().map(|cpu| cpu.frequency()).collect();
+        let frequencies: Vec<u64> = cpus.iter().map(sysinfo::Cpu::frequency).collect();
         CpuUsage {
             used_percent: self.system.global_cpu_usage().clamp(0.0, 100.0),
             cores: cpus.len().max(1),
@@ -598,9 +642,9 @@ impl Sampler {
             min_frequency_mhz: frequencies.iter().copied().min(),
             max_frequency_mhz: frequencies.iter().copied().max(),
             load: SystemLoadAverage {
-                one: sys_load.one as f32,
-                five: sys_load.five as f32,
-                fifteen: sys_load.fifteen as f32,
+                one: samples::narrow(sys_load.one),
+                five: samples::narrow(sys_load.five),
+                fifteen: samples::narrow(sys_load.fifteen),
             },
             per_core: cpus
                 .iter()
@@ -615,9 +659,10 @@ impl Sampler {
     }
 
     pub fn disk_for(&self, path: &Path) -> Option<DiskSpace> {
-        let target = std::fs::canonicalize(path)
-            .map(strip_verbatim_prefix)
-            .unwrap_or_else(|_| path.to_path_buf());
+        let target = std::fs::canonicalize(path).map_or_else(
+            |_| path.to_path_buf(),
+            strip_verbatim_prefix,
+        );
         let mut best: Option<(std::path::PathBuf, u64, u64)> = None;
         for disk in self.disks.list() {
             let mount = disk.mount_point();
@@ -641,7 +686,7 @@ impl Sampler {
         let used_percent = if total == 0 {
             0.0
         } else {
-            (used as f64 / total as f64 * 100.0) as f32
+            samples::narrow(samples::wide(used) / samples::wide(total) * 100.0)
         };
         Some(DiskSpace {
             path: mount.display().to_string(),
@@ -652,11 +697,12 @@ impl Sampler {
         })
     }
 
+    #[must_use]
     pub fn process(&self, pid: u32) -> Option<ProcessUsage> {
         let process = self.system.process(Pid::from_u32(pid))?;
         let name = process.name().to_string_lossy().trim().to_string();
         let start = process.start_time();
-        let now = sysinfo::System::boot_time();
+        let now = System::boot_time();
         let uptime_seconds = now.saturating_sub(start);
         let total_memory = self.system.total_memory();
         Some(ProcessUsage {
@@ -666,7 +712,9 @@ impl Sampler {
             memory_percent: if total_memory == 0 {
                 0.0
             } else {
-                (process.memory() as f64 / total_memory as f64 * 100.0) as f32
+                samples::narrow(
+                    samples::wide(process.memory()) / samples::wide(total_memory) * 100.0,
+                )
             },
             cpu_percent: process.cpu_usage().clamp(0.0, 100.0),
             uptime_seconds,
@@ -685,7 +733,7 @@ fn thresholds(vitals: &Vitals, disk_percent: f32) -> Vec<SystemAlert> {
             severity: "critical".to_string(),
             category: "memory".to_string(),
             message: format!("RAM is {ram:.0}% used"),
-            value: Some(ram as u64),
+            value: Some(samples::count(ram)),
             threshold: Some(95),
             timestamp,
         });
@@ -695,10 +743,12 @@ fn thresholds(vitals: &Vitals, disk_percent: f32) -> Vec<SystemAlert> {
             severity: "warning".to_string(),
             category: "memory".to_string(),
             message: format!("RAM is {ram:.0}% used"),
-            value: Some(ram as u64),
+            value: Some(samples::count(ram)),
             threshold: Some(90),
             timestamp,
         });
+    } else {
+        // RAM is below the alert thresholds.
     }
     if disk_percent >= 95.0 {
         alerts.push(SystemAlert {
@@ -706,7 +756,7 @@ fn thresholds(vitals: &Vitals, disk_percent: f32) -> Vec<SystemAlert> {
             severity: "critical".to_string(),
             category: "disk".to_string(),
             message: format!("The watched disk is {disk_percent:.0}% full"),
-            value: Some(disk_percent as u64),
+            value: Some(samples::count(disk_percent)),
             threshold: Some(95),
             timestamp,
         });
@@ -716,10 +766,12 @@ fn thresholds(vitals: &Vitals, disk_percent: f32) -> Vec<SystemAlert> {
             severity: "warning".to_string(),
             category: "disk".to_string(),
             message: format!("The watched disk is {disk_percent:.0}% full"),
-            value: Some(disk_percent as u64),
+            value: Some(samples::count(disk_percent)),
             threshold: Some(90),
             timestamp,
         });
+    } else {
+        // The watched disk is below the alert thresholds.
     }
     let swap = vitals.swap.used_percent;
     if vitals.swap.total_bytes > 0 && swap >= 80.0 {
@@ -728,7 +780,7 @@ fn thresholds(vitals: &Vitals, disk_percent: f32) -> Vec<SystemAlert> {
             severity: "warning".to_string(),
             category: "memory".to_string(),
             message: format!("Swap is {swap:.0}% used"),
-            value: Some(swap as u64),
+            value: Some(samples::count(swap)),
             threshold: Some(80),
             timestamp,
         });
@@ -771,9 +823,24 @@ fn query_nvidia_gpus() -> Vec<SystemGpu> {
         .filter(|line| !line.trim().is_empty())
         .filter_map(|line| {
             let fields: Vec<&str> = line.split(',').map(str::trim).collect();
-            if fields.len() < 6 {
+            let (
+                Some(index_text),
+                Some(name_text),
+                Some(utilization_text),
+                Some(used_text),
+                Some(total_text),
+                Some(temperature_text),
+            ) = (
+                fields.first(),
+                fields.get(1),
+                fields.get(2),
+                fields.get(3),
+                fields.get(4),
+                fields.get(5),
+            )
+            else {
                 return None;
-            }
+            };
             let parse = |value: &str| -> Option<f32> {
                 let value = value.trim_start_matches('[').trim_end_matches(']');
                 if value.eq_ignore_ascii_case("n/a") {
@@ -781,30 +848,30 @@ fn query_nvidia_gpus() -> Vec<SystemGpu> {
                 }
                 value.parse().ok()
             };
-            let parse_int =
-                |value: &str| -> Option<u64> { parse(value).map(|value: f32| value as u64) };
-            let used = parse_int(fields[3]);
-            let total = parse_int(fields[4]);
+            let parse_int = |value: &str| -> Option<u64> { parse(value).map(samples::count) };
+            let used = parse_int(used_text);
+            let total = parse_int(total_text);
             Some(SystemGpu {
-                index: fields[0].parse().unwrap_or(0),
-                name: fields[1].to_string(),
+                index: index_text.parse().unwrap_or(0),
+                name: (*name_text).to_string(),
                 vendor: "NVIDIA".to_string(),
-                utilization_percent: parse(fields[2]),
+                utilization_percent: parse(utilization_text),
                 memory_used_mb: used,
                 memory_total_mb: total,
                 memory_percent: match (used, total) {
                     (Some(used), Some(total)) if total > 0 => {
-                        Some(used as f32 / total as f32 * 100.0)
+                        Some(samples::narrow(samples::wide(used) / samples::wide(total) * 100.0))
                     }
                     _ => None,
                 },
-                temperature_c: parse(fields[5]),
+                temperature_c: parse(temperature_text),
                 source: "nvidia-smi".to_string(),
             })
         })
         .collect()
 }
 
+#[must_use]
 pub fn process_exists(pid: u32) -> bool {
     if pid == 0 {
         return false;
@@ -819,6 +886,7 @@ pub fn process_exists(pid: u32) -> bool {
     system.process(Pid::from_u32(pid)).is_some()
 }
 
+#[must_use]
 pub fn process_name(pid: u32) -> Option<String> {
     if pid == 0 {
         return None;
@@ -835,11 +903,13 @@ pub fn process_name(pid: u32) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+#[must_use]
 pub fn disk_space(path: &Path) -> Option<DiskSpace> {
     let sampler = Sampler::with_disk_refresh_interval(Duration::from_secs(0));
     sampler.disk_for(path)
 }
 
+#[must_use]
 pub fn memory_usage() -> MemoryUsage {
     let mut system = System::new_with_specifics(
         RefreshKind::nothing().with_memory(MemoryRefreshKind::everything()),
@@ -851,7 +921,7 @@ pub fn memory_usage() -> MemoryUsage {
     let used_percent = if total == 0 {
         0.0
     } else {
-        (used as f64 / total as f64 * 100.0) as f32
+        samples::narrow(samples::wide(used) / samples::wide(total) * 100.0)
     };
     MemoryUsage {
         total_bytes: total,
@@ -861,6 +931,7 @@ pub fn memory_usage() -> MemoryUsage {
     }
 }
 
+#[must_use]
 pub fn cpu_usage() -> CpuUsage {
     let mut system =
         System::new_with_specifics(RefreshKind::nothing().with_cpu(CpuRefreshKind::everything()));
@@ -868,8 +939,8 @@ pub fn cpu_usage() -> CpuUsage {
     std::thread::sleep(Duration::from_millis(120));
     system.refresh_cpu_usage();
     let cpus = system.cpus();
-    let sys_load = sysinfo::System::load_average();
-    let frequencies: Vec<u64> = cpus.iter().map(|cpu| cpu.frequency()).collect();
+    let sys_load = System::load_average();
+    let frequencies: Vec<u64> = cpus.iter().map(sysinfo::Cpu::frequency).collect();
     CpuUsage {
         used_percent: system.global_cpu_usage().clamp(0.0, 100.0),
         cores: cpus.len().max(1),
@@ -878,9 +949,9 @@ pub fn cpu_usage() -> CpuUsage {
         min_frequency_mhz: frequencies.iter().copied().min(),
         max_frequency_mhz: frequencies.iter().copied().max(),
         load: SystemLoadAverage {
-            one: sys_load.one as f32,
-            five: sys_load.five as f32,
-            fifteen: sys_load.fifteen as f32,
+            one: samples::narrow(sys_load.one),
+            five: samples::narrow(sys_load.five),
+            fifteen: samples::narrow(sys_load.fifteen),
         },
         per_core: cpus
             .iter()
@@ -909,11 +980,13 @@ fn strip_verbatim_prefix(path: std::path::PathBuf) -> std::path::PathBuf {
 mod unit {
     use std::path::PathBuf;
 
+    use crate::samples;
+
     fn percent(used: u64, total: u64) -> f32 {
         if total == 0 {
             0.0
         } else {
-            (used as f64 / total as f64 * 100.0) as f32
+            samples::narrow(samples::wide(used) / samples::wide(total) * 100.0)
         }
     }
 
@@ -955,7 +1028,7 @@ mod unit {
     fn the_own_process_has_a_name() {
         let name =
             super::process_name(std::process::id()).expect("the own process must have a name");
-        assert!(!name.trim().is_empty());
+        assert_ne!(name.trim().len(), 0);
         assert!(super::process_exists(std::process::id()));
     }
 

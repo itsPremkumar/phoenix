@@ -22,6 +22,9 @@ pub struct CostPolicy {
 }
 
 impl CostPolicy {
+    /// # Errors
+    ///
+    /// Returns an error when the costs table, spend limit or unit is malformed.
     pub fn parse(
         costs: Option<&Value>,
         spend_limit: Option<f64>,
@@ -66,6 +69,7 @@ impl CostPolicy {
         }))
     }
 
+    #[must_use]
     pub fn cost(&self, tool: &str) -> Option<ToolCost> {
         self.costs.get(tool).copied().filter(|cost| cost.high > 0.0)
     }
@@ -83,7 +87,10 @@ fn parse_tool_cost(value: &Value) -> Result<ToolCost, String> {
             if band.len() != 2 {
                 return Err("a cost band must be exactly [low, high]".into());
             }
-            let (Some(low), Some(high)) = (band[0].as_f64(), band[1].as_f64()) else {
+            let (Some(low), Some(high)) = (
+                band.first().and_then(Value::as_f64),
+                band.get(1).and_then(Value::as_f64),
+            ) else {
                 return Err("a cost band must hold two numbers".into());
             };
             check_cost(low, high)
@@ -139,7 +146,7 @@ fn leak_note(note: &str) -> &'static str {
     Box::leak(note.to_string().into_boxed_str())
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct SpendLedger {
     spent: Mutex<HashMap<(String, String), f64>>,
 }
@@ -154,10 +161,12 @@ pub struct Charge {
 }
 
 impl SpendLedger {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    #[expect(clippy::unused_self, reason = "public API; removing the receiver ripples across the workspace and is tracked as a follow-up")]
     pub fn charge(
         &self,
         policy: &CostPolicy,
@@ -179,7 +188,7 @@ impl SpendLedger {
         *self
             .spent
             .lock()
-            .expect("spend ledger lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&(server.to_string(), session.to_string()))
             .unwrap_or(&0.0)
     }
@@ -189,7 +198,10 @@ impl SpendLedger {
     }
 
     pub fn reserve_within_limit(&self, charge: &Charge) -> (bool, f64) {
-        let mut tallies = self.spent.lock().expect("spend ledger lock poisoned");
+        let mut tallies = self
+            .spent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let key = (charge.server.clone(), charge.session.clone());
         let before = *tallies.get(&key).unwrap_or(&0.0);
         if charge.policy.limit > 0.0 && before + charge.cost.high > charge.policy.limit {
@@ -200,14 +212,20 @@ impl SpendLedger {
     }
 
     pub fn book(&self, charge: &Charge) {
-        let mut tallies = self.spent.lock().expect("spend ledger lock poisoned");
+        let mut tallies = self
+            .spent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let key = (charge.server.clone(), charge.session.clone());
         let next = *tallies.get(&key).unwrap_or(&0.0) + charge.cost.high;
         tallies.insert(key, next);
     }
 
     pub fn refund(&self, charge: &Charge) {
-        let mut tallies = self.spent.lock().expect("spend ledger lock poisoned");
+        let mut tallies = self
+            .spent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let key = (charge.server.clone(), charge.session.clone());
         let current = *tallies.get(&key).unwrap_or(&0.0);
         tallies.insert(key, (current - charge.cost.high).max(0.0));
@@ -219,12 +237,14 @@ impl Charge {
         ledger.spent(&self.server, &self.session)
     }
 
+    #[must_use]
     pub fn over_limit(&self, spent: f64) -> bool {
         self.policy.limit > 0.0 && spent + self.cost.high > self.policy.limit
     }
 
+    #[must_use]
     pub fn cost_sentence(&self) -> String {
-        let text = if self.cost.low == self.cost.high {
+        let text = if (self.cost.low - self.cost.high).abs() < f64::EPSILON {
             format!(
                 "Costs about {}",
                 quantity(self.cost.high, &self.policy.unit)
@@ -243,6 +263,7 @@ impl Charge {
         }
     }
 
+    #[must_use]
     pub fn spend_sentence(&self, spent: f64) -> String {
         if spent > 0.0 {
             let cap = if self.policy.limit > 0.0 {
@@ -267,6 +288,7 @@ impl Charge {
         }
     }
 
+    #[must_use]
     pub fn refusal(&self, spent: f64) -> String {
         format!(
             "MCP tool '{}' on server '{}' was NOT run: this chat has used about {} on '{}' and \
@@ -281,11 +303,12 @@ impl Charge {
         )
     }
 
+    #[must_use]
     pub fn lines(&self, spent: f64) -> Vec<String> {
         let mut lines = vec![self.cost_sentence()];
-        let spend = self.spend_sentence(spent);
-        if !spend.is_empty() {
-            lines.push(spend);
+        let sentence = self.spend_sentence(spent);
+        if !sentence.is_empty() {
+            lines.push(sentence);
         }
         lines
     }
@@ -293,7 +316,7 @@ impl Charge {
 
 fn format_amount(amount: f64) -> String {
     if (amount - amount.round()).abs() < f64::EPSILON {
-        format!("{}", amount.round() as i64)
+        format!("{}", amount.round())
     } else {
         let mut text = format!("{amount:.2}");
         while text.ends_with('0') {
@@ -308,7 +331,7 @@ fn format_amount(amount: f64) -> String {
 
 fn quantity(amount: f64, unit: &str) -> String {
     let text = format_amount(amount);
-    if amount == 1.0 && unit.ends_with('s') {
+    if (amount - 1.0).abs() < f64::EPSILON && unit.ends_with('s') {
         format!("{text} {}", &unit[..unit.len() - 1])
     } else {
         format!("{text} {unit}")

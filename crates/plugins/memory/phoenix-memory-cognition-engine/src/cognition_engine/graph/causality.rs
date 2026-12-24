@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use surrealdb::types::SurrealValue;
 
 use crate::cognition_engine::repo::CognitionRepo;
 use crate::cognition_engine::types::{

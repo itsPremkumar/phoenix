@@ -995,36 +995,64 @@ fn model_config_issues(raw_config: &Value, known_models: &[String]) -> Vec<Value
     issues
 }
 
+/// The fallback chain the router actually falls back to for the selected
+/// primary model: the `[[models]]` entry's chain, reached through the
+/// canonical alias resolver rather than a second id-matching rule.
+fn primary_model_fallbacks(config: &phoenix_config::Config, primary: Option<&str>) -> Vec<String> {
+    let Some(model_id) = primary.and_then(|primary| config.resolve_model_id(primary)) else {
+        return Vec::new();
+    };
+    config
+        .models
+        .iter()
+        .find(|model| model.id == model_id)
+        .map(|model| model.fallbacks.clone())
+        .unwrap_or_default()
+}
+
+/// The model-config envelope one bot read, save or preview answers with: the
+/// stored block, the model it resolves to and the issues that block carries.
 fn resolve_model_config_envelope(
     bot_name: &str,
     bot_model: Option<&str>,
     raw_config: Value,
-    known_models: Vec<String>,
+    config: &phoenix_config::Config,
 ) -> Value {
-    let primary_opt = raw_config
-        .get("primary")
-        .and_then(|v| v.as_str())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    // One precedence owner for the effective model, shared with dispatch:
+    // request (none in a preview) > stored primary > bot.model > default.
+    // `custom_agent` is a bot-profile level this model-config surface does
+    // not carry. The owner also normalizes each level: surrounding whitespace
+    // is not part of a model id and `inherit`/blank are not answers.
+    let resolved_primary = phoenix_bot::ResolvedBotModel::resolve(
+        None,
+        raw_config.get("primary").and_then(Value::as_str),
+        bot_model,
+        None,
+    );
+    let primary = resolved_primary.model;
+    let primary_source = resolved_primary.source;
 
-    let (primary, primary_source) = if let Some(p) = primary_opt {
-        (Some(p), "bot.model_config")
-    } else if let Some(m) = bot_model.filter(|m| !m.is_empty() && *m != "inherit") {
-        (Some(m.to_string()), "bot.model")
-    } else {
-        (None, "default")
-    };
+    let mut known_models: Vec<String> =
+        config.models.iter().map(|model| model.id.clone()).collect();
+    known_models.sort();
 
-    let (fallbacks, fallbacks_source) =
-        if let Some(arr) = raw_config.get("fallbacks").and_then(|v| v.as_array()) {
-            let fbs: Vec<String> = arr
+    let (fallbacks, fallbacks_source) = match raw_config.get("fallbacks").and_then(Value::as_array)
+    {
+        Some(entries) => {
+            let fallbacks = entries
                 .iter()
-                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|entry| !entry.is_empty())
+                .map(str::to_string)
                 .collect();
-            (fbs, "bot.model_config")
-        } else {
-            (vec![], "primary_model")
-        };
+            (fallbacks, "bot.model_config")
+        }
+        None => (
+            primary_model_fallbacks(config, primary.as_deref()),
+            "primary_model",
+        ),
+    };
 
     let counsel = raw_config.get("counsel").cloned();
     let counsel_source = if counsel.is_some() {
@@ -1153,10 +1181,6 @@ async fn bot_model_config(State(state): State<AppState>, Path(bot_id): Path<Stri
         Ok(bot) => bot,
         Err(response) => return response,
     };
-    // Never advertise models the install has not configured. An empty list
-    // means "no models configured", not a fabricated catalogue (HC-04).
-    let mut known_models: Vec<String> = state.config.models.iter().map(|m| m.id.clone()).collect();
-    known_models.sort();
 
     // An unreadable or corrupt stored block is an error, never an empty one:
     // answering `{}` would let the next save replace the keys this read could
@@ -1180,7 +1204,7 @@ async fn bot_model_config(State(state): State<AppState>, Path(bot_id): Path<Stri
         &bot.name,
         bot.model.as_deref(),
         raw_config,
-        known_models,
+        &state.config,
     ))
     .into_response()
 }
@@ -1211,16 +1235,11 @@ async fn set_bot_model_config(
         Value::Object(obj)
     };
 
-    // Never advertise models the install has not configured. An empty list
-    // means "no models configured", not a fabricated catalogue (HC-04).
-    let mut known_models: Vec<String> = state.config.models.iter().map(|m| m.id.clone()).collect();
-    known_models.sort();
-
     let envelope = resolve_model_config_envelope(
         &bot.name,
         bot.model.as_deref(),
         raw_config.clone(),
-        known_models,
+        &state.config,
     );
     if envelope["valid"] != json!(true) {
         // Fail closed: an unknown model, an unknown field or a
@@ -1240,8 +1259,10 @@ async fn set_bot_model_config(
     let primary_model = raw_config
         .get("primary")
         .and_then(|v| v.as_str())
-        .unwrap_or_else(|| bot.model.as_deref().unwrap_or("inherit"))
-        .to_string();
+        .map(str::trim)
+        .filter(|primary| !primary.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| bot.model.clone().unwrap_or_else(|| "inherit".into()));
 
     let config_row = model_config_row(
         &bot.id,
@@ -1318,18 +1339,13 @@ async fn preview_bot_model_config(
         body.clone()
     };
 
-    // Never advertise models the install has not configured. An empty list
-    // means "no models configured", not a fabricated catalogue (HC-04).
-    let mut known_models: Vec<String> = state.config.models.iter().map(|m| m.id.clone()).collect();
-    known_models.sort();
-
     // Same envelope as the read: the preview reports the real issues instead
     // of a hard-coded `valid: true`.
     Json(resolve_model_config_envelope(
         &bot.name,
         bot.model.as_deref(),
         raw_config,
-        known_models,
+        &state.config,
     ))
     .into_response()
 }
@@ -6736,6 +6752,86 @@ mod model_config_validation_tests {
         ] {
             assert!(codes.contains(&expected), "{expected} missing: {issues:?}");
         }
+    }
+
+    fn catalog() -> phoenix_config::Config {
+        let mut config = phoenix_config::Config::default();
+        config.models.push(phoenix_config::ModelConfig {
+            id: "fast-model".into(),
+            provider: "mock".into(),
+            aliases: vec!["fast".into()],
+            fallbacks: vec!["backup-model".into()],
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "backup-model".into(),
+            provider: "mock".into(),
+            ..Default::default()
+        });
+        config
+    }
+
+    fn plan(config: Value, bot_model: Option<&str>) -> Value {
+        resolve_model_config_envelope("alpha", bot_model, config, &catalog())["resolved"]["plan"]
+            .clone()
+    }
+
+    /// One precedence ladder for the preview and for dispatch: an explicit
+    /// primary wins, `inherit` and blank are not models, and a bot model is
+    /// trimmed. `ResolvedBotModel` is the owner of that rule.
+    #[test]
+    fn the_previewed_primary_follows_the_shared_precedence() {
+        let cases = [
+            (
+                json!({"primary": "fast-model"}),
+                Some("bot-model"),
+                json!("fast-model"),
+                "bot.model_config",
+            ),
+            (
+                json!({"primary": " inherit "}),
+                Some("bot-model"),
+                json!("bot-model"),
+                "bot.model",
+            ),
+            (
+                json!({"primary": "   "}),
+                Some("bot-model"),
+                json!("bot-model"),
+                "bot.model",
+            ),
+            (
+                json!({}),
+                Some(" bot-model "),
+                json!("bot-model"),
+                "bot.model",
+            ),
+            (json!({}), Some("inherit"), Value::Null, "default"),
+            (json!({}), Some("  "), Value::Null, "default"),
+            (json!({}), None, Value::Null, "default"),
+        ];
+        for (config, bot_model, primary, source) in cases {
+            let resolved = plan(config, bot_model);
+            assert_eq!(resolved["primary"], primary, "expected source {source}");
+            assert_eq!(resolved["primary_source"], json!(source));
+        }
+    }
+
+    /// The previewed fallback chain is the one the router would use: the
+    /// primary model's configured chain when the bot block declares none.
+    #[test]
+    fn the_previewed_fallback_chain_names_its_real_source() {
+        let inherited = plan(json!({}), Some("fast"));
+        assert_eq!(inherited["fallbacks"], json!(["backup-model"]));
+        assert_eq!(inherited["fallbacks_source"], json!("primary_model"));
+
+        let declared = plan(json!({"fallbacks": [" fast-model ", ""]}), None);
+        assert_eq!(declared["fallbacks"], json!(["fast-model"]));
+        assert_eq!(declared["fallbacks_source"], json!("bot.model_config"));
+
+        let unresolved = plan(json!({}), Some("not-configured"));
+        assert_eq!(unresolved["fallbacks"], json!([]));
+        assert_eq!(unresolved["fallbacks_source"], json!("primary_model"));
     }
 }
 

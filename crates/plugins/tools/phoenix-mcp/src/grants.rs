@@ -19,6 +19,7 @@ pub struct McpGrants {
 
 impl McpGrants {
     /// A grant set that allows no MCP server.
+    #[must_use]
     pub fn none() -> Self {
         Self::default()
     }
@@ -41,6 +42,7 @@ impl McpGrants {
     }
 
     /// Whether `server_id` may be used by this bot.
+    #[must_use]
     pub fn allows(&self, server_id: &str) -> bool {
         self.servers.contains(server_id)
     }
@@ -51,6 +53,7 @@ impl McpGrants {
     }
 
     /// Whether no server is granted.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.servers.is_empty()
     }
@@ -64,6 +67,7 @@ pub struct McpExposure {
 
 impl McpExposure {
     /// Keep only the catalog entries the grants allow.
+    #[must_use]
     pub fn from_catalog(catalog: &HashMap<String, Vec<McpTool>>, grants: &McpGrants) -> Self {
         let servers = catalog
             .iter()
@@ -87,12 +91,14 @@ impl McpExposure {
     }
 
     /// Whether `tool_name` is visible on `server_id`.
+    #[must_use]
     pub fn contains_tool(&self, server_id: &str, tool_name: &str) -> bool {
         self.tools(server_id)
             .is_some_and(|tools| tools.iter().any(|tool| tool.name == tool_name))
     }
 
     /// Whether the bot sees no MCP tool at all.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.servers.is_empty()
     }
@@ -124,6 +130,10 @@ impl McpRegistry {
     }
 
     /// Dispatch a tool call only when the bot is granted the server.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the server is not granted or the tool call fails.
     pub async fn call_granted(
         &self,
         grants: &McpGrants,

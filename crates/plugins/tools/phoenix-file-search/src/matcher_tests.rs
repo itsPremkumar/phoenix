@@ -11,7 +11,7 @@ fn query_update_does_not_relabel_pending_matches() {
     let mut nucleo = Nucleo::new(
         Config::DEFAULT.match_paths(),
         Arc::new(move || {
-            let _ = notify_tx.send(WorkSignal::NucleoNotify);
+            drop(notify_tx.send(WorkSignal::NucleoNotify));
         }),
         /*num_threads*/ Some(1),
         /*columns*/ 1,

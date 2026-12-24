@@ -1,5 +1,5 @@
 {
-  "_comment": "Engine model/voice defaults for phoenix-voice. Operators override these in phoenix.toml; no engine default is embedded in Rust.",
+  "_comment": "Engine model/voice defaults for phoenix-voice. Operators override these in phoenix.toml; no engine default is embedded in Rust. `tts_voices.sherpa` is a numeric speaker id (the Kokoro voices.bin index), not a voice name.",
   "_ocr_comment": "Local OCR model names. RULING 2026-12-20: the ONNX Runtime coexistence gate ruled out oar-ocr next to sherpa-onnx's static ONNX Runtime, so the local OCR engine is ocrs on RTen (pure Rust). The model directory is tools.ocr_models_dir; the installed layout is det.onnx + rec.onnx.",
   "ocr_models": {
     "ocrs": "det.onnx"
@@ -24,6 +24,6 @@
     "openai_compatible": "alloy",
     "voicebox": "alloy",
     "local_piper": "ryan",
-    "sherpa": "af"
+    "sherpa": "0"
   }
 }

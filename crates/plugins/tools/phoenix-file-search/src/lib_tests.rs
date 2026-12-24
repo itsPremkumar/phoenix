@@ -65,7 +65,6 @@ pub(super) struct RecordingReporter {
 
 impl RecordingReporter {
     fn wait_until<T, F>(
-        &self,
         mutex: &Mutex<T>,
         cv: &Condvar,
         timeout: Duration,
@@ -93,7 +92,7 @@ impl RecordingReporter {
     }
 
     fn wait_for_complete(&self, timeout: Duration) -> bool {
-        self.wait_until(
+        Self::wait_until(
             &self.complete_times,
             &self.complete_cv,
             timeout,
@@ -110,7 +109,7 @@ impl RecordingReporter {
     }
 
     fn wait_for_updates_at_least(&self, min_len: usize, timeout: Duration) -> bool {
-        self.wait_until(&self.updates, &self.update_cv, timeout, |updates| {
+        Self::wait_until(&self.updates, &self.update_cv, timeout, |updates| {
             updates.len() >= min_len
         })
     }
@@ -249,7 +248,7 @@ fn session_emits_complete_when_query_changes_with_no_matches() {
 
     session.update_query("asdfa");
     assert!(reporter.wait_for_complete(Duration::from_secs(5)));
-    assert!(!reporter.updates().is_empty());
+    assert_ne!(reporter.updates().len(), 0);
 }
 
 #[test]
@@ -330,7 +329,7 @@ fn run_returns_matches_for_query() {
     )
     .expect("run ok");
 
-    assert!(!results.matches.is_empty());
+    assert_ne!(results.matches.len(), 0);
     assert!(results.total_match_count >= results.matches.len());
     assert!(results
         .matches
@@ -360,7 +359,7 @@ fn run_returns_directory_matches_for_query() {
     .expect("run ok");
 
     assert!(results.matches.iter().any(|m| {
-        m.path == std::path::Path::new("docs").join("guides")
+        m.path == Path::new("docs").join("guides")
             && m.match_type == MatchType::Directory
     }));
 }
@@ -400,7 +399,7 @@ fn cancel_exits_run() {
 
     let handle = thread::spawn(move || {
         let result = run("file-", vec![search_dir], options, Some(cancel_flag));
-        let _ = tx.send(result);
+        drop(tx.send(result));
     });
 
     let result = rx

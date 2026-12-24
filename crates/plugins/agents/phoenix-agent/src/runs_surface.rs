@@ -764,6 +764,12 @@ mod tests {
         }
     }
 
+    fn unexpected_repository_call<T>() -> phoenix_core::Result<T> {
+        Err(phoenix_core::PhoenixError::Internal(String::from(
+            "unexpected call to an unconfigured run-surface test repository method",
+        )))
+    }
+
     #[async_trait]
     impl RunRepository for MockRunRepository {
         fn scoped_to(&self, owner_id: &str) -> Arc<dyn RunRepository> {
@@ -778,7 +784,7 @@ mod tests {
         async fn recover_in_flight_runs(
             &self,
         ) -> phoenix_core::Result<phoenix_storage_surrealdb::RunRecoverySummary> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn create_run_with_parent(
@@ -788,7 +794,7 @@ mod tests {
             _: &str,
             _: Option<RunId>,
         ) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn get_run(&self, id: RunId) -> phoenix_core::Result<Option<RunRow>> {
@@ -802,7 +808,7 @@ mod tests {
         }
 
         async fn list_runs(&self, _: usize) -> phoenix_core::Result<Vec<RunRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_runs_for_thread(
@@ -810,7 +816,7 @@ mod tests {
             _: phoenix_core::ThreadId,
             _: usize,
         ) -> phoenix_core::Result<Vec<RunRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_active_runs(&self) -> phoenix_core::Result<Vec<RunRow>> {
@@ -824,19 +830,19 @@ mod tests {
         }
 
         async fn count_run_outcomes(&self) -> phoenix_core::Result<(i64, i64)> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn set_run_agent(&self, _: RunId, _: &str) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn set_run_model(&self, _: RunId, _: &str) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn classify_run_failure(&self, _: RunId, _: &str) -> phoenix_core::Result<bool> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn transition_state(
@@ -845,19 +851,19 @@ mod tests {
             _: phoenix_core::RunState,
             _: Option<&str>,
         ) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn complete_run_with_output(&self, _: RunId, _: &str) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn request_run_cancellation(&self, _: RunId) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn append_event(&self, _: &EventRow) -> phoenix_core::Result<i64> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_events_after(
@@ -912,7 +918,7 @@ mod tests {
             _: RunId,
             _: &str,
         ) -> phoenix_core::Result<Option<EventRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         // The mock persists one run row and no related records, so it can only
@@ -949,25 +955,49 @@ mod tests {
         }
 
         async fn append_agent_progress(&self, _: RunId, _: &str) -> phoenix_core::Result<bool> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn create_recipe_run(
-            &self, _: &str, _: &str, _: &str, _: &str, _: i64,
-        ) -> phoenix_core::Result<()> { unimplemented!() }
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: i64,
+        ) -> phoenix_core::Result<()> {
+            unexpected_repository_call()
+        }
         async fn get_recipe_run(
-            &self, _: &str,
-        ) -> phoenix_core::Result<Option<phoenix_storage_surrealdb::RecipeRunRow>> { unimplemented!() }
+            &self,
+            _: &str,
+        ) -> phoenix_core::Result<Option<phoenix_storage_surrealdb::RecipeRunRow>> {
+            unexpected_repository_call()
+        }
         async fn update_recipe_run(
-            &self, _: &str, _: Option<&str>, _: Option<&str>,
-            _: Option<&str>, _: Option<&str>, _: bool,
-        ) -> phoenix_core::Result<bool> { unimplemented!() }
+            &self,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: bool,
+        ) -> phoenix_core::Result<bool> {
+            unexpected_repository_call()
+        }
         async fn list_recipe_runs_for_thread(
-            &self, _: &str, _: usize,
-        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::RecipeRunRow>> { unimplemented!() }
+            &self,
+            _: &str,
+            _: usize,
+        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::RecipeRunRow>> {
+            unexpected_repository_call()
+        }
         async fn list_resumable_recipe_runs(
-            &self, _: usize,
-        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::RecipeRunRow>> { unimplemented!() }
+            &self,
+            _: usize,
+        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::RecipeRunRow>> {
+            unexpected_repository_call()
+        }
     }
 
     #[derive(Default)]
@@ -1018,7 +1048,7 @@ mod tests {
             _: &str,
             _: bool,
         ) -> phoenix_core::Result<String> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn finish_tool_invocation(
@@ -1027,7 +1057,7 @@ mod tests {
             _: &str,
             _: ToolInvocationStatus,
         ) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn find_indeterminate_invocation(
@@ -1036,7 +1066,7 @@ mod tests {
             _: &str,
             _: &str,
         ) -> phoenix_core::Result<Option<ToolInvocationRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn latest_invocation_for_digest(
@@ -1045,18 +1075,18 @@ mod tests {
             _: &str,
             _: &str,
         ) -> phoenix_core::Result<Option<ToolInvocationRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn mark_pending_tool_invocations_indeterminate(&self) -> phoenix_core::Result<usize> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn mark_pending_tool_invocations_indeterminate_for_run(
             &self,
             _: RunId,
         ) -> phoenix_core::Result<usize> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_tool_invocations(
@@ -1080,7 +1110,7 @@ mod tests {
             _: &str,
             _: &Value,
         ) -> phoenix_core::Result<phoenix_storage_surrealdb::ToolEffectReconciliation> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_tool_effect_reconciliations(
@@ -1089,7 +1119,7 @@ mod tests {
             _: &str,
         ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::ToolEffectReconciliation>>
         {
-            unimplemented!()
+            unexpected_repository_call()
         }
     }
 
@@ -1120,14 +1150,14 @@ mod tests {
             _: Option<&str>,
             _: Option<&str>,
         ) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn get_thread(
             &self,
             _: phoenix_core::ThreadId,
         ) -> phoenix_core::Result<Option<phoenix_storage_surrealdb::ThreadRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn set_thread_bot(
@@ -1135,7 +1165,7 @@ mod tests {
             _: phoenix_core::ThreadId,
             _: &str,
         ) -> phoenix_core::Result<bool> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn thread_bot(
@@ -1149,11 +1179,11 @@ mod tests {
             &self,
             _: usize,
         ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::ThreadRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn thread_mode(&self, _: phoenix_core::ThreadId) -> phoenix_core::Result<String> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn set_thread_mode(
@@ -1161,14 +1191,14 @@ mod tests {
             _: phoenix_core::ThreadId,
             _: &str,
         ) -> phoenix_core::Result<bool> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn thread_session_name(
             &self,
             _: phoenix_core::ThreadId,
         ) -> phoenix_core::Result<Option<String>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn set_thread_session_name(
@@ -1176,7 +1206,7 @@ mod tests {
             _: phoenix_core::ThreadId,
             _: &str,
         ) -> phoenix_core::Result<bool> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn update_thread(
@@ -1185,7 +1215,7 @@ mod tests {
             _: Option<&str>,
             _: Option<&str>,
         ) -> phoenix_core::Result<bool> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn fork_thread(
@@ -1195,15 +1225,15 @@ mod tests {
             _: Option<&str>,
             _: Option<&str>,
         ) -> phoenix_core::Result<bool> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn delete_thread(&self, _: phoenix_core::ThreadId) -> phoenix_core::Result<bool> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn insert_message(&self, _: &MessageRow) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_messages(
@@ -1211,7 +1241,7 @@ mod tests {
             _: phoenix_core::ThreadId,
             _: usize,
         ) -> phoenix_core::Result<Vec<MessageRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_recent_messages(
@@ -1219,7 +1249,7 @@ mod tests {
             _: phoenix_core::ThreadId,
             _: usize,
         ) -> phoenix_core::Result<Vec<MessageRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_run_messages(
@@ -1227,14 +1257,14 @@ mod tests {
             _: &str,
             _: usize,
         ) -> phoenix_core::Result<Vec<MessageRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_thread_state(
             &self,
             _: phoenix_core::ThreadId,
         ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::ThreadStateRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn set_thread_state(
@@ -1243,7 +1273,7 @@ mod tests {
             _: &str,
             _: &str,
         ) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_thread_history(
@@ -1251,28 +1281,28 @@ mod tests {
             _: phoenix_core::ThreadId,
             _: usize,
         ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::ThreadHistoryRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn append_thread_history(
             &self,
             _: &phoenix_storage_surrealdb::ThreadHistoryRow,
         ) -> phoenix_core::Result<i64> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn insert_thread_branch(
             &self,
             _: &phoenix_storage_surrealdb::ThreadBranchRow,
         ) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn insert_thread_artifact(
             &self,
             _: &phoenix_storage_surrealdb::ThreadArtifactRow,
         ) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_thread_artifacts(
@@ -1280,14 +1310,14 @@ mod tests {
             _: &str,
             _: Option<&str>,
         ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::ThreadArtifactRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn insert_thread_feedback(
             &self,
             _: &phoenix_storage_surrealdb::ThreadFeedbackRow,
         ) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_thread_feedback(
@@ -1295,36 +1325,36 @@ mod tests {
             _: &str,
             _: Option<&str>,
         ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::ThreadFeedbackRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn delete_thread_feedback(&self, _: &str, _: &str) -> phoenix_core::Result<bool> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn insert_thread_upload(
             &self,
             _: &phoenix_storage_surrealdb::ThreadUploadRow,
         ) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_thread_uploads(
             &self,
             _: &str,
         ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::ThreadUploadRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn delete_thread_upload(&self, _: &str, _: &str) -> phoenix_core::Result<bool> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn insert_thread_agent_message(
             &self,
             _: &phoenix_storage_surrealdb::ThreadAgentMessageRow,
         ) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_thread_agent_messages(
@@ -1332,28 +1362,28 @@ mod tests {
             _: &str,
             _: Option<&str>,
         ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::ThreadAgentMessageRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_thread_suggestions(
             &self,
             _: &str,
         ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::ThreadSuggestionRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn insert_thread_scheduled_task(
             &self,
             _: &phoenix_storage_surrealdb::ThreadScheduledTaskRow,
         ) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_thread_scheduled_tasks(
             &self,
             _: &str,
         ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::ThreadScheduledTaskRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn upsert_thread_agent_roster(
@@ -1363,14 +1393,14 @@ mod tests {
             _: Option<&str>,
             _: &str,
         ) -> phoenix_core::Result<()> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_thread_agent_roster(
             &self,
             _: &str,
         ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::ThreadAgentRosterRow>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn queue_message(
@@ -1378,7 +1408,7 @@ mod tests {
             _: phoenix_core::ThreadId,
             _: &str,
         ) -> phoenix_core::Result<phoenix_storage_surrealdb::QueuedMessage> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn list_queued_messages(
@@ -1386,14 +1416,14 @@ mod tests {
             _: phoenix_core::ThreadId,
             _: usize,
         ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::QueuedMessage>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
 
         async fn take_queued_messages(
             &self,
             _: phoenix_core::ThreadId,
         ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::QueuedMessage>> {
-            unimplemented!()
+            unexpected_repository_call()
         }
     }
 
@@ -1628,33 +1658,19 @@ mod tests {
         let ledger = MockToolLedgerRepository::default();
         let repository: Arc<dyn RunRepository> = Arc::new(runs.clone());
 
-        let missing = run_events_stream_response(
-            repository.clone(),
-            RunId::new(),
-            None,
-            None,
-        )
-        .await;
+        let missing =
+            run_events_stream_response(repository.clone(), RunId::new(), None, None).await;
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
         let run_id = RunId::new();
         runs.set_run(run_row(&run_id.to_string(), "running"));
-        let bad_cursor = run_events_stream_response(
-            repository.clone(),
-            run_id,
-            Some("not-a-number"),
-            None,
-        )
-        .await;
+        let bad_cursor =
+            run_events_stream_response(repository.clone(), run_id, Some("not-a-number"), None)
+                .await;
         assert_eq!(bad_cursor.status(), StatusCode::BAD_REQUEST);
 
-        let negative = run_events_stream_response(
-            repository.clone(),
-            run_id,
-            Some("-1"),
-            None,
-        )
-        .await;
+        let negative =
+            run_events_stream_response(repository.clone(), run_id, Some("-1"), None).await;
         assert_eq!(negative.status(), StatusCode::BAD_REQUEST);
     }
 

@@ -321,7 +321,7 @@ async fn run_stream(
     }
 
     if response.status >= 400 {
-        let api_error = parse_error_response(&mut response).await;
+        let api_error = parse_error_response(&mut response).await?;
         return Err(api_error.into_provider_error());
     }
 

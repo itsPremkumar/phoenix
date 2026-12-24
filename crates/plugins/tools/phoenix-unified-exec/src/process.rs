@@ -1,5 +1,6 @@
 use std::io;
 
+#[derive(Debug)]
 pub struct ProcessTree {
     #[cfg(windows)]
     job: Option<JobHandle>,
@@ -8,6 +9,10 @@ pub struct ProcessTree {
 }
 
 impl ProcessTree {
+    /// # Errors
+    ///
+    /// Returns an error when the process cannot be opened or attached to a job
+    /// object / process group.
     pub fn attach(pid: u32) -> io::Result<Self> {
         #[cfg(windows)]
         {
@@ -16,8 +21,15 @@ impl ProcessTree {
         }
         #[cfg(unix)]
         {
-            let pgid = (pid > 0).then_some(pid as libc::pid_t);
-            Ok(Self { pgid })
+            let group = libc::pid_t::try_from(pid).map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "a process id must fit in a pid_t",
+                )
+            })?;
+            Ok(Self {
+                pgid: (group > 0).then_some(group),
+            })
         }
         #[cfg(not(any(windows, unix)))]
         {
@@ -69,10 +81,11 @@ fn kill_process_group(pgid: i32, signal: rustix::process::Signal) -> io::Result<
             "a process group id must fit in a non-zero pid",
         )
     })?;
-    rustix::process::kill_process(group, signal).map_err(std::io::Error::from)
+    rustix::process::kill_process(group, signal).map_err(io::Error::from)
 }
 
 #[cfg(windows)]
+#[derive(Debug)]
 struct JobHandle(std::os::windows::io::OwnedHandle);
 
 #[cfg(windows)]
@@ -113,8 +126,9 @@ impl JobHandle {
             SetInformationJobObject(
                 job.as_raw_handle(),
                 JobObjectExtendedLimitInformation,
-                &info as *const _ as *const _,
-                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                std::ptr::from_ref(&info).cast(),
+                u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
+                    .unwrap_or(u32::MAX),
             )
         };
         if configured == 0 {
@@ -152,12 +166,11 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             match child.try_wait() {
-                Ok(Some(_)) => return true,
+                Ok(Some(_)) | Err(_) => return true,
                 Ok(None) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(25));
                 }
                 Ok(None) => return false,
-                Err(_) => return true,
             }
         }
     }
@@ -215,7 +228,7 @@ mod tests {
         );
         // The process-group kill must report the group as gone; rustix's
         // test-kill only probes existence.
-        let result = rustix::process::Pid::from_raw(child.id() as i32)
+        let result = rustix::process::Pid::from_raw(child.id().cast_signed())
             .map(rustix::process::test_kill_process_group);
         assert!(matches!(result, Some(Err(_))));
     }
@@ -223,9 +236,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn an_unopenable_pid_reports_the_operating_system_error() {
-        let error = ProcessTree::attach(u32::MAX)
-            .err()
-            .expect("u32::MAX is not an openable process");
+        let error = ProcessTree::attach(u32::MAX).expect_err("u32::MAX is not an openable process");
         assert!(error.raw_os_error().is_some(), "{error}");
     }
 

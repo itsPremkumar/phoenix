@@ -1606,7 +1606,10 @@ mod tests {
         let switch = DelegationSwitch::new(DEFAULT_BACKEND);
         assert!(!switch.request_rebuild(""));
         assert!(!switch.request_rebuild("   "));
-        assert!(!switch.take_rebuild(""), "nothing was recorded for a blank key");
+        assert!(
+            !switch.take_rebuild(""),
+            "nothing was recorded for a blank key"
+        );
         assert!(
             !switch.take_rebuild("   "),
             "nothing was recorded for a whitespace key"

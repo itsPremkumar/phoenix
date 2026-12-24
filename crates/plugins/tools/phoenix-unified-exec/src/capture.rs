@@ -1,6 +1,6 @@
 use std::io;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -19,8 +19,9 @@ pub struct Limits {
 }
 
 impl Limits {
+    #[must_use]
     pub fn shared(total: usize) -> Self {
-        let stdout = total / 2;
+        let stdout = total.div_euclid(2);
         Self {
             stdout,
             stderr: total - stdout,
@@ -40,6 +41,7 @@ pub struct Captured {
 }
 
 impl Captured {
+    #[must_use]
     pub fn success(&self) -> bool {
         !self.timed_out && self.exit_code == Some(0)
     }
@@ -51,6 +53,12 @@ struct Sink {
     truncated: bool,
 }
 
+/// Runs a command to completion or timeout, capturing bounded stdout and stderr.
+///
+/// # Errors
+///
+/// Returns the [`io::Error`] from spawning the child process or from waiting on
+/// it.
 pub async fn run(
     mut command: tokio::process::Command,
     timeout: Duration,
@@ -99,7 +107,7 @@ pub async fn run(
             if let Some(tree) = &tree {
                 tree.terminate();
             }
-            let _ = child.start_kill();
+            drop(child.start_kill());
             stdout_task.abort();
             stderr_task.abort();
             return Err(error);
@@ -109,8 +117,8 @@ pub async fn run(
             if let Some(tree) = &tree {
                 tree.terminate();
             }
-            let _ = child.start_kill();
-            let _ = tokio::time::timeout(KILLED_WAIT, child.wait()).await;
+            drop(child.start_kill());
+            drop(tokio::time::timeout(KILLED_WAIT, child.wait()).await);
             None
         }
     };
@@ -121,8 +129,8 @@ pub async fn run(
         EXITED_DRAIN_GRACE
     };
     let drained = tokio::time::timeout(grace, async {
-        let _ = (&mut stdout_task).await;
-        let _ = (&mut stderr_task).await;
+        drop((&mut stdout_task).await);
+        drop((&mut stderr_task).await);
     })
     .await
     .is_ok();
@@ -130,7 +138,6 @@ pub async fn run(
         stdout_task.abort();
         stderr_task.abort();
     }
-    drop(tree);
 
     let (stdout, stdout_truncated) = take_sink(&stdout_sink);
     let (stderr, stderr_truncated) = take_sink(&stderr_sink);
@@ -157,10 +164,13 @@ where
         match stream.read(&mut buffer).await {
             Ok(0) | Err(_) => break,
             Ok(read) => {
-                let mut sink = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut sink = sink.lock().unwrap_or_else(PoisonError::into_inner);
                 let remaining = limit.saturating_sub(sink.bytes.len());
                 let take = remaining.min(read);
-                sink.bytes.extend_from_slice(&buffer[..take]);
+                let Some(chunk) = buffer.get(..take) else {
+                    break;
+                };
+                sink.bytes.extend_from_slice(chunk);
                 if take < read {
                     sink.truncated = true;
                 }
@@ -170,7 +180,7 @@ where
 }
 
 fn take_sink(sink: &Arc<Mutex<Sink>>) -> (Vec<u8>, bool) {
-    let mut sink = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut sink = sink.lock().unwrap_or_else(PoisonError::into_inner);
     (std::mem::take(&mut sink.bytes), sink.truncated)
 }
 

@@ -15,7 +15,7 @@ pub enum Severity {
 
 impl Severity {
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Severity::Debug => "debug",
             Severity::Info => "info",
@@ -92,7 +92,7 @@ pub enum EventKind {
 
 impl EventKind {
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             EventKind::RunCreated => "run.created",
             EventKind::RunStateChanged => "run.state_changed",

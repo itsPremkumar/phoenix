@@ -139,7 +139,7 @@ impl std::fmt::Display for WebSocketTransportError {
 
 #[derive(Debug, Clone)]
 pub enum CodexStreamError {
-    Api(CodexApiError),
+    Api(Box<CodexApiError>),
     Protocol(CodexProtocolError),
     Transport(WebSocketTransportError),
     Aborted,
@@ -149,13 +149,13 @@ impl From<ProviderError> for CodexStreamError {
     fn from(error: ProviderError) -> Self {
         match error {
             ProviderError::Aborted => CodexStreamError::Aborted,
-            other => CodexStreamError::Api(CodexApiError {
+            other => CodexStreamError::Api(Box::new(CodexApiError {
                 message: other.to_string(),
                 code: None,
                 status: None,
                 retry_after_ms: None,
                 payload: None,
-            }),
+            })),
         }
     }
 }
@@ -163,7 +163,7 @@ impl From<ProviderError> for CodexStreamError {
 impl CodexStreamError {
     pub fn into_provider_error(self) -> ProviderError {
         match self {
-            CodexStreamError::Api(error) => error.into_provider_error(),
+            CodexStreamError::Api(error) => (*error).into_provider_error(),
             CodexStreamError::Protocol(error) => error.into_provider_error(),
             CodexStreamError::Transport(error) => ProviderError::Transport(
                 crate::utils_inner::stream_failure::ProviderWsTransportError {
@@ -263,13 +263,15 @@ fn code_regex_match(code: &str) -> bool {
         || code.contains("rate_limit_exceeded")
 }
 
-pub(crate) async fn parse_error_response(response: &mut HttpResponse) -> CodexApiError {
+pub(crate) async fn parse_error_response(
+    response: &mut HttpResponse,
+) -> Result<CodexApiError, ProviderError> {
     let status = response.status;
     let mut message;
     let mut code: Option<String> = None;
     let mut retry_after_ms = parse_retry_after_ms(&response.headers);
 
-    let raw = response.read_all_text().await.unwrap_or_default();
+    let raw = response.read_all_text().await?;
     message = if raw.is_empty() {
         reqwest::StatusCode::from_u16(status)
             .ok()
@@ -301,13 +303,13 @@ pub(crate) async fn parse_error_response(response: &mut HttpResponse) -> CodexAp
         }
     }
 
-    CodexApiError {
+    Ok(CodexApiError {
         message,
         code,
         status: Some(status),
         retry_after_ms,
         payload: serde_json::from_str(&raw).ok(),
-    }
+    })
 }
 
 #[derive(Debug)]
@@ -363,13 +365,13 @@ pub(crate) fn map_codex_event(event: Value) -> Result<MappedCodexEvent, CodexStr
             },
             |(message, _)| message.clone(),
         );
-        return Err(CodexStreamError::Api(CodexApiError {
+        return Err(CodexStreamError::Api(Box::new(CodexApiError {
             message: friendly,
             code,
             status,
             retry_after_ms: usage_limit.and_then(|(_, retry)| retry),
             payload: Some(event),
-        }));
+        })));
     }
 
     if event_type == "response.failed" {
@@ -383,13 +385,13 @@ pub(crate) fn map_codex_event(event: Value) -> Result<MappedCodexEvent, CodexStr
             .and_then(Value::as_str)
             .unwrap_or("Codex response failed")
             .to_string();
-        return Err(CodexStreamError::Api(CodexApiError {
+        return Err(CodexStreamError::Api(Box::new(CodexApiError {
             message,
             code,
             status: None,
             retry_after_ms: None,
             payload: Some(event),
-        }));
+        })));
     }
 
     if event_type == "response.done"
@@ -604,13 +606,13 @@ mod tests {
 
     #[test]
     fn stale_continuation_detection() {
-        let error = CodexStreamError::Api(CodexApiError {
+        let error = CodexStreamError::Api(Box::new(CodexApiError {
             message: "previous response not found".into(),
             code: Some("Previous_Response_Not_Found".into()),
             status: None,
             retry_after_ms: None,
             payload: None,
-        });
+        }));
         assert!(is_stale_codex_continuation_error(&error));
         assert!(error.is_non_transport_error());
     }

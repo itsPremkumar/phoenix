@@ -36,7 +36,9 @@ impl GaslightingDetector {
 
     pub fn strip(text: &str) -> Option<String> {
         let lowered = text.to_lowercase();
-        let opener = OPENERS.iter().find(|opener| lowered.starts_with(**opener))?;
+        let opener = OPENERS
+            .iter()
+            .find(|opener| lowered.starts_with(**opener))?;
         let _ = opener;
 
         let mut kept: Vec<&str> = Vec::new();

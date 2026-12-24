@@ -1,6 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use surrealdb::types::{RecordId, SurrealValue};
+use surrealdb::types::RecordId;
 use swiftide_core::{indexing::TextNode, NodeCache};
 
 use crate::rag::error::RagResult;

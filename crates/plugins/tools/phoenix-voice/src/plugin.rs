@@ -9,6 +9,14 @@ pub struct VoicePlugin {
     speech: Option<LocalSpeech>,
 }
 
+impl std::fmt::Debug for VoicePlugin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VoicePlugin")
+            .field("manifest", &self.manifest)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for VoicePlugin {
     fn default() -> Self {
         Self::new()
@@ -19,11 +27,13 @@ impl VoicePlugin {
     pub const ID: &'static str = "phoenix.voice.core";
 
     /// Plugin with no local engine; its speech routes answer 501 honestly.
+    #[must_use]
     pub fn new() -> Self {
         Self::with_speech(None)
     }
 
     /// Plugin bound to locally hosted speech engines.
+    #[must_use]
     pub fn with_speech(speech: Option<LocalSpeech>) -> Self {
         let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("voice", "multimodal"));

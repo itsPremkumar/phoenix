@@ -12,7 +12,7 @@ pub enum AuditKind {
 
 impl AuditKind {
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             AuditKind::AgentRun => "agent_run",
             AuditKind::ToolAction => "tool_action",
@@ -45,7 +45,7 @@ pub enum AuditOutcome {
 
 impl AuditOutcome {
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             AuditOutcome::Started => "started",
             AuditOutcome::Succeeded => "succeeded",
@@ -90,7 +90,7 @@ pub enum AuditActor {
 
 impl AuditActor {
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             AuditActor::Agent => "agent",
             AuditActor::System => "system",

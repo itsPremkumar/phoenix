@@ -241,6 +241,94 @@ impl GoldenDataset {
     }
 }
 
+/// One caller-supplied session-history record.
+///
+/// History is usable for optimization only when it is attributable: every
+/// record names the owner whose session it came from, so the whole dataset can
+/// be checked against the authorized owner before any of it is evaluated.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionHistoryEntry {
+    /// Owner whose session produced this record.
+    pub owner_id: String,
+    /// Stable example id; defaults to `history-<index>` when omitted.
+    #[serde(default)]
+    pub id: String,
+    /// The task the recorded session was given.
+    pub task_input: String,
+    /// What a good answer to that task does.
+    pub expected_behavior: String,
+}
+
+/// Exported session history, one owner at a time.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionHistoryDataset {
+    pub entries: Vec<SessionHistoryEntry>,
+}
+
+impl SessionHistoryDataset {
+    /// Parse an exported history file: a JSON array of entries.
+    pub fn from_json(text: &str) -> Result<Self> {
+        let entries: Vec<SessionHistoryEntry> = serde_json::from_str(text).map_err(|error| {
+            EvolutionError::InvalidCandidate(format!(
+                "the session history is not valid JSON: {error}"
+            ))
+        })?;
+        Ok(Self { entries })
+    }
+
+    /// Convert history attributed to `owner_id` into evaluation examples.
+    ///
+    /// Every entry must belong to the authorized owner: another owner's
+    /// history is refused outright, never filtered out silently and never
+    /// mixed into the dataset. Malformed entries and repeated ids are refused
+    /// too, because the evaluation splits and the stored example rows are
+    /// keyed by example id.
+    pub fn into_examples_for_owner(self, owner_id: &str) -> Result<Vec<EvalExample>> {
+        let owner_id = owner_id.trim();
+        if owner_id.is_empty() {
+            return Err(EvolutionError::PolicyViolation(
+                "session history requires an authorized owner".into(),
+            ));
+        }
+        let mut seen = std::collections::HashSet::with_capacity(self.entries.len());
+        let mut examples = Vec::with_capacity(self.entries.len());
+        for (index, entry) in self.entries.into_iter().enumerate() {
+            let entry_owner = entry.owner_id.trim();
+            if entry_owner != owner_id {
+                return Err(EvolutionError::PolicyViolation(format!(
+                    "the session history entry {index} belongs to `{entry_owner}`, not the \
+                     authorized owner `{owner_id}`; another owner's history is never mixed into \
+                     a dataset"
+                )));
+            }
+            let task_input = entry.task_input.trim();
+            let expected_behavior = entry.expected_behavior.trim();
+            if task_input.is_empty() || expected_behavior.is_empty() {
+                return Err(EvolutionError::InvalidCandidate(format!(
+                    "the session history entry {index} is malformed: task_input and \
+                     expected_behavior are required"
+                )));
+            }
+            let id = match entry.id.trim() {
+                "" => format!("history-{index}"),
+                id => id.to_string(),
+            };
+            if !seen.insert(id.clone()) {
+                return Err(EvolutionError::InvalidCandidate(format!(
+                    "the session history entry id `{id}` is repeated"
+                )));
+            }
+            examples.push(EvalExample::new(
+                id,
+                task_input,
+                expected_behavior,
+                DatasetSource::SessionHistory,
+            ));
+        }
+        Ok(examples)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,6 +415,83 @@ mod tests {
         );
         assert!(!example.task_input.is_empty());
         assert!(!example.expected_behavior.is_empty());
+    }
+
+    #[test]
+    fn session_history_is_attributed_and_converted_for_its_owner() {
+        let history = r#"[
+            {"owner_id": "local-user", "task_input": "cut a release", "expected_behavior": "tags first"},
+            {"owner_id": "local-user", "id": "s-2", "task_input": "hotfix", "expected_behavior": "changelog included"}
+        ]"#;
+        let examples = SessionHistoryDataset::from_json(history)
+            .unwrap()
+            .into_examples_for_owner("local-user")
+            .unwrap();
+        assert_eq!(examples.len(), 2);
+        assert_eq!(examples[0].id, "history-0");
+        assert_eq!(examples[1].id, "s-2");
+        assert!(examples
+            .iter()
+            .all(|example| example.source == DatasetSource::SessionHistory));
+    }
+
+    #[test]
+    fn another_owners_history_is_refused_not_filtered() {
+        let history = r#"[
+            {"owner_id": "local-user", "task_input": "mine", "expected_behavior": "rubric"},
+            {"owner_id": "someone-else", "task_input": "theirs", "expected_behavior": "rubric"}
+        ]"#;
+        let error = SessionHistoryDataset::from_json(history)
+            .unwrap()
+            .into_examples_for_owner("local-user")
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("someone-else"), "{message}");
+        assert!(message.contains("local-user"), "{message}");
+    }
+
+    #[test]
+    fn history_without_an_authorized_owner_is_refused() {
+        let history =
+            r#"[{"owner_id": "local-user", "task_input": "t", "expected_behavior": "r"}]"#;
+        assert!(SessionHistoryDataset::from_json(history)
+            .unwrap()
+            .into_examples_for_owner("  ")
+            .is_err());
+    }
+
+    #[test]
+    fn malformed_history_entries_are_refused() {
+        for history in [
+            "not json",
+            "{}",
+            r#"[{"task_input": "t", "expected_behavior": "r"}]"#,
+            r#"[{"owner_id": "local-user", "expected_behavior": "r"}]"#,
+            r#"[{"owner_id": "local-user", "task_input": "  ", "expected_behavior": "r"}]"#,
+            r#"[{"owner_id": "local-user", "task_input": "t", "expected_behavior": ""}]"#,
+        ] {
+            let parsed = SessionHistoryDataset::from_json(history);
+            match parsed {
+                Err(_) => {}
+                Ok(dataset) => assert!(
+                    dataset.into_examples_for_owner("local-user").is_err(),
+                    "{history} must be refused"
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_history_ids_are_refused() {
+        let history = r#"[
+            {"owner_id": "local-user", "id": "same", "task_input": "a", "expected_behavior": "r"},
+            {"owner_id": "local-user", "id": "same", "task_input": "b", "expected_behavior": "r"}
+        ]"#;
+        let error = SessionHistoryDataset::from_json(history)
+            .unwrap()
+            .into_examples_for_owner("local-user")
+            .unwrap_err();
+        assert!(error.to_string().contains("same"), "{error}");
     }
 
     #[test]

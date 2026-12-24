@@ -85,11 +85,14 @@ impl TaskIntakeQueue {
     pub async fn pop_next(&self) -> Option<QueuedTask> {
         let mut heap = self.heap.lock().await;
         let now = Utc::now();
+        // A zero (or negative) interval would divide by zero or invert aging;
+        // treat it as the smallest useful interval instead of panicking.
+        let aging_interval_secs = self.aging_interval_secs.max(1);
 
         let mut tasks: Vec<QueuedTask> = heap.drain().collect();
         for t in &mut tasks {
             let wait_secs = (now - t.queued_at).num_seconds().max(0);
-            let age_boost = wait_secs.div_euclid(self.aging_interval_secs);
+            let age_boost = wait_secs.div_euclid(aging_interval_secs);
             t.effective_priority = t.base_priority.rank() - age_boost;
         }
 
@@ -103,5 +106,33 @@ impl TaskIntakeQueue {
 
     pub async fn is_empty(&self) -> bool {
         self.heap.lock().await.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task(id: &str) -> QueuedTask {
+        QueuedTask {
+            task_id: id.into(),
+            workspace_id: "default".into(),
+            title: id.into(),
+            base_priority: PriorityLevel::P1Standard,
+            effective_priority: PriorityLevel::P1Standard.rank(),
+            queued_at: Utc::now(),
+            dependencies: Vec::new(),
+            required_capabilities: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_zero_aging_interval_does_not_panic() {
+        let queue = TaskIntakeQueue::new(0);
+        queue.submit(task("t1")).await;
+        assert_eq!(
+            queue.pop_next().await.map(|queued| queued.task_id),
+            Some("t1".to_string())
+        );
     }
 }

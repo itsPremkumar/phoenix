@@ -17,8 +17,18 @@ pub struct VitalsPlugin {
     watched_path: PathBuf,
 }
 
+impl std::fmt::Debug for VitalsPlugin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VitalsPlugin")
+            .field("manifest", &self.manifest)
+            .field("watched_path", &self.watched_path)
+            .finish_non_exhaustive()
+    }
+}
+
 impl VitalsPlugin {
     pub const ID: &'static str = "phoenix.diagnostics.vitals";
+    #[must_use]
     pub fn new(policy: RbacPolicy, watched_path: PathBuf) -> Self {
         let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("diagnostics", "vitals"));

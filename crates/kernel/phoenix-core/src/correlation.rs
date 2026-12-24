@@ -7,6 +7,10 @@ use uuid::Uuid;
 /// The derived `Default` leaves `request_id` empty; it exists for
 /// deserialization contexts and must not be used as a constructor.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "the shared `_id` suffix names the identifier; renaming ripples across the workspace and is tracked as a follow-up"
+)]
 pub struct Correlation {
     pub request_id: String,
     pub run_id: Option<String>,
@@ -43,7 +47,7 @@ mod tests {
     fn a_new_correlation_has_a_unique_request_id() {
         let a = Correlation::new();
         let b = Correlation::new();
-        assert!(!a.request_id.is_empty());
+        assert_ne!(a.request_id.len(), 0);
         assert_ne!(a.request_id, b.request_id);
     }
 

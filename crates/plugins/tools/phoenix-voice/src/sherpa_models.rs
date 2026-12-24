@@ -67,6 +67,11 @@ fn optional(path: PathBuf) -> Option<PathBuf> {
 ///
 /// An empty directory is `NotConfigured`; each missing required file is
 /// `ModelMissing` naming the path (and therefore the engine sub-directory).
+///
+/// # Errors
+///
+/// Returns [`VoiceError::NotConfigured`] when `models_dir` is empty, and
+/// [`VoiceError::ModelMissing`] naming the first missing required model file.
 pub fn resolve_speech_models(
     models_dir: &Path,
     want_stt: bool,

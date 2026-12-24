@@ -1,6 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use surrealdb::types::{RecordId, RecordIdKey, SurrealValue};
+use surrealdb::types::{RecordId, RecordIdKey};
 use swiftide_core::{
     indexing::{EmbeddedField, IndexingStream, Node},
     Persist,

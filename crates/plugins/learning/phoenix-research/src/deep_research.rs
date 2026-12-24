@@ -8,6 +8,7 @@ use crate::{
 use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolCapability, ToolSpec};
 use phoenix_web::web_search::{self, SearchBackend};
+use phoenix_web::SearchOptions;
 use serde_json::{json, Value};
 
 pub fn deep_research_spec() -> ToolSpec {
@@ -34,6 +35,36 @@ pub fn deep_research_spec() -> ToolSpec {
     .with_capabilities(&[ToolCapability::web_search()])
 }
 
+/// A search hit before this run has checked anything about it.
+///
+/// Both searchers map their results through this one adapter so a citation
+/// starts with the same provenance (`NotChecked`, no anchor, no content) no
+/// matter which backend found it.
+fn discovered_source(title: String, url: String, excerpt: String) -> Source {
+    Source {
+        anchor: String::new(),
+        title,
+        url,
+        excerpt,
+        pass: ResearchPass::Discovery,
+        status: CitationStatus::NotChecked,
+        content: String::new(),
+        read_error: None,
+    }
+}
+
+/// The effective policy of one research query.
+///
+/// Research shares the operator's provider allowlist, search mode and
+/// metasearch endpoint with ordinary `web_search`; only the result limit is
+/// narrowed to what one research pass can use. Keeping this in one place is
+/// what stops research from silently running a different policy.
+fn research_search_options(base: &SearchOptions, limit: usize) -> SearchOptions {
+    let mut options = base.clone();
+    options.limit = limit.clamp(1, 10);
+    options
+}
+
 pub struct WebSearcher {
     backend: SearchBackend,
 }
@@ -52,15 +83,7 @@ impl Searcher for WebSearcher {
             .map_err(ResearchError::Search)?;
         Ok(results
             .into_iter()
-            .map(|result| Source {
-                anchor: String::new(),
-                title: result.title,
-                url: result.url,
-                excerpt: result.snippet,
-                pass: ResearchPass::Discovery,
-                status: CitationStatus::NotChecked,
-                content: String::new(),
-            })
+            .map(|result| discovered_source(result.title, result.url, result.snippet))
             .collect())
     }
 }
@@ -78,8 +101,7 @@ impl LiveSearcher {
 #[async_trait]
 impl Searcher for LiveSearcher {
     async fn search(&self, query: &str, limit: usize) -> Result<Vec<Source>, ResearchError> {
-        let mut options = self.web.options().search.clone();
-        options.limit = limit.clamp(1, 10);
+        let options = research_search_options(&self.web.options().search, limit);
         let report = self.web.search(query, Some(options)).await;
         if report.hits.is_empty() && !report.failures.is_empty() {
             let reasons: Vec<String> = report
@@ -89,18 +111,23 @@ impl Searcher for LiveSearcher {
                 .collect();
             return Err(ResearchError::Search(reasons.join("; ")));
         }
+        if !report.failures.is_empty() {
+            // Provider ids only: a failure reason can quote a request URL.
+            let providers = report
+                .failures
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            tracing::warn!(
+                providers = %providers,
+                "some research search providers did not answer; the report uses the sources that did"
+            );
+        }
         Ok(report
             .hits
             .into_iter()
-            .map(|hit| Source {
-                anchor: String::new(),
-                title: hit.title,
-                url: hit.url,
-                excerpt: hit.snippet,
-                pass: ResearchPass::Discovery,
-                status: CitationStatus::NotChecked,
-                content: String::new(),
-            })
+            .map(|hit| discovered_source(hit.title, hit.url, hit.snippet))
             .collect())
     }
 }
@@ -128,9 +155,17 @@ impl crate::Reader for LiveReader {
                 "the page had no readable text".into(),
             ));
         }
+        let mut final_url = Some(page.final_url);
+        if final_url
+            .as_deref()
+            .is_some_and(|url| url.trim().is_empty())
+        {
+            final_url = None;
+        }
         Ok(SourceContent {
             title: page.title,
             text: page.text,
+            final_url,
         })
     }
 }
@@ -284,4 +319,105 @@ fn write_artifact(
         ResearchError::Invalid(format!("cannot publish the research report: {error}"))
     })?;
     Ok(Some(final_path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use phoenix_web::{ProviderId, ProviderKind, SearchMode, WebOptions};
+
+    #[test]
+    fn research_narrows_the_limit_but_keeps_the_configured_policy() {
+        let base = SearchOptions {
+            limit: 25,
+            providers: Some(vec![ProviderId::Wikipedia]),
+            kind: Some(ProviderKind::Reference),
+            mode: SearchMode::Exhaustive,
+            region: Some("en-US".into()),
+            freshness_days: Some(7),
+            searxng_url: Some("http://localhost:8080".into()),
+        };
+
+        let options = research_search_options(&base, 3);
+
+        assert_eq!(options.limit, 3);
+        assert_eq!(
+            options.providers, base.providers,
+            "the allowlist must survive"
+        );
+        assert_eq!(options.kind, base.kind);
+        assert_eq!(options.mode, base.mode);
+        assert_eq!(options.region, base.region);
+        assert_eq!(options.freshness_days, base.freshness_days);
+        assert_eq!(options.searxng_url, base.searxng_url);
+        assert_eq!(research_search_options(&base, 0).limit, 1);
+        assert_eq!(research_search_options(&base, 99).limit, 10);
+    }
+
+    #[tokio::test]
+    async fn ordinary_search_and_research_resolve_the_same_provider_allowlist() {
+        let mut web_options = WebOptions::default().with_searxng("http://127.0.0.1:9");
+        web_options.search.providers = Some(vec![ProviderId::Searxng]);
+        let web = phoenix_web::LiveWeb::new(web_options).expect("the client builds");
+
+        // Ordinary search refuses a provider outside the configured list
+        // before any request is made.
+        let output = phoenix_web::web::search_tool(
+            &web,
+            &serde_json::json!({"query": "rust", "provider": "wikipedia"}),
+        )
+        .await;
+        assert!(output.is_error, "{}", output.content);
+        assert!(output
+            .content
+            .contains("not enabled by the configured web provider list"));
+
+        // Research resolves the same list; only the limit changes.
+        let resolved = research_search_options(&web.options().search, 4);
+        assert_eq!(resolved.providers, Some(vec![ProviderId::Searxng]));
+        assert_eq!(resolved.searxng_url.as_deref(), Some("http://127.0.0.1:9"));
+        assert_eq!(resolved.limit, 4);
+    }
+
+    #[tokio::test]
+    async fn a_live_search_with_no_answering_provider_is_an_error_not_an_empty_result() {
+        let mut web_options = WebOptions::default().with_searxng("http://127.0.0.1:9");
+        web_options.search.providers = Some(vec![ProviderId::Searxng]);
+        let web = Arc::new(phoenix_web::LiveWeb::new(web_options).expect("the client builds"));
+        let searcher = LiveSearcher::new(web);
+
+        let error = searcher
+            .search("query", 3)
+            .await
+            .expect_err("an unavailable backend must not look like an empty result");
+
+        assert!(matches!(&error, ResearchError::Search(_)), "{error}");
+    }
+
+    #[tokio::test]
+    async fn an_unavailable_search_backend_is_a_typed_error() {
+        let searcher = WebSearcher::new(SearchBackend::Custom("http://127.0.0.1:9/search".into()));
+
+        let error = searcher
+            .search("query", 3)
+            .await
+            .expect_err("a private backend must be refused before connecting");
+
+        assert!(matches!(&error, ResearchError::Search(_)), "{error}");
+    }
+
+    #[test]
+    fn a_discovered_hit_is_unchecked_and_unanchored() {
+        let source = discovered_source(
+            "a title".into(),
+            "https://example.test/a".into(),
+            "text".into(),
+        );
+
+        assert_eq!(source.status, CitationStatus::NotChecked);
+        assert_eq!(source.pass, ResearchPass::Discovery);
+        assert!(source.anchor.is_empty());
+        assert!(!source.was_read());
+        assert!(source.read_error.is_none());
+    }
 }

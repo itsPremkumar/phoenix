@@ -119,7 +119,10 @@ async fn parked(repositories: &SurrealRepositories) -> (String, RunId) {
 #[tokio::test]
 async fn owned_read_only_accounts_cannot_decide_resume_or_cancel_and_owner_decisions_are_attributed(
 ) {
-    let repositories = SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await.unwrap();
+    let repositories =
+        SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+            .await
+            .unwrap();
     let mut config = phoenix_config::Config::default();
     config.auth.enabled = true;
     config.auth.secure_cookies = false;
@@ -171,6 +174,47 @@ async fn owned_read_only_accounts_cannot_decide_resume_or_cancel_and_owner_decis
     let (viewer_cookie, viewer_id) = login(&app, "viewer@fixture.test").await;
     let viewer = repositories.scoped_to(&viewer_id);
     let (approval, run) = parked(&viewer).await;
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            "/api/workflows/missing-workflow/plans/1/approve",
+            None,
+            Some(&viewer_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN,
+        "read-only account must not approve workflow plans"
+    );
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            "/api/workflows/runs/missing-run/approvals/gate",
+            Some(json!({"decision":"approved","expected_revision":1})),
+            Some(&viewer_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN,
+        "read-only account must not decide workflow approvals"
+    );
+    for (path, body) in [
+        ("/api/workflows/missing-workflow/plans/1/approve", None),
+        (
+            "/api/workflows/runs/missing-run/approvals/gate",
+            Some(json!({"decision":"approved","expected_revision":1})),
+        ),
+    ] {
+        assert_eq!(
+            request(&app, "POST", path, body, Some(&owner_cookie))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND,
+            "workflow writers pass authorization before resource lookup: {path}"
+        );
+    }
     for (path, body) in [
         (
             format!("/api/approvals/{approval}/decision"),
@@ -246,9 +290,188 @@ async fn owned_read_only_accounts_cannot_decide_resume_or_cancel_and_owner_decis
 }
 
 #[tokio::test]
+async fn workflow_triggers_and_quarantine_require_authorized_owners(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let repositories =
+        SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await?;
+    let mut config = phoenix_config::Config::default();
+    config.auth.enabled = true;
+    config.auth.secure_cookies = false;
+    config.auth.allow_registration = true;
+    config.server.cors_origins = vec![ORIGIN.into()];
+    let models = phoenix_models::build_router(&config, None, None)?;
+    let tools = phoenix_tools::ToolRegistry::new(&[], true, &[])?;
+    let app = crate::router_with_extras(
+        repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+        config,
+        models,
+        tools,
+        Vec::new(),
+        crate::Extras {
+            identity_repository: Some(repositories.identity.clone()),
+            ownership_repository: Some(repositories.ownership.clone()),
+            health_repository: Some(repositories.health.clone()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            "/api/v1/auth/initialize",
+            Some(json!({"email":"workflow-owner@fixture.test","password":PASSWORD})),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let (owner_cookie, _) = login(&app, "workflow-owner@fixture.test").await;
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            "/api/v1/auth/register",
+            Some(json!({"email":"workflow-viewer@fixture.test","password":PASSWORD})),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let (viewer_cookie, _) = login(&app, "workflow-viewer@fixture.test").await;
+
+    let workflow_response = request(
+        &app,
+        "POST",
+        "/api/workflows",
+        Some(json!({"name":"owner workflow","graph":{"nodes":{},"edges":[]}})),
+        Some(&owner_cookie),
+    )
+    .await;
+    assert_eq!(workflow_response.status(), StatusCode::CREATED);
+    let workflow = json(workflow_response).await;
+    let workflow_id = workflow["id"].as_str();
+    assert!(workflow_id.is_some(), "created workflow must have an id");
+    let Some(workflow_id) = workflow_id else {
+        return;
+    };
+
+    let trigger_response = request(
+        &app,
+        "POST",
+        "/api/workflows/triggers",
+        Some(json!({
+            "workflow_id":workflow_id,
+            "kind":"manual",
+            "pattern":"owner-only",
+        })),
+        Some(&owner_cookie),
+    )
+    .await;
+    assert_eq!(trigger_response.status(), StatusCode::CREATED);
+    let trigger = json(trigger_response).await;
+    let trigger_id = trigger["id"].as_str();
+    assert!(trigger_id.is_some(), "created trigger must have an id");
+    let Some(trigger_id) = trigger_id else {
+        return;
+    };
+
+    assert_eq!(
+        request(
+            &app,
+            "GET",
+            &format!("/api/workflows/{workflow_id}"),
+            None,
+            Some(&viewer_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND,
+        "another account cannot read the workflow"
+    );
+    assert_eq!(
+        request(
+            &app,
+            "GET",
+            &format!("/api/workflows/triggers/{trigger_id}"),
+            None,
+            Some(&viewer_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND,
+        "another account cannot read the trigger"
+    );
+    for (method, suffix) in [
+        ("DELETE", ""),
+        ("POST", "/arm"),
+        ("POST", "/disarm"),
+        ("POST", "/fire"),
+    ] {
+        assert_eq!(
+            request(
+                &app,
+                method,
+                &format!("/api/workflows/triggers/{trigger_id}{suffix}"),
+                None,
+                Some(&viewer_cookie),
+            )
+            .await
+            .status(),
+            StatusCode::FORBIDDEN,
+            "another account cannot mutate or execute the trigger"
+        );
+    }
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            "/api/workflows/dynamic/execute",
+            Some(json!({"graph":{"nodes":{},"edges":[]}})),
+            Some(&viewer_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN,
+        "a viewer cannot create a dynamic workflow"
+    );
+    assert_eq!(
+        request(
+            &app,
+            "GET",
+            "/api/workflows/quarantine",
+            None,
+            Some(&viewer_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN,
+        "quarantine records are restricted to administrators"
+    );
+    assert_eq!(
+        request(
+            &app,
+            "GET",
+            &format!("/api/workflows/triggers/{trigger_id}"),
+            None,
+            Some(&owner_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::OK,
+        "the owner retains access after denied requests"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn transcript_results_keep_call_identity_and_use_only_owner_scoped_matching_execution_receipts(
 ) {
-    let repositories = SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await.unwrap();
+    let repositories =
+        SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+            .await
+            .unwrap();
     let mut config = phoenix_config::Config::default();
     config.auth.enabled = true;
     config.auth.secure_cookies = false;

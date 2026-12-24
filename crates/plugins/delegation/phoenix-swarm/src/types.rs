@@ -1,8 +1,6 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "surrealdb")]
-use surrealdb::types::SurrealValue;
 
 pub type OwnerId = String;
 pub type WorkerId = String;

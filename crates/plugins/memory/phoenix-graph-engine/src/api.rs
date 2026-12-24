@@ -8,7 +8,6 @@ use crate::drift_watcher::SourceDriftWatcher;
 use crate::got::ThoughtGraph;
 use crate::proactive::{ProactiveChangefeedWatcher, ProactiveSuggestion};
 use crate::service::GraphEngine;
-use crate::workflow_dag::DurableWorkflowManager;
 use phoenix_storage_surrealdb::GraphScope;
 
 #[derive(Serialize)]
@@ -30,7 +29,6 @@ pub struct GraphPanelApi {
     engine: Arc<GraphEngine>,
     proactive_watcher: Arc<RwLock<ProactiveChangefeedWatcher>>,
     drift_watcher: Arc<RwLock<SourceDriftWatcher>>,
-    workflow_mgr: Arc<RwLock<DurableWorkflowManager>>,
     got_graphs: Arc<RwLock<std::collections::HashMap<String, ThoughtGraph>>>,
 }
 
@@ -40,7 +38,6 @@ impl GraphPanelApi {
             engine,
             proactive_watcher: Arc::new(RwLock::new(ProactiveChangefeedWatcher::new(0))),
             drift_watcher: Arc::new(RwLock::new(SourceDriftWatcher::new())),
-            workflow_mgr: Arc::new(RwLock::new(DurableWorkflowManager::new())),
             got_graphs: Arc::new(RwLock::new(std::collections::HashMap::new())),
         }
     }

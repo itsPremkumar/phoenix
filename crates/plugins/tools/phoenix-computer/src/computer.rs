@@ -18,6 +18,7 @@ pub struct Observation {
 }
 
 impl Observation {
+    #[must_use]
     pub fn capture(sentinel: &str, at: i64, window: &str, elements: Vec<ObservedElement>) -> Self {
         let mut indexed = BTreeMap::new();
         for (index, element) in elements.into_iter().enumerate() {
@@ -57,6 +58,7 @@ pub enum ElementAction {
 }
 
 impl ElementAction {
+    #[must_use]
     pub fn index(&self) -> usize {
         match self {
             ElementAction::Hover { index }
@@ -68,6 +70,7 @@ impl ElementAction {
         }
     }
 
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             ElementAction::Hover { .. } => "hover",
@@ -99,6 +102,7 @@ pub enum DispatchRefusal {
 }
 
 impl DispatchRefusal {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             DispatchRefusal::NotEnabled => "not_enabled",
@@ -127,6 +131,7 @@ pub struct ControlPolicy {
     pub allowed_windows: Vec<String>,
 }
 
+#[must_use]
 pub fn resolve_dispatch(
     policy: &ControlPolicy,
     fresh: &Observation,
@@ -180,6 +185,7 @@ pub struct DispatchStep {
     pub observed_at: i64,
 }
 
+#[must_use]
 pub fn to_step(fresh: &Observation, decision: &DispatchDecision) -> Option<DispatchStep> {
     let DispatchDecision::Allowed { element, .. } = decision else {
         return None;
@@ -212,6 +218,7 @@ pub struct IssuedSnapshot {
 /// a substituted element that reuses an index is refused, while an unchanged
 /// target is allowed even if its index moved. The allowed element carries its
 /// fresh index, which the caller uses to address the fresh handles.
+#[must_use]
 pub fn resolve_issued(
     policy: &ControlPolicy,
     issued: &IssuedSnapshot,

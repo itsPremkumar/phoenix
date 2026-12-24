@@ -11,6 +11,8 @@ pub enum SignalImmediacy {
 }
 
 impl SignalImmediacy {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             SignalImmediacy::Realtime => "realtime",
@@ -19,6 +21,7 @@ impl SignalImmediacy {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "realtime" => SignalImmediacy::Realtime,
@@ -38,6 +41,8 @@ pub enum SignalDestination {
 }
 
 impl SignalDestination {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             SignalDestination::Commitment => "commitment",
@@ -47,6 +52,7 @@ impl SignalDestination {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "commitment" => SignalDestination::Commitment,
@@ -68,6 +74,8 @@ pub enum ObligationType {
 }
 
 impl ObligationType {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             ObligationType::Commitment => "commitment",
@@ -78,6 +86,7 @@ impl ObligationType {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "research" => ObligationType::Research,
@@ -119,6 +128,7 @@ impl Signal {
         }
     }
 
+    #[must_use]
     pub fn is_urgent(&self) -> bool {
         matches!(
             self.immediacy,
@@ -126,6 +136,7 @@ impl Signal {
         )
     }
 
+    #[must_use]
     pub fn to_markdown(&self) -> String {
         let mut document = Document::default();
         document.set("id", &self.id);
@@ -151,16 +162,13 @@ impl Signal {
             subject,
             immediacy: document
                 .get("immediacy")
-                .map(SignalImmediacy::parse)
-                .unwrap_or(SignalImmediacy::Batch),
+                .map_or(SignalImmediacy::Batch, SignalImmediacy::parse),
             destination: document
                 .get("destination")
-                .map(SignalDestination::parse)
-                .unwrap_or(SignalDestination::Commitment),
+                .map_or(SignalDestination::Commitment, SignalDestination::parse),
             obligation_type: document
                 .get("obligation_type")
-                .map(ObligationType::parse)
-                .unwrap_or(ObligationType::Commitment),
+                .map_or(ObligationType::Commitment, ObligationType::parse),
             source: document.get("source").map(str::to_string),
             created_at: document.get("created_at").unwrap_or("").to_string(),
             detail: document.body,

@@ -36,11 +36,15 @@ fn default_bucket_dir() -> std::path::PathBuf {
     #[cfg(windows)]
     {
         if let Some(appdata) = std::env::var_os("APPDATA") {
-            return std::path::PathBuf::from(appdata).join("phoenix").join("bucket");
+            return std::path::PathBuf::from(appdata)
+                .join("phoenix")
+                .join("bucket");
         }
     }
     if let Some(home) = std::env::var_os("HOME") {
-        return std::path::PathBuf::from(home).join(".phoenix").join("bucket");
+        return std::path::PathBuf::from(home)
+            .join(".phoenix")
+            .join("bucket");
     }
     std::env::temp_dir().join("phoenix-bucket")
 }
@@ -119,6 +123,19 @@ impl SurrealBucketStore {
             .flatten()
             .next()
             .map(|bytes| bytes.into_inner().to_vec()))
+    }
+
+    pub async fn delete_file(&self, key: &str) -> SurrealResult<()> {
+        let clean_key = key.trim_start_matches('/');
+        self.engine
+            .execute_with(
+                "RETURN file::delete(type::file($bucket, $key));",
+                vec![
+                    ("bucket", value(self.bucket.clone())),
+                    ("key", value(format!("/{clean_key}"))),
+                ],
+            )
+            .await
     }
 
     pub async fn attach_to_thread_artifact(

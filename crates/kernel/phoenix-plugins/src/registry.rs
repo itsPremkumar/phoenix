@@ -99,12 +99,21 @@ fn default_api_version() -> u32 {
 }
 
 impl PackageManifest {
+    /// Read and validate the package manifest stored in `directory`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError::InvalidPackage`] when the manifest is missing,
+    /// unreadable, larger than [`MAX_MANIFEST_BYTES`], not valid JSON, or fails
+    /// [`Self::validate`].
     pub fn read(directory: &Path) -> Result<Self, RegistryError> {
         let path = directory.join(MANIFEST_FILE);
         let metadata = std::fs::metadata(&path).map_err(|error| {
             RegistryError::InvalidPackage(directory.display().to_string(), error.to_string())
         })?;
-        if metadata.len() as usize > MAX_MANIFEST_BYTES {
+        // A length that does not fit in `usize` is certainly over the limit.
+        let manifest_bytes = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
+        if manifest_bytes > MAX_MANIFEST_BYTES {
             return Err(RegistryError::InvalidPackage(
                 directory.display().to_string(),
                 format!("the manifest is larger than {MAX_MANIFEST_BYTES} bytes"),
@@ -120,6 +129,12 @@ impl PackageManifest {
         Ok(manifest)
     }
 
+    /// Check that the manifest is internally consistent and supported by this host.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError::InvalidPackage`] when the id, version, API
+    /// version, category pair, dependency list, or tool declarations are invalid.
     pub fn validate(&self) -> Result<(), RegistryError> {
         if !is_valid_plugin_id(&self.id) {
             return Err(RegistryError::InvalidPackage(
@@ -166,7 +181,7 @@ impl PackageManifest {
                 ));
             }
         }
-        let unique_dependencies: std::collections::BTreeSet<_> = self.dependencies.iter().collect();
+        let unique_dependencies: BTreeSet<_> = self.dependencies.iter().collect();
         if unique_dependencies.len() != self.dependencies.len()
             || unique_dependencies.contains(&&self.id)
         {
@@ -181,7 +196,7 @@ impl PackageManifest {
                 "a package may contribute at most 32 tools".into(),
             ));
         }
-        let mut names = std::collections::BTreeSet::new();
+        let mut names = BTreeSet::new();
         for tool in &self.tools {
             if tool.name.is_empty()
                 || tool.name.len() > 128
@@ -276,7 +291,17 @@ fn version_is_newer(candidate: &str, current: &str) -> bool {
 }
 
 pub trait PluginStateStore: Send + Sync + std::fmt::Debug {
+    /// Load the persisted registry state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError`] when the state cannot be read or decoded.
     fn load(&self) -> Result<RegistryState, RegistryError>;
+    /// Persist `state`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError`] when the state cannot be encoded or written.
     fn save(&self, state: &RegistryState) -> Result<(), RegistryError>;
 }
 
@@ -345,7 +370,7 @@ impl Registry {
     /// Build a registry over `root` with an explicit state store.
     ///
     /// There is deliberately no default store: a caller that forgets one would
-    /// silently split the canonical state (the server writes SurrealDB while a
+    /// silently split the canonical state (the server writes `SurrealDB` while a
     /// standalone command writes a file). Entry points pass
     /// [`crate::FilePluginStateStore`] only for tests and throwaway registries,
     /// and the Surreal-backed store everywhere real state lives.
@@ -374,14 +399,30 @@ impl Registry {
         self.root.join(STATE_FILE)
     }
 
+    /// Load the current registry state from the state store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError`] when the state store cannot read or decode the state.
     pub fn state(&self) -> Result<RegistryState, RegistryError> {
         self.state_store.load()
     }
 
+    /// Persist `state` through the state store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError`] when the state store cannot encode or write the state.
     pub fn write_state(&self, state: &RegistryState) -> Result<(), RegistryError> {
         self.state_store.save(state)
     }
 
+    /// List every installed package, in id order, annotated with its activation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError`] when the registry state cannot be loaded. A
+    /// package directory whose manifest cannot be read is skipped.
     pub fn packages(&self) -> Result<Vec<InstalledPackage>, RegistryError> {
         let state = self.state()?;
         let mut packages = Vec::new();
@@ -399,7 +440,7 @@ impl Registry {
             };
             let activation = state.plugins.get(&manifest.id);
             packages.push(InstalledPackage {
-                enabled: activation.map(|entry| entry.enabled).unwrap_or(false),
+                enabled: activation.is_some_and(|entry| entry.enabled),
                 granted_permissions: activation
                     .map(|entry| entry.grants.iter().cloned().collect())
                     .unwrap_or_default(),
@@ -411,6 +452,11 @@ impl Registry {
         Ok(packages)
     }
 
+    /// Search installed packages by id, description, capability, or tool name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError`] when the installed packages cannot be listed.
     pub fn search(&self, query: &str) -> Result<Vec<InstalledPackage>, RegistryError> {
         let packages = self.packages()?;
         let needle = query.trim().to_lowercase();
@@ -435,10 +481,22 @@ impl Registry {
             .collect())
     }
 
+    /// Return the activation record for `id`, if the plugin is known.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError`] when the registry state cannot be loaded.
     pub fn activation(&self, id: &str) -> Result<Option<PluginActivation>, RegistryError> {
         Ok(self.state()?.plugins.get(id).cloned())
     }
 
+    /// Install the package in `source` and return it disabled.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError::InvalidPackage`] when the source is not a valid
+    /// package, [`RegistryError::AlreadyInstalled`] when the id is taken, or
+    /// [`RegistryError`] when the package cannot be copied or the state written.
     pub fn install(&self, source: &Path) -> Result<InstalledPackage, RegistryError> {
         let manifest = PackageManifest::read(source)?;
         if self.packages_dir().join(&manifest.id).exists() {
@@ -461,6 +519,12 @@ impl Registry {
         })
     }
 
+    /// Enable or disable the installed plugin `id` and sync its grants.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError::NotInstalled`] when no package has that id, or
+    /// [`RegistryError`] when the state cannot be read or written.
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<InstalledPackage, RegistryError> {
         let packages = self.packages()?;
         let Some(package) = packages
@@ -495,6 +559,14 @@ impl Registry {
         })
     }
 
+    /// Upgrade the installed plugin `id` from the package in `source`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError::NotInstalled`] when no package has that id,
+    /// [`RegistryError::IdMismatch`] when `source` holds another plugin,
+    /// [`RegistryError::VersionNotNewer`] when the package is not newer, or
+    /// [`RegistryError`] when the package cannot be copied or the state written.
     pub fn upgrade(&self, id: &str, source: &Path) -> Result<UpgradeReport, RegistryError> {
         let packages = self.packages()?;
         let Some(installed) = packages
@@ -549,11 +621,11 @@ impl Registry {
             .filter(|permission| !granted.contains(*permission))
             .cloned()
             .collect();
-        if !missing.is_empty() {
+        if missing.is_empty() {
+            activation.grants.clone_from(&granted);
+        } else {
             activation.enabled = false;
             activation.grants.clear();
-        } else {
-            activation.grants = granted.clone();
         }
         state.plugins.insert(id.to_string(), activation.clone());
         self.write_state(&state)?;
@@ -568,6 +640,13 @@ impl Registry {
         })
     }
 
+    /// Remove the installed plugin `id` and its activation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError::NotInstalled`] when no package directory exists
+    /// for `id`, or [`RegistryError`] when the directory cannot be removed or the
+    /// state written.
     pub fn remove(&self, id: &str) -> Result<(), RegistryError> {
         let path = self.packages_dir().join(id);
         if !path.is_dir() {
@@ -580,6 +659,11 @@ impl Registry {
         Ok(())
     }
 
+    /// Return every enabled activation, keyed by plugin id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError`] when the registry state cannot be loaded.
     pub fn activations(&self) -> Result<BTreeMap<String, PluginActivation>, RegistryError> {
         let state = self.state()?;
         Ok(state
@@ -721,7 +805,7 @@ mod tests {
 
         let found = registry.search("status").unwrap();
         assert_eq!(found.len(), 1);
-        assert!(registry.search("nothing-matches").unwrap().is_empty());
+        assert_eq!(registry.search("nothing-matches").unwrap().len(), 0);
 
         let enabled = registry.set_enabled("acme.status", true).unwrap();
         assert!(enabled.enabled);
@@ -734,7 +818,7 @@ mod tests {
         assert!(activations.contains_key("acme.status"));
 
         registry.remove("acme.status").unwrap();
-        assert!(registry.packages().unwrap().is_empty());
+        assert_eq!(registry.packages().unwrap().len(), 0);
         assert!(registry.activations().unwrap().is_empty());
     }
 
@@ -756,7 +840,7 @@ mod tests {
         assert_eq!(report.from_version, "1.0.0");
         assert_eq!(report.to_version, "1.1.0");
         assert!(report.enabled);
-        assert!(report.missing_permissions.is_empty());
+        assert_eq!(report.missing_permissions.len(), 0);
         assert_eq!(
             report.granted_permissions,
             vec!["tools.register".to_string()]
@@ -844,7 +928,7 @@ mod tests {
         write_package(source.path(), &invalid);
         let registry = registry(root.path());
         assert!(registry.install(source.path()).is_err());
-        assert!(registry.packages().unwrap().is_empty());
+        assert_eq!(registry.packages().unwrap().len(), 0);
     }
 
     #[test]
@@ -857,7 +941,7 @@ mod tests {
         registry.set_enabled("acme.status", true).unwrap();
         let disabled = registry.set_enabled("acme.status", false).unwrap();
         assert!(!disabled.enabled);
-        assert!(disabled.granted_permissions.is_empty());
+        assert_eq!(disabled.granted_permissions.len(), 0);
     }
 
     #[test]

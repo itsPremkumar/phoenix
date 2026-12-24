@@ -142,6 +142,6 @@ mod tests {
     fn a_crate_without_a_budget_is_not_a_finding() {
         let budget = CompositionBudget::default();
         let measured = BTreeMap::from([("phoenix-new".to_string(), 20u64)]);
-        assert!(findings(&budget, &measured).is_empty());
+        assert_eq!(findings(&budget, &measured), Vec::<BudgetFinding>::new());
     }
 }

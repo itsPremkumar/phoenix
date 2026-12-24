@@ -35,9 +35,15 @@ pub enum SelfHealAction {
         /// forever on the same detector finding.
         attempt: usize,
     },
-    Strip { reason: String },
-    Break { reason: String },
-    RecoverToolCall { call: ToolCall },
+    Strip {
+        reason: String,
+    },
+    Break {
+        reason: String,
+    },
+    RecoverToolCall {
+        call: ToolCall,
+    },
 }
 
 pub trait SelfHealDetector: Send + Sync {
@@ -61,9 +67,8 @@ pub fn inspect(
 ) -> Option<SelfHealAction> {
     let mut panicked = false;
     for detector in detectors {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            detector.inspect(context)
-        }));
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| detector.inspect(context)));
         match result {
             Ok(Some(action)) => return Some(action),
             Ok(None) => {}

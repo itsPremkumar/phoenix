@@ -10,6 +10,8 @@ pub enum SkillTrust {
 }
 
 impl SkillTrust {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             SkillTrust::Installed => "installed",
@@ -17,6 +19,8 @@ impl SkillTrust {
         }
     }
 
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn exposes_body(&self) -> bool {
         matches!(self, SkillTrust::Trusted)
     }
@@ -28,18 +32,22 @@ pub struct SkillTrustPolicy {
 }
 
 impl SkillTrustPolicy {
+    #[must_use]
     pub fn standard() -> Self {
         Self {
             treat_all_as_installed: false,
         }
     }
 
+    #[must_use]
     pub fn restrictive() -> Self {
         Self {
             treat_all_as_installed: true,
         }
     }
 
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[must_use]
     pub fn trust_for(&self, source: SkillSource) -> SkillTrust {
         if self.treat_all_as_installed {
             SkillTrust::Installed
@@ -56,7 +64,7 @@ mod tests {
     #[test]
     fn installed_trust_is_never_greater_than_trusted_trust() {
         assert!(SkillTrust::Installed < SkillTrust::Trusted);
-        assert!(SkillTrust::Installed.exposes_body() == false);
+        assert!(!SkillTrust::Installed.exposes_body());
         assert!(SkillTrust::Trusted.exposes_body());
     }
 

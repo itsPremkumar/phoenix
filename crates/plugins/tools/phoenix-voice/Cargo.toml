@@ -25,9 +25,12 @@ uuid.workspace = true
 reqwest = { workspace = true, features = ["multipart"] }
 sherpa-onnx.workspace = true
 
+[lints]
+workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 # Tests build real reqwest clients; reqwest is `rustls-no-provider`, so the
-# workspace's single provider (ring) must be installed once per test process,
-# exactly like `phoenix_utils::rustls_provider` does at runtime.
-rustls.workspace = true
+# workspace's single provider (ring) must be installed once per test process by
+# the canonical `phoenix_utils::rustls_provider` helper.
+phoenix-utils.workspace = true

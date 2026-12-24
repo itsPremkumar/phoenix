@@ -16,11 +16,26 @@ use phoenix_plugins::{PhoenixPlugin, PhoenixTool, PluginCategory, PluginContext,
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+fn structured_tool_output<T: serde::Serialize>(summary: impl Into<String>, value: T) -> ToolOutput {
+    let summary = summary.into();
+    match serde_json::to_value(value) {
+        Ok(structured) => ToolOutput::ok(summary).with_structured(structured),
+        Err(error) => {
+            tracing::error!(%error, "bot tool result serialization failed");
+            ToolOutput::error(format!(
+                "{summary}, but its structured result could not be encoded: {error}. Read the current state before retrying."
+            ))
+        }
+    }
+}
+
 pub use api::create_bot_router;
 pub use domain::*;
 pub use forge::*;
 pub use presets::*;
-pub use runtime::{allowed_skills, allowed_subagents, plan_for, BotFocus, BotPreset, BotSpecialization};
+pub use runtime::{
+    allowed_skills, allowed_subagents, plan_for, BotFocus, BotPreset, BotSpecialization,
+};
 pub use scope::{BotMemoryScope, BotSkillBinding, BotToolBinding, ResolvedBotModel};
 pub use services::BotService;
 pub use storage::{
@@ -100,10 +115,7 @@ impl PhoenixTool for BotFleetTool {
     async fn execute(&self, arguments: &Value) -> ToolOutput {
         let action = arguments["action"].as_str().unwrap_or("list");
         let limit = arguments["limit"].as_u64().unwrap_or(25) as usize;
-        let actor = arguments["actor"]
-            .as_str()
-            .unwrap_or("agent")
-            .to_string();
+        let actor = arguments["actor"].as_str().unwrap_or("agent").to_string();
         fn str_list(value: &Value) -> Vec<String> {
             match value {
                 Value::Array(items) => items
@@ -133,8 +145,7 @@ impl PhoenixTool for BotFleetTool {
                     return ToolOutput::error("bot_id is required for get action");
                 };
                 match self.service.get_bot(bot_id).await {
-                    Ok(Some(bot)) => ToolOutput::ok(format!("Bot '{}'", bot.name))
-                        .with_structured(serde_json::to_value(bot).unwrap_or_default()),
+                    Ok(Some(bot)) => structured_tool_output(format!("Bot '{}'", bot.name), bot),
                     Ok(None) => ToolOutput::error(format!("Bot '{bot_id}' not found")),
                     Err(err) => ToolOutput::error(format!("Failed to fetch bot: {err}")),
                 }
@@ -164,11 +175,13 @@ impl PhoenixTool for BotFleetTool {
                     return ToolOutput::error(format!("Invalid bot request: {err}"));
                 }
                 match self.service.create_bot(request).await {
-                    Ok(bot) => ToolOutput::ok(format!(
-                        "Created bot '{}' (role '{}') with id '{}'",
-                        bot.name, bot.role, bot.id
-                    ))
-                    .with_structured(serde_json::to_value(bot).unwrap_or_default()),
+                    Ok(bot) => structured_tool_output(
+                        format!(
+                            "Created bot '{}' (role '{}') with id '{}'",
+                            bot.name, bot.role, bot.id
+                        ),
+                        bot,
+                    ),
                     Err(err) => ToolOutput::error(format!("Failed to create bot: {err}")),
                 }
             }
@@ -197,8 +210,7 @@ impl PhoenixTool for BotFleetTool {
                     ..Default::default()
                 };
                 match self.service.patch_bot(bot_id, patch, &actor).await {
-                    Ok(bot) => ToolOutput::ok(format!("Updated bot '{}'", bot.name))
-                        .with_structured(serde_json::to_value(bot).unwrap_or_default()),
+                    Ok(bot) => structured_tool_output(format!("Updated bot '{}'", bot.name), bot),
                     Err(err) => ToolOutput::error(format!("Failed to update bot: {err}")),
                 }
             }
@@ -208,8 +220,7 @@ impl PhoenixTool for BotFleetTool {
                 };
                 let reason = arguments["reason"].as_str().unwrap_or("paused by agent");
                 match self.service.pause_bot(bot_id, reason, &actor).await {
-                    Ok(bot) => ToolOutput::ok(format!("Paused bot '{}'", bot.name))
-                        .with_structured(serde_json::to_value(bot).unwrap_or_default()),
+                    Ok(bot) => structured_tool_output(format!("Paused bot '{}'", bot.name), bot),
                     Err(err) => ToolOutput::error(format!("Failed to pause bot: {err}")),
                 }
             }
@@ -218,8 +229,7 @@ impl PhoenixTool for BotFleetTool {
                     return ToolOutput::error("bot_id is required for resume action");
                 };
                 match self.service.resume_bot(bot_id, &actor).await {
-                    Ok(bot) => ToolOutput::ok(format!("Resumed bot '{}'", bot.name))
-                        .with_structured(serde_json::to_value(bot).unwrap_or_default()),
+                    Ok(bot) => structured_tool_output(format!("Resumed bot '{}'", bot.name), bot),
                     Err(err) => ToolOutput::error(format!("Failed to resume bot: {err}")),
                 }
             }
@@ -229,8 +239,7 @@ impl PhoenixTool for BotFleetTool {
                 };
                 let reason = arguments["reason"].as_str().unwrap_or("archived by agent");
                 match self.service.archive_bot(bot_id, reason, &actor).await {
-                    Ok(bot) => ToolOutput::ok(format!("Archived bot '{}'", bot.name))
-                        .with_structured(serde_json::to_value(bot).unwrap_or_default()),
+                    Ok(bot) => structured_tool_output(format!("Archived bot '{}'", bot.name), bot),
                     Err(err) => ToolOutput::error(format!("Failed to archive bot: {err}")),
                 }
             }
@@ -249,17 +258,15 @@ impl PhoenixTool for BotFleetTool {
                     return ToolOutput::error("bot_id is required for events action");
                 };
                 match self.service.list_events(bot_id, limit).await {
-                    Ok(events) => ToolOutput::ok(format!(
-                        "Found {} events for bot '{bot_id}'",
-                        events.len()
-                    ))
-                    .with_structured(json!({ "bot_id": bot_id, "events": events })),
+                    Ok(events) => {
+                        ToolOutput::ok(format!("Found {} events for bot '{bot_id}'", events.len()))
+                            .with_structured(json!({ "bot_id": bot_id, "events": events }))
+                    }
                     Err(err) => ToolOutput::error(format!("Failed to list bot events: {err}")),
                 }
             }
             "health" => match self.service.get_health_overview().await {
-                Ok(health) => ToolOutput::ok("Bot fleet health overview")
-                    .with_structured(serde_json::to_value(health).unwrap_or_default()),
+                Ok(health) => structured_tool_output("Bot fleet health overview", health),
                 Err(err) => ToolOutput::error(format!("Failed to get fleet health: {err}")),
             },
             "model_get" => {
@@ -267,11 +274,10 @@ impl PhoenixTool for BotFleetTool {
                     return ToolOutput::error("bot_id is required for model_get action");
                 };
                 match self.service.get_model_config(bot_id).await {
-                    Ok(Some(config)) => ToolOutput::ok(format!(
-                        "Model config for '{bot_id}': {}",
-                        config.model
-                    ))
-                    .with_structured(serde_json::to_value(config).unwrap_or_default()),
+                    Ok(Some(config)) => structured_tool_output(
+                        format!("Model config for '{bot_id}': {}", config.model),
+                        config,
+                    ),
                     Ok(None) => ToolOutput::ok(format!(
                         "Bot '{bot_id}' has no operator model override and runs its role default"
                     )),
@@ -292,11 +298,10 @@ impl PhoenixTool for BotFleetTool {
                     params: arguments.get("params").cloned().unwrap_or(Value::Null),
                 };
                 match self.service.set_model_config(config).await {
-                    Ok(saved) => ToolOutput::ok(format!(
-                        "Set model config for '{bot_id}' to {}",
-                        saved.model
-                    ))
-                    .with_structured(serde_json::to_value(saved).unwrap_or_default()),
+                    Ok(saved) => structured_tool_output(
+                        format!("Set model config for '{bot_id}' to {}", saved.model),
+                        saved,
+                    ),
                     Err(err) => ToolOutput::error(format!("Failed to set model config: {err}")),
                 }
             }
@@ -308,9 +313,9 @@ impl PhoenixTool for BotFleetTool {
                     Ok(true) => ToolOutput::ok(format!(
                         "Cleared the operator model override for '{bot_id}'"
                     )),
-                    Ok(false) => ToolOutput::ok(format!(
-                        "Bot '{bot_id}' had no operator model override"
-                    )),
+                    Ok(false) => {
+                        ToolOutput::ok(format!("Bot '{bot_id}' had no operator model override"))
+                    }
                     Err(err) => ToolOutput::error(format!("Failed to clear model config: {err}")),
                 }
             }
@@ -319,8 +324,9 @@ impl PhoenixTool for BotFleetTool {
                     return ToolOutput::error("bot_id is required for capabilities action");
                 };
                 match self.service.get_capabilities(bot_id).await {
-                    Ok(caps) => ToolOutput::ok(format!("Capabilities for '{bot_id}'"))
-                        .with_structured(serde_json::to_value(caps).unwrap_or_default()),
+                    Ok(caps) => {
+                        structured_tool_output(format!("Capabilities for '{bot_id}'"), caps)
+                    }
                     Err(err) => ToolOutput::error(format!("Failed to get capabilities: {err}")),
                 }
             }
@@ -329,8 +335,7 @@ impl PhoenixTool for BotFleetTool {
                     return ToolOutput::error("bot_id is required for inbox action");
                 };
                 match self.service.get_inbox(bot_id, false, limit).await {
-                    Ok(inbox) => ToolOutput::ok(format!("Inbox for '{bot_id}'"))
-                        .with_structured(serde_json::to_value(inbox).unwrap_or_default()),
+                    Ok(inbox) => structured_tool_output(format!("Inbox for '{bot_id}'"), inbox),
                     Err(err) => ToolOutput::error(format!("Failed to get inbox: {err}")),
                 }
             }
@@ -366,11 +371,13 @@ impl PhoenixTool for BotFleetTool {
                     .create_routine(bot_id, name, steps, trigger.clone())
                     .await
                 {
-                    Ok(routine) => ToolOutput::ok(format!(
-                        "Created routine '{}' for bot '{}' (id '{}')",
-                        routine.name, bot_id, routine.id
-                    ))
-                    .with_structured(serde_json::to_value(routine).unwrap_or_default()),
+                    Ok(routine) => structured_tool_output(
+                        format!(
+                            "Created routine '{}' for bot '{}' (id '{}')",
+                            routine.name, bot_id, routine.id
+                        ),
+                        routine,
+                    ),
                     Err(err) => ToolOutput::error(format!("Failed to create bot routine: {err}")),
                 }
             }
@@ -437,5 +444,44 @@ impl PhoenixPlugin for PhoenixBotPlugin {
             }
             Err(error) => Err(format!("the bot fleet cannot be read: {error}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod structured_output_tests {
+    use super::*;
+
+    struct FailingSerialization;
+
+    impl serde::Serialize for FailingSerialization {
+        fn serialize<S>(&self, _serializer: S) -> std::result::Result<S::Ok, S::Error>
+        where
+            S: serde::Serializer,
+        {
+            Err(<S::Error as serde::ser::Error>::custom(
+                "test serialization failure",
+            ))
+        }
+    }
+
+    #[test]
+    fn structured_output_failure_is_reported_without_fabricating_an_empty_value() {
+        let output = structured_tool_output("Created bot", FailingSerialization);
+
+        assert!(output.is_error);
+        assert!(output.content.contains("test serialization failure"));
+        assert!(output
+            .content
+            .contains("Read the current state before retrying"));
+        assert_eq!(output.structured, None);
+    }
+
+    #[test]
+    fn successful_structured_output_keeps_its_summary_and_value() {
+        let output = structured_tool_output("Created bot", json!({"id": "bot-1"}));
+
+        assert!(!output.is_error);
+        assert_eq!(output.content, "Created bot");
+        assert_eq!(output.structured, Some(json!({"id": "bot-1"})));
     }
 }

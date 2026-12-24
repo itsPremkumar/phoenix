@@ -25,6 +25,13 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    /// Parse a catalog document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CatalogError::Malformed`] when the document is not valid TOML,
+    /// [`CatalogError::Entry`] when an entry id is unsafe, or
+    /// [`CatalogError::DuplicateEntry`] when an id appears twice.
     pub fn from_toml(document: &str) -> Result<Self, CatalogError> {
         #[derive(Deserialize)]
         struct Document {
@@ -54,6 +61,12 @@ impl Catalog {
         self.plugins.get(id)
     }
 
+    /// Check every entry's key, id, and pin.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CatalogError`] when a key is unsafe or does not match its
+    /// entry id, or when an entry pin is unusable.
     pub fn validate(&self) -> Result<(), CatalogError> {
         for (key, entry) in &self.plugins {
             validate_catalog_id(key)?;
@@ -68,6 +81,13 @@ impl Catalog {
         Ok(())
     }
 
+    /// Verify the installed plugin `id` under `root` against its catalog pin.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CatalogError`] when the id is unsafe, the plugin is not in the
+    /// catalog or not installed, the tree does not match its pin, or the
+    /// manifest cannot be read or validated.
     pub fn verify_installed(
         &self,
         root: &Path,
@@ -183,6 +203,12 @@ pub enum CatalogError {
     Unreadable(String),
 }
 
+/// Load a catalog from `path`.
+///
+/// # Errors
+///
+/// Returns [`CatalogError::Unreadable`] when the file cannot be read, or any
+/// error from [`Catalog::from_toml`].
 pub fn load_catalog(path: &Path) -> Result<Catalog, CatalogError> {
     let contents = std::fs::read_to_string(path)
         .map_err(|error| CatalogError::Unreadable(error.to_string()))?;
@@ -325,7 +351,7 @@ sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
         let tree = root.path().join("demo");
         std::fs::create_dir_all(&tree).unwrap();
         std::fs::write(
-            tree.join(crate::manifest::MANIFEST_FILE),
+            tree.join(MANIFEST_FILE),
             "id = \"demo\"\nversion = \"1.0.0\"\ncommand = \"demo-server\"\n",
         )
         .unwrap();
@@ -361,7 +387,7 @@ sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
         std::fs::create_dir_all(&plugin_dir).unwrap();
         std::fs::write(tree.join("README.md"), "workspace source tree").unwrap();
         std::fs::write(
-            plugin_dir.join(crate::manifest::MANIFEST_FILE),
+            plugin_dir.join(MANIFEST_FILE),
             "id = \"demo\"\nversion = \"1.0.0\"\ncommand = \"demo-server\"\n",
         )
         .unwrap();
@@ -402,13 +428,13 @@ sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
             "[[plugin]]\nid = \"demo\"\nsource = \"x\"\nsha256 = \"{pin}\"\n"
         ))
         .unwrap();
-        assert!(catalog.unpinned_or_changed(dir.path()).is_empty());
+        assert_eq!(catalog.unpinned_or_changed(dir.path()).len(), 0);
     }
 
     #[test]
     fn an_entry_that_is_not_checked_out_is_not_a_problem() {
         let dir = tempfile::tempdir().unwrap();
         let catalog = Catalog::from_toml(SAMPLE).unwrap();
-        assert!(catalog.unpinned_or_changed(dir.path()).is_empty());
+        assert_eq!(catalog.unpinned_or_changed(dir.path()).len(), 0);
     }
 }

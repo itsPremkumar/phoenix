@@ -144,10 +144,7 @@ impl AgentLoop for AgentRunner {
     }
 
     async fn execute_turn(&self, request: AgentTurnRequest) -> Result<AgentTurnOutput> {
-        let cancellation = request
-            .cancellation
-            .clone()
-            .unwrap_or_default();
+        let cancellation = request.cancellation.clone().unwrap_or_default();
         let runner = self.apply_turn_envelope(&request).await?;
         let row = runner
             .execute_turn_cancellable(
@@ -169,10 +166,7 @@ impl AgentLoop for AgentRunner {
         let runner = self.clone();
         let (tx, rx) = mpsc::channel(32);
         tokio::spawn(async move {
-            let cancellation = request
-                .cancellation
-                .clone()
-                .unwrap_or_default();
+            let cancellation = request.cancellation.clone().unwrap_or_default();
             let stream = match runner.apply_turn_envelope(&request).await {
                 Ok(runner) => runner.try_execute_turn_stream_cancellable_with_attachments(
                     request.thread_id,

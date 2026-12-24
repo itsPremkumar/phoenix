@@ -31,6 +31,7 @@ pub struct FileMatch {
     pub is_dir: bool,
 }
 
+#[must_use]
 pub fn find_files(roots: &[PathBuf], query: &str, limit: usize) -> Vec<FileMatch> {
     let query = query.trim();
     if query.is_empty() {
@@ -90,6 +91,7 @@ pub fn find_files(roots: &[PathBuf], query: &str, limit: usize) -> Vec<FileMatch
     matches
 }
 
+#[must_use]
 pub fn fuzzy_score(needle: &[char], path: &Path) -> Option<u32> {
     if needle.is_empty() {
         return None;
@@ -103,8 +105,7 @@ pub fn fuzzy_score(needle: &[char], path: &Path) -> Option<u32> {
     let mut previous_boundary = false;
     for &wanted in needle {
         let mut found = None;
-        while index < haystack.len() {
-            let current = haystack[index];
+        while let Some(&current) = haystack.get(index) {
             if current == wanted {
                 found = Some(index);
                 index += 1;
@@ -113,18 +114,20 @@ pub fn fuzzy_score(needle: &[char], path: &Path) -> Option<u32> {
             index += 1;
         }
         let position = found?;
-        let boundary =
-            position == 0 || matches!(haystack[position - 1], '/' | '\\' | '.' | '-' | '_' | ' ');
+        let boundary = position == 0
+            || haystack
+                .get(position - 1)
+                .is_some_and(|previous| matches!(previous, '/' | '\\' | '.' | '-' | '_' | ' '));
         if boundary && !previous_boundary {
             score += 12;
         } else {
             score += 4;
         }
-        score -= (position as i64) / 8;
+        score -= i64::try_from(position).unwrap_or(i64::MAX).div_euclid(8);
         previous_boundary = boundary;
     }
-    score -= (haystack.len() as i64) / 16;
-    Some(score.max(1) as u32)
+    score -= i64::try_from(haystack.len()).unwrap_or(i64::MAX).div_euclid(16);
+    Some(u32::try_from(score.max(1)).unwrap_or(u32::MAX))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,6 +137,10 @@ pub struct ContentMatch {
     pub text: String,
 }
 
+/// # Errors
+///
+/// Returns an error when a root cannot be walked or a searched file cannot be
+/// read as text.
 pub fn grep_files(
     roots: &[PathBuf],
     pattern: &str,
@@ -173,7 +180,7 @@ pub fn grep_files(
                 let Ok(metadata) = std::fs::metadata(&path) else {
                     continue;
                 };
-                if metadata.len() as usize > MAX_GREP_FILE_BYTES {
+                if usize::try_from(metadata.len()).unwrap_or(usize::MAX) > MAX_GREP_FILE_BYTES {
                     continue;
                 }
                 let Ok(contents) = std::fs::read_to_string(&path) else {
@@ -202,17 +209,19 @@ pub fn grep_files(
     Ok(matches)
 }
 
+#[must_use]
 pub fn render_file_matches(matches: &[FileMatch]) -> String {
     if matches.is_empty() {
         return "no matching files".into();
     }
     matches
         .iter()
-        .map(|matched| format!("{}", matched.path))
+        .map(|matched| matched.path.clone())
         .collect::<Vec<_>>()
         .join("\n")
 }
 
+#[must_use]
 pub fn render_content_matches(matches: &[ContentMatch]) -> String {
     if matches.is_empty() {
         return "no matches".into();
@@ -224,6 +233,7 @@ pub fn render_content_matches(matches: &[ContentMatch]) -> String {
         .join("\n")
 }
 
+#[must_use]
 pub fn file_matches_payload(matches: &[FileMatch]) -> Value {
     serde_json::json!({
         "matches": matches
@@ -237,6 +247,7 @@ pub fn file_matches_payload(matches: &[FileMatch]) -> Value {
     })
 }
 
+#[must_use]
 pub fn content_matches_payload(matches: &[ContentMatch]) -> Value {
     serde_json::json!({
         "matches": matches
@@ -273,8 +284,8 @@ mod tests {
     #[test]
     fn finds_files_by_name_and_skips_the_build_directories() {
         let (_dir, root) = temp_tree();
-        let matches = find_files(&[root.clone()], "main", 10);
-        assert!(!matches.is_empty());
+        let matches = find_files(&[root], "main", 10);
+        assert_ne!(matches.len(), 0);
         assert!(matches[0].path.ends_with("main.rs"));
         assert!(
             !matches.iter().any(|m| m.path.contains("target")),
@@ -285,7 +296,7 @@ mod tests {
     #[test]
     fn finds_nothing_for_a_query_that_does_not_match() {
         let (_dir, root) = temp_tree();
-        assert!(find_files(&[root], "zzzznotthere", 10).is_empty());
+        assert_eq!(find_files(&[root], "zzzznotthere", 10).len(), 0);
     }
 
     #[test]

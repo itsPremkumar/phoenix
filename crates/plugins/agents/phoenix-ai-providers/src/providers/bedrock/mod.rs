@@ -555,7 +555,7 @@ async fn run_stream(
     }
 
     if response.status() >= 400 {
-        let body = response.read_all_text().await.unwrap_or_default();
+        let body = response.read_all_text().await?;
         let status = response.status();
         let headers = response.headers();
         return Err(bedrock_http_error(status, &body, &headers));

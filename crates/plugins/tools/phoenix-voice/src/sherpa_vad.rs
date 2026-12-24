@@ -20,9 +20,20 @@ pub struct SherpaVad {
     vad: VoiceActivityDetector,
 }
 
+impl std::fmt::Debug for SherpaVad {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SherpaVad").finish_non_exhaustive()
+    }
+}
+
 impl SherpaVad {
     /// Build the detector from the resolved Silero model path at the voice
     /// socket's sample rate (Silero expects a supported rate, e.g. 16 kHz).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the model file is missing or sherpa-onnx refuses
+    /// the detector configuration.
     pub fn new(
         model: &Path,
         sample_rate: i32,
@@ -59,6 +70,7 @@ impl SherpaVad {
     }
 
     /// Drain the next completed speech segment, if any.
+    #[must_use]
     pub fn take_segment(&self) -> Option<Vec<f32>> {
         let segment = self.vad.front()?;
         let samples = segment.samples().to_vec();

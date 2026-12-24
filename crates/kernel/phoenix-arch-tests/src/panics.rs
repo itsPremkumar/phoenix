@@ -171,7 +171,10 @@ mod tests {
         let directory = tempfile::TempDir::new().unwrap();
         let path = directory.path().join("sample.rs");
         std::fs::write(&path, "// x.unwrap() is fine here\nfn one() {}\n").unwrap();
-        assert!(scan_file(&path, "crates/x/src/sample.rs").is_empty());
+        assert_eq!(
+            scan_file(&path, "crates/x/src/sample.rs"),
+            Vec::<PanicSite>::new()
+        );
     }
 
     #[test]

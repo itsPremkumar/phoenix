@@ -529,8 +529,7 @@ fn resolved() -> &'static ResolvedConfig {
         let file = find_config_file()
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|contents| serde_json::from_str::<FileConfig>(&contents).ok());
-        file.map(ResolvedConfig::from_file)
-            .unwrap_or_else(ResolvedConfig::builtin)
+        file.map_or_else(ResolvedConfig::builtin, ResolvedConfig::from_file)
     })
 }
 
@@ -659,18 +658,18 @@ mod tests {
     fn an_answer_without_a_secret_is_untouched() {
         let (text, kinds) = redact("the parser reads the file twice");
         assert_eq!(text, "the parser reads the file twice");
-        assert!(kinds.is_empty());
+        assert_eq!(kinds.len(), 0);
     }
 
     #[test]
     fn canonical_lists_are_never_empty() {
-        assert!(!secret_patterns().is_empty());
-        assert!(!private_patterns().is_empty());
-        assert!(!secret_prefixes().is_empty());
-        assert!(!sensitive_key_hints().is_empty());
-        assert!(!protected_names().is_empty());
-        assert!(!protected_fragments().is_empty());
-        assert!(!key_prefix_min_lengths().is_empty());
+        assert_ne!(secret_patterns().len(), 0);
+        assert_ne!(private_patterns().len(), 0);
+        assert_ne!(secret_prefixes().len(), 0);
+        assert_ne!(sensitive_key_hints().len(), 0);
+        assert_ne!(protected_names().len(), 0);
+        assert_ne!(protected_fragments().len(), 0);
+        assert_ne!(key_prefix_min_lengths().len(), 0);
     }
 
     #[test]

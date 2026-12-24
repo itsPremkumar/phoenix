@@ -13,7 +13,26 @@ pub struct FactoryPlugin {
     instance: Mutex<Option<Arc<dyn PhoenixPlugin>>>,
 }
 
+impl std::fmt::Debug for FactoryPlugin {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FactoryPlugin")
+            .field("manifest", &self.manifest)
+            .field("factory", &format_args!("dyn PluginFactory"))
+            .field(
+                "instance",
+                &self.instance.try_lock().map(|slot| slot.is_some()),
+            )
+            .finish()
+    }
+}
+
 impl FactoryPlugin {
+    /// Build a plugin from `factory`'s preflight manifest.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the factory manifest is invalid.
     pub fn new(factory: Arc<dyn PluginFactory>) -> Result<Self, PluginError> {
         let manifest = factory.manifest();
         validate_manifest(&manifest)?;

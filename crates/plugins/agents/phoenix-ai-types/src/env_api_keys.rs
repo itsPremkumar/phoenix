@@ -354,9 +354,11 @@ mod tests {
             get_api_key_env_vars("phoenix-inference").unwrap(),
             vec!["PHOENIX_API_KEY"]
         );
+        // The canonical name from config/providers.toml wins and comes first;
+        // the legacy OAuth alias is retained after it for existing .env files.
         assert_eq!(
             get_api_key_env_vars("anthropic").unwrap(),
-            vec!["ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]
+            vec!["ANTHROPIC_API_KEY", "ANTHROPIC_OAUTH_TOKEN"]
         );
         assert!(get_api_key_env_vars("unknown-provider").is_none());
     }

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
@@ -26,18 +26,22 @@ pub const DEFAULT_MAX_OUTPUT_TOKENS: usize = 10_000;
 
 pub const INTERRUPT: &str = "\u{3}";
 
+#[must_use]
 pub fn format_output_omission_marker(omitted_bytes: usize) -> String {
     format!("... {omitted_bytes} bytes omitted ...")
 }
 
+#[must_use]
 pub fn approx_tokens(bytes: usize) -> usize {
     bytes.div_ceil(4)
 }
 
+#[must_use]
 pub fn clamp_initial_exec_yield(yield_time_ms: u64) -> u64 {
     clamp_initial_exec_yield_for(yield_time_ms, cfg!(windows))
 }
 
+#[must_use]
 pub fn clamp_initial_exec_yield_for(yield_time_ms: u64, windows_floor: bool) -> u64 {
     let yield_time_ms = if windows_floor {
         yield_time_ms.max(WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS)
@@ -47,6 +51,7 @@ pub fn clamp_initial_exec_yield_for(yield_time_ms: u64, windows_floor: bool) -> 
     yield_time_ms.clamp(MIN_YIELD_TIME_MS, MAX_YIELD_TIME_MS)
 }
 
+#[must_use]
 pub fn clamp_write_yield(yield_time_ms: u64, input_is_empty: bool, max_empty_yield_ms: u64) -> u64 {
     let time_ms = yield_time_ms.max(MIN_YIELD_TIME_MS);
     if input_is_empty {
@@ -77,17 +82,20 @@ impl<const MAX_BYTES: usize> Default for HeadTailBuffer<MAX_BYTES> {
 }
 
 impl<const MAX_BYTES: usize> HeadTailBuffer<MAX_BYTES> {
-    const HEAD_BUDGET: usize = MAX_BYTES / 2;
+    const HEAD_BUDGET: usize = MAX_BYTES.div_euclid(2);
     const TAIL_BUDGET: usize = MAX_BYTES - Self::HEAD_BUDGET;
 
+    #[must_use]
     pub fn retained_bytes(&self) -> usize {
         self.head.len().saturating_add(self.tail.len())
     }
 
+    #[must_use]
     pub fn omitted_bytes(&self) -> usize {
         self.omitted_bytes
     }
 
+    #[must_use]
     pub fn total_bytes(&self) -> usize {
         self.retained_bytes().saturating_add(self.omitted_bytes)
     }
@@ -112,7 +120,10 @@ impl<const MAX_BYTES: usize> HeadTailBuffer<MAX_BYTES> {
             }
             Some(skip) => {
                 self.tail.clear();
-                &chunk[skip..]
+                match chunk.split_at_checked(skip) {
+                    Some((_, rest)) => rest,
+                    None => &[],
+                }
             }
         };
         self.tail.extend(chunk);
@@ -120,10 +131,12 @@ impl<const MAX_BYTES: usize> HeadTailBuffer<MAX_BYTES> {
 
     pub fn push_buffer(&mut self, buffer: Self) {
         self.omitted_bytes = self.omitted_bytes.saturating_add(buffer.omitted_bytes);
-        let retained = buffer.to_bytes();
+        let mut retained = buffer.head;
+        retained.extend(buffer.tail);
         self.push_chunk(&retained);
     }
 
+    #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.retained_bytes());
         out.extend_from_slice(&self.head);
@@ -131,6 +144,7 @@ impl<const MAX_BYTES: usize> HeadTailBuffer<MAX_BYTES> {
         out
     }
 
+    #[must_use]
     pub fn to_bytes_with_omission_marker(&self) -> Vec<u8> {
         if self.omitted_bytes == 0 {
             return self.to_bytes();
@@ -226,24 +240,18 @@ impl SessionState {
     fn push_chunk(&self, chunk: &[u8]) {
         self.buffers
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(PoisonError::into_inner)
             .push_chunk(chunk);
         self.bump();
     }
 
     fn take_pending(&self) -> HeadTailBuffer {
-        let mut buffers = self
-            .buffers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut buffers = self.buffers.lock().unwrap_or_else(PoisonError::into_inner);
         std::mem::take(&mut *buffers)
     }
 
     fn record_exit(&self, code: Option<i32>) {
-        let mut exit = self
-            .exit
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut exit = self.exit.lock().unwrap_or_else(PoisonError::into_inner);
         if exit.is_none() {
             *exit = Some(ExitInfo { code });
             drop(exit);
@@ -252,10 +260,7 @@ impl SessionState {
     }
 
     fn exit_info(&self) -> Option<ExitInfo> {
-        *self
-            .exit
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        *self.exit.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn reader_finished(&self) {
@@ -298,17 +303,14 @@ impl ProcessHandle {
                 }
                 let mut guard = child.lock().await;
                 if let Some(child) = guard.as_mut() {
-                    let _ = child.start_kill();
+                    drop(child.start_kill());
                 }
             }
             ProcessHandle::Pty { killer, tree, .. } => {
                 if let Some(tree) = tree {
                     tree.terminate();
                 }
-                let _ = killer
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .kill();
+                drop(killer.lock().unwrap_or_else(PoisonError::into_inner).kill());
             }
         }
     }
@@ -321,7 +323,7 @@ impl ProcessHandle {
                 }
                 if let Ok(mut guard) = child.try_lock() {
                     if let Some(child) = guard.as_mut() {
-                        let _ = child.start_kill();
+                        drop(child.start_kill());
                     }
                 }
             }
@@ -329,10 +331,7 @@ impl ProcessHandle {
                 if let Some(tree) = tree {
                     tree.terminate();
                 }
-                let _ = killer
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .kill();
+                drop(killer.lock().unwrap_or_else(PoisonError::into_inner).kill());
                 let deadline = Instant::now() + Duration::from_secs(2);
                 while state.exit_info().is_none() && Instant::now() < deadline {
                     std::thread::sleep(Duration::from_millis(10));
@@ -347,7 +346,7 @@ impl ProcessHandle {
         };
         master
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(PoisonError::into_inner)
             .resize(PtySize {
                 rows,
                 cols,
@@ -363,7 +362,7 @@ impl ProcessHandle {
         };
         master
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(PoisonError::into_inner)
             .get_size()
             .map(|size| (size.rows, size.cols))
             .map_err(|error| ExecError::Resize(error.to_string()))
@@ -403,12 +402,12 @@ struct Session {
 }
 
 impl Session {
-    async fn spawn(id: u32, request: SpawnRequest) -> Result<Self, ExecError> {
+    fn spawn(id: u32, request: &SpawnRequest) -> Result<Self, ExecError> {
         let (state, epoch) = SessionState::new(if request.tty { 1 } else { 2 });
         let process = if request.tty {
-            spawn_pty(&request, Arc::clone(&state))?
+            spawn_pty(request, Arc::clone(&state))?
         } else {
-            spawn_pipes(&request, Arc::clone(&state), epoch).await?
+            spawn_pipes(request, Arc::clone(&state), epoch)?
         };
         Ok(Self {
             id,
@@ -437,7 +436,7 @@ impl Session {
         *self
             .last_used
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Instant::now();
+            .unwrap_or_else(PoisonError::into_inner) = Instant::now();
         if !input.is_empty() {
             if self.tty {
                 self.process.write(input.as_bytes())?;
@@ -489,7 +488,7 @@ impl Session {
                         break;
                     }
                 }
-                _ = tokio::time::sleep(wait) => {}
+                () = tokio::time::sleep(wait) => {}
             }
         }
         let exit = self.state.exit_info();
@@ -544,7 +543,7 @@ fn resolve_program(program: &str, env: &[(String, String)]) -> PathBuf {
             .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into())
             .split(';')
             .filter(|extension| !extension.is_empty())
-            .map(|extension| extension.to_ascii_lowercase())
+            .map(str::to_ascii_lowercase)
             .collect()
     } else {
         vec![String::new()]
@@ -578,7 +577,7 @@ fn resolve_command(request: &SpawnRequest) -> (PathBuf, Vec<String>) {
     (resolved, request.args.clone())
 }
 
-async fn spawn_pipes(
+fn spawn_pipes(
     request: &SpawnRequest,
     state: Arc<SessionState>,
     epoch: watch::Receiver<u64>,
@@ -614,7 +613,7 @@ async fn spawn_pipes(
         spawn_pipe_reader(stderr, Arc::clone(&state));
     }
     let wait_child = Arc::clone(&child);
-    let wait_state = Arc::clone(&state);
+    let wait_state = state;
     let mut wait_epoch = epoch;
     tokio::spawn(async move {
         loop {
@@ -642,7 +641,7 @@ async fn spawn_pipes(
                         break;
                     }
                 }
-                _ = tokio::time::sleep(Duration::from_millis(30)) => {}
+                () = tokio::time::sleep(Duration::from_millis(30)) => {}
             }
         }
     });
@@ -659,7 +658,12 @@ where
         loop {
             match stream.read(&mut buffer).await {
                 Ok(0) | Err(_) => break,
-                Ok(read) => state.push_chunk(&buffer[..read]),
+                Ok(read) => {
+                    let Some(chunk) = buffer.get(..read) else {
+                        break;
+                    };
+                    state.push_chunk(chunk);
+                }
             }
         }
         state.reader_finished();
@@ -712,10 +716,13 @@ fn spawn_pty(request: &SpawnRequest, state: Arc<SessionState>) -> Result<Process
             match reader.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
                 Ok(read) => {
-                    if buffer[..read].windows(4).any(|window| window == b"\x1b[6n") {
-                        let _ = cursor_writer.send(b"\x1b[1;1R".to_vec());
+                    let Some(chunk) = buffer.get(..read) else {
+                        break;
+                    };
+                    if chunk.windows(4).any(|window| window == b"\x1b[6n") {
+                        drop(cursor_writer.send(b"\x1b[1;1R".to_vec()));
                     }
-                    reader_state.push_chunk(&buffer[..read]);
+                    reader_state.push_chunk(chunk);
                 }
             }
         }
@@ -723,16 +730,19 @@ fn spawn_pty(request: &SpawnRequest, state: Arc<SessionState>) -> Result<Process
     });
     let wait_state = Arc::clone(&state);
     std::thread::spawn(move || {
-        let code = child.wait().ok().map(|status| status.exit_code() as i32);
+        let code = child
+            .wait()
+            .ok()
+            .map(|status| status.exit_code().cast_signed());
         wait_state.record_exit(code);
     });
-    let write_state = Arc::clone(&state);
+    let write_state = state;
     std::thread::spawn(move || {
         let mut writer = writer;
         while let Some(bytes) = write_rx.blocking_recv() {
             if writer
                 .write_all(&bytes)
-                .and_then(|_| writer.flush())
+                .and_then(|()| writer.flush())
                 .is_err()
             {
                 write_state.record_exit(None);
@@ -753,6 +763,17 @@ struct Store {
     sessions: HashMap<u32, Arc<Session>>,
     reserved: HashSet<u32>,
     next_deterministic: Option<u32>,
+}
+
+impl std::fmt::Debug for Store {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Store")
+            .field("sessions", &self.sessions.keys().collect::<Vec<_>>())
+            .field("reserved", &self.reserved)
+            .field("next_deterministic", &self.next_deterministic)
+            .finish()
+    }
 }
 
 impl Store {
@@ -799,6 +820,7 @@ fn select_process_to_prune(meta: &[(u32, Instant, bool)]) -> Option<u32> {
         .map(|(id, _, _)| *id)
 }
 
+#[derive(Debug)]
 pub struct SessionManager {
     store: Mutex<Store>,
     max_empty_yield_ms: u64,
@@ -819,10 +841,12 @@ impl Default for SessionManager {
 }
 
 impl SessionManager {
+    #[must_use]
     pub fn new() -> Self {
         Self::with_max_empty_yield(DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS)
     }
 
+    #[must_use]
     pub fn with_max_empty_yield(max_empty_yield_ms: u64) -> Self {
         Self {
             store: Mutex::new(Store::default()),
@@ -831,6 +855,7 @@ impl SessionManager {
         }
     }
 
+    #[must_use]
     pub fn with_foreground_budget(max_yield_ms: u64) -> Self {
         let mut manager = Self::new();
         manager.foreground_limit_ms = Some(max_yield_ms.clamp(1, 5_000));
@@ -841,7 +866,7 @@ impl SessionManager {
         let sessions: Vec<_> = self
             .store
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(PoisonError::into_inner)
             .sessions
             .values()
             .cloned()
@@ -863,16 +888,22 @@ impl SessionManager {
     }
 
     #[doc(hidden)]
+    #[must_use]
     pub fn deterministic() -> Self {
         let mut manager = Self::new();
         manager
             .store
             .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(PoisonError::into_inner)
             .next_deterministic = Some(1000);
         manager
     }
 
+    /// Starts a command and polls it once with the clamped initial yield time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExecError`] if the process cannot be spawned or polled.
     pub async fn exec_command(
         &self,
         request: SpawnRequest,
@@ -886,6 +917,11 @@ impl SessionManager {
         session.poll("", yield_ms).await
     }
 
+    /// Starts a command and returns a cancellable session snapshot immediately.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExecError`] if the process cannot be spawned.
     pub async fn start_command(&self, request: SpawnRequest) -> Result<PollOutput, ExecError> {
         let started = Instant::now();
         let session = self.spawn(request).await?;
@@ -900,6 +936,13 @@ impl SessionManager {
         })
     }
 
+    /// Writes input to a session and polls it for output.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExecError::UnknownSession`] for an unknown session id,
+    /// [`ExecError::StdinClosed`] when the session has no TTY to write to, or
+    /// [`ExecError::Write`] if the PTY writer is closed.
     pub async fn write_stdin(
         &self,
         session_id: u32,
@@ -914,6 +957,13 @@ impl SessionManager {
         session.poll(input, yield_ms).await
     }
 
+    /// Resizes the terminal of a PTY session.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExecError::Resize`] for zero dimensions or a failed resize,
+    /// [`ExecError::UnknownSession`] for an unknown session id, or
+    /// [`ExecError::NotTty`] when the session has no TTY.
     pub fn resize(&self, session_id: u32, rows: u16, cols: u16) -> Result<(), ExecError> {
         if rows == 0 || cols == 0 {
             return Err(ExecError::Resize(
@@ -923,6 +973,12 @@ impl SessionManager {
         self.session(session_id)?.resize(rows, cols)
     }
 
+    /// Reports the terminal dimensions of a PTY session.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExecError::UnknownSession`] for an unknown session id, or
+    /// [`ExecError::NotTty`] when the session has no TTY.
     pub fn pty_size(&self, session_id: u32) -> Result<(u16, u16), ExecError> {
         self.session(session_id)?.pty_size()
     }
@@ -939,10 +995,7 @@ impl SessionManager {
 
     pub async fn terminate_all(&self) {
         let sessions: Vec<Arc<Session>> = {
-            let mut store = self
-                .store
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
             let ids: Vec<u32> = store.sessions.keys().copied().collect();
             ids.into_iter().filter_map(|id| store.take(id)).collect()
         };
@@ -955,7 +1008,7 @@ impl SessionManager {
         let mut ids: Vec<u32> = self
             .store
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(PoisonError::into_inner)
             .sessions
             .keys()
             .copied()
@@ -967,7 +1020,7 @@ impl SessionManager {
     pub fn len(&self) -> usize {
         self.store
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(PoisonError::into_inner)
             .sessions
             .len()
     }
@@ -979,7 +1032,7 @@ impl SessionManager {
     fn session(&self, id: u32) -> Result<Arc<Session>, ExecError> {
         self.store
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(PoisonError::into_inner)
             .sessions
             .get(&id)
             .cloned()
@@ -988,10 +1041,7 @@ impl SessionManager {
 
     async fn spawn(&self, request: SpawnRequest) -> Result<Arc<Session>, ExecError> {
         let id = {
-            let mut store = self
-                .store
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
             store.reserve_id()
         };
         tracing::debug!(
@@ -1000,22 +1050,19 @@ impl SessionManager {
             program = %request.program,
             "starting managed process session"
         );
-        let session = match Session::spawn(id, request).await {
+        let session = match Session::spawn(id, &request) {
             Ok(session) => Arc::new(session),
             Err(error) => {
                 self.store
                     .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .unwrap_or_else(PoisonError::into_inner)
                     .reserved
                     .remove(&id);
                 return Err(error);
             }
         };
         let victim = {
-            let mut store = self
-                .store
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
             let victim = if store.sessions.len() >= MAX_PROCESSES {
                 let meta: Vec<(u32, Instant, bool)> = store
                     .sessions
@@ -1026,7 +1073,7 @@ impl SessionManager {
                             *session
                                 .last_used
                                 .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+                                .unwrap_or_else(PoisonError::into_inner),
                             session.state.exit_info().is_some(),
                         )
                     })
@@ -1051,10 +1098,7 @@ impl SessionManager {
 
 impl Drop for SessionManager {
     fn drop(&mut self) {
-        let store = self
-            .store
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let store = self.store.get_mut().unwrap_or_else(PoisonError::into_inner);
         for session in store.sessions.values() {
             session.process.terminate_blocking(&session.state);
         }
@@ -1121,7 +1165,7 @@ mod tests {
     fn pruning_prefers_exited_sessions_and_protects_the_newest_eight() {
         let base = Instant::now();
         let mut meta: Vec<(u32, Instant, bool)> = (0..10)
-            .map(|id| (id, base + Duration::from_millis(id as u64), false))
+            .map(|id| (id, base + Duration::from_millis(u64::from(id)), false))
             .collect();
         assert_eq!(select_process_to_prune(&meta), Some(0));
         meta[0].2 = true;
@@ -1273,7 +1317,7 @@ mod tests {
         let started = manager.start_command(sleeper_request(20)).await.unwrap();
         assert!(started.running);
         assert_eq!(started.session_id, 1000);
-        assert!(started.output.is_empty());
+        assert_eq!(started.output, Vec::<u8>::new());
         assert_eq!(manager.len(), 1);
         assert!(manager.terminate(started.session_id).await);
     }

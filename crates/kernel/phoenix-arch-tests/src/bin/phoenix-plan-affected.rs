@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
 use std::process::ExitCode;
 
 use phoenix_arch_tests::{affected, boundaries, repo_root};
 
-fn main() -> ExitCode {
+fn main() -> std::io::Result<ExitCode> {
     let mut arguments = std::env::args().skip(1);
     let mut paths: Vec<String> = Vec::new();
     let mut allow_unclassified = false;
@@ -11,8 +12,8 @@ fn main() -> ExitCode {
         match argument.as_str() {
             "--paths-from" => {
                 let Some(file) = arguments.next() else {
-                    eprintln!("--paths-from needs a file");
-                    return ExitCode::from(2);
+                    writeln!(std::io::stderr(), "--paths-from needs a file")?;
+                    return Ok(ExitCode::from(2));
                 };
                 match std::fs::read_to_string(&file) {
                     Ok(contents) => paths.extend(
@@ -22,19 +23,22 @@ fn main() -> ExitCode {
                             .map(|line| line.trim().to_string()),
                     ),
                     Err(error) => {
-                        eprintln!("could not read {file}: {error}");
-                        return ExitCode::from(2);
+                        writeln!(std::io::stderr(), "could not read {file}: {error}")?;
+                        return Ok(ExitCode::from(2));
                     }
                 }
             }
             "--allow-unclassified" => allow_unclassified = true,
             "--help" | "-h" => {
-                println!("phoenix-plan-affected --paths-from <file> [--allow-unclassified]");
-                return ExitCode::SUCCESS;
+                writeln!(
+                    std::io::stdout(),
+                    "phoenix-plan-affected --paths-from <file> [--allow-unclassified]"
+                )?;
+                return Ok(ExitCode::SUCCESS);
             }
             other => {
-                eprintln!("unknown argument: {other}");
-                return ExitCode::from(2);
+                writeln!(std::io::stderr(), "unknown argument: {other}")?;
+                return Ok(ExitCode::from(2));
             }
         }
     }
@@ -46,8 +50,8 @@ fn main() -> ExitCode {
     ) {
         Ok(edges) => edges,
         Err(error) => {
-            eprintln!("could not read the workspace: {error}");
-            return ExitCode::from(2);
+            writeln!(std::io::stderr(), "could not read the workspace: {error}")?;
+            return Ok(ExitCode::from(2));
         }
     };
     planner.packages = edges.keys().cloned().collect();
@@ -64,18 +68,22 @@ fn main() -> ExitCode {
 
     let plan = affected::plan(&planner, &paths);
     let rendered = serde_json::to_string_pretty(&plan).unwrap_or_default();
-    println!("{rendered}");
+    writeln!(std::io::stdout(), "{rendered}")?;
 
     if !plan.is_actionable() && !allow_unclassified {
-        eprintln!("the affected-area planner could not classify these paths:");
+        writeln!(
+            std::io::stderr(),
+            "the affected-area planner could not classify these paths:"
+        )?;
         for path in &plan.unclassified {
-            eprintln!("  {path}");
+            writeln!(std::io::stderr(), "  {path}")?;
         }
-        eprintln!(
+        writeln!(
+            std::io::stderr(),
             "An unclassified path is never safe to ignore. Add it to the planner, or \
              pass --allow-unclassified when widening on purpose."
-        );
-        return ExitCode::from(1);
+        )?;
+        return Ok(ExitCode::from(1));
     }
-    ExitCode::SUCCESS
+    Ok(ExitCode::SUCCESS)
 }

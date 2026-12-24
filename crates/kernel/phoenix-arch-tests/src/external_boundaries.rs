@@ -254,7 +254,10 @@ mod tests {
     fn an_allowed_dependency_is_not_a_finding() {
         let matrix = boa_matrix();
         let members = vec![member("phoenix-code-mode", &["boa_engine"])];
-        assert!(findings(&matrix, &members, &no_workspace()).is_empty());
+        assert_eq!(
+            findings(&matrix, &members, &no_workspace()),
+            Vec::<ExternalViolation>::new()
+        );
     }
 
     #[test]
@@ -384,6 +387,9 @@ mod tests {
     fn a_declared_and_allowed_matrix_is_clean() {
         let matrix = boa_matrix();
         let members = vec![member("phoenix-code-mode", &["boa_engine"])];
-        assert!(declaration_findings(&matrix, &members, &no_workspace()).is_empty());
+        assert_eq!(
+            declaration_findings(&matrix, &members, &no_workspace()),
+            Vec::<String>::new()
+        );
     }
 }

@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io::Write,
     path::PathBuf,
     sync::Arc,
 };
@@ -115,13 +116,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if inspect {
         let plan = set.compile_composition(&defaults, &BTreeMap::new(), &composition)?;
-        println!("{}", serde_json::to_string_pretty(&plan.inspection())?);
+        writeln!(
+            std::io::stdout(),
+            "{}",
+            serde_json::to_string_pretty(&plan.inspection())?
+        )?;
         return Ok(());
     }
     let mut host = PluginHost::new();
     set.mount_composition(&mut host, &defaults, &BTreeMap::new(), &composition)
         .await?;
-    println!("{}", host.service::<String>("demo.greeting")?);
+    writeln!(
+        std::io::stdout(),
+        "{}",
+        host.service::<String>("demo.greeting")?
+    )?;
     host.shutdown().await?;
     Ok(())
 }

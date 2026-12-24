@@ -44,6 +44,15 @@ impl RunAdmission {
         Self::new(config.server.max_in_flight_runs)
     }
 
+    /// Resolve the process authority injected by host composition, falling
+    /// back to a runner-local authority for standalone callers and tests.
+    #[must_use]
+    pub(crate) fn for_runner(config: &Config, tools: &phoenix_tools::ToolRegistry) -> Self {
+        tools
+            .runtime_service::<Self>()
+            .map_or_else(|| Self::from_config(config), |shared| (*shared).clone())
+    }
+
     /// The configured capacity.
     #[must_use]
     pub fn capacity(&self) -> usize {
@@ -94,6 +103,24 @@ mod tests {
             RunAdmission::from_config(&Config::default()).capacity(),
             128
         );
+    }
+
+    #[test]
+    fn independently_built_runners_reuse_the_host_injected_authority(
+    ) -> std::result::Result<(), String> {
+        let config = Config::default();
+        let shared = Arc::new(RunAdmission::new(2));
+        let tools = phoenix_tools::ToolRegistry::new(&[], true, &[])?
+            .with_runtime_service(shared.clone())?;
+        let first_runner = RunAdmission::for_runner(&config, &tools);
+        let second_runner = RunAdmission::for_runner(&config, &tools);
+        let held = shared.try_acquire().map_err(|error| error.to_string())?;
+
+        assert_eq!(first_runner.capacity(), 2);
+        assert_eq!(first_runner.available(), 1);
+        assert_eq!(second_runner.available(), 1);
+        drop(held);
+        Ok(())
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
-    Arc, Mutex,
+    Arc, Mutex, PoisonError,
 };
 use std::time::{Duration, Instant};
 
@@ -8,8 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{PhoenixError, Result};
 use crate::model::Usage;
+use crate::num::{count_as_f64, rounded_to_u64};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "the shared `max` prefix names the limit dimension; renaming ripples across the workspace and is tracked as a follow-up"
+)]
 pub struct Budget {
     pub max_input_tokens: Option<u64>,
     pub max_output_tokens: Option<u64>,
@@ -107,7 +112,7 @@ impl BudgetSnapshot {
 
     #[must_use]
     pub fn cost_usd(&self) -> f64 {
-        self.cost_micros as f64 / 1_000_000.0
+        count_as_f64(self.cost_micros) / 1_000_000.0
     }
 }
 
@@ -177,14 +182,21 @@ impl BudgetTracker {
             reserved_cost_micros: *self
                 .reserved_cost_micros
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+                .unwrap_or_else(PoisonError::into_inner),
             cost_indeterminate: self.uncertain_cost.load(Ordering::Acquire),
             steps: self.steps.load(Ordering::Relaxed),
             tool_calls: self.tool_calls.load(Ordering::Relaxed),
-            elapsed_ms: self.elapsed().as_millis() as u64,
+            elapsed_ms: u64::try_from(self.elapsed().as_millis()).unwrap_or(u64::MAX),
         }
     }
 
+    /// Fails closed when any configured budget dimension is exhausted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PhoenixError::BudgetExhausted`] when a token, cost, step,
+    /// tool-call or wall-clock limit is reached, or when a dispatched cost is
+    /// indeterminate and must be reconciled first.
     pub fn check(&self) -> Result<()> {
         let snap = self.snapshot();
         if let Some(limit) = self.budget.max_input_tokens {
@@ -216,7 +228,7 @@ impl BudgetTracker {
             let reserved = *self
                 .reserved_cost_micros
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                .unwrap_or_else(PoisonError::into_inner);
             if self.uncertain_cost.load(Ordering::Acquire) {
                 return Err(PhoenixError::BudgetExhausted(
                     "a dispatched model cost is indeterminate; reconcile it before spending again"
@@ -227,7 +239,7 @@ impl BudgetTracker {
                 return Err(PhoenixError::BudgetExhausted(format!(
                     "cost ${:.4} >= limit ${:.4}",
                     snap.cost_usd(),
-                    limit as f64 / 1_000_000.0
+                    count_as_f64(limit) / 1_000_000.0
                 )));
             }
         }
@@ -253,6 +265,12 @@ impl BudgetTracker {
         Ok(())
     }
 
+    /// Fails closed when the wall-clock budget is exhausted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PhoenixError::BudgetExhausted`] when the elapsed time has
+    /// reached `max_wall_clock_secs`.
     pub fn check_wall_clock(&self) -> Result<()> {
         if let Some(limit) = self.budget.max_wall_clock_secs {
             self.check_wall_clock_limit(limit)?;
@@ -282,7 +300,7 @@ impl BudgetTracker {
         let _reserved = self
             .reserved_cost_micros
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(PoisonError::into_inner);
         self.record_usage_inner(usage);
     }
 
@@ -296,19 +314,26 @@ impl BudgetTracker {
             // (NaN, Infinity, negative, or absent) is unknown — never a free
             // request. Mark it indeterminate so further capped work is refused.
             Some(cost) if cost.is_finite() && cost >= 0.0 => {
-                let micros = (cost * 1_000_000.0).round().max(0.0) as u64;
+                let micros = rounded_to_u64(cost * 1_000_000.0);
                 self.cost_micros.fetch_add(micros, Ordering::Relaxed);
             }
             _ => self.uncertain_cost.store(true, Ordering::Release),
         }
     }
 
+    /// Reserves an upper-bound cost while holding the tracker lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PhoenixError::BudgetExhausted`] when the budget is already
+    /// exhausted, when the reservation would overflow, or when the request
+    /// plus concurrent reservations would exceed the monetary limit.
     pub fn reserve_cost(self: &Arc<Self>, upper_micros: u64) -> Result<CostReservation> {
         self.check()?;
         let mut reserved = self
             .reserved_cost_micros
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(PoisonError::into_inner);
         if let Some(limit) = self.budget.max_cost_micros {
             let required = self
                 .cost_micros
@@ -345,6 +370,12 @@ pub struct CostReservation {
 }
 
 impl CostReservation {
+    /// Records the measured usage and releases the reservation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PhoenixError::BudgetExhausted`] when the usage carries no
+    /// valid, finite, non-negative cost measurement.
     pub fn settle(mut self, usage: &Usage) -> Result<()> {
         if usage
             .cost_usd()
@@ -358,7 +389,7 @@ impl CostReservation {
             .tracker
             .reserved_cost_micros
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(PoisonError::into_inner);
         self.tracker.record_usage_inner(usage);
         *reserved = reserved.saturating_sub(self.upper_micros.take().unwrap_or(0));
         Ok(())
@@ -369,7 +400,7 @@ impl CostReservation {
             .tracker
             .reserved_cost_micros
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(PoisonError::into_inner);
         *reserved = reserved.saturating_sub(self.upper_micros.take().unwrap_or(0));
     }
 }
@@ -381,7 +412,7 @@ impl Drop for CostReservation {
                 .tracker
                 .reserved_cost_micros
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                .unwrap_or_else(PoisonError::into_inner);
             self.tracker.cost_micros.fetch_add(upper, Ordering::AcqRel);
             *reserved = reserved.saturating_sub(upper);
             if upper > 0 {
@@ -426,7 +457,7 @@ impl DailyBudget {
         if limit == 0 {
             return BudgetState::Paused;
         }
-        let fraction = spent_micros as f64 / limit as f64;
+        let fraction = count_as_f64(spent_micros) / count_as_f64(limit);
         if fraction >= self.pause_at {
             BudgetState::Paused
         } else if fraction >= self.warn_at {
@@ -441,7 +472,7 @@ impl DailyBudget {
         if !self.overestimate_factor.is_finite() || self.overestimate_factor <= 0.0 {
             return micros;
         }
-        ((micros as f64) * self.overestimate_factor).round() as u64
+        rounded_to_u64(count_as_f64(micros) * self.overestimate_factor)
     }
 }
 
@@ -456,12 +487,12 @@ pub enum BudgetState {
 
 impl BudgetState {
     #[must_use]
-    pub fn should_warn(&self) -> bool {
+    pub fn should_warn(self) -> bool {
         matches!(self, BudgetState::Warned)
     }
 
     #[must_use]
-    pub fn should_pause(&self) -> bool {
+    pub fn should_pause(self) -> bool {
         matches!(self, BudgetState::Paused)
     }
 }
@@ -480,7 +511,7 @@ mod tests {
         assert!(tracker.reserve_cost(40).is_err());
         first
             .settle(&Usage {
-                reported_cost_usd: Some(0.000050),
+                reported_cost_usd: Some(0.000_050),
                 ..Default::default()
             })
             .unwrap();

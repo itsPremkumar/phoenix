@@ -24,16 +24,19 @@ impl Default for FilesystemConfig {
 
 /// A pure library helper for filesystem path scoping. The mountable
 /// `FilesystemPlugin` lives in `phoenix-tools`; this shim used to advertise a
-/// second, unreachable plugin with an activate() that only logged (PA-06).
+/// second, unreachable plugin with an `activate()` that only logged (PA-06).
+#[derive(Debug)]
 pub struct FilesystemPlugin {
     config: FilesystemConfig,
 }
 
 impl FilesystemPlugin {
+    #[must_use]
     pub fn new(config: FilesystemConfig) -> Self {
         Self { config }
     }
 
+    #[must_use]
     pub fn read_only(roots: Vec<PathBuf>) -> Self {
         Self::new(FilesystemConfig {
             roots,
@@ -42,6 +45,7 @@ impl FilesystemPlugin {
         })
     }
 
+    #[must_use]
     pub fn read_write(roots: Vec<PathBuf>) -> Self {
         Self::new(FilesystemConfig {
             roots,
@@ -50,22 +54,20 @@ impl FilesystemPlugin {
         })
     }
 
+    #[must_use]
     pub fn config(&self) -> &FilesystemConfig {
         &self.config
     }
 
+    #[must_use]
     pub fn is_path_allowed(&self, path: &Path) -> bool {
-        let canonical = match path.canonicalize() {
-            Ok(p) => p,
-            Err(_) => return false,
+        let Ok(canonical) = path.canonicalize() else {
+            return false;
         };
-        self.config.roots.iter().any(|root| {
-            if let Ok(canon_root) = root.canonicalize() {
-                canonical.starts_with(canon_root)
-            } else {
-                false
-            }
-        })
+        self.config
+            .roots
+            .iter()
+            .any(|root| root.canonicalize().is_ok_and(|canon_root| canonical.starts_with(canon_root)))
     }
 }
 
