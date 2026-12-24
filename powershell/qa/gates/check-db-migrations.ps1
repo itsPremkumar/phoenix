@@ -25,7 +25,7 @@ param(
 
     [string]$Endpoint = $env:PHOENIX_SURREAL_ENDPOINT,
     [string]$Username = $(if ($env:PHOENIX_SURREAL_USER) { $env:PHOENIX_SURREAL_USER } else { $env:PHOENIX_SURREAL_USERNAME }),
-    [string]$Password = $(if ($env:PHOENIX_SURREAL_PASS) { $env:PHOENIX_SURREAL_PASS } else { $env:PHOENIX_SURREAL_PASSWORD }),
+    [string]$SurrealSecret = $(if ($env:PHOENIX_SURREAL_PASS) { $env:PHOENIX_SURREAL_PASS } else { $env:PHOENIX_SURREAL_PASSWORD }),
     [string]$Namespace = $env:PHOENIX_SURREAL_NAMESPACE,
     [string]$Database = '',
     [string]$MigrationsDir = '',
@@ -54,11 +54,11 @@ if (-not (Test-Path -LiteralPath $script)) {
 
 if ([string]::IsNullOrWhiteSpace($Endpoint)) { $Endpoint = 'ws://127.0.0.1:8000' }
 if ([string]::IsNullOrWhiteSpace($Username)) { $Username = 'root' }
-if ([string]::IsNullOrWhiteSpace($Password)) { $Password = 'root' }
+if ([string]::IsNullOrWhiteSpace($SurrealSecret)) { $SurrealSecret = 'root' }
 if ([string]::IsNullOrWhiteSpace($Namespace)) { $Namespace = 'phoenix_test' }
 if ([string]::IsNullOrWhiteSpace($MigrationsDir)) { $MigrationsDir = 'crates/platform/storage/phoenix-storage-schema/migrations' }
 
-$argsList = @($script, "--$Mode", '--endpoint', $Endpoint, '--username', $Username, '--password', $Password, '--namespace', $Namespace, '--migrations-dir', $MigrationsDir)
+$argsList = @($script, "--$Mode", '--endpoint', $Endpoint, '--username', $Username, '--password', $SurrealSecret, '--namespace', $Namespace, '--migrations-dir', $MigrationsDir)
 if (-not [string]::IsNullOrWhiteSpace($Database)) { $argsList += @('--database', $Database) }
 if (-not [string]::IsNullOrWhiteSpace($Allowlist)) { $argsList += @('--allowlist', $Allowlist) }
 if (-not [string]::IsNullOrWhiteSpace($Command)) { $argsList += @('--command', $Command) }
