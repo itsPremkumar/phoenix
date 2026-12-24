@@ -99,7 +99,7 @@ impl SurrealOperationsRepository {
             .engine
             .query_with(&statement, bindings)
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let next = if rows.len() > limit {
             rows.truncate(limit);
             rows.last().map(|row| row.record_id.clone())
