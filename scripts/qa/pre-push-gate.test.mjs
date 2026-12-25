@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { buildSteps, canReuseCheckout, cargoProcessProblem, collectPushedChanges, frontendGateProblem, packageFromManifest, parsePushInput, planRustChecks } from "./pre-push-gate.mjs";
+import { buildSteps, canReuseCheckout, cargoProcessProblem, collectPushedChanges, formatElapsed, frontendGateProblem, packageFromManifest, parsePushInput, planRustChecks, shouldStreamProgressLine } from "./pre-push-gate.mjs";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "phoenix-pre-push-test-"));
@@ -123,6 +123,15 @@ test("clean checkout at pushed HEAD can reuse Cargo cache; dirty or different co
   assert.equal(canReuseCheckout(head, { root }), false);
 });
 
+test("progress formatting and line filtering surface real-time Cargo and test activity", () => {
+  assert.equal(formatElapsed(0), "00:00");
+  assert.equal(formatElapsed(125_000), "02:05");
+  assert.equal(shouldStreamProgressLine("   Compiling phoenix-core v0.1.0"), true);
+  assert.equal(shouldStreamProgressLine(" Documenting phoenix-cli v0.1.0"), true);
+  assert.equal(shouldStreamProgressLine("test result: ok. 12 passed; 0 failed; 0 ignored;"), true);
+  assert.equal(shouldStreamProgressLine("just some verbose noise"), false);
+});
+
 test("installed pre-push config consumes Git refs and keeps backend checks one-shot", () => {
   const root = new URL("../../", import.meta.url);
   const path = (file) => new URL(file, root);
@@ -134,6 +143,7 @@ test("installed pre-push config consumes Git refs and keeps backend checks one-s
   const docsWorkflow = readFileSync(path(".github/workflows/docs-check.yml"), "utf8");
 
   assert.match(hook, /name: changed-scope-rust[\s\S]*?use_stdin: true/);
+  assert.match(hook, /pre-push:[\s\S]*?follow: true/);
   assert.match(hook, /name: architecture-boundaries[\s\S]*?bun x depcruise src/);
   assert.match(hook, /name: powershell-contract-tests[\s\S]*?Run-PowerShellTests\.ps1/);
   assert.match(hook, /name: surrealql-static-validation[\s\S]*?check-surrealql\.ps1/);

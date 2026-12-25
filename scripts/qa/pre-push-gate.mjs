@@ -297,6 +297,19 @@ function commandLabel(step) {
   return [step.program, ...step.args].join(" ");
 }
 
+export function formatElapsed(ms) {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+const PROGRESS_LINE_PATTERN = /^(?:\s*(?:Checking|Compiling|Documenting|Fresh|Finished|Running|Doc-tests|Blocking|Downloading|Updating|Packaging|Generated|test result:|failures:|error(?:\[|:)|warning(?:\[|:))|.*\bFAILED\b|.*Test store endpoint:|.*SurrealDB\b)/;
+
+export function shouldStreamProgressLine(line) {
+  return PROGRESS_LINE_PATTERN.test(line);
+}
+
 function targetDirectory() {
   const selected = process.env.PHOENIX_TARGET_DIR
     ?? process.env.CARGO_TARGET_DIR
@@ -455,16 +468,23 @@ async function runGate({ refsInput, remoteName }) {
       }
       try {
         const steps = buildSteps(plan, worktree);
-        console.log(`[pre-push] ${candidate.head.slice(0, 12)}: ${plan.reason}; ${plan.workspaceWide ? "workspace tests" : `tests for ${plan.packages.map((item) => item.name).join(", ")}`}${reuseCheckout ? " (reusing clean checkout)" : ""}.`);
+        const fmtCount = steps.filter((step) => step.id.startsWith("rustfmt-")).length;
+        const majorSteps = steps.filter((step) => !step.id.startsWith("rustfmt-"));
+        console.log(`[pre-push] ${candidate.head.slice(0, 12)}: ${plan.reason}; ${fmtCount} rustfmt file(s) + ${majorSteps.length} build/test stage(s) (${plan.workspaceWide ? "workspace tests" : `tests for ${plan.packages.map((item) => item.name).join(", ")}`})${reuseCheckout ? " [reusing clean checkout]" : ""}.`);
         const logDirectory = join(tmpdir(), `phoenix-pre-push-logs-${randomUUID()}`);
         mkdirSync(logDirectory, { recursive: true });
+        console.log(`[pre-push] Live step logs directory: ${logDirectory}`);
         const environment = {
           ...process.env,
           CARGO_TARGET_DIR: target,
           CARGO_BUILD_JOBS: "1",
           CARGO_BUILD_WARNINGS: "deny",
         };
+        let fmtDone = 0;
+        let majorIndex = 0;
+        const heartbeatMs = Number(process.env.PHOENIX_PRE_PUSH_HEARTBEAT_SECONDS ?? 30) * 1000;
         for (const step of steps) {
+          const isRustfmt = step.id.startsWith("rustfmt-");
           if (step.program === "cargo" || step.kind === "test") {
             const problem = cargoProcessProblem(activeCargoPids());
             if (problem) {
@@ -474,23 +494,49 @@ async function runGate({ refsInput, remoteName }) {
             }
           }
           if (step.kind === "test" && !unlockDb) unlockDb = await acquireDirectoryLock(join(target, ".db-slot"), waitSeconds);
-          console.log(`[pre-push] Running ${commandLabel(step)}`);
+          if (!isRustfmt) {
+            majorIndex += 1;
+            console.log(`[pre-push] [${majorIndex}/${majorSteps.length}] Starting ${step.id}: ${commandLabel(step)}`);
+          } else if (fmtDone === 0) {
+            console.log(`[pre-push] [rustfmt] Checking formatting across ${fmtCount} changed Rust file(s)...`);
+          }
           const result = await runStep(step, logDirectory, {
             timeoutSeconds,
             environment: { ...environment, ...step.environment },
+            heartbeatMs,
+            onProgress: isRustfmt
+              ? null
+              : (event) => {
+                const elapsed = formatElapsed(event.elapsedMs);
+                if (event.type === "line") {
+                  if (shouldStreamProgressLine(event.line)) {
+                    console.log(`[pre-push] [${step.id} +${elapsed}] ${event.line.trim()}`);
+                  }
+                } else if (event.type === "heartbeat") {
+                  const last = event.lastLine ? `last: ${event.lastLine.slice(0, 120)}` : "starting...";
+                  console.log(`[pre-push] [${step.id} +${elapsed}] still running (${last}; stdout=${event.stdoutBytes}B stderr=${event.stderrBytes}B)`);
+                }
+              },
           });
           const total = result.test_totals;
           const noTests = step.kind === "test" && (!total || total.passed + total.failed === 0);
           const acceptedStatus = result.status === "passed" || result.status === "passed_with_skips";
           if (!acceptedStatus || noTests) {
             exitCode = 1;
-            console.error(`[pre-push] ${step.id} failed: status=${noTests ? "no-tests-discovered" : result.status}, exit=${result.exit_code ?? "none"}.`);
+            console.error(`[pre-push] ${step.id} failed after ${formatElapsed(result.duration_ms)}: status=${noTests ? "no-tests-discovered" : result.status}, exit=${result.exit_code ?? "none"}.`);
             console.error(`[pre-push] Logs: ${result.stdout_log} and ${result.stderr_log}`);
             if (noTests) console.error("[pre-push] A targeted test command ran zero tests; add or select a real regression test before pushing.");
             break;
           }
-          const count = total ? ` (${total.passed} passed, ${total.failed} failed, ${total.skipped} skipped)` : "";
-          console.log(`[pre-push] ${step.id} passed${count}.`);
+          if (isRustfmt) {
+            fmtDone += 1;
+            if (fmtDone === fmtCount || fmtDone % 100 === 0) {
+              console.log(`[pre-push] [rustfmt] ${fmtDone}/${fmtCount} file(s) passed.`);
+            }
+          } else {
+            const count = total ? ` (${total.passed} passed, ${total.failed} failed, ${total.skipped} skipped)` : "";
+            console.log(`[pre-push] [${majorIndex}/${majorSteps.length}] ${step.id} passed in ${formatElapsed(result.duration_ms)}${count}.`);
+          }
         }
         if (exitCode === 0) rmSync(logDirectory, { recursive: true, force: true });
       } finally {

@@ -19,9 +19,10 @@ pre-commit:
       run: bun x oxlint {staged_files}
 
 pre-push:
-  # Serialize memory-heavy checks. The Rust runner also holds the shared Cargo
-  # slot and isolated database slot for the complete check/test sequence.
+  # Serialize memory-heavy checks and stream every job's output live so long
+  # verification runs always show real-time progress instead of buffering.
   parallel: false
+  follow: true
   jobs:
     - name: frontend-verification
       root: frontend

@@ -108,7 +108,7 @@ export function terminateOwnedTree(child, {
   }
 }
 
-export async function runStep(step, directory, { timeoutSeconds = 3600, environment = process.env, onChild = () => {} } = {}) {
+export async function runStep(step, directory, { timeoutSeconds = 3600, environment = process.env, onChild = () => {}, onProgress = null, heartbeatMs = 30000 } = {}) {
   if (!/^[a-z0-9-]+$/.test(step.id)) throw new Error("Invalid check ID");
   const stdoutPath = join(directory, `${step.id}.stdout.log`);
   const stderrPath = join(directory, `${step.id}.stderr.log`);
@@ -129,11 +129,45 @@ export async function runStep(step, directory, { timeoutSeconds = 3600, environm
     let cleanupSucceeded = null;
     let forcedFinish = null;
     let complete = false;
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let lastLine = "";
+    const buffers = { stdout: "", stderr: "" };
+    const emitLine = (stream, raw) => {
+      const line = raw.replace(/\r$/, "");
+      if (!line.trim()) return;
+      lastLine = line.trim();
+      onProgress?.({ type: "line", stream, line, elapsedMs: Date.now() - began, stdoutBytes, stderrBytes });
+    };
+    const attachProgress = (streamName, readable) => {
+      if (!onProgress || !readable) return;
+      readable.on("data", (chunk) => {
+        if (streamName === "stdout") stdoutBytes += chunk.length;
+        else stderrBytes += chunk.length;
+        const text = buffers[streamName] + chunk.toString("utf8");
+        const parts = text.split("\n");
+        buffers[streamName] = parts.pop() ?? "";
+        for (const part of parts) emitLine(streamName, part);
+      });
+    };
+    const heartbeat = onProgress && Number.isFinite(heartbeatMs) && heartbeatMs > 0
+      ? setInterval(() => {
+        if (!complete) {
+          onProgress({ type: "heartbeat", lastLine, elapsedMs: Date.now() - began, stdoutBytes, stderrBytes });
+        }
+      }, heartbeatMs)
+      : null;
+    heartbeat?.unref?.();
     const finish = (code, signal) => {
       if (complete) return;
       complete = true;
       clearTimeout(timeout);
+      if (heartbeat) clearInterval(heartbeat);
       if (forcedFinish) clearTimeout(forcedFinish);
+      if (onProgress) {
+        if (buffers.stdout) emitLine("stdout", buffers.stdout);
+        if (buffers.stderr) emitLine("stderr", buffers.stderr);
+      }
       child.stdout?.unpipe(stdout);
       child.stderr?.unpipe(stderr);
       stdout.end();
@@ -155,6 +189,8 @@ export async function runStep(step, directory, { timeoutSeconds = 3600, environm
     };
     child.stdout?.pipe(stdout, { end: false });
     child.stderr?.pipe(stderr, { end: false });
+    attachProgress("stdout", child.stdout);
+    attachProgress("stderr", child.stderr);
     child.on("error", (error) => { spawnError = error.code ?? "SPAWN_ERROR"; });
     child.on("close", finish);
     const timeout = setTimeout(() => stop("timeout"), timeoutSeconds * 1000);
@@ -246,8 +282,18 @@ export async function verify(options) {
     for (const step of buildPlan({ scope: options.scope, inventory: before })) {
       if (interrupted) break;
       console.log(JSON.stringify({ check: step.id, status: "started", output_directory: directory }));
-      const result = await runStep(step, directory, { timeoutSeconds: options.timeoutSeconds, environment,
-        onChild: (stop) => { stopChild = stop; } });
+      const result = await runStep(step, directory, {
+        timeoutSeconds: options.timeoutSeconds,
+        environment,
+        onChild: (stop) => { stopChild = stop; },
+        onProgress: (event) => {
+          if (event.type === "heartbeat") {
+            const sec = Math.floor(event.elapsedMs / 1000);
+            const tail = event.lastLine ? ` | last: ${event.lastLine.slice(0, 120)}` : "";
+            console.error(`[verify] ${step.id} running (+${sec}s, stdout=${event.stdoutBytes}B, stderr=${event.stderrBytes}B${tail})`);
+          }
+        },
+      });
       report.checks.push(result);
       save();
       console.log(JSON.stringify({ check: step.id, status: result.status, test_totals: result.test_totals }));

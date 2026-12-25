@@ -116,6 +116,25 @@ test("a timeout terminates only the owned test child and cannot earn a pass", as
   assert.equal(result.cleanup_succeeded, true);
 });
 
+test("runStep streams live progress lines and periodic heartbeats when onProgress is provided", async (t) => {
+  const path = directory(t);
+  const events = [];
+  const result = await runStep(
+    {
+      id: "progress-child",
+      program: process.execPath,
+      args: ["-e", "console.error('Documenting sample v0.1.0'); setTimeout(() => { console.log('Finished dev profile'); }, 180);"],
+      cwd: path,
+    },
+    path,
+    { heartbeatMs: 60, onProgress: (event) => events.push(event) },
+  );
+  assert.equal(result.status, "passed");
+  assert.ok(events.some((event) => event.type === "line" && event.stream === "stderr" && event.line.includes("Documenting sample")));
+  assert.ok(events.some((event) => event.type === "line" && event.stream === "stdout" && event.line.includes("Finished dev profile")));
+  assert.ok(events.some((event) => event.type === "heartbeat"));
+});
+
 test("an exited child PID is never reused as a tree-termination target", () => {
   let killed = false;
   const child = { pid: 123, exitCode: 0, signalCode: null, kill: () => { killed = true; } };
