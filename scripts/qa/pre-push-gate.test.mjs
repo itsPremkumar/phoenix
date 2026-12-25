@@ -89,6 +89,10 @@ test("unknown push base and workspace build inputs select the complete Rust scop
   assert.equal(planRustChecks(["Cargo.lock"], { root }).workspaceWide, true);
   assert.equal(planRustChecks(["config/versions.json"], { root }).workspaceWide, true);
   assert.equal(planRustChecks(["crates/unknown/src/lib.rs"], { root }).workspaceWide, true);
+  const wideWithPackages = planRustChecks(["Cargo.lock", "crates/sample/src/lib.rs"], { root });
+  assert.equal(wideWithPackages.workspaceWide, true);
+  const wideSteps = buildSteps(wideWithPackages, root).filter((step) => step.kind === "test");
+  assert.deepEqual(wideSteps.map((step) => step.id), ["rust-workspace-tests"]);
 });
 
 test("manifest package names are read only from the package section", () => {

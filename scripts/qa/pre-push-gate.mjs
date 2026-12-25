@@ -370,8 +370,9 @@ export function buildSteps(plan, root) {
   });
   if (plan.workspaceWide) {
     steps.push(testCommand(root, null, true));
+  } else {
+    for (const item of plan.packages) steps.push(testCommand(root, item, false));
   }
-  for (const item of plan.packages) steps.push(testCommand(root, item, false));
   return steps;
 }
 
