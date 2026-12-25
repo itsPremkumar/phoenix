@@ -17,8 +17,10 @@ async fn add_message_drains_and_persists_the_injected_surreal_queue() {
         .await
         .unwrap()
         .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
-    let mut config = Config::default();
-    config.default_model = Some("missing-test-provider".into());
+    let config = Config {
+        default_model: Some("missing-test-provider".into()),
+        ..Default::default()
+    };
     let models = ModelRouter::new(
         Vec::new(),
         ModelRegistry::build(&config.models, &config.providers),

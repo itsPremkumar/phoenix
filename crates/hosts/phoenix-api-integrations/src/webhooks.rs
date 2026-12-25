@@ -125,7 +125,7 @@ Review the change and report what changed and whether it needs attention."
         format!("The repository {repository} received a {kind} event ({action}){number}: {title}.");
     if !body.trim().is_empty() {
         prompt.push_str("\n\n");
-        prompt.push_str(&body.trim());
+        prompt.push_str(body.trim());
     }
     prompt.push_str(
         "\n\nRead the change in the workspace and report what it does and whether it is safe to merge.",

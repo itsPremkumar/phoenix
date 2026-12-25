@@ -455,7 +455,7 @@ impl AgentsViewMode {
                 vec![theme.fg(ThemeColor::Muted, truncate_text(&text, width))],
                 width,
             );
-            return theme.bg_paint(crate::theme::ThemeBg::ToolPanelBg, line);
+            return theme.bg_paint(crate::theme::ThemeBg::ToolPanel, line);
         }
         let selected = Some(row.identity.as_str())
             == self.rows.get(self.selected).map(|r| r.identity.as_str());

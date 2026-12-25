@@ -843,8 +843,10 @@ mod tests {
 
     #[tokio::test]
     async fn the_local_transcriber_precedes_the_remote_one() -> TestResult<()> {
-        let mut config = AudioConfig::default();
-        config.local = Some(local_speech(Arc::new(FixedTranscriber("local text"))));
+        let config = AudioConfig {
+            local: Some(local_speech(Arc::new(FixedTranscriber("local text")))),
+            ..AudioConfig::default()
+        };
         let text = transcribe(&config, "a.wav", "audio/wav", b"RIFFdata", None, None)
             .await
             .map_err(std::io::Error::other)?;
@@ -872,8 +874,10 @@ mod tests {
 
     #[tokio::test]
     async fn the_local_synthesizer_serves_with_no_endpoint() -> TestResult<()> {
-        let mut config = AudioConfig::default();
-        config.local = Some(local_speech(Arc::new(FixedTranscriber("unused"))));
+        let config = AudioConfig {
+            local: Some(local_speech(Arc::new(FixedTranscriber("unused")))),
+            ..AudioConfig::default()
+        };
         let bytes = synthesize(&config, "hello", None)
             .await
             .map_err(std::io::Error::other)?;

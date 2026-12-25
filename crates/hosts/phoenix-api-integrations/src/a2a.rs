@@ -202,9 +202,9 @@ async fn delegate(State(state): State<AppState>, Json(body): Json<Value>) -> Res
                     serde_json::from_str(&bot.capabilities).unwrap_or_default();
                 let skill_hit = skills
                     .iter()
-                    .any(|skill| skill.eq_ignore_ascii_case(&capability));
-                let role_hit = bot.role.eq_ignore_ascii_case(&capability);
-                let capability_hit = capabilities.iter().any(|entry| entry.contains(&capability));
+                    .any(|skill| skill.eq_ignore_ascii_case(capability));
+                let role_hit = bot.role.eq_ignore_ascii_case(capability);
+                let capability_hit = capabilities.iter().any(|entry| entry.contains(capability));
                 let score =
                     (skill_hit as usize) * 4 + (role_hit as usize) * 2 + capability_hit as usize;
                 (score, bot)

@@ -60,7 +60,7 @@ async fn create_room(
         .await
     {
         Ok(room) => (StatusCode::CREATED, Json(json!({"data": room_json(&room)}))).into_response(),
-        Err(error) => crate::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+        Err(error) => crate::api_error(StatusCode::BAD_REQUEST, error.public_message()),
     }
 }
 
@@ -74,7 +74,7 @@ async fn list_rooms(State(state): State<AppState>, Query(query): Query<RoomQuery
             "data": rooms.iter().map(room_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -84,13 +84,13 @@ async fn read_room(State(state): State<AppState>, Path(room_id): Path<String>) -
         Ok(Some(room)) => room,
         Ok(None) => return crate::api_error(StatusCode::NOT_FOUND, "war room not found"),
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
         }
     };
     let contributions = match repository.list_war_contributions(&room_id, 1_000).await {
         Ok(contributions) => contributions,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
         }
     };
     let supporting = contributions
@@ -135,7 +135,7 @@ async fn contribute(
             "agreed": agreed,
         }))
         .into_response(),
-        Err(error) => crate::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+        Err(error) => crate::api_error(StatusCode::BAD_REQUEST, error.public_message()),
     }
 }
 
@@ -179,15 +179,15 @@ async fn delete_room(State(state): State<AppState>, Path(room_id): Path<String>)
 fn repository_error(error: phoenix_core::PhoenixError) -> Response {
     match &error {
         phoenix_core::PhoenixError::NotFound { .. } => {
-            crate::api_error(StatusCode::NOT_FOUND, &error.public_message())
+            crate::api_error(StatusCode::NOT_FOUND, error.public_message())
         }
         phoenix_core::PhoenixError::Invalid(_) => {
-            crate::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+            crate::api_error(StatusCode::BAD_REQUEST, error.public_message())
         }
         phoenix_core::PhoenixError::Conflict(_) => {
-            crate::api_error(StatusCode::CONFLICT, &error.public_message())
+            crate::api_error(StatusCode::CONFLICT, error.public_message())
         }
-        _ => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        _ => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -394,7 +394,7 @@ async fn evaluate_room(
     let rooms = match war_rooms(&state).list_war_rooms(None, 200).await {
         Ok(rooms) => rooms,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
         }
     };
     let recent: Vec<(String, f64)> = rooms
@@ -434,14 +434,14 @@ async fn transcript(
             return crate::api_error(StatusCode::NOT_FOUND, format!("no war room {room_id:?}"));
         }
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
         }
     };
     let limit = query.limit.unwrap_or(500).clamp(1, 5_000);
     let contributions = match repository.list_war_contributions(&room_id, 10_000).await {
         Ok(contributions) => contributions,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
         }
     };
     let mut gap_free = true;

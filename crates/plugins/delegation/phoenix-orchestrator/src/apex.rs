@@ -164,25 +164,13 @@ pub struct StatusProjection {
     pub held_locks: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlPlane {
     pub contract: AutonomyContract,
     emergency_stopped: bool,
     locks: BTreeMap<String, LockEntry>,
     last_cycle_decisions: usize,
     last_cycle_refusals: Vec<Refusal>,
-}
-
-impl Default for ControlPlane {
-    fn default() -> Self {
-        Self {
-            contract: AutonomyContract::default(),
-            emergency_stopped: false,
-            locks: BTreeMap::new(),
-            last_cycle_decisions: 0,
-            last_cycle_refusals: Vec::new(),
-        }
-    }
 }
 
 impl ControlPlane {
@@ -375,17 +363,9 @@ pub struct AgentSpawnResult {
     pub refusals: Vec<Refusal>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentFactory {
     taken_names: BTreeSet<String>,
-}
-
-impl Default for AgentFactory {
-    fn default() -> Self {
-        Self {
-            taken_names: BTreeSet::new(),
-        }
-    }
 }
 
 impl AgentFactory {
@@ -470,12 +450,12 @@ pub fn auto_accept(
 ) -> AcceptanceDecision {
     let mut unmet = Vec::new();
     for condition in &contract.conditions {
-        if !report.get(condition).map(|passed| *passed).unwrap_or(false) {
+        if !report.get(condition).copied().unwrap_or(false) {
             unmet.push(condition.clone());
         }
     }
     for check in &contract.automated_checks {
-        if !report.get(check).map(|passed| *passed).unwrap_or(false) {
+        if !report.get(check).copied().unwrap_or(false) {
             unmet.push(check.clone());
         }
     }

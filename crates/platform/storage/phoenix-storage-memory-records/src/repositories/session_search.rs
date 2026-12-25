@@ -568,8 +568,8 @@ mod tests {
             session_name: None,
             forked_from: None,
             forked_at_message_id: None,
-            created_at: now.clone(),
-            updated_at: now.clone(),
+            created_at: now,
+            updated_at: now,
             history_seq: 0,
         })
         .await?;
@@ -613,7 +613,7 @@ mod tests {
                     session_name: None,
                     forked_from: Some(source_id.clone()),
                     forked_at_message_id: None,
-                    created_at: now.clone(),
+                    created_at: now,
                     updated_at: now,
                     history_seq: 0,
                 },
@@ -744,7 +744,7 @@ mod tests {
                     session_name: None,
                     forked_from: None,
                     forked_at_message_id: None,
-                    created_at: now.clone(),
+                    created_at: now,
                     updated_at: now,
                     history_seq: 0,
                 })

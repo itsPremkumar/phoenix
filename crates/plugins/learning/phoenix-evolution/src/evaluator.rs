@@ -240,7 +240,7 @@ mod tests {
     #[tokio::test]
     async fn an_evaluation_scores_every_example() {
         let engine = EvaluationEngine::deterministic();
-        let examples = vec![example(0), example(1)];
+        let examples = [example(0), example(1)];
         let refs: Vec<&EvalExample> = examples.iter().collect();
         let report = engine
             .evaluate(
@@ -270,7 +270,7 @@ mod tests {
     #[tokio::test]
     async fn the_metrics_report_a_success_rate() {
         let engine = EvaluationEngine::deterministic();
-        let examples = vec![example(0)];
+        let examples = [example(0)];
         let refs: Vec<&EvalExample> = examples.iter().collect();
         let report = engine
             .evaluate("release", "rubric 0", &refs, None, false)
@@ -282,7 +282,7 @@ mod tests {
     #[tokio::test]
     async fn a_length_penalty_is_applied() {
         let engine = EvaluationEngine::deterministic();
-        let examples = vec![example(0)];
+        let examples = [example(0)];
         let refs: Vec<&EvalExample> = examples.iter().collect();
         let long = "x".repeat(2_000);
         let report = engine

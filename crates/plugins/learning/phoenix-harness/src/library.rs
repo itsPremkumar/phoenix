@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{HarnessError, Result};
+use crate::error::Result;
 use crate::tree::{self, HarnessTree, SurfaceSpec};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -400,7 +400,7 @@ pub fn root_for(
 }
 
 pub fn assert_no_grader_verdicts(harness: &HarnessTree) -> Result<()> {
-    crate::context::assert_tree_has_no_grader_verdicts(harness).map_err(HarnessError::from)
+    crate::context::assert_tree_has_no_grader_verdicts(harness)
 }
 
 #[cfg(test)]

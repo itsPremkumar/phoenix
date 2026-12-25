@@ -1078,7 +1078,7 @@ pub mod bridge {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 pub mod mock {
     use std::collections::{HashMap, HashSet};
     use std::sync::{Mutex, MutexGuard, PoisonError};

@@ -199,15 +199,15 @@ impl PhoenixTool for BotFleetTool {
                     capabilities: arguments
                         .get("capabilities")
                         .filter(|value| !value.is_null())
-                        .map(|value| str_list(value)),
+                        .map(str_list),
                     toolsets: arguments
                         .get("toolsets")
                         .filter(|value| !value.is_null())
-                        .map(|value| str_list(value)),
+                        .map(str_list),
                     skills: arguments
                         .get("skills")
                         .filter(|value| !value.is_null())
-                        .map(|value| str_list(value)),
+                        .map(str_list),
                     ..Default::default()
                 };
                 match self.service.patch_bot(bot_id, patch, &actor).await {

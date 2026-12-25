@@ -322,7 +322,7 @@ mod tests {
         );
         assert!(job.enabled);
         assert!(!job.keep_after_run);
-        assert_eq!(job.id.starts_with("auto_"), true);
+        assert!(job.id.starts_with("auto_"));
         assert_eq!(job.owner_id.as_deref(), Some("user-1"));
     }
 

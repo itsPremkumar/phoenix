@@ -15,7 +15,6 @@ phoenix-contracts.workspace = true
 phoenix-learning.workspace = true
 phoenix-models.workspace = true
 phoenix-observability.workspace = true
-phoenix-plugins.workspace = true
 phoenix-recipes.workspace = true
 phoenix-security.workspace = true
 phoenix-storage-surrealdb.workspace = true

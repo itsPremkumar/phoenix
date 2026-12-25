@@ -432,6 +432,7 @@ impl SwarmStore for MemorySwarmStore {
     }
 }
 
+#[cfg(feature = "surrealdb")]
 pub async fn open_surrealdb(
     endpoint: Option<&str>,
     namespace: &str,

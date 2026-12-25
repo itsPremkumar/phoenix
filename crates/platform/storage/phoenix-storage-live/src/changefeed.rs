@@ -36,7 +36,7 @@ pub const DEFAULT_CATCHUP_PAGE_LIMIT: usize = 500;
 
 /// Names of the catch-up metrics. This crate does not depend on
 /// `phoenix-observability`, so it cannot register them itself: a host forwards
-/// [`super::CatchUpMetricsForwarder`] samples into
+/// [`CatchUpMetricsForwarder`] samples into
 /// `phoenix_observability::Metrics` under these names (`Metrics` prefixes
 /// `phoenix_` when rendering Prometheus).
 pub mod metric_names {
@@ -287,10 +287,7 @@ impl CatchUpMetricsForwarder {
     /// differences (saturating, so a stale snapshot can never underflow) and
     /// gauges are the current absolute values.
     pub fn observe(&mut self, current: CatchUpMetrics) -> Vec<MetricSample> {
-        let previous = match self.previous.replace(current) {
-            Some(previous) => previous,
-            None => CatchUpMetrics::default(),
-        };
+        let previous = self.previous.replace(current).unwrap_or_default();
         let counter = |name: &'static str, now: u64, before: u64| MetricSample {
             name,
             value: MetricValue::Counter(now.saturating_sub(before)),

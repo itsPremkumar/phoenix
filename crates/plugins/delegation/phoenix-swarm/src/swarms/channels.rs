@@ -1,5 +1,8 @@
 use crate::swarms::error::{Result, SwarmsError};
-use crate::swarms::store::{now_string, ConversationRecord, SwarmsStore};
+use crate::swarms::store::now_string;
+#[cfg(feature = "surrealdb")]
+use crate::swarms::store::{ConversationRecord, SwarmsStore};
+#[cfg(feature = "surrealdb")]
 use crate::swarms::types::generate_id;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};

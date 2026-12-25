@@ -66,7 +66,7 @@ fn error_response(error: phoenix_core::PhoenixError) -> Response {
         )
             .into_response();
     }
-    api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+    api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
 }
 
 #[derive(Debug, Deserialize)]

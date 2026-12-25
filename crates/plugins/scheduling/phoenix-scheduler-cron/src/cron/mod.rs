@@ -321,7 +321,7 @@ impl CronSchedule {
         let dom = self.day_of_month.contains(day.day());
         let dow = self
             .day_of_week
-            .contains(day.weekday().num_days_from_sunday() as u32);
+            .contains(day.weekday().num_days_from_sunday());
         match (self.day_of_month.restricted, self.day_of_week.restricted) {
             (false, false) => true,
             (true, false) => dom,

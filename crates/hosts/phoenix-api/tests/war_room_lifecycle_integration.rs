@@ -24,9 +24,11 @@ async fn external_app() -> (
 ) {
     use phoenix_storage_surrealdb::config::DatabaseSettings;
 
-    let mut settings = DatabaseSettings::default();
-    settings.namespace = "phoenix_test".into();
-    settings.database = format!("api_war_rooms_{}", uuid::Uuid::new_v4().simple());
+    let mut settings = DatabaseSettings {
+        namespace: "phoenix_test".into(),
+        database: format!("api_war_rooms_{}", uuid::Uuid::new_v4().simple()),
+        ..Default::default()
+    };
     if settings.endpoint.is_none() && settings.path.is_none() {
         settings.endpoint = std::env::var("PHOENIX_SURREAL_ENDPOINT").ok();
         if settings.endpoint.is_none() {

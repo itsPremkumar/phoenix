@@ -404,8 +404,10 @@ mod tests {
             return;
         }
         let root = temporary_root();
-        let mut config = KernelConfig::default();
-        config.max_output_bytes = 64;
+        let config = KernelConfig {
+            max_output_bytes: 64,
+            ..KernelConfig::default()
+        };
         let run = run(
             root.path(),
             &config,

@@ -204,7 +204,9 @@ impl VerificationDashboard {
                             tool: ev.tool.clone(),
                             timestamp: format!(
                                 "{:?}",
-                                ev.timestamp.duration_since(std::time::UNIX_EPOCH).unwrap()
+                                ev.timestamp
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .unwrap_or_default()
                             ),
                             summary: ev.summary.clone(),
                         }

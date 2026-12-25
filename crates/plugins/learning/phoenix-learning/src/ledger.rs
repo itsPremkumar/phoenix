@@ -159,7 +159,7 @@ mod tests {
 
     fn entry(name: &str, action: &str, before: &str, after: &str) -> LedgerEntry {
         LedgerEntry {
-            id: format!("{name}-{action}-{}", content_hash(after)[..8].to_string()),
+            id: format!("{name}-{action}-{}", &content_hash(after)[..8]),
             at: Utc::now(),
             name: name.to_string(),
             action: action.to_string(),

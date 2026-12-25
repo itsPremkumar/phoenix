@@ -373,7 +373,8 @@ mod tests {
         assert_eq!(descendant[0].parent_id, Some(parent_id));
 
         let no_outputs: Vec<_> = source.into_chunks(Vec::<String>::new()).collect();
-        assert!(no_outputs.is_empty());
+        let expected: [Node<String>; 0] = [];
+        assert_eq!(no_outputs, expected);
     }
 
     #[test]

@@ -493,7 +493,7 @@ fn auth_error(error: phoenix_core::PhoenixError) -> Response {
         ErrorClass::Configuration => StatusCode::INTERNAL_SERVER_ERROR,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
-    api_error(status, &error.public_message())
+    api_error(status, error.public_message())
 }
 
 use phoenix_api_kernel::api_error_json as api_error;

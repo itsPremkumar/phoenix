@@ -538,109 +538,6 @@ pub async fn run(args: MemoryArgs) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn standalone_memory_host_resolves_specialists_over_the_shared_repository() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = std::sync::Arc::new(
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-cli-plugin.db"))
-                .unwrap(),
-        );
-        let memory = MemoryService::new(store);
-        let config = Config::default();
-        let mut host = open_memory_plugin_host(&config, &memory).await.unwrap();
-        let hosted_memory = host
-            .service::<MemoryService>(phoenix_memory::MemoryPlugin::SERVICE)
-            .unwrap();
-
-        assert!(std::sync::Arc::ptr_eq(
-            &memory.repository(),
-            &hosted_memory.repository()
-        ));
-        assert!(host
-            .service::<phoenix_memory::EpistemicService>("phoenix.memory.epistemic")
-            .is_ok());
-        assert!(host
-            .service::<phoenix_memory::MemoryBackupService>("phoenix.memory.backup")
-            .is_ok());
-        host.shutdown().await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn disabled_specialist_is_reported_instead_of_reconstructed() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = std::sync::Arc::new(
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-cli-disabled.db"))
-                .unwrap(),
-        );
-        let memory = MemoryService::new(store);
-        let mut config = Config::default();
-        config.plugins.insert(
-            "phoenix.memory.epistemic".into(),
-            PluginActivation {
-                enabled: false,
-                ..PluginActivation::default()
-            },
-        );
-        let mut host = open_memory_plugin_host(&config, &memory).await.unwrap();
-        assert!(plugin_service::<phoenix_memory::EpistemicService>(
-            &host,
-            "phoenix.memory.epistemic"
-        )
-        .is_err());
-        assert!(host
-            .service::<phoenix_memory::ConsensusService>("phoenix.memory.consensus")
-            .is_ok());
-        host.shutdown().await.unwrap();
-    }
-
-    fn config_with_embedding_provider() -> Config {
-        let mut config = Config::default();
-        config.memory.embedding_provider = Some("local-ollama".into());
-        config.memory.embedding_model = Some("nomic-embed-text".into());
-        config.providers.push(phoenix_config::ProviderConfig {
-            id: "local-ollama".into(),
-            kind: phoenix_core::ProviderKind::Ollama,
-            base_url: "http://127.0.0.1:11434".into(),
-            ..phoenix_config::ProviderConfig::default()
-        });
-        config
-    }
-
-    #[test]
-    fn the_engine_version_is_never_a_second_literal() {
-        let canonical = phoenix_config::versions::surrealdb_version();
-        assert_eq!(
-            status_line(canonical, "phoenix", "phoenix"),
-            format!("SurrealDB {canonical} is ready (namespace=phoenix, database=phoenix)"),
-            "the status line must print the canonical pinned version, not a compiled-in literal"
-        );
-    }
-
-    #[test]
-    fn surreal_recall_uses_the_configured_embedding_provider() {
-        let embedder = recall_embedder(&config_with_embedding_provider());
-        assert_eq!(embedder.model_name(), "nomic-embed-text");
-        assert!(
-            !embedder.is_local_computation(),
-            "a configured provider must not be replaced by the local hashing embedder"
-        );
-    }
-
-    #[test]
-    fn surreal_recall_without_a_provider_uses_the_hashing_embedder() {
-        let embedder = recall_embedder(&Config::default());
-        assert_eq!(
-            embedder.model_name(),
-            phoenix_memory::HashingEmbedder::default().model_name()
-        );
-        assert!(embedder.is_local_computation());
-    }
-}
-
 async fn plan(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let consolidation = cli_consolidation_service(config, host).await?;
@@ -1030,8 +927,8 @@ async fn recall(config: &Config, args: MemoryRecallArgs, host: &PluginHost) -> R
 
 fn types() {
     println!(
-        "{:<16} {:>8} {:>10} {:>10} {:>8}  {}",
-        "TYPE", "RETENTION", "CONFIDENCE", "SALIENCE", "TIER", "NOTES"
+        "{:<16} {:>8} {:>10} {:>10} {:>8}  NOTES",
+        "TYPE", "RETENTION", "CONFIDENCE", "SALIENCE", "TIER"
     );
     for memory_type in MemoryType::ALL {
         let mut notes = Vec::new();
@@ -1328,4 +1225,107 @@ async fn import(memory: &MemoryService, config: &Config, args: MemoryImportArgs)
     }
     println!("imported {imported} records into scope {scope}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn standalone_memory_host_resolves_specialists_over_the_shared_repository() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-cli-plugin.db"))
+                .unwrap(),
+        );
+        let memory = MemoryService::new(store);
+        let config = Config::default();
+        let mut host = open_memory_plugin_host(&config, &memory).await.unwrap();
+        let hosted_memory = host
+            .service::<MemoryService>(phoenix_memory::MemoryPlugin::SERVICE)
+            .unwrap();
+
+        assert!(std::sync::Arc::ptr_eq(
+            &memory.repository(),
+            &hosted_memory.repository()
+        ));
+        assert!(host
+            .service::<phoenix_memory::EpistemicService>("phoenix.memory.epistemic")
+            .is_ok());
+        assert!(host
+            .service::<phoenix_memory::MemoryBackupService>("phoenix.memory.backup")
+            .is_ok());
+        host.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn disabled_specialist_is_reported_instead_of_reconstructed() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-cli-disabled.db"))
+                .unwrap(),
+        );
+        let memory = MemoryService::new(store);
+        let mut config = Config::default();
+        config.plugins.insert(
+            "phoenix.memory.epistemic".into(),
+            PluginActivation {
+                enabled: false,
+                ..PluginActivation::default()
+            },
+        );
+        let mut host = open_memory_plugin_host(&config, &memory).await.unwrap();
+        assert!(plugin_service::<phoenix_memory::EpistemicService>(
+            &host,
+            "phoenix.memory.epistemic"
+        )
+        .is_err());
+        assert!(host
+            .service::<phoenix_memory::ConsensusService>("phoenix.memory.consensus")
+            .is_ok());
+        host.shutdown().await.unwrap();
+    }
+
+    fn config_with_embedding_provider() -> Config {
+        let mut config = Config::default();
+        config.memory.embedding_provider = Some("local-ollama".into());
+        config.memory.embedding_model = Some("nomic-embed-text".into());
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "local-ollama".into(),
+            kind: phoenix_core::ProviderKind::Ollama,
+            base_url: "http://127.0.0.1:11434".into(),
+            ..phoenix_config::ProviderConfig::default()
+        });
+        config
+    }
+
+    #[test]
+    fn the_engine_version_is_never_a_second_literal() {
+        let canonical = phoenix_config::versions::surrealdb_version();
+        assert_eq!(
+            status_line(canonical, "phoenix", "phoenix"),
+            format!("SurrealDB {canonical} is ready (namespace=phoenix, database=phoenix)"),
+            "the status line must print the canonical pinned version, not a compiled-in literal"
+        );
+    }
+
+    #[test]
+    fn surreal_recall_uses_the_configured_embedding_provider() {
+        let embedder = recall_embedder(&config_with_embedding_provider());
+        assert_eq!(embedder.model_name(), "nomic-embed-text");
+        assert!(
+            !embedder.is_local_computation(),
+            "a configured provider must not be replaced by the local hashing embedder"
+        );
+    }
+
+    #[test]
+    fn surreal_recall_without_a_provider_uses_the_hashing_embedder() {
+        let embedder = recall_embedder(&Config::default());
+        assert_eq!(
+            embedder.model_name(),
+            phoenix_memory::HashingEmbedder::default().model_name()
+        );
+        assert!(embedder.is_local_computation());
+    }
 }

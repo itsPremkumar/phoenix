@@ -38,7 +38,7 @@ impl CompanyService {
             .get_company(id_or_slug)
             .await?
             .ok_or_else(|| PhoenixError::NotFound {
-                entity: "Company".into(),
+                entity: "Company",
                 id: id_or_slug.to_string(),
             })
     }

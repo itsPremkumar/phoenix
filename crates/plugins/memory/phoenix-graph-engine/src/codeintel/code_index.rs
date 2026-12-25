@@ -209,7 +209,7 @@ fn collect(
                     continue;
                 }
             }
-            if !query_text.is_empty() && !matches_query(&symbol, &query_text) {
+            if !query_text.is_empty() && !matches_query(&symbol, query_text) {
                 continue;
             }
             symbols.push(symbol);
@@ -377,10 +377,9 @@ fn python_declaration(trimmed: &str) -> Option<(String, SymbolKind)> {
     let trimmed = strip_modifiers(trimmed);
     let (rest, kind) = if let Some(rest) = trimmed.strip_prefix("def ") {
         (rest, SymbolKind::Function)
-    } else if let Some(rest) = trimmed.strip_prefix("class ") {
-        (rest, SymbolKind::Class)
     } else {
-        return None;
+        let rest = trimmed.strip_prefix("class ")?;
+        (rest, SymbolKind::Class)
     };
     let name = rest
         .split(|character: char| !(character.is_alphanumeric() || character == '_'))
@@ -395,10 +394,9 @@ fn python_declaration(trimmed: &str) -> Option<(String, SymbolKind)> {
 fn go_declaration(trimmed: &str) -> Option<(String, SymbolKind)> {
     let (rest, kind) = if let Some(rest) = trimmed.strip_prefix("func ") {
         (rest, SymbolKind::Function)
-    } else if let Some(rest) = trimmed.strip_prefix("type ") {
-        (rest, SymbolKind::Type)
     } else {
-        return None;
+        let rest = trimmed.strip_prefix("type ")?;
+        (rest, SymbolKind::Type)
     };
     let name = rest
         .split(|character: char| !(character.is_alphanumeric() || character == '_'))
@@ -420,10 +418,9 @@ fn script_declaration(trimmed: &str) -> Option<(String, SymbolKind)> {
         (rest, SymbolKind::Interface)
     } else if let Some(rest) = trimmed.strip_prefix("type ") {
         (rest, SymbolKind::Type)
-    } else if let Some(rest) = trimmed.strip_prefix("enum ") {
-        (rest, SymbolKind::Enum)
     } else {
-        return None;
+        let rest = trimmed.strip_prefix("enum ")?;
+        (rest, SymbolKind::Enum)
     };
     let name = rest
         .split(|character: char| {
@@ -522,7 +519,7 @@ mod tests {
         .unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
         let limits = IndexLimits::default();
-        let symbols = query(&root, &[root.clone()], "answer", None, &limits).unwrap();
+        let symbols = query(&root, std::slice::from_ref(&root), "answer", None, &limits).unwrap();
         assert_eq!(symbols.len(), 1, "{symbols:?}");
     }
 }

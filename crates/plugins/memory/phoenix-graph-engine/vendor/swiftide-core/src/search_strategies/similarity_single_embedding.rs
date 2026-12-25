@@ -21,7 +21,7 @@ impl<FILTER: SearchFilter> Default for SimilaritySingleEmbedding<FILTER> {
 }
 
 impl SimilaritySingleEmbedding<()> {
-    pub fn into_concrete_filter<FILTER: SearchFilter>(&self) -> SimilaritySingleEmbedding<FILTER> {
+    pub fn into_concrete_filter<FILTER: SearchFilter>(self) -> SimilaritySingleEmbedding<FILTER> {
         SimilaritySingleEmbedding::<FILTER> {
             top_k: self.top_k,
             filter: None,
@@ -57,7 +57,7 @@ impl<FILTER: SearchFilter> SimilaritySingleEmbedding<FILTER> {
         }
     }
 
-    pub fn filter(&self) -> &Option<FILTER> {
-        &self.filter
+    pub fn filter(&self) -> Option<&FILTER> {
+        self.filter.as_ref()
     }
 }

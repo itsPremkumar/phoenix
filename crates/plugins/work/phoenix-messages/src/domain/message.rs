@@ -2,9 +2,10 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageIntent {
+    #[default]
     Discussion,
     Decision,
     Action,
@@ -49,12 +50,6 @@ impl MessageIntent {
             "system" => Self::System,
             _ => Self::Discussion,
         }
-    }
-}
-
-impl Default for MessageIntent {
-    fn default() -> Self {
-        Self::Discussion
     }
 }
 
@@ -129,7 +124,7 @@ impl ChatMessage {
         self
     }
 
-    pub fn to_recipient(mut self, to: impl Into<String>) -> Self {
+    pub fn with_recipient(mut self, to: impl Into<String>) -> Self {
         self.to = Some(to.into());
         self
     }

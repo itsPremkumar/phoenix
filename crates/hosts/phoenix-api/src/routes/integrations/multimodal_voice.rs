@@ -51,12 +51,24 @@ async fn voice_route(State(state): State<AppState>, request: Request) -> Respons
     }
 
     let policy = &state.config.tools.realtime_voice;
-    if ACTIVE_VOICE_SESSIONS
-        .try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
-            (active < policy.max_sessions).then_some(active + 1)
-        })
-        .is_err()
-    {
+    let acquired = {
+        let mut current = ACTIVE_VOICE_SESSIONS.load(Ordering::Acquire);
+        loop {
+            if current >= policy.max_sessions {
+                break false;
+            }
+            match ACTIVE_VOICE_SESSIONS.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break true,
+                Err(observed) => current = observed,
+            }
+        }
+    };
+    if !acquired {
         return crate::api_error(
             StatusCode::TOO_MANY_REQUESTS,
             "voice session capacity is full",
@@ -281,8 +293,10 @@ async fn serve_voice_socket(mut socket: WebSocket, state: AppState, principal: P
                     }
                 }
                 let Some(active) = conversation.as_mut() else {
-                    if wake_session.is_none() {
-                        if send_json(&mut socket, json!({"type":"error","message":"audio frames ignored: conversation is not active and wake is not armed (send conversation_start or arm first)"})).await.is_err() { break; }
+                    if wake_session.is_none()
+                        && send_json(&mut socket, json!({"type":"error","message":"audio frames ignored: conversation is not active and wake is not armed (send conversation_start or arm first)"})).await.is_err()
+                    {
+                        break;
                     }
                     continue;
                 };
@@ -579,7 +593,7 @@ fn pcm_rms(pcm: &[u8]) -> u32 {
 }
 
 fn pcm_wav(sample_rate: u32, pcm: &[u8]) -> Result<Vec<u8>, String> {
-    if pcm.is_empty() || pcm.len() % 2 != 0 {
+    if pcm.is_empty() || !pcm.len().is_multiple_of(2) {
         return Err("PCM16 audio must be non-empty and contain complete samples".into());
     }
     let data_len = u32::try_from(pcm.len()).map_err(|_| "PCM audio is too large".to_owned())?;

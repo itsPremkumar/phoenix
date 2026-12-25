@@ -173,10 +173,10 @@ enum OutboundSender {
 }
 
 impl OutboundSender {
-    async fn send(&self, message: Outbound) -> Result<(), mpsc::error::SendError<Outbound>> {
+    async fn send(&self, message: Outbound) -> Result<(), Box<mpsc::error::SendError<Outbound>>> {
         match self {
-            Self::Unbounded(sender) => sender.send(message),
-            Self::Bounded(sender) => sender.send(message).await,
+            Self::Unbounded(sender) => sender.send(message).map_err(Box::new),
+            Self::Bounded(sender) => sender.send(message).await.map_err(Box::new),
         }
     }
 }
@@ -667,8 +667,8 @@ impl<B: AcpBackend> AcpServer<B> {
                 "the ACP prompt event stream ended without a terminal event",
             ));
         }
-        Ok(serde_json::to_value(PromptResponse { stop_reason, usage })
-            .map_err(|error| AcpError::internal(error.to_string()))?)
+        serde_json::to_value(PromptResponse { stop_reason, usage })
+            .map_err(|error| AcpError::internal(error.to_string()))
     }
 
     async fn handle_prompt_event(
@@ -893,14 +893,24 @@ impl<B: AcpBackend> AcpServer<B> {
     }
 
     fn next_id(&self) -> Result<i64, AcpError> {
-        self.state
+        let mut current = self
+            .state
             .next_request_id
-            .try_update(
+            .load(std::sync::atomic::Ordering::Relaxed);
+        loop {
+            let next = current
+                .checked_add(1)
+                .ok_or_else(|| AcpError::internal("the ACP request ID space is exhausted"))?;
+            match self.state.next_request_id.compare_exchange_weak(
+                current,
+                next,
                 std::sync::atomic::Ordering::Relaxed,
                 std::sync::atomic::Ordering::Relaxed,
-                |id| id.checked_add(1),
-            )
-            .map_err(|_| AcpError::internal("the ACP request ID space is exhausted"))
+            ) {
+                Ok(_) => return Ok(current),
+                Err(actual) => current = actual,
+            }
+        }
     }
 
     pub fn resolve_permission(&self, id: i64, response: RequestPermissionResponse) {
@@ -946,8 +956,8 @@ pub async fn handle_line<B: AcpBackend>(server: &AcpServer<B>, line: &str) {
                 server.handle_response(id, result, error);
             }
         }
-        Err((id, error)) => {
-            if let Some(id) = id {
+        Err(err) => {
+            if let (Some(id), error) = *err {
                 if server
                     .outbound
                     .send(Outbound::err(id, error))
@@ -1264,7 +1274,7 @@ mod tests {
         let request = parse_request(
             r#"{"jsonrpc":"2.0","id":41,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"hi"}]}}"#,
         )
-        .map_err(|(_, error)| error.to_string())?;
+        .map_err(|error| error.1.to_string())?;
 
         tokio::time::timeout(std::time::Duration::from_secs(1), server.handle(request))
             .await
@@ -1295,7 +1305,7 @@ mod tests {
         let request = parse_request(
             r#"{"jsonrpc":"2.0","id":42,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"hi"}]}}"#,
         )
-        .map_err(|(_, error)| error.to_string())?;
+        .map_err(|error| error.1.to_string())?;
         server.handle(request).await;
 
         let Some(Outbound::Response(response)) = rx.recv().await else {
@@ -1493,7 +1503,7 @@ mod tests {
         let prompt = parse_request(
             r#"{"jsonrpc":"2.0","id":50,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"hi"}]}}"#,
         )
-        .map_err(|(_, error)| error.to_string())?;
+        .map_err(|error| error.1.to_string())?;
         let prompt_server = server.clone();
         let prompt_task = tokio::spawn(async move { prompt_server.handle(prompt).await });
 
@@ -1515,7 +1525,7 @@ mod tests {
         let cancel = parse_request(
             r#"{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s1"}}"#,
         )
-        .map_err(|(_, error)| error.to_string())?;
+        .map_err(|error| error.1.to_string())?;
         server.handle(cancel).await;
 
         tokio::time::timeout(std::time::Duration::from_secs(1), prompt_task)

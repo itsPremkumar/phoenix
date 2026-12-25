@@ -400,7 +400,7 @@ pub async fn run_owner_pass_with_synthesizer(
         last_dispatched_intentions: dispatched_intention_ids.clone(),
         last_report: report.clone(),
     };
-    if let Ok(payload) = serde_json::to_value(&build_watermark(&report)) {
+    if let Ok(payload) = serde_json::to_value(build_watermark(&report)) {
         if substrate
             .blackboard_post(
                 owner,
@@ -415,7 +415,7 @@ pub async fn run_owner_pass_with_synthesizer(
             report.watermark_saved = true;
             // Re-write with the finalized report so the durable watermark
             // agrees with what we return to the caller.
-            if let Ok(final_payload) = serde_json::to_value(&build_watermark(&report)) {
+            if let Ok(final_payload) = serde_json::to_value(build_watermark(&report)) {
                 let _ = substrate
                     .blackboard_post(
                         owner,

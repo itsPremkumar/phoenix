@@ -315,9 +315,7 @@ fn merge_branches(branches: &[Map<String, Value>]) -> Option<Map<String, Value>>
 fn union_type(branches: &[Map<String, Value>]) -> Option<Value> {
     let mut kind: Option<Value> = None;
     for branch in branches {
-        let Some(candidate) = branch.get("type") else {
-            return None;
-        };
+        let candidate = branch.get("type")?;
         match &kind {
             None => kind = Some(candidate.clone()),
             Some(existing) if existing == candidate => {}

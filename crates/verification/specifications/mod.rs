@@ -66,7 +66,7 @@ pub fn generate_for_critical_function(
     let category = match criticality {
         CriticalityReason::Arithmetic => SpecificationCategory::Arithmetic,
         CriticalityReason::Unsafe => SpecificationCategory::Safety,
-        CriticalityReason::FFI => SpecificationCategory::FFI,
+        CriticalityReason::Ffi => SpecificationCategory::Ffi,
         CriticalityReason::Concurrency => SpecificationCategory::Concurrency,
         CriticalityReason::Invariant => SpecificationCategory::Safety,
         CriticalityReason::Model => SpecificationCategory::BusinessLogic,
@@ -81,7 +81,7 @@ pub fn generate_for_critical_function(
     let (precondition, postcondition, loop_invariants, flags, confidence) = match criticality {
         CriticalityReason::Arithmetic => arithmetic_specification(source, category.clone()),
         CriticalityReason::Unsafe => unsafe_specification(source, category.clone()),
-        CriticalityReason::FFI => ffi_specification(source, category.clone()),
+        CriticalityReason::Ffi => ffi_specification(source, category.clone()),
         CriticalityReason::Concurrency => concurrency_specification(source, category.clone()),
         CriticalityReason::Invariant => invariant_specification(source, category.clone()),
         CriticalityReason::Model => model_specification(source, category.clone()),
@@ -502,8 +502,7 @@ pub fn extract_function_source(source: &str, function_line: usize) -> Option<Str
     let mut end_line = start_line;
 
     // Find the end of the function by looking for the next function or end of file
-    for i in (start_line + 1)..lines.len() {
-        let next_line = lines[i];
+    for (i, &next_line) in lines.iter().enumerate().skip(start_line + 1) {
         // Check if this line starts a new function
         if next_line.trim().starts_with("fn ") || next_line.trim().starts_with("pub fn ") {
             end_line = i - 1;
@@ -568,10 +567,10 @@ mod tests {
         let source = r#"extern "C" fn c_puts(s: *const i8) -> i32 {
     // C FFI call
 }"#;
-        let spec = generate_for_critical_function("fn c_puts", source, &CriticalityReason::FFI);
+        let spec = generate_for_critical_function("fn c_puts", source, &CriticalityReason::Ffi);
         assert!(spec.is_some());
         let spec = spec.unwrap();
-        assert_eq!(spec.category, SpecificationCategory::FFI);
+        assert_eq!(spec.category, SpecificationCategory::Ffi);
     }
 
     #[test]

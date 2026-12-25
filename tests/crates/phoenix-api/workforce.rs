@@ -486,7 +486,7 @@ async fn create_running_swarm(
     store.insert_goal(&goal).await?;
     let bot = store
         .create_bot(phoenix_storage_surrealdb::BotSpec {
-            name: "wave".into(),
+            name: "wave",
             display_name: None,
             role: "general",
             soul: None,

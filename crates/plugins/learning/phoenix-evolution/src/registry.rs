@@ -9,6 +9,8 @@ use crate::constraints::ConstraintResult;
 use crate::error::{EvolutionError, Result};
 use crate::fitness::FitnessScore;
 
+pub type EvolutionTraceTuple = (String, Option<String>, bool, f64, u64, String);
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExperimentRecord {
     pub id: String,
@@ -162,30 +164,9 @@ impl CandidateRegistry {
             .map_err(|error| EvolutionError::Storage(error.to_string()))
     }
 
-    pub async fn store_evaluation(
-        &self,
-        id: &str,
-        experiment_id: &str,
-        candidate_id: Option<&str>,
-        dataset_name: &str,
-        split: &str,
-        examples: usize,
-        score: f64,
-        metrics_json: &str,
-        report_json: Option<&str>,
-    ) -> Result<()> {
+    pub async fn store_evaluation(&self, spec: EvolutionEvaluationSpec<'_>) -> Result<()> {
         self.store
-            .insert_evolution_evaluation(EvolutionEvaluationSpec {
-                id,
-                experiment_id,
-                candidate_id,
-                dataset_name,
-                split,
-                examples: examples as i64,
-                score,
-                metrics_json,
-                report_json,
-            })
+            .insert_evolution_evaluation(spec)
             .await
             .map_err(|error| EvolutionError::Storage(error.to_string()))?;
         Ok(())
@@ -207,7 +188,7 @@ impl CandidateRegistry {
         &self,
         experiment_id: &str,
         candidate_id: Option<&str>,
-        traces: &[(String, Option<String>, bool, f64, u64, String)],
+        traces: &[EvolutionTraceTuple],
     ) -> Result<()> {
         self.store
             .insert_evolution_traces(experiment_id, candidate_id, traces)

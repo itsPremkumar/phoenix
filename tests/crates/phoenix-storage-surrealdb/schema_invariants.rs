@@ -16,9 +16,11 @@ use phoenix_surreal_engine::config::DatabaseSettings;
 use uuid::Uuid;
 
 fn test_config() -> SurrealConfig {
-    let mut settings = DatabaseSettings::default();
-    settings.namespace = "phoenix_test".to_string();
-    settings.database = format!("schema_invariants_{}", Uuid::new_v4().simple());
+    let settings = DatabaseSettings {
+        namespace: "phoenix_test".to_string(),
+        database: format!("schema_invariants_{}", Uuid::new_v4().simple()),
+        ..DatabaseSettings::default()
+    };
     SurrealConfig::from_settings(&settings).expect("test SurrealDB config")
 }
 

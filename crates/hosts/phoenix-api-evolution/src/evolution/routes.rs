@@ -423,11 +423,11 @@ async fn get_experiment(
         Ok(Some(row)) => Json(experiment_json(&row)).into_response(),
         Ok(None) => api_error(
             StatusCode::NOT_FOUND,
-            &format!("there is no experiment `{experiment_id}`"),
+            format!("there is no experiment `{experiment_id}`"),
         ),
         Err(error) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("could not read the experiment: {error}"),
+            format!("could not read the experiment: {error}"),
         ),
     }
 }
@@ -506,7 +506,7 @@ async fn export_report(
     else {
         return api_error(
             StatusCode::NOT_FOUND,
-            &format!("there is no experiment `{experiment_id}`"),
+            format!("there is no experiment `{experiment_id}`"),
         );
     };
     let candidates = repository
@@ -575,7 +575,7 @@ async fn start_evolution(
         other => {
             return api_error(
                 StatusCode::BAD_REQUEST,
-                &format!("unknown dataset source `{other}`"),
+                format!("unknown dataset source `{other}`"),
             );
         }
     };
@@ -587,7 +587,7 @@ async fn start_evolution(
         body.dataset_json.as_deref(),
         Vec::new(),
     ) {
-        return api_error(StatusCode::BAD_REQUEST, &error.to_string());
+        return api_error(StatusCode::BAD_REQUEST, error.to_string());
     }
 
     let service = EvolutionService::new(
@@ -612,12 +612,12 @@ async fn start_evolution(
             return phoenix_error(error.into());
         }
         Err(error @ EvolutionError::TargetBusy { .. }) => {
-            return api_error(StatusCode::CONFLICT, &error.to_string());
+            return api_error(StatusCode::CONFLICT, error.to_string());
         }
         Err(error) => {
             return api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &format!("the evolution run failed: {error}"),
+                format!("the evolution run failed: {error}"),
             );
         }
     };
@@ -791,7 +791,7 @@ async fn list_versions(
     let Some(kind) = TargetKind::parse(kind) else {
         return api_error(
             StatusCode::BAD_REQUEST,
-            &format!("unknown target kind `{kind}`"),
+            format!("unknown target kind `{kind}`"),
         );
     };
     let target = EvolutionTarget::new(kind, name.to_string());
@@ -813,7 +813,7 @@ async fn list_versions(
         }
         Err(error) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("could not read the versions: {error}"),
+            format!("could not read the versions: {error}"),
         ),
     }
 }
@@ -841,16 +841,14 @@ mod tests {
     #[test]
     fn a_viewer_cannot_review_an_evolution_decision() {
         let response = reviewer(&RbacPolicy::default_policy(), &principal_with(Role::Viewer))
-            .err()
-            .expect("a viewer must not review");
+            .expect_err("a viewer must not review");
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
     #[test]
     fn an_anonymous_principal_cannot_review_an_evolution_decision() {
         let response = reviewer(&RbacPolicy::default_policy(), &Principal::anonymous())
-            .err()
-            .expect("an anonymous principal must not review");
+            .expect_err("an anonymous principal must not review");
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
@@ -860,7 +858,6 @@ mod tests {
             &RbacPolicy::default_policy(),
             &principal_with(Role::Operator),
         )
-        .ok()
         .expect("an operator holds the approval permission");
         assert_eq!(actor.role, Role::Operator);
     }
@@ -870,7 +867,6 @@ mod tests {
         let mut principal = principal_with(Role::Viewer);
         principal.roles.insert(Role::Admin);
         let actor = reviewer(&RbacPolicy::default_policy(), &principal)
-            .ok()
             .expect("an admin holds the approval permission");
         assert_eq!(actor.role, Role::Admin);
     }
@@ -903,7 +899,6 @@ mod tests {
             &RbacPolicy::default_policy(),
             &principal_with(Role::Operator),
         )
-        .ok()
         .expect("the reviewer comes from the principal");
         assert!(!actor.id.contains("attacker"));
         assert_eq!(actor.role, Role::Operator);

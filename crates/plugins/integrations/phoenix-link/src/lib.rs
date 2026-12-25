@@ -119,7 +119,7 @@ impl PhoenixLinkClient {
         for ev in events {
             if Self::parse_profile(&ev).is_some() {
                 let ts = ev.created_at.as_secs();
-                if best.as_ref().map_or(true, |(t, _)| ts > *t) {
+                if best.as_ref().is_none_or(|(t, _)| ts > *t) {
                     best = Some((ts, ev.pubkey));
                 }
             }

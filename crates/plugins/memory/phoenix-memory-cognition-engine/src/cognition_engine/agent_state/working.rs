@@ -234,7 +234,7 @@ mod tests {
     fn render_marks_pins_and_fits_the_budget() {
         let mut set = WorkingSet::new("agent", "task");
         set.push("pin", "hold this", true, 4096);
-        set.push("note", &"body ", false, 4096);
+        set.push("note", "body ", false, 4096);
         let text = set.render(4096);
         assert!(text.contains("- [pinned] pin: hold this"));
         assert!(text.contains("- [note] note: body"));

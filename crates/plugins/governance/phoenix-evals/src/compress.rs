@@ -81,7 +81,7 @@ where
     let tail = turns[tail_start..].to_vec();
     let middle = &turns[head_end..tail_start];
 
-    let (middle, tail) = keep_tool_pairs_together(&middle, &tail);
+    let (middle, tail) = keep_tool_pairs_together(middle, &tail);
 
     let summarised_chars: usize = middle.iter().map(|turn| turn.content.len()).sum();
     let summary = if middle.is_empty() {

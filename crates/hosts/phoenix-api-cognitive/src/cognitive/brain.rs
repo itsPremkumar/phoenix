@@ -87,7 +87,7 @@ async fn list_files(State(state): State<AppState>) -> Response {
         Err(error) => {
             return phoenix_api_kernel::api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &error.public_message(),
+                error.public_message(),
             )
         }
     };
@@ -256,7 +256,7 @@ async fn list_proposals(
         Err(error) => {
             return phoenix_api_kernel::api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &error.to_string(),
+                error.to_string(),
             )
         }
     };

@@ -27,7 +27,6 @@ phoenix-storage-continuity = { workspace = true }
 phoenix-storage-persistence = { workspace = true }
 phoenix-storage-artifacts = { workspace = true }
 phoenix-storage-attachments = { workspace = true }
-phoenix-storage-live = { workspace = true }
 phoenix-storage-backup = { workspace = true }
 anyhow.workspace = true
 aes-gcm.workspace = true

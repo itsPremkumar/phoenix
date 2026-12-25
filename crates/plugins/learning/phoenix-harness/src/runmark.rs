@@ -66,7 +66,7 @@ pub fn mark_complete(
     }
     let mut guard = memory_marks()
         .lock()
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
     guard.insert(final_.clone(), payload);
     Ok(final_)
 }

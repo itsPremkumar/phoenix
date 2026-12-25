@@ -467,9 +467,9 @@ impl<T: Chunk> Pipeline<T> {
         self.storage_setup_fns.push(setup_fn);
 
         let failed_ids = self.failed_ids.clone();
-        let stream = if storage.batch_size().is_some() {
+        let stream = if let Some(batch_size) = storage.batch_size() {
             self.stream
-                .try_chunks(storage.batch_size().unwrap())
+                .try_chunks(batch_size)
                 .map_ok(move |nodes| {
                     let storage = Arc::clone(&storage);
                     let failed_ids = failed_ids.clone();
@@ -528,6 +528,12 @@ impl<T: Chunk> Pipeline<T> {
         pipeline_with_new_stream!(self, stream)
     }
 
+    /// Splits the pipeline into two branches according to `predicate`.
+    ///
+    /// # Panics
+    ///
+    /// Panics inside the background task if sending an item to either split
+    /// stream receiver fails after the receiver is dropped.
     #[must_use]
     pub fn split_by<P>(self, predicate: P) -> (Self, Self)
     where
@@ -686,6 +692,12 @@ impl<T: Chunk> Pipeline<T> {
         self
     }
 
+    /// Runs the indexing pipeline to completion.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage setup fails or the stream encounters a fatal
+    /// processing error.
     #[tracing::instrument(skip_all, fields(total_nodes), name = "indexing_pipeline.run")]
     pub async fn run(mut self) -> Result<()> {
         self.stats.start();
@@ -1238,7 +1250,7 @@ mod tests {
             .then_store_with(storage.clone());
 
         pipeline.run().await.unwrap();
-        assert!(storage.get_all().await.is_empty());
+        assert_eq!(storage.get_all().await, []);
     }
 
     #[tokio::test]

@@ -1092,14 +1092,14 @@ async fn card_time(state: &AppState, arguments: &str) -> Response {
                 .as_array()
                 .cloned()
                 .unwrap_or_default());
-            payload["work_sessions"].as_array_mut().map(|sessions| {
+            if let Some(sessions) = payload["work_sessions"].as_array_mut() {
                 sessions.push(json!({
                     "id": format!("ws-{}", uuid::Uuid::new_v4()),
                     "who": "operator",
                     "seconds": seconds,
                     "note": "logged via /card time",
-                }))
-            });
+                }));
+            }
             row.payload = Some(payload.to_string());
             match state.store.insert_task(&row).await {
                 Ok(()) => ok(
@@ -2405,7 +2405,7 @@ async fn permissions_auto(state: &AppState, _owner: &str, tier: Option<&str>) ->
     let Some(tier) = tier else {
         return fail(
             "permissions:auto",
-            format!("usage: /permissions auto <{}>", valid.join("|")).into(),
+            format!("usage: /permissions auto <{}>", valid.join("|")),
             json!({}),
         );
     };
@@ -2671,7 +2671,7 @@ async fn cost_report(state: &AppState, owner: &str) -> Response {
             "action": "cost_report",
             "total_usd": total_usd,
             "cost_unknown": totals.cost_unknown,
-            "totals": serde_json::to_value(&totals).unwrap_or(Value::Null),
+            "totals": serde_json::to_value(totals).unwrap_or(Value::Null),
             "per_bot": per_bot,
             "per_bot_errors": per_bot_errors,
         }),

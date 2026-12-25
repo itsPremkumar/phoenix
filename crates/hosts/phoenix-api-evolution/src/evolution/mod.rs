@@ -1,10 +1,10 @@
 pub mod adaptive;
 pub mod bot_learning;
-pub mod evolution;
 pub mod evolution_adaptive;
 pub mod harness;
 pub mod learning;
 pub mod recipes;
+pub mod routes;
 pub mod skills;
 
 use async_trait::async_trait;
@@ -61,7 +61,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         ),
     )));
     Router::new()
-        .merge(evolution::router())
+        .merge(routes::router())
         .merge(evolution_adaptive::router())
         .merge(learning::router())
         .merge(bot_learning::routes(learning_hub))

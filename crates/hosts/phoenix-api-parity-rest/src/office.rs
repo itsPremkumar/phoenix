@@ -2095,7 +2095,7 @@ async fn update_arena_config(
 ) -> Response {
     crate::routes::require_ledger!(ledger, &state, &principal);
     if let Some(rounds) = body.get("rounds").and_then(Value::as_i64) {
-        if rounds < 1 || rounds > 20 {
+        if !(1..=20).contains(&rounds) {
             return bad("`rounds` must be between 1 and 20");
         }
     }

@@ -193,9 +193,7 @@ impl ModelRouter {
         )>,
     ) -> PResult<Self> {
         let retained_capture = capture.clone();
-        let resolved = config
-            .resolve_providers()
-            .map_err(|error| PhoenixError::Config(error))?;
+        let resolved = config.resolve_providers().map_err(PhoenixError::Config)?;
         let mut providers = HashMap::new();
         let mut breakers = HashMap::new();
         for provider in resolved.iter().filter(|provider| provider.enabled) {
@@ -667,7 +665,7 @@ impl ModelRouter {
                         && !scoped_budget::cost_is_free(&desc)
                         && response
                             .usage
-                            .map_or(true, |u| u.input_tokens == 0 && u.output_tokens == 0)
+                            .is_none_or(|u| u.input_tokens == 0 && u.output_tokens == 0)
                     {
                         return Err(PhoenixError::BudgetExhausted("priced provider omitted measured token usage; further capped execution is refused".into()));
                     }

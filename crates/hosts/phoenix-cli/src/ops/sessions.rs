@@ -41,8 +41,8 @@ pub async fn list(json: bool) -> Result<()> {
         return Ok(());
     }
     println!(
-        "{:<24} {:<14} {:<16} {:<10} {}",
-        "NAME", "MODE", "MACHINE", "STATUS", "SESSION"
+        "{:<24} {:<14} {:<16} {:<10} SESSION",
+        "NAME", "MODE", "MACHINE", "STATUS"
     );
     for peer in peers {
         println!(
@@ -130,7 +130,7 @@ pub async fn mode(json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
     }
-    println!("{:<20} {:<32} {}", "MODE", "LABEL", "SETTABLE");
+    println!("{:<20} {:<32} SETTABLE", "MODE", "LABEL");
     for mode in phoenix_security::trust::SessionMode::all() {
         println!(
             "{:<20} {:<32} {}",

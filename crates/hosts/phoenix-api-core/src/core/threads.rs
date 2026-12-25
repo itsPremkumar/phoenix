@@ -389,8 +389,8 @@ async fn list_run_messages(
         .enumerate()
         .filter(|(index, _)| {
             let seq = index + 1;
-            query.after_seq.map_or(true, |after| seq > after)
-                && query.before_seq.map_or(true, |before| seq < before)
+            query.after_seq.is_none_or(|after| seq > after)
+                && query.before_seq.is_none_or(|before| seq < before)
         })
         .collect::<Vec<_>>();
     let has_more = indexed.len() > limit;
@@ -1245,7 +1245,7 @@ async fn export_thread(
             }))
             .into_response()
         }
-        Err(error) => api_error(StatusCode::NOT_FOUND, &error.to_string()),
+        Err(error) => api_error(StatusCode::NOT_FOUND, error.to_string()),
     }
 }
 
@@ -1985,7 +1985,7 @@ async fn delete_feedback(
     {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "feedback not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -2391,7 +2391,7 @@ async fn set_mode(
     let Some(mode) = phoenix_security::trust::SessionMode::parse(requested) else {
         return api_error(
             StatusCode::BAD_REQUEST,
-            &format!(
+            format!(
                 "`{requested}` is not a permission mode; use one of: {}",
                 phoenix_security::trust::SessionMode::all()
                     .iter()

@@ -139,7 +139,7 @@ async fn company_figures_are_append_only_and_owner_scoped_in_surrealdb() {
             .await
             .expect("figure list reads")
             .as_slice(),
-        &[figure.clone()]
+        std::slice::from_ref(&figure)
     );
     assert!(repository
         .list_company_figures("other-owner", &company.company_id, None, 10)

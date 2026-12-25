@@ -1804,3 +1804,383 @@ crates = ["phoenix-kanban", "phoenix-observability"]
 name = "ScratchpadEntry"
 decision = "different"
 crates = ["phoenix-storage-surrealdb", "phoenix-superagent"]
+
+[[names]]
+name = "AcceptMode"
+decision = "boundary"
+crates = ["phoenix-superagent", "phoenix-superagent-core"]
+
+[[names]]
+name = "ActionResult"
+decision = "different"
+crates = ["phoenix-browser", "phoenix-computer-use"]
+
+[[names]]
+name = "AnthropicCacheCreationUsage"
+decision = "boundary"
+crates = ["phoenix-ai-types", "phoenix-provider-contracts"]
+
+[[names]]
+name = "ApprovalQuery"
+decision = "different"
+crates = ["phoenix-api-core", "phoenix-api-integrations"]
+
+[[names]]
+name = "AssistantMessageEventExt"
+decision = "boundary"
+crates = ["phoenix-ai-types", "phoenix-provider-contracts"]
+
+[[names]]
+name = "AssistantMessageEventWriter"
+decision = "boundary"
+crates = ["phoenix-ai-types", "phoenix-provider-contracts"]
+
+[[names]]
+name = "BackoffPolicy"
+decision = "different"
+crates = ["phoenix-scheduler", "phoenix-supervisor"]
+
+[[names]]
+name = "BackupManifest"
+decision = "boundary"
+crates = ["phoenix-storage-backup", "phoenix-storage-persistence"]
+
+[[names]]
+name = "Cap"
+decision = "different"
+crates = ["phoenix-model-config", "phoenix-tui-code-preview"]
+
+[[names]]
+name = "CapabilityState"
+decision = "different"
+crates = ["phoenix-computer-use", "phoenix-core"]
+
+[[names]]
+name = "CheckpointStore"
+decision = "boundary"
+crates = ["phoenix-storage-artifacts", "phoenix-storage-persistence"]
+
+[[names]]
+name = "ClaimRequest"
+decision = "different"
+crates = ["phoenix-api-collaboration", "phoenix-orchestrator"]
+
+[[names]]
+name = "ColorCapability"
+decision = "boundary"
+crates = ["phoenix-tui", "phoenix-tui-render"]
+
+[[names]]
+name = "ComputerActTool"
+decision = "boundary"
+crates = ["phoenix-computer-use", "phoenix-desktop-control"]
+
+[[names]]
+name = "ComputerObserveTool"
+decision = "boundary"
+crates = ["phoenix-computer-use", "phoenix-desktop-control"]
+
+[[names]]
+name = "ControlError"
+decision = "different"
+crates = ["phoenix-desktop-types", "phoenix-subagents"]
+
+[[names]]
+name = "CostOverrides"
+decision = "boundary"
+crates = ["phoenix-ai-types", "phoenix-provider-contracts"]
+
+[[names]]
+name = "CrateIntegrityData"
+decision = "boundary"
+crates = ["phoenix-verification-engine", "phoenix-verification-harness"]
+
+[[names]]
+name = "CreateBody"
+decision = "different"
+crates = ["phoenix-api-cognitive", "phoenix-api-integrations"]
+
+[[names]]
+name = "CreateGoal"
+decision = "different"
+crates = ["phoenix-api-collaboration", "phoenix-api-execution"]
+
+[[names]]
+name = "CreateProposal"
+decision = "different"
+crates = ["phoenix-api-cognitive", "phoenix-api-evolution"]
+
+[[names]]
+name = "CredentialPool"
+decision = "different"
+crates = ["phoenix-models", "phoenix-security"]
+
+[[names]]
+name = "CronError"
+decision = "boundary"
+crates = ["phoenix-scheduler", "phoenix-scheduler-cron"]
+
+[[names]]
+name = "DispatchDecision"
+decision = "different"
+crates = ["phoenix-computer", "phoenix-scheduler"]
+
+[[names]]
+name = "Dispatcher"
+decision = "different"
+crates = ["phoenix-scheduler", "phoenix-security"]
+
+[[names]]
+name = "DispatchRequest"
+decision = "different"
+crates = ["phoenix-api-execution", "phoenix-scheduler"]
+
+[[names]]
+name = "DoneStopReason"
+decision = "boundary"
+crates = ["phoenix-agent-types", "phoenix-provider-contracts"]
+
+[[names]]
+name = "DreamReport"
+decision = "boundary"
+crates = ["phoenix-memory-cognition-engine", "phoenix-memory-service"]
+
+[[names]]
+name = "ErrorStopReason"
+decision = "boundary"
+crates = ["phoenix-agent-types", "phoenix-provider-contracts"]
+
+[[names]]
+name = "EvaluateRequest"
+decision = "different"
+crates = ["phoenix-api-core", "phoenix-api-evolution"]
+
+[[names]]
+name = "Evaluation"
+decision = "different"
+crates = ["phoenix-scheduler", "phoenix-security"]
+
+[[names]]
+name = "EventsQuery"
+decision = "different"
+crates = ["phoenix-kanban", "phoenix-swarm"]
+
+[[names]]
+name = "FrameEvent"
+decision = "boundary"
+crates = ["phoenix-model-providers", "phoenix-multimodal"]
+
+[[names]]
+name = "Health"
+decision = "different"
+crates = ["phoenix-scheduler", "phoenix-tools"]
+
+[[names]]
+name = "IndexLimits"
+decision = "boundary"
+crates = ["phoenix-codegraph", "phoenix-graph-engine"]
+
+[[names]]
+name = "IntegrityRatchetResult"
+decision = "boundary"
+crates = ["phoenix-verification-engine", "phoenix-verification-harness"]
+
+[[names]]
+name = "IssuedSnapshot"
+decision = "boundary"
+crates = ["phoenix-computer", "phoenix-desktop-control"]
+
+[[names]]
+name = "JsNumber"
+decision = "boundary"
+crates = ["phoenix-agent-types", "phoenix-provider-contracts"]
+
+[[names]]
+name = "KeyAction"
+decision = "different"
+crates = ["phoenix-desktop-hud", "phoenix-tui-transcript"]
+
+[[names]]
+name = "Language"
+decision = "boundary"
+crates = ["phoenix-codegraph", "phoenix-graph-engine"]
+
+[[names]]
+name = "LimitQuery"
+decision = "different"
+crates = ["phoenix-api-collaboration", "phoenix-api-company-core", "phoenix-api-company-workforce"]
+
+[[names]]
+name = "Limits"
+decision = "different"
+crates = ["phoenix-computer-use", "phoenix-unified-exec"]
+
+[[names]]
+name = "LiveVoiceProvider"
+decision = "boundary"
+crates = ["phoenix-model-providers", "phoenix-speech"]
+
+[[names]]
+name = "Mandate"
+decision = "boundary"
+crates = ["phoenix-superagent", "phoenix-superagent-core"]
+
+[[names]]
+name = "Migration"
+decision = "different"
+crates = ["phoenix-storage-schema", "phoenix-swarm"]
+
+[[names]]
+name = "ModelEntry"
+decision = "different"
+crates = ["phoenix-goal-engine", "phoenix-model-config"]
+
+[[names]]
+name = "MouseButton"
+decision = "boundary"
+crates = ["phoenix-computer-use", "phoenix-desktop-types"]
+
+[[names]]
+name = "ObservedElement"
+decision = "boundary"
+crates = ["phoenix-computer", "phoenix-desktop-types"]
+
+[[names]]
+name = "OwnerConfig"
+decision = "boundary"
+crates = ["phoenix-config", "phoenix-storage-schema"]
+
+[[names]]
+name = "Pattern"
+decision = "different"
+crates = ["phoenix-agent-types-incident", "phoenix-graph-engine"]
+
+[[names]]
+name = "PhoenixLinkConfig"
+decision = "boundary"
+crates = ["phoenix-config", "phoenix-link"]
+
+[[names]]
+name = "PlannedTask"
+decision = "different"
+crates = ["phoenix-api-kernel", "phoenix-subagents"]
+
+[[names]]
+name = "PlanRequest"
+decision = "different"
+crates = ["phoenix-api-cognitive", "phoenix-api-collaboration", "phoenix-api-governance"]
+
+[[names]]
+name = "Point"
+decision = "different"
+crates = ["phoenix-computer-use", "phoenix-desktop-hud"]
+
+[[names]]
+name = "PreviewRequest"
+decision = "different"
+crates = ["phoenix-api-company-core", "phoenix-api-execution"]
+
+[[names]]
+name = "ProposalsQuery"
+decision = "different"
+crates = ["phoenix-api-cognitive", "phoenix-api-evolution"]
+
+[[names]]
+name = "ProposalState"
+decision = "different"
+crates = ["phoenix-learning", "phoenix-memory-letta"]
+
+[[names]]
+name = "QualityGate"
+decision = "boundary"
+crates = ["phoenix-verification-engine", "phoenix-verification-harness"]
+
+[[names]]
+name = "QualityGateResult"
+decision = "boundary"
+crates = ["phoenix-verification-engine", "phoenix-verification-harness"]
+
+[[names]]
+name = "RecordQuery"
+decision = "different"
+crates = ["phoenix-api-cognitive", "phoenix-storage-contracts"]
+
+[[names]]
+name = "Rect"
+decision = "boundary"
+crates = ["phoenix-computer", "phoenix-desktop-types"]
+
+[[names]]
+name = "ReflectionInput"
+decision = "boundary"
+crates = ["phoenix-memory-cognition-engine", "phoenix-memory-service"]
+
+[[names]]
+name = "ReloadOutcome"
+decision = "different"
+crates = ["phoenix-config", "phoenix-plugins"]
+
+[[names]]
+name = "RestoreRequest"
+decision = "different"
+crates = ["phoenix-api-cognitive", "phoenix-api-execution"]
+
+[[names]]
+name = "RetentionPolicy"
+decision = "different"
+crates = ["phoenix-memory-types", "phoenix-surreal-engine"]
+
+[[names]]
+name = "SchedulerSettings"
+decision = "boundary"
+crates = ["phoenix-orchestrator", "phoenix-scheduler"]
+
+[[names]]
+name = "SearchRequest"
+decision = "different"
+crates = ["phoenix-api-cognitive", "phoenix-api-collaboration"]
+
+[[names]]
+name = "Shared"
+decision = "different"
+crates = ["phoenix-desktop-control", "phoenix-tui-daemon-client"]
+
+[[names]]
+name = "SpecificationFlags"
+decision = "boundary"
+crates = ["phoenix-verification-engine", "phoenix-verification-specifications"]
+
+[[names]]
+name = "StartRun"
+decision = "different"
+crates = ["phoenix-api-execution", "phoenix-api-integrations"]
+
+[[names]]
+name = "Status"
+decision = "different"
+crates = ["phoenix-agent-terminal-ui", "phoenix-desktop-types"]
+
+[[names]]
+name = "Target"
+decision = "boundary"
+crates = ["phoenix-computer-use", "phoenix-desktop-types"]
+
+[[names]]
+name = "TickReport"
+decision = "different"
+crates = ["phoenix-proactive", "phoenix-scheduler"]
+
+[[names]]
+name = "Tier"
+decision = "different"
+crates = ["phoenix-config", "phoenix-storage-records"]
+
+[[names]]
+name = "TriggerCard"
+decision = "boundary"
+crates = ["phoenix-superagent", "phoenix-superagent-core"]
+
+[[names]]
+name = "VerificationStatus"
+decision = "different"
+crates = ["phoenix-superagent-core", "phoenix-verification-engine"]

@@ -562,12 +562,7 @@ mod tests {
 
     // A tiny block-on-future helper keeps these tests independent of a runtime.
     fn futures_executor<F: std::future::Future>(future: F) -> F::Output {
-        struct NoopWaker;
-        impl std::task::Wake for NoopWaker {
-            fn wake(self: Arc<Self>) {}
-        }
-        let waker = std::task::Waker::from(Arc::new(NoopWaker));
-        let mut context = std::task::Context::from_waker(&waker);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
         let mut future = Box::pin(future);
         loop {
             match future.as_mut().poll(&mut context) {

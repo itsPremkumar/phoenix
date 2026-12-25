@@ -58,7 +58,7 @@ async fn list_context_windows(
         Err(error) => {
             return phoenix_api_kernel::api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &error.public_message(),
+                error.public_message(),
             );
         }
     };
@@ -90,13 +90,13 @@ async fn get_context_window(
         Ok(None) => {
             return phoenix_api_kernel::api_error(
                 StatusCode::NOT_FOUND,
-                &format!("this thread has no archived context window {seq}"),
+                format!("this thread has no archived context window {seq}"),
             );
         }
         Err(error) => {
             return phoenix_api_kernel::api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &error.public_message(),
+                error.public_message(),
             );
         }
     };
@@ -111,7 +111,7 @@ async fn get_context_window(
         Err(error) => {
             return phoenix_api_kernel::api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &error.public_message(),
+                error.public_message(),
             );
         }
     };
@@ -173,7 +173,7 @@ async fn search_context_windows(
         Err(error) => {
             return phoenix_api_kernel::api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &error.public_message(),
+                error.public_message(),
             );
         }
     };

@@ -1,5 +1,7 @@
 use crate::cognition_engine::repo::CognitionRepo;
-use crate::cognition_engine::types::{CognitionResult, HierarchyNode, OwnerScope};
+use crate::cognition_engine::types::{
+    CognitionResult, HierarchyNode, HierarchyNodeInput, OwnerScope,
+};
 
 fn tokens(text: &str) -> i64 {
     (text.len() as i64) / 4 + 1
@@ -35,15 +37,18 @@ pub async fn rollup_window(
         _ => extractive_join(sources),
     };
     let source_ids: Vec<String> = sources.iter().map(|(id, _)| id.clone()).collect();
+    let token_count = tokens(&content);
     repo.insert_hierarchy_node(
         owner,
-        1,
-        None,
-        &content,
-        covers_from,
-        covers_to,
-        source_ids,
-        tokens(&content),
+        HierarchyNodeInput {
+            level: 1,
+            parent_id: None,
+            content,
+            covers_from,
+            covers_to,
+            source_ids,
+            token_count,
+        },
     )
     .await
 }
@@ -85,15 +90,18 @@ pub async fn rollup_level(
         .max();
     let source_ids: Vec<String> = children.iter().map(|node| node.record_id.clone()).collect();
     let parent = children.first().and_then(|node| node.parent_id.clone());
+    let token_count = tokens(&content);
     repo.insert_hierarchy_node(
         owner,
-        level + 1,
-        parent,
-        &content,
-        covers_from,
-        covers_to,
-        source_ids,
-        tokens(&content),
+        HierarchyNodeInput {
+            level: level + 1,
+            parent_id: parent,
+            content,
+            covers_from,
+            covers_to,
+            source_ids,
+            token_count,
+        },
     )
     .await
 }

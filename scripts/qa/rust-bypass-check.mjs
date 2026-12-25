@@ -66,7 +66,9 @@ function rustMetrics(relativePath) {
       suppressions.push(body.replace(/\s+/g, " ").trim());
     }
   }
-  const unsafeSites = [...source.matchAll(/\bunsafe\s+(?:\{|fn\b|impl\b|trait\b|extern\b)/g)]
+  const unsafeSites = [
+    ...source.matchAll(/\bunsafe\s+(?:\{|fn\b|impl\b|trait\b|extern\b)|#\s*\[\s*unsafe\s*\(|\bstatic\s+mut\b/g),
+  ]
     .map((match) => source.slice(0, match.index).split("\n").length)
     .map((line) => source.split("\n")[line - 1].trim());
   return { unsafeSites, suppressions };
@@ -210,7 +212,7 @@ function checkConfigBypasses() {
     let findingLine = null;
     for (let index = 0; index < lines.length && findingLine === null; index += 1) {
       const line = lines[index];
-      const setting = /\b(?:CARGO_BUILD_WARNINGS|build\.warnings|warnings)\s*[:=]\s*["']?(?:allow|warn)\b|\b(?:clippy::(?:all|pedantic|nursery|restriction)|unsafe_code)\s*=\s*["']?(?:allow|warn)\b/i.test(line);
+      const setting = /\b(?:CARGO_BUILD_WARNINGS|build\.warnings|warnings)\s*[:=]\s*["']?(?:allow|warn)\b|\b(?:clippy::(?:all|pedantic|nursery|restriction)|unsafe_code)\s*=\s*["']?(?:allow|warn)\b|\bRUSTC_BOOTSTRAP\s*[:=]\s*["']?(?:1|true)\b/i.test(line);
       const rustFlagsAssignment = /\b(?:RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|rustflags)\s*[:=]/i.test(line);
       let compilerArgs = rustFlagsAssignment ? line : "";
       if (rustFlagsAssignment && /\[/.test(line) && !/\]/.test(line)) {

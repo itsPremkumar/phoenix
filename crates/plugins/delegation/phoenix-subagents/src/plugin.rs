@@ -440,10 +440,7 @@ impl SubagentStrategyContributionPlugin {
                 capabilities,
                 vec![],
             ),
-            strategies: strategies
-                .into_iter()
-                .map(|strategy| Arc::new(strategy))
-                .collect(),
+            strategies: strategies.into_iter().map(Arc::new).collect(),
             runtime,
         }
     }

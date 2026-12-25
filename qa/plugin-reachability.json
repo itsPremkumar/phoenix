@@ -1,7 +1,7 @@
 ﻿{
     "schema_version":  1,
     "checker":  "scripts/qa-plugin-reachability.ps1",
-    "generated_utc":  "2026-12-24T18:14:06.2365125Z",
+    "generated_utc":  "2026-12-25T05:47:34.0435714Z",
     "method":  "PluginSet registration -\u003e PhoenixPlugin::activate() -\u003e register_service/register_tool/register_required_route -\u003e explicit non-self call site; generated report and workspace-wide runtime seams excluded; test-only code excluded; classification separates reachable, family_template and library_only (crate imported elsewhere but never mounted) from registered_unconsumed/unwired_unconsumed, which are the only unreachable buckets that fail the gate; governance adds explicit classification counts and waiver expiry lookup for unresolved sites as report-only triage",
     "summary":  {
                     "rust_files_scanned":  2420,
@@ -1303,7 +1303,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.desktop.control",
                                               "path":  "crates/plugins/tools/phoenix-mcp/src/servers/desktop/mod.rs",
-                                              "line":  70
+                                              "line":  71
                                           }
                                       ],
                         "consumer_count":  5,
@@ -1388,7 +1388,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.durable",
                                               "path":  "crates/hosts/phoenix-api/src/lib.rs",
-                                              "line":  888
+                                              "line":  890
                                           },
                                           {
                                               "kind":  "explicit",
@@ -1590,7 +1590,7 @@
                     {
                         "id":  "phoenix.tools.filesystem",
                         "type":  "FilesystemPlugin",
-                        "definition":  "crates/plugins/tools/phoenix-tools/src/lib.rs:7388",
+                        "definition":  "crates/plugins/tools/phoenix-tools/src/lib.rs:7391",
                         "registered_at":  [
                                               "crates/hosts/phoenix-host-composition/src/lib.rs:953"
                                           ],
@@ -1857,7 +1857,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "group_chat",
                                               "path":  "crates/hosts/phoenix-api-collaboration/src/collaboration/groups.rs",
-                                              "line":  1415
+                                              "line":  1416
                                           },
                                           {
                                               "kind":  "explicit",
@@ -2780,7 +2780,7 @@
                     {
                         "id":  "phoenix.subagents.storage.surreal",
                         "type":  "SubagentCollectorContributionPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:819",
+                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:816",
                         "registered_at":  [
 
                                           ],
@@ -2852,7 +2852,7 @@
                     {
                         "id":  "phoenix.subagents.storage.surreal",
                         "type":  "SubagentExecutorContributionPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:743",
+                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:740",
                         "registered_at":  [
 
                                           ],
@@ -2956,7 +2956,7 @@
                     {
                         "id":  "phoenix.subagents.storage.surreal",
                         "type":  "SubagentPlannerContributionPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:585",
+                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:582",
                         "registered_at":  [
 
                                           ],
@@ -3028,7 +3028,7 @@
                     {
                         "id":  "phoenix.subagents.storage.surreal",
                         "type":  "SubagentRecoveryContributionPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:656",
+                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:653",
                         "registered_at":  [
 
                                           ],
@@ -3136,7 +3136,7 @@
                     {
                         "id":  "phoenix.subagents.storage.surreal",
                         "type":  "SubagentStrategyContributionPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:453",
+                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:450",
                         "registered_at":  [
 
                                           ],
@@ -3172,7 +3172,7 @@
                     {
                         "id":  "phoenix.subagents.storage.surreal",
                         "type":  "SubagentVerifierContributionPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:890",
+                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:887",
                         "registered_at":  [
 
                                           ],
@@ -3208,7 +3208,7 @@
                     {
                         "id":  "phoenix.subagents.storage.surreal",
                         "type":  "SubagentWorkflowContributionPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:526",
+                        "definition":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs:523",
                         "registered_at":  [
 
                                           ],
@@ -3275,7 +3275,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.superagent",
                                               "path":  "crates/hosts/phoenix-cli/src/server/superagent_runtime.rs",
-                                              "line":  750
+                                              "line":  748
                                           },
                                           {
                                               "kind":  "explicit",

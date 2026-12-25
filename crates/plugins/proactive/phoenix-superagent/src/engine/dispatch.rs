@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn ci_bot_wakes_are_expressible_through_the_kind_api() {
         let slots = SlotManager::new(1, 1);
-        let _a = slots.try_acquire_kind("t1", SlotKind::Launch).unwrap();
+        slots.try_acquire_kind("t1", SlotKind::Launch).unwrap();
         assert!(
             slots
                 .try_acquire_kind("t2", SlotKind::Wake { by_person: false })

@@ -15,9 +15,11 @@ use uuid::Uuid;
 async fn a_surreal_kv_backup_restores_records_into_a_new_store() {
     let directory = tempfile::tempdir().expect("temporary backup directory");
     let backup_path = directory.path().join("backup");
-    let mut settings = DatabaseSettings::default();
-    settings.namespace = "phoenix_test".to_string();
-    settings.database = format!("backup_{}", Uuid::new_v4().simple());
+    let settings = DatabaseSettings {
+        namespace: "phoenix_test".to_string(),
+        database: format!("backup_{}", Uuid::new_v4().simple()),
+        ..DatabaseSettings::default()
+    };
     let source_config = SurrealConfig::from_settings(&settings).expect("test SurrealDB config");
     let source_engine = SurrealEngine::open(&source_config)
         .await
@@ -65,9 +67,11 @@ async fn a_surreal_kv_backup_restores_records_into_a_new_store() {
         .remove_database(&settings.database)
         .await
         .expect("remove isolated source database before restore");
-    let mut restore_settings = DatabaseSettings::default();
-    restore_settings.namespace = "phoenix_test".to_string();
-    restore_settings.database = settings.database.clone();
+    let restore_settings = DatabaseSettings {
+        namespace: "phoenix_test".to_string(),
+        database: settings.database.clone(),
+        ..DatabaseSettings::default()
+    };
     let restore_config =
         SurrealConfig::from_settings(&restore_settings).expect("restore SurrealDB config");
     let restored_engine = restore_backup(&backup_path, &restore_config)

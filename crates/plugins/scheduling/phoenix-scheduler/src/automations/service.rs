@@ -1083,7 +1083,7 @@ pub fn job_to_row(job: &AutomationJob) -> Result<AutomationRow> {
     let pacing_json = job
         .pacing
         .as_ref()
-        .map(|bounds| serde_json::to_string(bounds))
+        .map(serde_json::to_string)
         .transpose()
         .map_err(|error| AutomationError::Invalid(PhoenixError::Internal(error.to_string())))?;
     Ok(AutomationRow {
@@ -1105,7 +1105,7 @@ pub fn job_to_row(job: &AutomationJob) -> Result<AutomationRow> {
         spec_json: job
             .spec
             .as_ref()
-            .map(|spec| serde_json::to_string(spec))
+            .map(serde_json::to_string)
             .transpose()
             .map_err(|error| AutomationError::Invalid(PhoenixError::Internal(error.to_string())))?,
         next_run_at: job.state.next_run_at.clone(),
@@ -1578,7 +1578,7 @@ mod tests {
             .map(|at| at.with_timezone(&chrono::Utc))
             .unwrap();
         let offset = (top - occurrence).num_seconds();
-        assert!(offset >= 0 && offset < 300, "offset was {offset}");
+        assert!((0..300).contains(&offset), "offset was {offset}");
     }
 
     #[tokio::test]

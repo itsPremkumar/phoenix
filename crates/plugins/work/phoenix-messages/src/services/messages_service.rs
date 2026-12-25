@@ -74,7 +74,7 @@ impl MessagesService {
             .get_room(name)
             .await?
             .ok_or_else(|| PhoenixError::NotFound {
-                entity: "GroupRoom".into(),
+                entity: "GroupRoom",
                 id: name.to_string(),
             })
     }
@@ -256,7 +256,7 @@ impl MessagesService {
             .get_message(room, message_id)
             .await?
             .ok_or_else(|| PhoenixError::NotFound {
-                entity: "ChatMessage".into(),
+                entity: "ChatMessage",
                 id: message_id.to_string(),
             })?;
 
@@ -281,7 +281,7 @@ impl MessagesService {
             .get_message(room, message_id)
             .await?
             .ok_or_else(|| PhoenixError::NotFound {
-                entity: "ChatMessage".into(),
+                entity: "ChatMessage",
                 id: message_id.to_string(),
             })?;
 
@@ -303,7 +303,7 @@ impl MessagesService {
             .get_message(source_room, message_id)
             .await?
             .ok_or_else(|| PhoenixError::NotFound {
-                entity: "ChatMessage".into(),
+                entity: "ChatMessage",
                 id: message_id.to_string(),
             })?;
 
@@ -342,7 +342,7 @@ impl MessagesService {
             .get_message(room, message_id)
             .await?
             .ok_or_else(|| PhoenixError::NotFound {
-                entity: "ChatMessage".into(),
+                entity: "ChatMessage",
                 id: message_id.to_string(),
             })?;
 
@@ -362,7 +362,7 @@ impl MessagesService {
         content: &str,
     ) -> Result<ChatMessage> {
         let id = format!("dm-msg-{}", uuid::Uuid::new_v4());
-        let mut msg = ChatMessage::new(&id, sender, content, "direct").to_recipient(recipient);
+        let mut msg = ChatMessage::new(&id, sender, content, "direct").with_recipient(recipient);
         msg.read = Some(false);
 
         self.repository.save_dm_message(&msg).await?;

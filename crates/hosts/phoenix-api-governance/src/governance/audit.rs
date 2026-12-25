@@ -45,12 +45,12 @@ async fn list(
     };
     let rows = match rows {
         Ok(rows) => rows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     let cursor = rows.last().map(|row| row.seq).unwrap_or(0);
     let latest = match audit.latest_cursor_for_owner(&owner).await {
         Ok(latest) => latest,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     Json(json!({
         "data": rows.iter().map(audit_json).collect::<Vec<_>>(),
@@ -70,7 +70,7 @@ async fn show(
     match state.audit_events().get_for_owner(&owner, &id).await {
         Ok(Some(row)) => Json(audit_json(&row)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "audit event not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 

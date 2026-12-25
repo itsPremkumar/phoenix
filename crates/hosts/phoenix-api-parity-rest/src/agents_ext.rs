@@ -445,7 +445,7 @@ async fn create_definition(
             name: &normalized,
             display_name: body.get("display_name").and_then(Value::as_str),
             role: "general",
-            soul: Some(&prompt),
+            soul: Some(prompt),
             model,
             department: Some("custom"),
             capabilities: &[],

@@ -7,6 +7,9 @@
       "phoenix-agent-types": [
         "src/ai/mod.rs"
       ],
+      "phoenix-provider-contracts": [
+        "src/events.rs"
+      ],
       "phoenix-provider-formats": [
         "src/formats/google.rs"
       ]

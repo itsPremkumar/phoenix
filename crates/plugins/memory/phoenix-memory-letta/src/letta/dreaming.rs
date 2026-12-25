@@ -153,6 +153,20 @@ pub struct DreamRun {
     pub finished_at: Option<String>,
 }
 
+/// Input payload for creating a persisted dream proposal with optional review evidence.
+#[derive(Debug, Clone, Copy)]
+pub struct DreamProposalInput<'a> {
+    pub owner_id: &'a str,
+    pub scope: &'a str,
+    pub run_id: &'a str,
+    pub kind: &'a str,
+    pub label: &'a str,
+    pub value: &'a str,
+    pub reason: &'a str,
+    pub evidence: &'a str,
+    pub reviewed: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DreamProposal {
     pub proposal_id: String,
@@ -344,24 +358,35 @@ impl DreamStore {
         value: &str,
         reason: &str,
     ) -> LettaResult<DreamProposal> {
-        self.propose_with_evidence(
-            owner_id, scope, run_id, kind, label, value, reason, "", false,
-        )
+        self.propose_with_evidence(DreamProposalInput {
+            owner_id,
+            scope,
+            run_id,
+            kind,
+            label,
+            value,
+            reason,
+            evidence: "",
+            reviewed: false,
+        })
         .await
     }
 
     pub async fn propose_with_evidence(
         &self,
-        owner_id: &str,
-        scope: &str,
-        run_id: &str,
-        kind: &str,
-        label: &str,
-        value: &str,
-        reason: &str,
-        evidence: &str,
-        reviewed: bool,
+        draft: DreamProposalInput<'_>,
     ) -> LettaResult<DreamProposal> {
+        let DreamProposalInput {
+            owner_id,
+            scope,
+            run_id,
+            kind,
+            label,
+            value,
+            reason,
+            evidence,
+            reviewed,
+        } = draft;
         let proposal_id = uuid::Uuid::new_v4().to_string();
         let now = crate::letta::time::now();
         let proposal = DreamProposal {
@@ -606,18 +631,22 @@ mod tests {
 
     #[test]
     fn a_dream_is_not_due_while_it_is_off() {
-        let mut settings = DreamSettings::default();
-        settings.enabled = false;
+        let settings = DreamSettings {
+            enabled: false,
+            ..Default::default()
+        };
         let counter = DreamCounter { steps: 1_000 };
         assert!(!counter.is_due(&settings, false));
     }
 
     #[test]
     fn a_dream_is_due_after_the_step_interval() {
-        let mut settings = DreamSettings::default();
-        settings.enabled = true;
-        settings.trigger = DreamTrigger::Steps;
-        settings.interval_steps = 3;
+        let settings = DreamSettings {
+            enabled: true,
+            trigger: DreamTrigger::Steps,
+            interval_steps: 3,
+            ..Default::default()
+        };
         let mut counter = DreamCounter::default();
         assert!(!counter.is_due(&settings, false));
         counter.record_step();
@@ -629,9 +658,11 @@ mod tests {
 
     #[test]
     fn a_compaction_triggers_a_dream_when_it_is_asked_for() {
-        let mut settings = DreamSettings::default();
-        settings.enabled = true;
-        settings.on_compaction = true;
+        let mut settings = DreamSettings {
+            enabled: true,
+            on_compaction: true,
+            ..Default::default()
+        };
         let counter = DreamCounter::default();
         assert!(counter.is_due(&settings, true));
 

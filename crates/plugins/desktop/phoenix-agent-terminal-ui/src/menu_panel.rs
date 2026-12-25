@@ -533,7 +533,7 @@ mod tests {
             "the menu row washes with the soft selection: {menu:?}"
         );
         let surface = theme
-            .bg_color(crate::theme::ThemeBg::UserMessageBg)
+            .bg_color(crate::theme::ThemeBg::UserMessage)
             .expect("the editor surface");
         let wash_lum = crate::theme::quantized_luminance(wash).expect("the wash evaluates");
         let surface_lum =

@@ -356,8 +356,10 @@ mod tests {
         let store = surreal.store_for_owner("automation-model");
 
         let provider = RecordingProvider::default();
-        let mut config = phoenix_config::Config::default();
-        config.default_model = Some("default-model".into());
+        let mut config = phoenix_config::Config {
+            default_model: Some("default-model".into()),
+            ..phoenix_config::Config::default()
+        };
         config.providers.push(phoenix_config::ProviderConfig {
             id: "record".into(),
             kind: phoenix_core::ProviderKind::OpenAiCompatible,

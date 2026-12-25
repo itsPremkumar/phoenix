@@ -12,19 +12,14 @@ pub const VALID_DROP_REASONS: &[&str] = &["channel_gone", "channel_ignored"];
 
 pub const PENDING_SCAN_LIMIT: usize = 200;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReceiptStatus {
+    #[default]
     Pending,
     Sent,
     Dropped,
     Withdrawn,
-}
-
-impl Default for ReceiptStatus {
-    fn default() -> Self {
-        Self::Pending
-    }
 }
 
 impl ReceiptStatus {

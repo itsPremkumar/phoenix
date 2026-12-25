@@ -804,7 +804,7 @@ fn fleet_read_is_truncated(read: usize, total: Option<usize>, limit: usize) -> b
     if read < limit {
         return false;
     }
-    total.map_or(true, |total| total > read)
+    total.is_none_or(|total| total > read)
 }
 
 /// Build the overview from the rows one bounded read returned, the store's

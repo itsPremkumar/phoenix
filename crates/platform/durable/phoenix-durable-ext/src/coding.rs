@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use phoenix_durable_core::registry::{
-    Callers, DurableTool, ExtensionSpec, ReplayPolicy, ToolApi, ToolControl, ToolEnv, ToolFailure,
-    ToolFailureKind, ToolResult,
+    Callers, DurableTool, ExtensionSpec, Hooks, ReplayPolicy, ToolApi, ToolControl, ToolEnv,
+    ToolFailure, ToolFailureKind, ToolResult,
 };
 use phoenix_durable_core::Ctx;
 use serde_json::json;
@@ -17,6 +17,7 @@ fn no_env() -> ToolFailure {
     }
 }
 
+#[must_use]
 pub fn coding_tools_extension() -> ExtensionSpec {
     ExtensionSpec {
         name: "phoenix.durable.coding".to_string(),
@@ -27,7 +28,7 @@ pub fn coding_tools_extension() -> ExtensionSpec {
             Arc::new(bash_tool()),
         ],
         sections: Vec::new(),
-        hooks: Default::default(),
+        hooks: Hooks::default(),
         tasks: Vec::new(),
     }
 }

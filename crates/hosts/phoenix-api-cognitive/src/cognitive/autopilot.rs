@@ -42,7 +42,7 @@ fn normalized_mode(mode: Option<&str>) -> Result<String, Response> {
         "autonomous" => Ok("autonomous".to_string()),
         other => Err(phoenix_api_kernel::api_error(
             StatusCode::BAD_REQUEST,
-            &format!("mode must be `supervised` or `autonomous`, got `{other}`"),
+            format!("mode must be `supervised` or `autonomous`, got `{other}`"),
         )),
     }
 }

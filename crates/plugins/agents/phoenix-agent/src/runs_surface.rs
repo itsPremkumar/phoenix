@@ -1957,8 +1957,10 @@ mod tests {
         );
         let mut set = PluginSet::new();
         set.register(Arc::new(plugin)).unwrap();
-        let mut activation = PluginActivation::default();
-        activation.enabled = false;
+        let mut activation = PluginActivation {
+            enabled: false,
+            ..Default::default()
+        };
         activation.grants.insert("routes.register".into());
         set.configure(RunsSurfacePlugin::ID, activation).unwrap();
         let mut host = PluginHost::new();

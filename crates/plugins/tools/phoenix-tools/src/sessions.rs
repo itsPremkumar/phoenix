@@ -150,9 +150,9 @@ pub async fn send_message(
     let receiver_mode = phoenix_security::trust::SessionMode::parse(&peer.mode)
         .unwrap_or(phoenix_security::trust::SessionMode::Default);
     let disposition = phoenix_security::trust::evaluate_delivery(
-        &registry.messaging(),
+        registry.messaging(),
         sender_mode,
-        &registry.machine_id(),
+        registry.machine_id(),
         receiver_mode,
         &peer.machine_id,
     );
@@ -217,6 +217,6 @@ mod tests {
 
     #[test]
     fn a_message_longer_than_the_bound_is_refused() {
-        assert!(MAX_MESSAGE_BYTES > 0);
+        const { assert!(MAX_MESSAGE_BYTES > 0) };
     }
 }

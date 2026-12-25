@@ -91,7 +91,7 @@ impl StoreServer {
                 let paths = service_paths(config);
                 let discovered = if store.program.trim().is_empty() {
                     crate::server::surreal_sidecar::find_surreal_executable(
-                        &phoenix_config::versions::surrealdb_version(),
+                        phoenix_config::versions::surrealdb_version(),
                     )
                 } else {
                     None

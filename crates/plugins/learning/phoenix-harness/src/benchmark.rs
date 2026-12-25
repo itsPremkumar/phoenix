@@ -228,7 +228,7 @@ impl crate::spec::BenchmarkAdapter for FileTaskAdapter {
         };
         let fingerprint =
             crate::report::harness_fingerprint(harness_dir.unwrap_or(self.base_dir.as_path()));
-        let run_dir = self.substrate.run_root(&run_id);
+        let run_dir = self.substrate.run_root(run_id);
 
         if crate::runmark::is_complete(&run_dir, harness_dir) {
             // A cached rollout was not re-priced on this run; do not present

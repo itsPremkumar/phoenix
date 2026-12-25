@@ -418,17 +418,17 @@ impl EvolutionService {
                 serde_json::to_string(&report.metrics).unwrap_or_else(|_| "{}".to_string());
             let body = serde_json::to_string(report).unwrap_or_else(|_| "{}".to_string());
             self.registry
-                .store_evaluation(
-                    &format!("eval_{experiment_id}_baseline"),
+                .store_evaluation(phoenix_storage_surrealdb::EvolutionEvaluationSpec {
+                    id: &format!("eval_{experiment_id}_baseline"),
                     experiment_id,
-                    None,
-                    "default",
-                    &report.split,
-                    report.examples,
-                    report.score(),
-                    &metrics,
-                    Some(&body),
-                )
+                    candidate_id: None,
+                    dataset_name: "default",
+                    split: &report.split,
+                    examples: i64::try_from(report.examples).unwrap_or(i64::MAX),
+                    score: report.score(),
+                    metrics_json: &metrics,
+                    report_json: Some(&body),
+                })
                 .await?;
         }
 

@@ -2322,11 +2322,18 @@ async fn replan_apex_goal(
     if record.state == target {
         return Json(json!({"goal": apex_goal_json(&record)})).into_response();
     }
-    let allowed = match record.state.as_str() {
-        "planning" | "decomposing" | "executing" | "verifying" | "recovering" | "replanning"
-        | "blocked" | "waiting" | "paused" => true,
-        _ => false,
-    };
+    let allowed = matches!(
+        record.state.as_str(),
+        "planning"
+            | "decomposing"
+            | "executing"
+            | "verifying"
+            | "recovering"
+            | "replanning"
+            | "blocked"
+            | "waiting"
+            | "paused"
+    );
     if !allowed {
         return crate::api_error(
             StatusCode::CONFLICT,
@@ -5666,7 +5673,7 @@ async fn apex_mode_response(
         "durable": durable,
         "reason": if !reason.is_empty() { reason } else if enabled { "mode intent is stored; runtime authority enforcement is not connected" } else { "" },
         "enabled_at": record.and_then(|record| record.body.get("enabled_at")).and_then(Value::as_i64),
-        "updated_at": record.and_then(|record| record.body.get("updated_at")).and_then(Value::as_i64).or(Some(now).filter(|_| record.is_some())),
+        "updated_at": record.and_then(|record| record.body.get("updated_at")).and_then(Value::as_i64).or(record.is_some().then_some(now)),
         "load_note": Value::Null,
         "load_error": Value::Null,
         "active_session": active_session,

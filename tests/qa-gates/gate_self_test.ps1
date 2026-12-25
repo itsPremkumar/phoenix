@@ -176,9 +176,10 @@ exit 1
     $surrealRemovals = Join-Path $tmp 'surreal-removals.log'
     $oldNanos = [string](([DateTimeOffset]::UtcNow.AddHours(-2)).ToUnixTimeSeconds() * 1000000000)
     $freshNanos = [string](([DateTimeOffset]::UtcNow).ToUnixTimeSeconds() * 1000000000)
+    $pinnedSurrealVersion = (Get-Content -LiteralPath (Join-Path $repo 'config/versions.json') -Raw | ConvertFrom-Json).surrealdb
     $surrealStub = Join-Path $tmp 'stub-surreal.ps1'
     $stubText = @'
-if ($args -contains '--version') { '4.1.0'; exit 0 }
+if ($args -contains '--version') { '__SURREAL_VERSION__'; exit 0 }
 if ($args -contains 'start' -and $args -contains '--help') { 'Usage: surreal start'; exit 0 }
 if ($args -contains 'sql') {
     $query = ($input | Out-String)
@@ -194,7 +195,7 @@ if ($args -contains 'sql') {
 }
 exit 1
 '@
-    Set-Content -LiteralPath $surrealStub -Value ($stubText.Replace('__OLD__', $oldNanos).Replace('__FRESH__', $freshNanos).Replace('__LOG__', $surrealRemovals))
+    Set-Content -LiteralPath $surrealStub -Value ($stubText.Replace('__SURREAL_VERSION__', $pinnedSurrealVersion).Replace('__OLD__', $oldNanos).Replace('__FRESH__', $freshNanos).Replace('__LOG__', $surrealRemovals))
     Remove-StaleTestDatabases -Endpoint 'ws://127.0.0.1:1' -SurrealExe $surrealStub | Out-Null
     $removedNames = @()
     if (Test-Path -LiteralPath $surrealRemovals) { $removedNames = @(Get-Content -LiteralPath $surrealRemovals) }

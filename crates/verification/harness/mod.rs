@@ -67,7 +67,7 @@ pub async fn execute_tool(config: &ToolConfig) -> Result<ToolExecutionResult> {
         .map_err(|e| anyhow::anyhow!(e))?;
 
     let duration = start.elapsed();
-    let exit_code = output.status.code().unwrap_or(-1) as i32;
+    let exit_code = output.status.code().unwrap_or(-1);
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -130,10 +130,10 @@ fn extract_counterexamples(output: &str) -> Vec<String> {
             || trimmed.to_lowercase().contains("fails")
         {
             // Only add if it looks like a genuine counterexample, not just a status message
-            if trimmed.split_whitespace().count() > 2 {
-                if !counterexamples.iter().any(|ce| ce == trimmed) {
-                    counterexamples.push(trimmed.to_string());
-                }
+            if trimmed.split_whitespace().count() > 2
+                && !counterexamples.iter().any(|ce| ce == trimmed)
+            {
+                counterexamples.push(trimmed.to_string());
             }
         }
     }
@@ -275,10 +275,7 @@ pub fn miri_config(crate_path: &Path, target_file: &Path) -> ToolConfig {
 
 /// Tool configuration for Clippy static analysis.
 pub fn clippy_config(crate_path: &Path) -> ToolConfig {
-    let mut args = Vec::new();
-
-    args.push("--".to_string());
-    args.push("-D warnings".to_string());
+    let args = vec!["--".to_string(), "-D warnings".to_string()];
 
     ToolConfig {
         command: "cargo clippy".to_string(),
@@ -291,9 +288,7 @@ pub fn clippy_config(crate_path: &Path) -> ToolConfig {
 
 /// Tool configuration for cargo-audit vulnerability detection.
 pub fn cargo_audit_config() -> ToolConfig {
-    let mut args = Vec::new();
-
-    args.push("audit".to_string());
+    let args = vec!["audit".to_string()];
 
     ToolConfig {
         command: "cargo audit".to_string(),
@@ -306,9 +301,7 @@ pub fn cargo_audit_config() -> ToolConfig {
 
 /// Tool configuration for cargo-deny license/policy checks.
 pub fn cargo_deny_config() -> ToolConfig {
-    let mut args = Vec::new();
-
-    args.push("check".to_string());
+    let args = vec!["check".to_string()];
 
     ToolConfig {
         command: "cargo deny".to_string(),
@@ -554,7 +547,7 @@ pub async fn run_quality_gates(crate_path: &Path, risk_level: &RiskLevel) -> Vec
             Ok(audit_result) => {
                 let gate = if audit_result.success {
                     QualityGate::pass(
-                        format!("cargo-audit passed: no vulnerabilities found"),
+                        "cargo-audit passed: no vulnerabilities found".to_string(),
                         audit_result.evidence_path,
                     )
                 } else {
@@ -586,7 +579,7 @@ pub async fn run_quality_gates(crate_path: &Path, risk_level: &RiskLevel) -> Vec
             Ok(deny_result) => {
                 let gate = if deny_result.success {
                     QualityGate::pass(
-                        format!("cargo-deny passed: license/policy checks OK"),
+                        "cargo-deny passed: license/policy checks OK".to_string(),
                         deny_result.evidence_path,
                     )
                 } else {
@@ -612,7 +605,7 @@ pub async fn run_quality_gates(crate_path: &Path, risk_level: &RiskLevel) -> Vec
             Ok(miri_result) => {
                 let gate = if miri_result.success {
                     QualityGate::pass(
-                        format!("Miri passed: no memory safety issues detected"),
+                        "Miri passed: no memory safety issues detected".to_string(),
                         miri_result.evidence_path,
                     )
                 } else {
@@ -638,7 +631,7 @@ pub async fn run_quality_gates(crate_path: &Path, risk_level: &RiskLevel) -> Vec
             Ok(kani_result) => {
                 let gate = if kani_result.success {
                     QualityGate::pass(
-                        format!("Kani passed: formally verified"),
+                        "Kani passed: formally verified".to_string(),
                         kani_result.evidence_path,
                     )
                 } else if !kani_result.counterexamples.is_empty() {
@@ -675,7 +668,7 @@ pub async fn run_quality_gates(crate_path: &Path, risk_level: &RiskLevel) -> Vec
             Ok(verus_result) => {
                 let gate = if verus_result.success {
                     QualityGate::pass(
-                        format!("Verus passed: formally verified"),
+                        "Verus passed: formally verified".to_string(),
                         verus_result.evidence_path,
                     )
                 } else if !verus_result.counterexamples.is_empty() {
@@ -725,7 +718,7 @@ pub async fn run_integrity_ratchet(root: &str) -> anyhow::Result<IntegrityRatche
     let rust_files: Vec<_> = walkdir::WalkDir::new(&crates_root)
         .into_iter()
         .filter_map(|e| e.ok())
-        .filter(|e| e.path().extension().map_or(false, |ext| ext == "rs"))
+        .filter(|e| e.path().extension().is_some_and(|ext| ext == "rs"))
         .collect();
 
     for file_path in &rust_files {
@@ -736,9 +729,7 @@ pub async fn run_integrity_ratchet(root: &str) -> anyhow::Result<IntegrityRatche
 
         let crate_name = owning_crate(root, file_path.path());
 
-        let entry = crate_breakdown
-            .entry(crate_name.clone())
-            .or_insert_with(|| CrateIntegrityData::default());
+        let entry = crate_breakdown.entry(crate_name.clone()).or_default();
 
         // Count unsafe sites: `unsafe {`, `unsafe fn`, `unsafe impl`
         let unsafe_count = count_unsafe_sites(&source);
@@ -757,8 +748,8 @@ pub async fn run_integrity_ratchet(root: &str) -> anyhow::Result<IntegrityRatche
         crate_breakdown,
         measured: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as u64,
+            .unwrap_or_default()
+            .as_secs(),
     })
 }
 
@@ -810,11 +801,11 @@ fn count_allow_expect(source: &str) -> u32 {
 /// Determine which crate a Rust file belongs to, based on the root directory.
 fn owning_crate(root: &str, file: &std::path::Path) -> String {
     let crates_root = Path::new(root).join("crates");
-    let mut directory = file.parent().unwrap_or(&std::path::Path::new(""));
+    let mut directory = file.parent().unwrap_or(std::path::Path::new(""));
 
     // Walk up from the file's directory to find a Cargo.toml
     while let Some(parent) = directory.parent() {
-        if parent == &crates_root {
+        if parent == crates_root {
             break;
         }
         if parent.join("Cargo.toml").exists() {
@@ -873,8 +864,8 @@ impl IntegrityRatchetResult {
             let before_allow = before.map_or(0, |d| d.allow_expect_count);
             let after_allow = after.map_or(0, |d| d.allow_expect_count);
 
-            let unsafe_delta = (after_unsafe as i32 - before_unsafe as i32) as i32;
-            let allow_delta = (after_allow as i32 - before_allow as i32) as i32;
+            let unsafe_delta = after_unsafe as i32 - before_unsafe as i32;
+            let allow_delta = after_allow as i32 - before_allow as i32;
 
             if unsafe_delta != 0 || allow_delta != 0 {
                 deltas.push(CrateDelta {
@@ -887,9 +878,9 @@ impl IntegrityRatchetResult {
 
         IntegrityComparison {
             deltas,
-            total_unsafe_delta: (self.total_unsafe as i32 - baseline.total_unsafe as i32) as i32,
-            total_allow_expect_delta: (self.total_allow_expect as i32
-                - baseline.total_allow_expect as i32) as i32,
+            total_unsafe_delta: self.total_unsafe as i32 - baseline.total_unsafe as i32,
+            total_allow_expect_delta: self.total_allow_expect as i32
+                - baseline.total_allow_expect as i32,
             increased: self.total_unsafe > baseline.total_unsafe
                 || self.total_allow_expect > baseline.total_allow_expect,
             decreased: self.total_unsafe < baseline.total_unsafe

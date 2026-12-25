@@ -262,7 +262,7 @@ pub(crate) fn render_user_block_with_style(
     md: &crate::markdown::MarkdownStyle,
     width: usize,
 ) -> Vec<Line> {
-    let bg = theme.bg_style(ThemeBg::UserMessageBg);
+    let bg = theme.bg_style(ThemeBg::UserMessage);
     let content_width = width.saturating_sub(4).max(1);
     let body = theme.fg_style(ThemeColor::UserMessageText);
     let mask = geometry::user_mask(text);

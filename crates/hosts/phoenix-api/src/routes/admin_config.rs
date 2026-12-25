@@ -534,7 +534,7 @@ async fn remove_provider_key_with(
 /// The bot metadata key that holds a provider key REFERENCE.
 ///
 /// The value is `{"provider": "<configured provider id>", "key_ref": "<name>"}`
-/// - a pointer to a configured secret, never the secret. Key material belongs
+/// — a pointer to a configured secret, never the secret. Key material belongs
 /// in the secret store (`phoenix_security::secret_source`), so this surface
 /// only ever stores and returns the reference.
 const PROVIDER_KEY_REF_METADATA: &str = "provider_key_ref";
@@ -1705,13 +1705,15 @@ mod tests {
             .await
             .expect("open the isolated external database");
             let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
-            let mut config = phoenix_config::Config::default();
-            config.providers = vec![phoenix_config::ProviderConfig {
-                id: "openai".into(),
-                enabled: true,
-                base_url: "http://127.0.0.1:1/v1".into(),
+            let config = phoenix_config::Config {
+                providers: vec![phoenix_config::ProviderConfig {
+                    id: "openai".into(),
+                    enabled: true,
+                    base_url: "http://127.0.0.1:1/v1".into(),
+                    ..Default::default()
+                }],
                 ..Default::default()
-            }];
+            };
             let models =
                 phoenix_models::build_router(&config, None, None).expect("build the model router");
             let tools =

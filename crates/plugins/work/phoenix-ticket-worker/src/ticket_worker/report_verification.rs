@@ -438,7 +438,8 @@ mod tests {
 
     #[tokio::test]
     async fn tampered_digest_non_terminal_and_missing_assistant_step_fail_closed() {
-        let cases: [(&str, fn(DurableRunReceipt) -> DurableRunReceipt); 4] = [
+        type ReceiptMutator = fn(DurableRunReceipt) -> DurableRunReceipt;
+        let cases: [(&str, ReceiptMutator); 4] = [
             ("does not match the ticket task", tampered_digest),
             ("not in a terminal state", non_terminal),
             ("no assistant step", no_assistant_step),

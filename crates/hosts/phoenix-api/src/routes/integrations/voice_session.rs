@@ -477,8 +477,10 @@ mod tests {
 
     #[test]
     fn socket_addresses_handle_ipv6_and_refuse_credentials_or_unspecified_binds() {
-        let mut config = phoenix_config::ServerConfig::default();
-        config.port = 9009;
+        let mut config = phoenix_config::ServerConfig {
+            port: 9009,
+            ..Default::default()
+        };
         assert_eq!(
             socket_address(&config).unwrap().as_str(),
             "ws://127.0.0.1:9009/api/multimodal/voice"

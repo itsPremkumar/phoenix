@@ -22,7 +22,7 @@ fn block_row(spans: Line, bg: Style, width: usize) -> Line {
 
 #[must_use]
 pub fn render_slash_command(text: &str, theme: &Theme, width: usize) -> Vec<Line> {
-    let bg = theme.bg_style(ThemeBg::UserMessageBg);
+    let bg = theme.bg_style(ThemeBg::UserMessage);
     let paragraphs = source_paragraphs(text, theme);
     let mut rows = vec![vec![Span::styled(" ".repeat(width), bg)]];
     let mut wrapped_any = false;
@@ -138,7 +138,7 @@ mod tests {
     fn echo_styles() -> (Style, Style, Style, Style, Style) {
         let theme = theme();
         let bg = theme
-            .bg_style(ThemeBg::UserMessageBg)
+            .bg_style(ThemeBg::UserMessage)
             .bg
             .expect("the user-message background is set");
         let on_bg = |style: Style| Style::default().bg(bg).patch(style);
@@ -147,7 +147,7 @@ mod tests {
             on_bg(theme.fg_style(ThemeColor::Success)),
             on_bg(theme.fg_style(ThemeColor::MdLink)),
             Style::default().bg(bg),
-            theme.bg_style(ThemeBg::UserMessageBg),
+            theme.bg_style(ThemeBg::UserMessage),
         )
     }
 

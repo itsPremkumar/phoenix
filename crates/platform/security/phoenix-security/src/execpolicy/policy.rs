@@ -89,7 +89,7 @@ impl Policy {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::invalid_pattern`] when `prefix` is empty.
+    /// Returns `Error::invalid_pattern` when `prefix` is empty.
     pub fn add_prefix_rule(&mut self, prefix: &[String], decision: Decision) -> Result<()> {
         let (first_token, rest) = prefix
             .split_first()

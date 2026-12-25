@@ -17,7 +17,7 @@ phoenix-plugin-sdk.workspace = true
 phoenix-utils.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["full"] }
+tokio.workspace = true
 tracing.workspace = true
 anyhow.workspace = true
 # Pinned exactly as the proven agent-inbox-rs client; these crates are alpha.

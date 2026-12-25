@@ -14,8 +14,8 @@ pub(crate) use phoenix_storage_surrealdb::memory_substrate::{RecallOrder, SortKe
 pub use phoenix_storage_surrealdb::memory_substrate::compare_by;
 
 use crate::storage_backend::memory_substrate::{
-    RecallHit as EngineRecallHit, RecallOrder as SubstrateRecallOrder,
-    RecallQuery as SubstrateRecallQuery, RecallWeights as SubstrateRecallWeights,
+    RecallHit as EngineRecallHit, RecallQuery as SubstrateRecallQuery,
+    RecallWeights as SubstrateRecallWeights,
 };
 use crate::storage_backend::{HybridRecallHit, HybridRecallQuery};
 
@@ -144,7 +144,7 @@ impl From<&RecallQuery> for SubstrateRecallQuery {
             about: query.about.clone(),
             valid_from: query.valid_from.clone(),
             valid_until: query.valid_until.clone(),
-            order: SubstrateRecallOrder::from(query.order),
+            order: query.order,
         }
     }
 }
@@ -175,7 +175,7 @@ impl From<&SubstrateRecallQuery> for RecallQuery {
             about: query.about.clone(),
             valid_from: query.valid_from.clone(),
             valid_until: query.valid_until.clone(),
-            order: RecallOrder::from(query.order),
+            order: query.order,
         }
     }
 }
@@ -1120,7 +1120,7 @@ mod tests {
         let canonical = SubstrateRecallQuery::from(&plugin);
         assert_eq!(canonical.limit, 7);
         assert_eq!(canonical.scope.as_deref(), Some("ws"));
-        assert_eq!(canonical.order, SubstrateRecallOrder::SuccessRatio);
+        assert_eq!(canonical.order, RecallOrder::SuccessRatio);
 
         let round_trip = RecallQuery::from(&canonical);
         assert_eq!(round_trip.order, RecallOrder::SuccessRatio);
@@ -1176,7 +1176,7 @@ mod tests {
         };
         let plugin = compare_by(RecallOrder::Recency, &older, &newer);
         let canonical = crate::storage_backend::memory_substrate::compare_by(
-            SubstrateRecallOrder::from(RecallOrder::Recency),
+            RecallOrder::Recency,
             &older,
             &newer,
         );

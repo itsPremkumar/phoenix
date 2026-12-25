@@ -618,18 +618,18 @@ async fn create_job(
                     }
                 };
                 drop(queue_permit);
-                run_background_job(
-                    worker_tools,
-                    worker_ledger,
-                    worker_id.clone(),
+                run_background_job(BackgroundJobRequest {
+                    tools: worker_tools,
+                    ledger: worker_ledger,
+                    job_id: worker_id.clone(),
                     owner_id,
-                    worker_program,
-                    worker_args,
-                    worker_env,
+                    program: worker_program,
+                    args: worker_args,
+                    env: worker_env,
                     working_dir,
                     timeout_seconds,
                     cancellation,
-                )
+                })
                 .await;
                 remove_job_cancellation(&cancellation_registry, &worker_id);
                 drop(execution_permit);
@@ -2738,7 +2738,7 @@ fn job_result_json(record: &phoenix_storage_surrealdb::LedgerRecord) -> Value {
     })
 }
 
-async fn run_background_job(
+struct BackgroundJobRequest {
     tools: ToolRegistry,
     ledger: std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
     job_id: String,
@@ -2749,7 +2749,21 @@ async fn run_background_job(
     working_dir: Option<String>,
     timeout_seconds: u64,
     cancellation: CancellationToken,
-) {
+}
+
+async fn run_background_job(request: BackgroundJobRequest) {
+    let BackgroundJobRequest {
+        tools,
+        ledger,
+        job_id,
+        owner_id,
+        program,
+        args,
+        env,
+        working_dir,
+        timeout_seconds,
+        cancellation,
+    } = request;
     let started = Instant::now();
     if cancellation.is_cancelled() {
         return;
@@ -2935,6 +2949,51 @@ fn truncate_job_output(output: &mut String, max_bytes: usize) {
         boundary -= 1;
     }
     output.truncate(boundary);
+}
+
+async fn job_logs(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(job_id): Path<String>,
+) -> Response {
+    if !job_permission(&state, &principal, Action::Read) {
+        return job_authorization_error(&principal);
+    }
+    crate::routes::require_ledger!(ledger, &state, &principal);
+    match load(&ledger, BACKGROUND_JOB, &job_id).await {
+        Ok(job) => ok(json!({
+            "job_id": job_id,
+            "status": job.state,
+            "exit_code": job.body.get("exit_code").cloned().unwrap_or(json!(0)),
+            "stdout": job.body.get("stdout").cloned().unwrap_or(json!("")),
+            "stderr": job.body.get("stderr").cloned().unwrap_or(json!("")),
+            "execution_seconds": job.body.get("execution_seconds").cloned().unwrap_or(json!(0.0)),
+        })),
+        Err(response) => response,
+    }
+}
+async fn read_archive(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((thread_id, run_id)): Path<(String, String)>,
+) -> Response {
+    crate::routes::require_ledger!(ledger, &state, &principal);
+    let id = format!("{thread_id}:{run_id}");
+    match ledger.get(ARTIFACT_ARCHIVE, &id).await {
+        Ok(Some(record)) => ok(json!({
+            "thread_id": thread_id,
+            "run_id": run_id,
+            "state": record.state,
+            "archive": record_json(&record),
+        })),
+        Ok(None) => ok(json!({
+            "thread_id": thread_id,
+            "run_id": run_id,
+            "state": "not_archived",
+            "archive": Value::Null,
+        })),
+        Err(error) => map_error(error),
+    }
 }
 
 #[cfg(test)]
@@ -3180,50 +3239,5 @@ mod background_job_tests {
             false,
             true
         ));
-    }
-}
-
-async fn job_logs(
-    State(state): State<AppState>,
-    principal: Principal,
-    Path(job_id): Path<String>,
-) -> Response {
-    if !job_permission(&state, &principal, Action::Read) {
-        return job_authorization_error(&principal);
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
-    match load(&ledger, BACKGROUND_JOB, &job_id).await {
-        Ok(job) => ok(json!({
-            "job_id": job_id,
-            "status": job.state,
-            "exit_code": job.body.get("exit_code").cloned().unwrap_or(json!(0)),
-            "stdout": job.body.get("stdout").cloned().unwrap_or(json!("")),
-            "stderr": job.body.get("stderr").cloned().unwrap_or(json!("")),
-            "execution_seconds": job.body.get("execution_seconds").cloned().unwrap_or(json!(0.0)),
-        })),
-        Err(response) => response,
-    }
-}
-async fn read_archive(
-    State(state): State<AppState>,
-    principal: Principal,
-    Path((thread_id, run_id)): Path<(String, String)>,
-) -> Response {
-    crate::routes::require_ledger!(ledger, &state, &principal);
-    let id = format!("{thread_id}:{run_id}");
-    match ledger.get(ARTIFACT_ARCHIVE, &id).await {
-        Ok(Some(record)) => ok(json!({
-            "thread_id": thread_id,
-            "run_id": run_id,
-            "state": record.state,
-            "archive": record_json(&record),
-        })),
-        Ok(None) => ok(json!({
-            "thread_id": thread_id,
-            "run_id": run_id,
-            "state": "not_archived",
-            "archive": Value::Null,
-        })),
-        Err(error) => map_error(error),
     }
 }

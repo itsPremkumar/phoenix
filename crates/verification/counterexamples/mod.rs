@@ -93,7 +93,7 @@ impl CounterexampleRepository {
         match std::fs::read_dir(dir) {
             Ok(entries) => entries
                 .filter_map(|e| e.ok())
-                .filter(|e| e.path().extension().map_or(false, |ext| ext == "json"))
+                .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
                 .map(|e| e.file_name().to_string_lossy().to_string())
                 .collect(),
             Err(_) => Vec::new(),
@@ -104,7 +104,7 @@ impl CounterexampleRepository {
     ///
     /// This generates a cargo test that will fail when the counterexample
     /// inputs still violate the property, and pass once the bug is fixed.
-    pub fn into_regression_test(&self, counterexample_id: &str) -> Option<RegressionTest> {
+    pub fn to_regression_test(&self, counterexample_id: &str) -> Option<RegressionTest> {
         let ce = self.counterexamples.get(counterexample_id)?;
         Some(RegressionTest {
             name: format!("{}_no_counterexample", counterexample_id),
@@ -113,10 +113,10 @@ impl CounterexampleRepository {
             // verification tool and property
             test_code: "// Regression test for counterexample: {}\n// Violation: {}\n// Inputs: {}\n#[test]\nfn {}_regression() {\n    // This test will be made concrete by the verification integration\n    // assert!(!property_holds({}));\n}\n"
                 .to_string()
-                .replace("{}", &counterexample_id)
+                .replace("{}", counterexample_id)
                 .replace("{}", &ce.violated_property)
                 .replace("{}", &ce.violating_inputs.join(", "))
-                .replace("{}", &counterexample_id)
+                .replace("{}", counterexample_id)
                 .replace("{}", &ce.violating_inputs.join(", ")),
         })
     }
@@ -149,21 +149,19 @@ impl CounterexampleRepository {
     pub fn cleanup_old(&mut self, max_age_seconds: u64) -> anyhow::Result<()> {
         let now = SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
+            .unwrap_or_default()
             .as_secs();
 
         let to_remove: Vec<String> = self
             .counterexamples
             .iter()
             .filter(|(_, ce)| {
-                let age = now
-                    .checked_sub(
-                        ce.timestamp
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_secs(),
-                    )
-                    .unwrap_or(0);
+                let age = now.saturating_sub(
+                    ce.timestamp
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs(),
+                );
 
                 age > max_age_seconds
             })
@@ -295,7 +293,7 @@ mod tests {
         };
 
         repo.store_counterexample(&ce).unwrap();
-        let regression = repo.into_regression_test("ce-002");
+        let regression = repo.to_regression_test("ce-002");
         assert!(regression.is_some());
         let rt = regression.unwrap();
         assert!(rt.test_code.contains("ce-002"));

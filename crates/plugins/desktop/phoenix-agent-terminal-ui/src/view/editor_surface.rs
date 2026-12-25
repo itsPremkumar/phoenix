@@ -165,7 +165,7 @@ pub(crate) fn overlay(editor: &Editor, theme: &Theme, width: usize) -> Vec<Line>
     let Some(state) = editor.autocomplete_state() else {
         return Vec::new();
     };
-    let bg = theme.bg_style(ThemeBg::ToolPanelBg);
+    let bg = theme.bg_style(ThemeBg::ToolPanel);
     let selection = theme.soft_selection_style();
     let padding_x = 2usize;
     let prompt_width = str_width(editor.bash_prompt_prefix().unwrap_or("> "));

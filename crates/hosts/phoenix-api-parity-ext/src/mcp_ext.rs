@@ -51,9 +51,7 @@ fn server_record(server: &Value) -> Result<(String, Value), Response> {
         Some(name) if !name.trim().is_empty() => name.trim().to_owned(),
         _ => return Err(bad("every server needs a `name`")),
     };
-    if let Err(response) = reject_secrets(server) {
-        return Err(response);
-    }
+    reject_secrets(server)?;
     let record = json!({
         "name": name,
         "transport": server.get("transport").cloned().unwrap_or(json!("stdio")),
@@ -126,14 +124,13 @@ async fn apply(
     if allow_delete {
         let existing = ledger.list(SERVER, None, 200).await.map_err(map_error)?;
         for record in existing {
-            if !written.iter().any(|name| name == &record.record_id) {
-                if ledger
+            if !written.iter().any(|name| name == &record.record_id)
+                && ledger
                     .delete(SERVER, &record.record_id)
                     .await
                     .map_err(map_error)?
-                {
-                    removed.push(record.record_id);
-                }
+            {
+                removed.push(record.record_id);
             }
         }
     }

@@ -64,7 +64,7 @@ pub fn configured_superagent(host: &phoenix_config::Config) -> Result<Superagent
     } else {
         host.security.workspace_roots.clone()
     };
-    let root = if config.repo_root == PathBuf::from(".") {
+    let root = if config.repo_root == Path::new(".") {
         allowed[0].clone()
     } else {
         config.repo_root.clone()
@@ -306,7 +306,7 @@ pub async fn compose_superagent(
             let scoped_repository = repository.for_scope(scope)?;
             let mut instance = settings.clone();
             instance.projects.clear();
-            instance.repo_root = if project.root == PathBuf::from(".") {
+            instance.repo_root = if project.root == Path::new(".") {
                 settings.repo_root.clone()
             } else {
                 project.root.clone()
@@ -507,7 +507,7 @@ impl ServerSuperagentAssignmentExecutor {
             Duration::from_secs(self.config.limits.prepare_timeout_seconds.min(600)),
         )
         .await?;
-        if PathBuf::from(&ticket.work_directory) != root {
+        if Path::new(&ticket.work_directory) != root.as_path() {
             return Err("prepared checkout differs from the ticket's sealed directory".into());
         }
         let thread_id = self.thread_id(&ticket.id)?;
@@ -739,9 +739,7 @@ impl ServerSuperagentAssignmentExecutor {
                 source: format!("run:{}:attestation:{}", run.id, output.message_id),
                 scope: String::new(),
                 detail: bounded_text(
-                    &format!(
-                        "attested by the agent's textual result; no independent acceptance command is configured"
-                    ),
+                    "attested by the agent's textual result; no independent acceptance command is configured",
                     400,
                 ),
                 recorded_at: chrono::Utc::now().timestamp(),

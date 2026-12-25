@@ -80,7 +80,7 @@ impl WorkflowRun<'_> {
                 .unwrap_or_else(|| "workflow".into()),
         );
         if let Some(preset) = preset {
-            request = request.as_preset(preset);
+            request = request.with_preset(preset);
         }
         self.gate.spawn_child(self.ctx, request).await
     }
@@ -613,10 +613,8 @@ impl WorkflowPattern for EvaluatorOptimizer {
                 .await?;
             let verdict = run
                 .spawn_worker(
-                    &format!(
-                        "Evaluate this answer against the goal. Answer with one JSON object: \
-                         {{\"pass\": true|false, \"feedback\": \"<what to fix>\"}}"
-                    ),
+                    "Evaluate this answer against the goal. Answer with one JSON object: \
+                     {\"pass\": true|false, \"feedback\": \"<what to fix>\"}",
                     &run.base_context(&format!(
                         "Goal: {}\n\nAnswer:\n{}",
                         run.ctx.request.goal,
@@ -908,10 +906,8 @@ impl WorkflowPattern for Debate {
             .collect();
         let judge = run
             .spawn_worker(
-                &format!(
-                    "Judge the debate. Answer with one JSON object: {{\"winner\": <debater \
-                     number>, \"verdict\": \"<why>\"}}"
-                ),
+                "Judge the debate. Answer with one JSON object: {\"winner\": <debater \
+                 number>, \"verdict\": \"<why>\"}",
                 &run.base_context(&transcript.join("\n\n")),
                 Some(&run.preset_or("judge_preset", JUDGE_PRESET)),
             )
@@ -984,10 +980,8 @@ impl WorkflowPattern for Voting {
             .collect();
         let judge = run
             .spawn_worker(
-                &format!(
-                    "Pick the most reliable answer. Answer with one JSON object: \
-                     {{\"winner\": <answer number>, \"reason\": \"<why>\"}}"
-                ),
+                "Pick the most reliable answer. Answer with one JSON object: \
+                 {\"winner\": <answer number>, \"reason\": \"<why>\"}",
                 &run.base_context(&ballot.join("\n\n")),
                 Some(&run.preset_or("judge_preset", JUDGE_PRESET)),
             )
@@ -1247,16 +1241,14 @@ impl WorkflowPattern for Blackboard {
                     )
                     .await?;
                 if !board.trim().is_empty() {
-                    board.push_str("\n");
+                    board.push('\n');
                 }
                 board.push_str(reply.answer.trim());
             }
             let moderator = run
                 .spawn_worker(
-                    &format!(
-                        "Does the board answer the goal completely? Answer with one JSON object: \
-                         {{\\\"done\\\": true|false, \\\"missing\\\": \\\"<gaps, if any>\\\"}}"
-                    ),
+                    "Does the board answer the goal completely? Answer with one JSON object: \
+                     {\\\"done\\\": true|false, \\\"missing\\\": \\\"<gaps, if any>\\\"}",
                     &run.base_context(&format!(
                         "Goal: {}\nBoard:\n{}",
                         run.ctx.request.goal, board
@@ -1309,7 +1301,7 @@ impl WorkflowPattern for Reflexion {
         for pass in 1..=passes {
             let critique = run
                 .spawn_worker(
-                    &format!("Critique this answer and list concrete fixes"),
+                    "Critique this answer and list concrete fixes",
                     &run.base_context(&format!(
                         "Goal: {}\nAnswer:\n{}",
                         run.ctx.request.goal,
@@ -1387,9 +1379,9 @@ impl WorkflowPattern for DagWorkflow {
         let mut by_id: BTreeMap<String, DagNode> = BTreeMap::new();
         for node in nodes {
             if by_id.insert(node.id.clone(), node).is_some() {
-                return Err(SubagentError::InvalidRequest(format!(
-                    "the dag has a duplicate node id"
-                )));
+                return Err(SubagentError::InvalidRequest(
+                    "the dag has a duplicate node id".to_string(),
+                ));
             }
         }
         for node in by_id.values() {
@@ -1605,7 +1597,7 @@ mod tests {
             request.parameters.insert(key.into(), value);
         }
         ChildContext {
-            run_id: run_id.clone(),
+            run_id,
             request,
             spec: ResolvedSpec {
                 preset_id: None,

@@ -46,7 +46,7 @@ pub const SYSTEM_NOTICE_KINDS: &[&str] = &["system_ack", "system_notice", "bot_t
 
 /// Whether a stored room row kind is a system notice rather than a message.
 pub fn is_system_notice(kind: &str) -> bool {
-    SYSTEM_NOTICE_KINDS.iter().any(|notice| *notice == kind)
+    SYSTEM_NOTICE_KINDS.contains(&kind)
 }
 
 /// Whether the message explicitly asks to share with every active member.

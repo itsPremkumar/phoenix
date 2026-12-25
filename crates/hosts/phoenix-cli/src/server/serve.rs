@@ -864,7 +864,7 @@ async fn run_startup(
     // exactly-once admission as the mention handler, so it keeps its own handle.
     let messages_repo_for_turns = messages_repo.clone();
     let msg_repo_for_events = messages_repo.clone();
-    let broadcaster: Arc<dyn Fn(&str, &str, &str) + Send + Sync> =
+    let broadcaster: phoenix_projects::services::project_service::EventBroadcaster =
         Arc::new(move |room, sender, content| {
             let repo = msg_repo_for_events.clone();
             let r = room.to_string();
@@ -2075,7 +2075,7 @@ async fn run_startup(
         autopilot: autopilot_engine.clone(),
         durable: durable_harness
             .clone()
-            .map(|harness| phoenix_durable_api::DurableState::new(harness)),
+            .map(phoenix_durable_api::DurableState::new),
         // The boot coordinator is the single runtime-config authority: the
         // API adapter reads its snapshot so watcher and admin-API reloads
         // reach routes without a restart.
@@ -2608,13 +2608,12 @@ fn build_automation_executor_with_repositories(
         .workspace_roots
         .first()
         .map(|root| root.display().to_string());
-    let executor = std::sync::Arc::new(crate::automation_runtime::RuntimeExecutor::new(
+    std::sync::Arc::new(crate::automation_runtime::RuntimeExecutor::new(
         store.clone(),
         agent,
         tools,
         workspace,
-    ));
-    executor
+    ))
 }
 
 // A worker that survives this long has recovered; the next failure starts at
@@ -5181,7 +5180,7 @@ mod startup_phase_tests {
     /// captured so far. Must run before driving a tracker so its callsites
     /// are interested in this subscriber.
     fn captured_startup_events() -> Vec<CapturedEvent> {
-        let capture = STARTUP_EVENT_CAPTURE.get_or_init(|| StartupEventCapture::default());
+        let capture = STARTUP_EVENT_CAPTURE.get_or_init(StartupEventCapture::default);
         let _ = tracing::subscriber::set_global_default(capture.clone());
         // Sibling tests may have evaluated tracing callsites before this
         // subscriber existed; force interest to re-evaluate.
@@ -5363,8 +5362,10 @@ mod scheduled_jobs_worker_tests {
             .await
             .expect("SurrealDB test repositories");
         let store = repositories.store_for_owner(owner);
-        let mut config = phoenix_config::Config::default();
-        config.default_model = Some("scheduled-worker-model".into());
+        let mut config = phoenix_config::Config {
+            default_model: Some("scheduled-worker-model".into()),
+            ..phoenix_config::Config::default()
+        };
         config.providers.push(phoenix_config::ProviderConfig {
             id: "scheduled-worker-test".into(),
             kind: ProviderKind::OpenAiCompatible,
@@ -5538,8 +5539,10 @@ mod scheduled_jobs_worker_tests {
             .expect("SurrealDB test repositories");
         let store = repositories.store_for_owner(owner);
         let started = Arc::new(tokio::sync::Notify::new());
-        let mut config = phoenix_config::Config::default();
-        config.default_model = Some("scheduled-worker-stalled-model".into());
+        let mut config = phoenix_config::Config {
+            default_model: Some("scheduled-worker-stalled-model".into()),
+            ..phoenix_config::Config::default()
+        };
         config.providers.push(phoenix_config::ProviderConfig {
             id: "scheduled-worker-stalled-test".into(),
             kind: ProviderKind::OpenAiCompatible,

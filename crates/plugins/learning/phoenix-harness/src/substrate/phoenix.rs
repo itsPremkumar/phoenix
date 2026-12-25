@@ -816,6 +816,6 @@ mod tests {
         drop(guard);
 
         let retry = RunStatusGuard::begin(dir.path(), "run-6");
-        assert!(matches!(&retry, Ok(_)), "{retry:?}");
+        assert!(retry.is_ok(), "{retry:?}");
     }
 }

@@ -945,8 +945,10 @@ mod tests {
         };
         b.models = vec!["bm".to_string()];
         state.providers.insert("b".to_string(), b);
-        let mut c = FreeProviderState::default();
-        c.models = vec!["cm".to_string()];
+        let c = FreeProviderState {
+            models: vec!["cm".to_string()],
+            ..Default::default()
+        };
         state.providers.insert("c".to_string(), c);
         let order = order(&["a", "b", "c"]);
         let pairs = state
@@ -995,8 +997,10 @@ mod tests {
     #[test]
     fn a_targeted_model_prefix_selects_the_provider() {
         let mut state = FreeRouterState::default();
-        let mut a = FreeProviderState::default();
-        a.models = vec!["am".to_string(), "am2".to_string()];
+        let a = FreeProviderState {
+            models: vec!["am".to_string(), "am2".to_string()],
+            ..Default::default()
+        };
         state.providers.insert("a".to_string(), a);
         let order = order(&["a"]);
         let pairs = state

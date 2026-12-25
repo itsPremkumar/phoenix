@@ -394,14 +394,16 @@ pub fn router_with_extras(
                     headers,
                     request,
                     next,
-                    static_token.as_deref().unwrap_or_default(),
-                    middleware_auth,
-                    middleware_ownership,
-                    middleware_groups,
-                    middleware_admin_groups,
-                    auth_enabled,
-                    middleware_tickets,
-                    middleware_origin_policy,
+                    AuthenticateContext {
+                        static_token: static_token.as_deref().unwrap_or_default(),
+                        auth: middleware_auth,
+                        ownership_repository: middleware_ownership,
+                        group_repository: middleware_groups,
+                        admin_group_repository: middleware_admin_groups,
+                        auth_enabled,
+                        voice_tickets: middleware_tickets,
+                        browser_origin_policy: middleware_origin_policy,
+                    },
                 )
                 .await;
                 // FE-13: mark every response the API auth layer handled. The
@@ -1553,21 +1555,34 @@ async fn reject_unauthenticated_api_fallback(
     unauthorized(detail, &path, &request_id)
 }
 
+struct AuthenticateContext<'a> {
+    static_token: &'a str,
+    auth: AuthService,
+    ownership_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>,
+    group_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>,
+    admin_group_repository:
+        std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphAdminRepository>,
+    auth_enabled: bool,
+    voice_tickets: routes::voice_session::VoiceTickets,
+    browser_origin_policy: std::sync::Arc<phoenix_config::ServerConfig>,
+}
+
 async fn authenticate(
     headers: HeaderMap,
     mut request: axum::extract::Request,
     next: Next,
-    static_token: &str,
-    auth: AuthService,
-    ownership_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>,
-    group_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>,
-    admin_group_repository: std::sync::Arc<
-        dyn phoenix_storage_surrealdb::GroupGraphAdminRepository,
-    >,
-    auth_enabled: bool,
-    voice_tickets: routes::voice_session::VoiceTickets,
-    browser_origin_policy: std::sync::Arc<phoenix_config::ServerConfig>,
+    ctx: AuthenticateContext<'_>,
 ) -> Response {
+    let AuthenticateContext {
+        static_token,
+        auth,
+        ownership_repository,
+        group_repository,
+        admin_group_repository,
+        auth_enabled,
+        voice_tickets,
+        browser_origin_policy,
+    } = ctx;
     let path = request
         .extensions()
         .get::<axum::extract::OriginalUri>()
@@ -1644,116 +1659,114 @@ async fn authenticate(
         }
     };
 
-    if is_credentialed && !is_preflight {
-        if !is_public_auth_route(&path) && !is_probe {
-            let authenticated = principal.is_authenticated();
-            if auth_enabled && !authenticated {
-                return unauthorized("authentication required", &path, &request_id);
-            }
-            if !auth_enabled && !static_token.is_empty() && !authenticated {
-                return unauthorized("valid bearer token required", &path, &request_id);
-            }
+    if is_credentialed && !is_preflight && !is_public_auth_route(&path) && !is_probe {
+        let authenticated = principal.is_authenticated();
+        if auth_enabled && !authenticated {
+            return unauthorized("authentication required", &path, &request_id);
+        }
+        if !auth_enabled && !static_token.is_empty() && !authenticated {
+            return unauthorized("valid bearer token required", &path, &request_id);
+        }
 
-            match ownership::check(ownership_repository.as_ref(), &principal, &path).await {
-                ownership::OwnershipVerdict::Allowed => {}
-                ownership::OwnershipVerdict::Forbidden => {
-                    return api_error(
-                        StatusCode::FORBIDDEN,
-                        "this resource belongs to another account",
-                    );
-                }
-                ownership::OwnershipVerdict::NotFound => {}
-                ownership::OwnershipVerdict::Unavailable => {
-                    return api_error(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "ownership authorization is unavailable",
-                    );
-                }
+        match ownership::check(ownership_repository.as_ref(), &principal, &path).await {
+            ownership::OwnershipVerdict::Allowed => {}
+            ownership::OwnershipVerdict::Forbidden => {
+                return api_error(
+                    StatusCode::FORBIDDEN,
+                    "this resource belongs to another account",
+                );
             }
+            ownership::OwnershipVerdict::NotFound => {}
+            ownership::OwnershipVerdict::Unavailable => {
+                return api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "ownership authorization is unavailable",
+                );
+            }
+        }
 
-            // Group routes are spread across several route crates and resolve
-            // rooms by name only. Without an owner check here, a tenant could
-            // read or mutate another tenant's room and its SSE stream.
-            let is_group_route = path == "/api/groups" || path.starts_with("/api/groups/");
-            if is_group_route {
-                // The room handlers do not call `require_permission` themselves,
-                // so a read-only principal could otherwise post messages and
-                // change room state.
-                let action = if matches!(
-                    *request.method(),
-                    Method::GET | Method::HEAD | Method::OPTIONS
-                ) {
-                    phoenix_security::identity::Action::Read
-                } else {
-                    phoenix_security::identity::Action::Write
-                };
-                if let Err(error) = auth.require(
-                    &principal,
-                    phoenix_security::identity::Permission::new(
-                        phoenix_security::identity::Resource::Groups,
-                        action,
+        // Group routes are spread across several route crates and resolve
+        // rooms by name only. Without an owner check here, a tenant could
+        // read or mutate another tenant's room and its SSE stream.
+        let is_group_route = path == "/api/groups" || path.starts_with("/api/groups/");
+        if is_group_route {
+            // The room handlers do not call `require_permission` themselves,
+            // so a read-only principal could otherwise post messages and
+            // change room state.
+            let action = if matches!(
+                *request.method(),
+                Method::GET | Method::HEAD | Method::OPTIONS
+            ) {
+                phoenix_security::identity::Action::Read
+            } else {
+                phoenix_security::identity::Action::Write
+            };
+            if let Err(error) = auth.require(
+                &principal,
+                phoenix_security::identity::Permission::new(
+                    phoenix_security::identity::Resource::Groups,
+                    action,
+                ),
+            ) {
+                return api_error(
+                    StatusCode::FORBIDDEN,
+                    format!(
+                        "groups:{action} permission is required: {}",
+                        error.public_message()
                     ),
-                ) {
-                    return api_error(
-                        StatusCode::FORBIDDEN,
-                        &format!(
-                            "groups:{action} permission is required: {}",
-                            error.public_message()
-                        ),
-                    );
-                }
-                if let Some(room) = group_name_from_path(&path) {
-                    let owner = memory_owner_for_principal(&principal);
-                    match resolve_group_room(group_repository.as_ref(), &room, &owner).await {
-                        Ok(Some(group)) => {
-                            request
-                                .extensions_mut()
-                                .insert(phoenix_api_kernel::AuthorizedGroupRoom(group));
-                        }
-                        Ok(None) => {
-                            // Rows written before owner scoping have no owner;
-                            // keep them readable instead of breaking installs.
-                            // This is an installation-level lookup, so it goes
-                            // through the capability-gated admin binding instead
-                            // of the owner-scoped repository used above.
-                            #[allow(deprecated)]
-                            let legacy = match phoenix_storage_surrealdb::GroupGraphAdminRepository::get_group_by_name(
-                                admin_group_repository.as_ref(),
-                                &room,
-                            )
-                            .await
-                            {
-                                Ok(group) => group.filter(|group| group.owner_id.is_none()),
-                                Err(error) => {
-                                    return api_error(
-                                        StatusCode::INTERNAL_SERVER_ERROR,
-                                        format!(
-                                            "group authorization is unavailable: {}",
-                                            error.public_message()
-                                        ),
-                                    );
-                                }
-                            };
-                            match legacy {
-                                Some(group) => {
-                                    request
-                                        .extensions_mut()
-                                        .insert(phoenix_api_kernel::AuthorizedGroupRoom(group));
-                                }
-                                None => {
-                                    return api_error(StatusCode::NOT_FOUND, "group not found");
-                                }
+                );
+            }
+            if let Some(room) = group_name_from_path(&path) {
+                let owner = memory_owner_for_principal(&principal);
+                match resolve_group_room(group_repository.as_ref(), &room, &owner).await {
+                    Ok(Some(group)) => {
+                        request
+                            .extensions_mut()
+                            .insert(phoenix_api_kernel::AuthorizedGroupRoom(group));
+                    }
+                    Ok(None) => {
+                        // Rows written before owner scoping have no owner;
+                        // keep them readable instead of breaking installs.
+                        // This is an installation-level lookup, so it goes
+                        // through the capability-gated admin binding instead
+                        // of the owner-scoped repository used above.
+                        #[allow(deprecated)]
+                        let legacy = match phoenix_storage_surrealdb::GroupGraphAdminRepository::get_group_by_name(
+                            admin_group_repository.as_ref(),
+                            &room,
+                        )
+                        .await
+                        {
+                            Ok(group) => group.filter(|group| group.owner_id.is_none()),
+                            Err(error) => {
+                                return api_error(
+                                    StatusCode::INTERNAL_SERVER_ERROR,
+                                    format!(
+                                        "group authorization is unavailable: {}",
+                                        error.public_message()
+                                    ),
+                                );
+                            }
+                        };
+                        match legacy {
+                            Some(group) => {
+                                request
+                                    .extensions_mut()
+                                    .insert(phoenix_api_kernel::AuthorizedGroupRoom(group));
+                            }
+                            None => {
+                                return api_error(StatusCode::NOT_FOUND, "group not found");
                             }
                         }
-                        Err(error) => {
-                            return api_error(
-                                StatusCode::INTERNAL_SERVER_ERROR,
-                                &format!(
-                                    "group authorization is unavailable: {}",
-                                    error.public_message()
-                                ),
-                            );
-                        }
+                    }
+                    Err(error) => {
+                        return api_error(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            format!(
+                                "group authorization is unavailable: {}",
+                                error.public_message()
+                            ),
+                        );
                     }
                 }
             }
@@ -2480,11 +2493,7 @@ async fn saved_provider_models(
             .get("api_key_env")
             .and_then(Value::as_str)
             .into_iter()
-            .chain(
-                catalog_entry
-                    .and_then(|entry| entry.key_env.as_deref())
-                    .into_iter(),
-            )
+            .chain(catalog_entry.and_then(|entry| entry.key_env.as_deref()))
             .chain(
                 profile
                     .into_iter()
@@ -3005,16 +3014,16 @@ async fn create_memory(
         state.memory.clone()
     };
     let id = match memory
-        .add_with_source(
-            request.kind.as_str(),
-            "workspace",
-            request.content,
-            request.summary,
-            &tags,
-            request.confidence,
-            request.salience,
-            "operator_api",
-        )
+        .add_with_source(phoenix_memory::MemoryAddInput {
+            kind: request.kind.as_str().to_string(),
+            scope: "workspace".to_string(),
+            content: request.content,
+            summary: request.summary,
+            tags: &tags,
+            confidence: request.confidence,
+            salience: request.salience,
+            source_kind: "operator_api",
+        })
         .await
     {
         Ok(id) => id,
@@ -3063,7 +3072,7 @@ async fn delete_memory(
     };
     match memory.get(&memory_id).await {
         Ok(None) => api_error(StatusCode::NOT_FOUND, "memory not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
         Ok(Some(_)) => match memory.forget(&memory_id).await {
             Ok(()) => StatusCode::NO_CONTENT.into_response(),
             Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -8028,9 +8037,11 @@ mod tests {
             )
             .await
             .unwrap();
-        let mut extras = Extras::default();
-        extras.scheduled_job_repository = Some(repository.clone());
-        extras.identity_repository = Some(identity_repository);
+        let extras = Extras {
+            scheduled_job_repository: Some(repository.clone()),
+            identity_repository: Some(identity_repository),
+            ..Default::default()
+        };
         let directory = tempdir().unwrap();
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
         let models = build_router(&config, None, None).unwrap();
@@ -8928,19 +8939,21 @@ mod tests {
             })
             .await
             .unwrap();
-        let mut config = Config::default();
-        config.default_model = Some("api-plan-model".into());
-        config.providers.push(phoenix_config::ProviderConfig {
-            id: "api-plan".into(),
-            kind: ProviderKind::OpenAiCompatible,
+        let config = Config {
+            default_model: Some("api-plan-model".into()),
+            providers: vec![phoenix_config::ProviderConfig {
+                id: "api-plan".into(),
+                kind: ProviderKind::OpenAiCompatible,
+                ..Default::default()
+            }],
+            models: vec![phoenix_config::ModelConfig {
+                id: "api-plan-model".into(),
+                provider: "api-plan".into(),
+                model: "test-model".into(),
+                ..Default::default()
+            }],
             ..Default::default()
-        });
-        config.models.push(phoenix_config::ModelConfig {
-            id: "api-plan-model".into(),
-            provider: "api-plan".into(),
-            model: "test-model".into(),
-            ..Default::default()
-        });
+        };
         let registry = ModelRegistry::build(&config.models, &config.providers);
         let models = ModelRouter::new(
             vec![std::sync::Arc::new(ApiPlanProvider)],
@@ -9031,21 +9044,24 @@ mod tests {
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
         let thread_id = ThreadId::new();
         store.create_thread(thread_id, None, None).await.unwrap();
-        let mut config = Config::default();
-        config.default_model = Some("api-default-model".into());
-        config.providers.push(phoenix_config::ProviderConfig {
-            id: "api-stream".into(),
-            kind: ProviderKind::OpenAiCompatible,
-            ..Default::default()
-        });
-        for model_id in ["api-default-model", "api-stream-model"] {
-            config.models.push(phoenix_config::ModelConfig {
-                id: model_id.into(),
-                provider: "api-stream".into(),
-                model: model_id.into(),
+        let config = Config {
+            default_model: Some("api-default-model".into()),
+            providers: vec![phoenix_config::ProviderConfig {
+                id: "api-stream".into(),
+                kind: ProviderKind::OpenAiCompatible,
                 ..Default::default()
-            });
-        }
+            }],
+            models: ["api-default-model", "api-stream-model"]
+                .into_iter()
+                .map(|model_id| phoenix_config::ModelConfig {
+                    id: model_id.into(),
+                    provider: "api-stream".into(),
+                    model: model_id.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
         let registry = ModelRegistry::build(&config.models, &config.providers);
         let models = ModelRouter::new(
             vec![std::sync::Arc::new(ApiStreamingProvider)],
@@ -9194,21 +9210,24 @@ mod tests {
         let store = isolated_store().await;
         let thread_id = ThreadId::new();
         store.create_thread(thread_id, None, None).await.unwrap();
-        let mut config = Config::default();
-        config.default_model = Some("usage-default".into());
-        config.providers.push(phoenix_config::ProviderConfig {
-            id: "api-usage".into(),
-            kind: ProviderKind::OpenAiCompatible,
-            ..Default::default()
-        });
-        for model_id in ["usage-default", "usage-model"] {
-            config.models.push(phoenix_config::ModelConfig {
-                id: model_id.into(),
-                provider: "api-usage".into(),
-                model: model_id.into(),
+        let config = Config {
+            default_model: Some("usage-default".into()),
+            providers: vec![phoenix_config::ProviderConfig {
+                id: "api-usage".into(),
+                kind: ProviderKind::OpenAiCompatible,
                 ..Default::default()
-            });
-        }
+            }],
+            models: ["usage-default", "usage-model"]
+                .into_iter()
+                .map(|model_id| phoenix_config::ModelConfig {
+                    id: model_id.into(),
+                    provider: "api-usage".into(),
+                    model: model_id.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
         let registry = ModelRegistry::build(&config.models, &config.providers);
         let models = ModelRouter::new(
             vec![std::sync::Arc::new(UsageStreamingProvider)],
@@ -9353,19 +9372,21 @@ mod tests {
         let thread_id = ThreadId::new();
         store.create_thread(thread_id, None, None).await.unwrap();
         let gate = std::sync::Arc::new(tokio::sync::Notify::new());
-        let mut config = Config::default();
-        config.default_model = Some("gated-model".into());
-        config.providers.push(phoenix_config::ProviderConfig {
-            id: "api-gated".into(),
-            kind: ProviderKind::OpenAiCompatible,
+        let config = Config {
+            default_model: Some("gated-model".into()),
+            providers: vec![phoenix_config::ProviderConfig {
+                id: "api-gated".into(),
+                kind: ProviderKind::OpenAiCompatible,
+                ..Default::default()
+            }],
+            models: vec![phoenix_config::ModelConfig {
+                id: "gated-model".into(),
+                provider: "api-gated".into(),
+                model: "gated-model".into(),
+                ..Default::default()
+            }],
             ..Default::default()
-        });
-        config.models.push(phoenix_config::ModelConfig {
-            id: "gated-model".into(),
-            provider: "api-gated".into(),
-            model: "gated-model".into(),
-            ..Default::default()
-        });
+        };
         let registry = ModelRegistry::build(&config.models, &config.providers);
         let models = ModelRouter::new(
             vec![std::sync::Arc::new(GatedStreamingProvider {
@@ -9469,21 +9490,24 @@ mod tests {
         let store = isolated_store().await;
         let thread_id = ThreadId::new();
         store.create_thread(thread_id, None, None).await.unwrap();
-        let mut config = Config::default();
-        config.default_model = Some("replay-default".into());
-        config.providers.push(phoenix_config::ProviderConfig {
-            id: "api-usage".into(),
-            kind: ProviderKind::OpenAiCompatible,
-            ..Default::default()
-        });
-        for model_id in ["replay-default", "replay-model"] {
-            config.models.push(phoenix_config::ModelConfig {
-                id: model_id.into(),
-                provider: "api-usage".into(),
-                model: model_id.into(),
+        let config = Config {
+            default_model: Some("replay-default".into()),
+            providers: vec![phoenix_config::ProviderConfig {
+                id: "api-usage".into(),
+                kind: ProviderKind::OpenAiCompatible,
                 ..Default::default()
-            });
-        }
+            }],
+            models: ["replay-default", "replay-model"]
+                .into_iter()
+                .map(|model_id| phoenix_config::ModelConfig {
+                    id: model_id.into(),
+                    provider: "api-usage".into(),
+                    model: model_id.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
         let registry = ModelRegistry::build(&config.models, &config.providers);
         let models = ModelRouter::new(
             vec![std::sync::Arc::new(UsageStreamingProvider)],
@@ -9825,21 +9849,24 @@ mod tests {
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
         let thread_id = ThreadId::new();
         store.create_thread(thread_id, None, None).await.unwrap();
-        let mut config = Config::default();
-        config.default_model = Some("api-default-model".into());
-        config.providers.push(phoenix_config::ProviderConfig {
-            id: "api-fail".into(),
-            kind: ProviderKind::OpenAiCompatible,
-            ..Default::default()
-        });
-        for model_id in ["api-default-model", "api-fail-model"] {
-            config.models.push(phoenix_config::ModelConfig {
-                id: model_id.into(),
-                provider: "api-fail".into(),
-                model: model_id.into(),
+        let config = Config {
+            default_model: Some("api-default-model".into()),
+            providers: vec![phoenix_config::ProviderConfig {
+                id: "api-fail".into(),
+                kind: ProviderKind::OpenAiCompatible,
                 ..Default::default()
-            });
-        }
+            }],
+            models: ["api-default-model", "api-fail-model"]
+                .into_iter()
+                .map(|model_id| phoenix_config::ModelConfig {
+                    id: model_id.into(),
+                    provider: "api-fail".into(),
+                    model: model_id.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
         let registry = ModelRegistry::build(&config.models, &config.providers);
         let models = ModelRouter::new(
             vec![std::sync::Arc::new(ApiFailingProvider)],
@@ -9894,19 +9921,21 @@ mod tests {
         let store = isolated_store().await;
         let thread_id = ThreadId::new();
         store.create_thread(thread_id, None, None).await.unwrap();
-        let mut config = Config::default();
-        config.default_model = Some("api-fail-model".into());
-        config.providers.push(phoenix_config::ProviderConfig {
-            id: "api-fail".into(),
-            kind: ProviderKind::OpenAiCompatible,
+        let config = Config {
+            default_model: Some("api-fail-model".into()),
+            providers: vec![phoenix_config::ProviderConfig {
+                id: "api-fail".into(),
+                kind: ProviderKind::OpenAiCompatible,
+                ..Default::default()
+            }],
+            models: vec![phoenix_config::ModelConfig {
+                id: "api-fail-model".into(),
+                provider: "api-fail".into(),
+                model: "api-fail-model".into(),
+                ..Default::default()
+            }],
             ..Default::default()
-        });
-        config.models.push(phoenix_config::ModelConfig {
-            id: "api-fail-model".into(),
-            provider: "api-fail".into(),
-            model: "api-fail-model".into(),
-            ..Default::default()
-        });
+        };
         let registry = ModelRegistry::build(&config.models, &config.providers);
         let models = ModelRouter::new(
             vec![std::sync::Arc::new(ApiFailingProvider)],
@@ -10079,21 +10108,24 @@ mod tests {
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
         let thread_id = ThreadId::new();
         store.create_thread(thread_id, None, None).await.unwrap();
-        let mut config = Config::default();
-        config.default_model = Some("api-default-model".into());
-        config.providers.push(phoenix_config::ProviderConfig {
-            id: "api-plan".into(),
-            kind: ProviderKind::OpenAiCompatible,
-            ..Default::default()
-        });
-        for model_id in ["api-default-model", "api-stream-model"] {
-            config.models.push(phoenix_config::ModelConfig {
-                id: model_id.into(),
-                provider: "api-plan".into(),
-                model: model_id.into(),
+        let config = Config {
+            default_model: Some("api-default-model".into()),
+            providers: vec![phoenix_config::ProviderConfig {
+                id: "api-plan".into(),
+                kind: ProviderKind::OpenAiCompatible,
                 ..Default::default()
-            });
-        }
+            }],
+            models: ["api-default-model", "api-stream-model"]
+                .into_iter()
+                .map(|model_id| phoenix_config::ModelConfig {
+                    id: model_id.into(),
+                    provider: "api-plan".into(),
+                    model: model_id.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
         let registry = ModelRegistry::build(&config.models, &config.providers);
         let models = ModelRouter::new(
             vec![std::sync::Arc::new(ApiPlanProvider)],
@@ -11397,9 +11429,11 @@ mod tests {
     async fn bot_settings_routes_round_trip_versions_redact_and_404() {
         use phoenix_storage_surrealdb::config::DatabaseSettings;
 
-        let mut settings = DatabaseSettings::default();
-        settings.namespace = "phoenix_test".into();
-        settings.database = format!("api_bot_settings_{}", uuid::Uuid::new_v4().simple());
+        let mut settings = DatabaseSettings {
+            namespace: "phoenix_test".into(),
+            database: format!("api_bot_settings_{}", uuid::Uuid::new_v4().simple()),
+            ..Default::default()
+        };
         if settings.endpoint.is_none() && settings.path.is_none() {
             settings.endpoint = std::env::var("PHOENIX_SURREAL_ENDPOINT").ok();
             if settings.endpoint.is_none() {

@@ -2,7 +2,8 @@ use surrealdb::types::SurrealValue;
 
 use crate::cognition_engine::repo::CognitionRepo;
 use crate::cognition_engine::types::{
-    BlackboardKind, BlackboardRecord, CognitionError, CognitionResult, OwnerScope,
+    BlackboardKind, BlackboardRecord, BlackboardWriteInput, CognitionError, CognitionResult,
+    OwnerScope,
 };
 
 pub async fn write(
@@ -16,7 +17,17 @@ pub async fn write(
     written_by: &str,
 ) -> CognitionResult<BlackboardRecord> {
     repo.board_write(
-        owner, swarm_id, topic, key, content, kind, written_by, "swarm", None,
+        owner,
+        BlackboardWriteInput {
+            swarm_id,
+            topic,
+            key,
+            content,
+            content_kind: kind,
+            written_by,
+            visibility: "swarm",
+            expires_at: None,
+        },
     )
     .await
 }

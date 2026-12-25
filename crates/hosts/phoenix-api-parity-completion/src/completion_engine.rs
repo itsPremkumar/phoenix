@@ -523,15 +523,16 @@ pub(crate) fn validate_contract(
 
     for task in tasks {
         let id = task_id(task).unwrap_or("");
-        if let Some(parent) = task.get("parent_id").and_then(Value::as_str) {
-            if !parent.is_empty() && !task_ids.contains(parent) {
-                findings.push(finding(
-                    "task_parent_missing",
-                    "error",
-                    format!("task `{id}` names parent `{parent}`, which is not in the plan"),
-                    id,
-                ));
-            }
+        if let Some(parent) = task.get("parent_id").and_then(Value::as_str)
+            && !parent.is_empty()
+            && !task_ids.contains(parent)
+        {
+            findings.push(finding(
+                "task_parent_missing",
+                "error",
+                format!("task `{id}` names parent `{parent}`, which is not in the plan"),
+                id,
+            ));
         }
         if let Some(dependencies) = task.get("depends_on").and_then(Value::as_array) {
             for dependency in dependencies.iter().filter_map(Value::as_str) {
@@ -714,10 +715,10 @@ pub(crate) fn input_fingerprints(gate: &Value, workspace: &Path) -> BTreeMap<Str
     let mut fingerprints = BTreeMap::new();
     let parameters = gate.get("parameters").cloned().unwrap_or_else(|| json!({}));
     let mut candidates = Vec::new();
-    if let Some(path) = parameters.get("path").and_then(Value::as_str) {
-        if !path.is_empty() {
-            candidates.push(path.to_owned());
-        }
+    if let Some(path) = parameters.get("path").and_then(Value::as_str)
+        && !path.is_empty()
+    {
+        candidates.push(path.to_owned());
     }
     if let Some(inputs) = parameters.get("inputs").and_then(Value::as_array) {
         for input in inputs.iter().filter_map(Value::as_str) {
@@ -903,10 +904,10 @@ pub(crate) fn refresh_freshness(body: &mut Value, workspace: &Path) -> Vec<Strin
                         apply_freshness(item, &updates);
                     }
                 }
-                if let Some(latest) = gate.get_mut("latest_evidence") {
-                    if latest.is_object() {
-                        apply_freshness(latest, &updates);
-                    }
+                if let Some(latest) = gate.get_mut("latest_evidence")
+                    && latest.is_object()
+                {
+                    apply_freshness(latest, &updates);
                 }
             }
         }
@@ -1095,32 +1096,29 @@ fn expectation_ok(
     if let (Some(min), Some(size)) = (
         expectation.get("min_bytes").and_then(Value::as_u64),
         size_bytes,
-    ) {
-        if size < min {
-            return (
-                false,
-                format!("size {size} is below the required minimum {min}"),
-            );
-        }
+    ) && size < min
+    {
+        return (
+            false,
+            format!("size {size} is below the required minimum {min}"),
+        );
     }
     if let (Some(max), Some(size)) = (
         expectation.get("max_bytes").and_then(Value::as_u64),
         size_bytes,
-    ) {
-        if size > max {
-            return (
-                false,
-                format!("size {size} exceeds the allowed maximum {max}"),
-            );
-        }
+    ) && size > max
+    {
+        return (
+            false,
+            format!("size {size} exceeds the allowed maximum {max}"),
+        );
     }
     if let (Some(expected), Some(actual)) = (
         expectation.get("status_code").and_then(Value::as_i64),
         status_code,
-    ) {
-        if expected != actual {
-            return (false, format!("expected status {expected}, got {actual}"));
-        }
+    ) && expected != actual
+    {
+        return (false, format!("expected status {expected}, got {actual}"));
     }
     (true, String::new())
 }
@@ -1294,13 +1292,13 @@ async fn execute_file(gate: &Value, settings: &CheckSettings) -> CheckResult {
         markers.extend(must_contain.iter().cloned());
         expectation["required_markers"] = json!(markers);
     }
-    if expectation.get("min_bytes").is_none() {
-        if let Some(min) = parameters.get("min_bytes") {
-            expectation["min_bytes"] = min.clone();
-        }
+    if expectation.get("min_bytes").is_none()
+        && let Some(min) = parameters.get("min_bytes")
+    {
+        expectation["min_bytes"] = min.clone();
     }
     let (ok, reason) = expectation_ok(&expectation, None, &text, Some(size), None);
-    let digest = sha256_bytes(&text.as_bytes());
+    let digest = sha256_bytes(text.as_bytes());
     let outcome = if ok { "passed" } else { "failed" };
     let duration = 0.0;
     CheckResult {
@@ -1348,12 +1346,10 @@ async fn execute_artifact(gate: &Value, settings: &CheckSettings) -> CheckResult
             return CheckResult::failed(format!("could not read artifact `{relative}`: {error}"))
         }
     };
-    if format == "json" {
-        if let Err(error) = serde_json::from_str::<Value>(&text) {
-            return CheckResult::failed(format!(
-                "artifact `{relative}` is not valid JSON: {error}"
-            ));
-        }
+    if format == "json"
+        && let Err(error) = serde_json::from_str::<Value>(&text)
+    {
+        return CheckResult::failed(format!("artifact `{relative}` is not valid JSON: {error}"));
     }
     let expectation = gate
         .get("expectation")
@@ -1672,48 +1668,48 @@ pub(crate) fn insert_evidence(body: &mut Value, gate_id_value: &str, evidence: V
             store.insert(evidence_id.clone(), evidence.clone());
         }
     }
-    if let Some(gates) = body.get_mut("gates").and_then(Value::as_array_mut) {
-        if let Some(gate) = gates.iter_mut().find(|gate| {
+    if let Some(gates) = body.get_mut("gates").and_then(Value::as_array_mut)
+        && let Some(gate) = gates.iter_mut().find(|gate| {
             gate.get("gate_id")
                 .or_else(|| gate.get("id"))
                 .and_then(Value::as_str)
                 == Some(gate_id_value)
-        }) {
-            if !gate.get("evidence").map(Value::is_array).unwrap_or(false) {
-                gate["evidence"] = json!([]);
-            }
-            if let Some(items) = gate.get_mut("evidence").and_then(Value::as_array_mut) {
-                items.push(evidence.clone());
-            }
+        })
+    {
+        if !gate.get("evidence").map(Value::is_array).unwrap_or(false) {
+            gate["evidence"] = json!([]);
+        }
+        if let Some(items) = gate.get_mut("evidence").and_then(Value::as_array_mut) {
+            items.push(evidence.clone());
+        }
+        if !gate
+            .get("evidence_ids")
+            .and_then(Value::as_array)
+            .map(|ids| {
+                ids.iter()
+                    .any(|id| id.as_str() == Some(evidence_id.as_str()))
+            })
+            .unwrap_or(false)
+        {
             if !gate
                 .get("evidence_ids")
-                .and_then(Value::as_array)
-                .map(|ids| {
-                    ids.iter()
-                        .any(|id| id.as_str() == Some(evidence_id.as_str()))
-                })
+                .map(Value::is_array)
                 .unwrap_or(false)
             {
-                if !gate
-                    .get("evidence_ids")
-                    .map(Value::is_array)
-                    .unwrap_or(false)
-                {
-                    gate["evidence_ids"] = json!([]);
-                }
-                if let Some(ids) = gate.get_mut("evidence_ids").and_then(Value::as_array_mut) {
-                    ids.push(json!(evidence_id));
-                }
+                gate["evidence_ids"] = json!([]);
             }
-            gate["latest_evidence"] = evidence.clone();
-            gate["definition_digest"] = evidence
-                .get("definition_digest")
-                .cloned()
-                .unwrap_or(Value::Null);
-            let attempts = gate.get("attempts").and_then(Value::as_i64).unwrap_or(0);
-            gate["attempts"] = json!(attempts + 1);
-            gate["updated_at"] = evidence.get("ended_at").cloned().unwrap_or(Value::Null);
+            if let Some(ids) = gate.get_mut("evidence_ids").and_then(Value::as_array_mut) {
+                ids.push(json!(evidence_id));
+            }
         }
+        gate["latest_evidence"] = evidence.clone();
+        gate["definition_digest"] = evidence
+            .get("definition_digest")
+            .cloned()
+            .unwrap_or(Value::Null);
+        let attempts = gate.get("attempts").and_then(Value::as_i64).unwrap_or(0);
+        gate["attempts"] = json!(attempts + 1);
+        gate["updated_at"] = evidence.get("ended_at").cloned().unwrap_or(Value::Null);
     }
 }
 
@@ -1812,13 +1808,11 @@ pub(crate) fn requirement_statuses(body: &Value, workspace: &Path) -> BTreeMap<S
         }
         let mut met = false;
         let mut not_met = false;
-        let mut unverified = false;
         for gate_id_value in bound {
             let Some(gate) = gates
                 .iter()
                 .find(|gate| gate_id(gate) == Some(gate_id_value))
             else {
-                unverified = true;
                 continue;
             };
             if current_passing(body, gate, workspace).is_some() {
@@ -1828,8 +1822,6 @@ pub(crate) fn requirement_statuses(body: &Value, workspace: &Path) -> BTreeMap<S
                 "failed" | "blocked" | "abandoned" | "waived"
             ) {
                 not_met = true;
-            } else {
-                unverified = true;
             }
         }
         statuses.insert(
@@ -1838,8 +1830,6 @@ pub(crate) fn requirement_statuses(body: &Value, workspace: &Path) -> BTreeMap<S
                 "met".to_owned()
             } else if not_met {
                 "not_met".to_owned()
-            } else if unverified {
-                "unverified".to_owned()
             } else {
                 "unverified".to_owned()
             },
@@ -1950,17 +1940,30 @@ fn decide_target(blockers: &[Value]) -> &'static str {
     "partial"
 }
 
-fn summarize(
-    target: &str,
-    blockers: &[Value],
+struct SummaryInputs<'a> {
+    target: &'a str,
+    blockers: &'a [Value],
     passed: usize,
     failed: usize,
     stale: usize,
     not_run: usize,
     met: usize,
     total: usize,
-    reconciliation: &Value,
-) -> String {
+    reconciliation: &'a Value,
+}
+
+fn summarize(inputs: SummaryInputs<'_>) -> String {
+    let SummaryInputs {
+        target,
+        blockers,
+        passed,
+        failed,
+        stale,
+        not_run,
+        met,
+        total,
+        reconciliation,
+    } = inputs;
     let headline = match target {
         "complete" => "Complete — every mandatory requirement has current passing evidence.",
         "partial" => "Partial — useful work landed, but something required is still unproven.",
@@ -2385,7 +2388,17 @@ pub(crate) fn evaluate_final(
         "requirements_total": total,
         "not_rerun": not_rerun,
         "reconciliation": reconciliation,
-        "summary": summarize(target, &blockers, passed, failed, stale, not_run, met, total, &reconciliation),
+        "summary": summarize(SummaryInputs {
+            target,
+            blockers: &blockers,
+            passed,
+            failed,
+            stale,
+            not_run,
+            met,
+            total,
+            reconciliation: &reconciliation,
+        }),
         "generated_at": now,
         "attempt": attempt,
     })

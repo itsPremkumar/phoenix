@@ -63,7 +63,7 @@ impl WorkingMemory {
         for (k, v) in &self.scratchpad {
             char_count += k.len() + v.value.len();
         }
-        self.estimated_tokens = (char_count + 3) / 4;
+        self.estimated_tokens = char_count.div_ceil(4);
         self.updated_at = Utc::now();
     }
 

@@ -8,7 +8,7 @@ pub use phoenix_memory::brain::brain_tools;
 pub use phoenix_multimodal::audio;
 #[cfg(feature = "multimodal")]
 pub use phoenix_multimodal::wake_word;
-pub use phoenix_scheduler::automations::automations;
+pub use phoenix_scheduler::automations::tool as automations;
 pub use phoenix_storage_surrealdb::artifact as artifact_verify;
 pub mod browser_backend;
 pub mod builtins;
@@ -356,12 +356,10 @@ pub struct SandboxRuntime {
     pub env: Vec<(String, String)>,
 }
 
+pub type WrappedSandboxCommand = (String, Vec<String>, Vec<(String, String)>);
+
 impl SandboxRuntime {
-    pub fn wrap(
-        &self,
-        program: &str,
-        args: &[String],
-    ) -> Result<(String, Vec<String>, Vec<(String, String)>), String> {
+    pub fn wrap(&self, program: &str, args: &[String]) -> Result<WrappedSandboxCommand, String> {
         // Wrapping alone never checked the policy's shell allowlist: a policy
         // can permit the sandbox but forbid this program. `None` leaves shell
         // policy to the caller's existing allowlist, so legacy callers are
@@ -976,6 +974,23 @@ pub(crate) fn execute_request_permissions(
 
 const ESCALATED_SHELL_PERMISSION: &str = "escalated_shell";
 
+type BrowserSessionHandle = std::sync::Arc<std::sync::Mutex<browser::Browser>>;
+type BrowserSessionsMap = std::sync::Arc<
+    std::sync::Mutex<std::collections::HashMap<(String, String), BrowserSessionHandle>>,
+>;
+
+struct ExecuteInnerRequest<'a> {
+    name: &'a str,
+    arguments: &'a Value,
+    patch_delta: &'a mut Option<AppliedPatch>,
+    approval: ApprovalState,
+    context: InvocationContext,
+    cancellation: CancellationToken,
+    origin: Origin,
+    environment_overrides: std::collections::BTreeMap<String, String>,
+    process_start_only: bool,
+}
+
 #[derive(Clone)]
 pub struct ToolRegistry {
     jail: Option<PathJail>,
@@ -1037,14 +1052,7 @@ pub struct ToolRegistry {
     audio: audio::AudioConfig,
     code_kernel: code_exec::KernelConfig,
     browser: std::sync::Arc<std::sync::Mutex<Option<browser::Browser>>>,
-    browser_sessions: std::sync::Arc<
-        std::sync::Mutex<
-            std::collections::HashMap<
-                (String, String),
-                std::sync::Arc<std::sync::Mutex<browser::Browser>>,
-            >,
-        >,
-    >,
+    browser_sessions: BrowserSessionsMap,
     browser_config: browser::BrowserConfig,
     browser_backend: phoenix_browser::BrowserConfig,
     #[cfg(feature = "computer")]
@@ -2076,9 +2084,7 @@ impl ToolRegistry {
         } else {
             self.call_mcp_tool_untracked(name, arguments).await
         };
-        if result.is_err() {
-            return result;
-        }
+        let output = result?;
         let closed = repository
             .finish_file_write(&intent_id, true)
             .await
@@ -2093,7 +2099,7 @@ impl ToolRegistry {
                 "external MCP call returned but its SurrealDB intent was no longer active".into(),
             );
         }
-        result
+        Ok(output)
     }
 
     async fn call_mcp_tool_untracked(
@@ -2696,19 +2702,21 @@ impl ToolRegistry {
     }
 
     pub fn preflight(&self, invocation: &ToolInvocation) -> Option<ToolOutcome> {
-        self.authorize_invocation(invocation).err()
+        self.authorize_invocation(invocation)
+            .err()
+            .map(|outcome| *outcome)
     }
 
     fn authorize_invocation(
         &self,
         invocation: &ToolInvocation,
-    ) -> Result<(ToolSpec, ToolDecision), ToolOutcome> {
+    ) -> Result<(ToolSpec, ToolDecision), Box<ToolOutcome>> {
         let call_id = invocation.call_id.clone();
         let tool = invocation.tool.clone();
         let approval = invocation.approval;
         let Some(spec) = self.find_spec(&tool) else {
             let reason = "tool is not registered".to_string();
-            return Err(ToolOutcome {
+            return Err(Box::new(ToolOutcome {
                 call_id,
                 tool,
                 decision: ToolDecision::Deny {
@@ -2716,11 +2724,11 @@ impl ToolRegistry {
                 },
                 approval,
                 result: ToolCallResult::Denied { reason },
-            });
+            }));
         };
         if !self.toolset_allows(&tool) {
             let reason = format!("tool `{tool}` is not in the active toolsets");
-            return Err(ToolOutcome {
+            return Err(Box::new(ToolOutcome {
                 call_id,
                 tool,
                 decision: ToolDecision::Deny {
@@ -2728,10 +2736,10 @@ impl ToolRegistry {
                 },
                 approval,
                 result: ToolCallResult::Denied { reason },
-            });
+            }));
         }
         if let Err(reason) = self.check_host_constraints(invocation, &spec) {
-            return Err(ToolOutcome {
+            return Err(Box::new(ToolOutcome {
                 call_id,
                 tool,
                 decision: ToolDecision::Deny {
@@ -2739,7 +2747,7 @@ impl ToolRegistry {
                 },
                 approval,
                 result: ToolCallResult::Denied { reason },
-            });
+            }));
         }
         let decision = self.decision_for(
             &spec,
@@ -2748,44 +2756,44 @@ impl ToolRegistry {
             invocation.mode,
         );
         if approval == ApprovalState::Denied {
-            return Err(ToolOutcome {
+            return Err(Box::new(ToolOutcome {
                 call_id,
                 tool,
                 decision,
                 approval,
                 result: ToolCallResult::ApprovalDenied,
-            });
+            }));
         }
         match &decision {
             ToolDecision::Deny { reason } => {
                 let result = ToolCallResult::Denied {
                     reason: reason.clone(),
                 };
-                return Err(ToolOutcome {
+                return Err(Box::new(ToolOutcome {
                     call_id,
                     tool,
                     decision,
                     approval,
                     result,
-                });
+                }));
             }
             ToolDecision::Ask { reason } if approval == ApprovalState::NotRequired => {
                 let result = ToolCallResult::ApprovalRequired {
                     reason: reason.clone(),
                 };
-                return Err(ToolOutcome {
+                return Err(Box::new(ToolOutcome {
                     call_id,
                     tool,
                     decision,
                     approval,
                     result,
-                });
+                }));
             }
             ToolDecision::Allow | ToolDecision::Ask { .. } => {}
         }
         if is_shell_tool(&tool) && !self.shell_enabled {
             let reason = "shell execution is disabled because no explicitly selected supported process sandbox mode is available".to_string();
-            return Err(ToolOutcome {
+            return Err(Box::new(ToolOutcome {
                 call_id,
                 tool,
                 decision: ToolDecision::Deny {
@@ -2793,10 +2801,10 @@ impl ToolRegistry {
                 },
                 approval,
                 result: ToolCallResult::Denied { reason },
-            });
+            }));
         }
         if let Err(reason) = self.validate_arguments(&tool, &invocation.arguments) {
-            return Err(ToolOutcome {
+            return Err(Box::new(ToolOutcome {
                 call_id,
                 tool,
                 decision,
@@ -2805,7 +2813,7 @@ impl ToolRegistry {
                     output: ToolOutput::error(format!("tool arguments rejected: {reason}")),
                     patch_delta: None,
                 },
-            });
+            }));
         }
         Ok((spec, decision))
     }
@@ -2833,7 +2841,7 @@ impl ToolRegistry {
         }
         let (spec, decision) = match authorization {
             Ok(authorized) => authorized,
-            Err(outcome) => return outcome,
+            Err(outcome) => return *outcome,
         };
         let ToolInvocation {
             call_id,
@@ -2890,17 +2898,17 @@ impl ToolRegistry {
                         .execute_with_context(&arguments, &plugin_context)
                         .await
                 } else {
-                    self.execute_inner(
-                        &tool,
-                        &arguments,
-                        &mut patch_delta,
+                    self.execute_inner(ExecuteInnerRequest {
+                        name: &tool,
+                        arguments: &arguments,
+                        patch_delta: &mut patch_delta,
                         approval,
                         context,
-                        cancellation.clone(),
+                        cancellation: cancellation.clone(),
                         origin,
                         environment_overrides,
                         process_start_only,
-                    )
+                    })
                     .await
                 }
             };
@@ -2948,18 +2956,18 @@ impl ToolRegistry {
         }
     }
 
-    async fn execute_inner(
-        &self,
-        name: &str,
-        arguments: &Value,
-        patch_delta: &mut Option<AppliedPatch>,
-        approval: ApprovalState,
-        context: InvocationContext,
-        cancellation: CancellationToken,
-        origin: Origin,
-        environment_overrides: std::collections::BTreeMap<String, String>,
-        process_start_only: bool,
-    ) -> ToolOutput {
+    async fn execute_inner(&self, request: ExecuteInnerRequest<'_>) -> ToolOutput {
+        let ExecuteInnerRequest {
+            name,
+            arguments,
+            patch_delta,
+            approval,
+            context,
+            cancellation,
+            origin,
+            environment_overrides,
+            process_start_only,
+        } = request;
         if !arguments.is_object() {
             return ToolOutput::error("arguments must be a JSON object");
         }
@@ -4578,12 +4586,14 @@ impl ToolRegistry {
             }
             _ => None,
         };
-        let mut limits = crate::code_index::IndexLimits::default();
-        limits.max_symbols = object
-            .get("limit")
-            .and_then(Value::as_u64)
-            .unwrap_or(50)
-            .clamp(1, 200) as usize;
+        let limits = crate::code_index::IndexLimits {
+            max_symbols: object
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(50)
+                .clamp(1, 200) as usize,
+            ..crate::code_index::IndexLimits::default()
+        };
         let roots = jail.roots().to_vec();
         let root = roots.first().cloned().unwrap_or_default();
         match crate::code_index::query(&root, &roots, query_text, kind, &limits) {
@@ -5147,7 +5157,7 @@ impl ToolRegistry {
         let kind = object
             .get("kind")
             .and_then(Value::as_str)
-            .map(|value| phoenix_memory::MemoryKind::parse(value));
+            .map(phoenix_memory::MemoryKind::parse);
         let fetch = (limit * 4).clamp(limit, 200);
         let hits = match memory.search(&query, scope, fetch).await {
             Ok(hits) => hits,
@@ -6088,9 +6098,10 @@ impl ToolRegistry {
             syntax_guard: self.syntax_guard,
         };
         let display_jail = jail.clone();
-        let result =
-            tokio::task::spawn_blocking(move || phoenix_apply_patch::apply_parsed(&parsed, &fs))
-                .await;
+        let result = tokio::task::spawn_blocking(move || {
+            phoenix_apply_patch::apply_parsed(&parsed, &fs).map_err(Box::new)
+        })
+        .await;
         match result {
             Ok(Ok(applied)) => {
                 if !applied.is_empty() {
@@ -6886,16 +6897,8 @@ fn coerce_to_schema(schema: &Value, value: &Value) -> Value {
 
 fn coerce_scalar(expected: &str, value: &Value) -> Option<Value> {
     match (expected, value) {
-        ("integer", Value::String(text)) => text
-            .trim()
-            .parse::<i64>()
-            .ok()
-            .map(|parsed| Value::from(parsed)),
-        ("number", Value::String(text)) => text
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .map(|parsed| Value::from(parsed)),
+        ("integer", Value::String(text)) => text.trim().parse::<i64>().ok().map(Value::from),
+        ("number", Value::String(text)) => text.trim().parse::<f64>().ok().map(Value::from),
         ("boolean", Value::String(text)) => match text.trim() {
             "true" => Some(Value::Bool(true)),
             "false" => Some(Value::Bool(false)),
@@ -12205,7 +12208,7 @@ mod tests {
         let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("phoenix.db")).unwrap();
         let thread = phoenix_core::ThreadId::new();
         store
-            .create_thread(thread, Some("A session".into()), None)
+            .create_thread(thread, Some("A session"), None)
             .await
             .unwrap();
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {

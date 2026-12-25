@@ -89,7 +89,7 @@ impl SwarmApiState {
 
     pub fn with_operator_token(mut self, token: impl AsRef<str>) -> Result<Self> {
         let token = token.as_ref();
-        if token.as_bytes().len() < 32 || token.chars().any(char::is_whitespace) {
+        if token.len() < 32 || token.chars().any(char::is_whitespace) {
             return Err(SwarmError::Invalid(
                 "operator token must contain at least 32 bytes and no whitespace".into(),
             ));

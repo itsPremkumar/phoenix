@@ -3926,7 +3926,7 @@ mod tests {
                 source: "phoenix_run".into(),
                 last_event_at,
                 last_event_id,
-                updated_at: seeded_at.clone(),
+                updated_at: seeded_at,
             }
         };
         engine
@@ -3942,7 +3942,7 @@ mod tests {
                     ),
                     (
                         "record",
-                        value(seed_cursor(Some(baseline.clone()), Some(String::new()))),
+                        value(seed_cursor(Some(baseline), Some(String::new()))),
                     ),
                 ],
             )
@@ -3965,8 +3965,8 @@ mod tests {
                             tokens_in: 0,
                             tokens_out: 0,
                             cost_micros: 0,
-                            created_at: baseline.clone(),
-                            started_at: baseline.clone(),
+                            created_at: baseline,
+                            started_at: baseline,
                             finished_at: seeded_at,
                         }),
                     ),
@@ -3999,7 +3999,7 @@ mod tests {
                     ),
                     (
                         "record",
-                        value(seed_cursor(Some(baseline.clone()), Some(String::new()))),
+                        value(seed_cursor(Some(baseline), Some(String::new()))),
                     ),
                 ],
             )
@@ -4068,7 +4068,7 @@ mod tests {
                 record_id,
                 owner_id: owner.to_owned(),
                 source: source.to_owned(),
-                last_event_at: Some(baseline.clone()),
+                last_event_at: Some(baseline),
                 last_event_id: Some(String::new()),
             }
         };
@@ -4092,8 +4092,8 @@ mod tests {
         }
 
         for (owner, event_id, task_id, at) in [
-            ("owner-a", "event-a", "task-a", a_at.clone()),
-            ("owner-b", "event-b", "task-b", b_at.clone()),
+            ("owner-a", "event-a", "task-a", a_at),
+            ("owner-b", "event-b", "task-b", b_at),
         ] {
             engine
                 .execute_with(
@@ -4108,8 +4108,8 @@ mod tests {
                                 title: format!("Task {task_id}"),
                                 state: "ready".into(),
                                 goal_id: None,
-                                created_at: at.clone(),
-                                updated_at: at.clone(),
+                                created_at: at,
+                                updated_at: at,
                             }),
                         ),
                     ],
@@ -4228,7 +4228,7 @@ mod tests {
                     vec![
                         ("range", value(range)),
                         ("owner", value(owner.to_owned())),
-                        ("at", value(at.clone())),
+                        ("at", value(at)),
                     ],
                 )
                 .await

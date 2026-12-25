@@ -726,7 +726,7 @@ async fn step_sprint(
             Err(error) => return crate::routes::parity::map_error(error),
         };
         if let Err(error) = conversations
-            .create_thread(task_thread.clone(), Some(&title), None)
+            .create_thread(task_thread, Some(&title), None)
             .await
         {
             let mut failed_body = record.body.clone();
@@ -763,7 +763,7 @@ async fn step_sprint(
             .agent
             .clone()
             .with_memory_owner(&owner)
-            .start_api_run(run_id.clone(), task_thread.clone(), prompt, None)
+            .start_api_run(run_id, task_thread, prompt, None)
             .await
         {
             Ok(_) => {

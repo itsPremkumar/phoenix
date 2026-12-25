@@ -48,7 +48,7 @@ pub fn chunk_text(text: &str, target_tokens: usize, overlap_tokens: usize) -> Ve
         .filter(|text| !text.trim().is_empty())
         .enumerate()
         .map(|(ordinal, text)| {
-            let token_estimate = (count_words(&text) * 4 + 2) / 3;
+            let token_estimate = (count_words(&text) * 4).div_ceil(3);
             Chunk {
                 ordinal,
                 text: text.trim().to_string(),

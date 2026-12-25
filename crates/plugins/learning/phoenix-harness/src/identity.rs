@@ -26,33 +26,36 @@ pub struct RunIdentity {
     pub selector_model: String,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct RunIdentityInput<'a> {
+    pub benchmark: &'a str,
+    pub substrate: &'a str,
+    pub k: usize,
+    pub modes: &'a [&'a str],
+    pub seed: Option<i64>,
+    pub tag: &'a str,
+    pub split: &'a str,
+    pub task_stream: &'a BTreeMap<String, Vec<String>>,
+    pub proposer_channel: &'a str,
+    pub proposer_model: &'a str,
+    pub selector_model: &'a str,
+}
+
 impl RunIdentity {
-    pub fn of(
-        benchmark: &str,
-        substrate: &str,
-        k: usize,
-        modes: &[&str],
-        seed: Option<i64>,
-        tag: &str,
-        split: &str,
-        task_stream: &BTreeMap<String, Vec<String>>,
-        proposer_channel: &str,
-        proposer_model: &str,
-        selector_model: &str,
-    ) -> Self {
+    pub fn of(input: RunIdentityInput<'_>) -> Self {
         Self {
             method_version: METHOD_VERSION,
-            benchmark: benchmark.to_string(),
-            substrate: substrate.to_string(),
-            k,
-            modes: modes.iter().map(|mode| mode.to_string()).collect(),
-            seed,
-            tag: tag.to_string(),
-            split: split.to_string(),
-            task_stream: task_stream.clone(),
-            proposer_channel: proposer_channel.to_string(),
-            proposer_model: proposer_model.to_string(),
-            selector_model: selector_model.to_string(),
+            benchmark: input.benchmark.to_string(),
+            substrate: input.substrate.to_string(),
+            k: input.k,
+            modes: input.modes.iter().map(|mode| (*mode).to_string()).collect(),
+            seed: input.seed,
+            tag: input.tag.to_string(),
+            split: input.split.to_string(),
+            task_stream: input.task_stream.clone(),
+            proposer_channel: input.proposer_channel.to_string(),
+            proposer_model: input.proposer_model.to_string(),
+            selector_model: input.selector_model.to_string(),
         }
     }
 
@@ -155,19 +158,20 @@ mod tests {
     use super::*;
 
     fn identity(model: &str) -> RunIdentity {
-        RunIdentity::of(
-            "demo",
-            "phoenix",
-            1,
-            &["agg"],
-            None,
-            "",
-            "all",
-            &BTreeMap::from([("a".to_string(), vec!["a/1".to_string()])]),
-            "phoenix",
-            model,
-            "",
-        )
+        let task_stream = BTreeMap::from([("a".to_string(), vec!["a/1".to_string()])]);
+        RunIdentity::of(RunIdentityInput {
+            benchmark: "demo",
+            substrate: "phoenix",
+            k: 1,
+            modes: &["agg"],
+            seed: None,
+            tag: "",
+            split: "all",
+            task_stream: &task_stream,
+            proposer_channel: "phoenix",
+            proposer_model: model,
+            selector_model: "",
+        })
     }
 
     #[test]

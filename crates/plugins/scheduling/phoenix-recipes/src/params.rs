@@ -26,11 +26,13 @@ impl ResolvedParameters {
     }
 }
 
+pub type UserPromptFn<'a> = &'a dyn Fn(&str, &str) -> Result<String, RecipeError>;
+
 pub fn resolve_parameters(
     recipe: &Recipe,
     supplied: &[(String, String)],
     recipe_dir: Option<&Path>,
-    user_prompt: Option<&dyn Fn(&str, &str) -> Result<String, RecipeError>>,
+    user_prompt: Option<UserPromptFn<'_>>,
 ) -> Result<ResolvedParameters, RecipeError> {
     let supplied: BTreeMap<&str, &str> = supplied
         .iter()
@@ -169,7 +171,7 @@ pub fn build_recipe(
     content: &str,
     recipe_dir: Option<&Path>,
     supplied: &[(String, String)],
-    user_prompt: Option<&dyn Fn(&str, &str) -> Result<String, RecipeError>>,
+    user_prompt: Option<UserPromptFn<'_>>,
 ) -> Result<Recipe, RecipeError> {
     let template_recipe = Recipe::from_content(content)?;
     let report = crate::validate::validate_recipe(&template_recipe);

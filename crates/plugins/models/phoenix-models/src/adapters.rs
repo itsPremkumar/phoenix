@@ -353,17 +353,20 @@ impl ProviderAdapter {
             }
             ProviderKind::Gemini => {}
         }
+        let url = self.endpoint(path);
         let event = crate::capture::build_event(
-            &self.inner.id,
-            seam,
-            "POST",
-            &self.endpoint(path),
-            &headers,
-            Some(body),
-            status,
-            response_body,
-            started.elapsed().as_millis() as u64,
-            error,
+            crate::capture::CaptureEventInput {
+                provider: &self.inner.id,
+                seam,
+                method: "POST",
+                url: &url,
+                request_headers: &headers,
+                request_body: Some(body),
+                status,
+                response_body,
+                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                error,
+            },
             &redactor,
         );
         drop(redactor);
@@ -522,28 +525,28 @@ impl ChatProvider for ProviderAdapter {
                 if self.inner.wire_api == phoenix_config::WireApi::Responses {
                     let body = self.to_responses_request(req, false)?;
                     let value = self.exchange(self.completion_path(), &body).await?;
-                    return self.from_responses_response(value);
+                    return self.parse_responses_response(value);
                 }
                 let body = self.to_openai_request(req, false)?;
                 let value = self.exchange(self.completion_path(), &body).await?;
-                self.from_openai_response(value)
+                self.parse_openai_response(value)
             }
             ProviderKind::Anthropic => {
                 let (system, messages) = to_anthropic_messages(&req.messages);
                 let body = self.to_anthropic_request(req, &system, &messages, false)?;
                 let value = self.exchange(self.completion_path(), &body).await?;
-                self.from_anthropic_response(value)
+                self.parse_anthropic_response(value)
             }
             ProviderKind::Gemini => {
                 let body = self.to_gemini_request(req)?;
                 let path = format!("/v1beta/models/{}:generateContent", req.model);
                 let value = self.exchange(&path, &body).await?;
-                self.from_gemini_response(value)
+                self.parse_gemini_response(value)
             }
             ProviderKind::Ollama => {
                 let body = self.to_ollama_request(req)?;
                 let value = self.exchange(self.completion_path(), &body).await?;
-                self.from_ollama_response(value)
+                self.parse_ollama_response(value)
             }
         }
     }
@@ -1124,7 +1127,7 @@ impl ProviderAdapter {
 }
 
 impl ProviderAdapter {
-    fn from_openai_response(&self, v: Value) -> PResult<ChatResponse> {
+    fn parse_openai_response(&self, v: Value) -> PResult<ChatResponse> {
         let mut content = String::new();
         let mut reasoning = None;
         let mut tool_calls: Vec<ToolCall> = Vec::new();
@@ -1176,7 +1179,7 @@ impl ProviderAdapter {
         ))
     }
 
-    fn from_responses_response(&self, v: Value) -> PResult<ChatResponse> {
+    fn parse_responses_response(&self, v: Value) -> PResult<ChatResponse> {
         if v["status"] == "failed" || !v["error"].is_null() {
             let message = v["error"]["message"]
                 .as_str()
@@ -1256,7 +1259,7 @@ impl ProviderAdapter {
         })
     }
 
-    fn from_anthropic_response(&self, v: Value) -> PResult<ChatResponse> {
+    fn parse_anthropic_response(&self, v: Value) -> PResult<ChatResponse> {
         let mut content = String::new();
         let mut tool_calls: Vec<ToolCall> = Vec::new();
         if let Some(blocks) = v["content"].as_array() {
@@ -1303,7 +1306,7 @@ impl ProviderAdapter {
         })
     }
 
-    fn from_gemini_response(&self, v: Value) -> PResult<ChatResponse> {
+    fn parse_gemini_response(&self, v: Value) -> PResult<ChatResponse> {
         let mut content = String::new();
         let mut tool_calls: Vec<ToolCall> = Vec::new();
         if let Some(cands) = v["candidates"].as_array() {
@@ -1358,7 +1361,7 @@ impl ProviderAdapter {
         ))
     }
 
-    fn from_ollama_response(&self, v: Value) -> PResult<ChatResponse> {
+    fn parse_ollama_response(&self, v: Value) -> PResult<ChatResponse> {
         let mut content = String::new();
         let mut tool_calls: Vec<ToolCall> = Vec::new();
         if let Some(msg) = v["message"].as_object() {
@@ -1476,10 +1479,12 @@ impl ProviderAdapter {
                             tool_call_index: Some(index),
                             ..Default::default()
                         };
-                        if !calls.contains_key(&index) {
+                        if let std::collections::hash_map::Entry::Vacant(entry) =
+                            calls.entry(index)
+                        {
                             chunk.tool_call_id = item["call_id"].as_str().map(str::to_owned);
                             chunk.tool_call_name = item["name"].as_str().map(str::to_owned);
-                            calls.insert(index, false);
+                            entry.insert(false);
                         }
                         if !calls[&index] {
                             if let Some(args) =
@@ -1661,9 +1666,10 @@ impl ProviderAdapter {
                 if let Some(usage) = v["usage"].as_object() {
                     if let Some(u) = parse_openai_usage(&Value::Object(usage.clone())) {
                         if u.input_tokens > 0 || u.output_tokens > 0 {
-                            let mut chunk = ChatChunk::default();
-                            chunk.usage = Some(u);
-                            yield Ok(chunk);
+                            yield Ok(ChatChunk {
+                                usage: Some(u),
+                                ..Default::default()
+                            });
                         }
                     }
                 }
@@ -1752,11 +1758,16 @@ impl ProviderAdapter {
                     }
                     "content_block_start" => {
                         if v["content_block"]["type"].as_str() == Some("tool_use") {
-                            let mut chunk = ChatChunk::default();
-                            chunk.tool_call_index = v["index"].as_u64().map(|i| i as usize);
-                            chunk.tool_call_id = v["content_block"]["id"].as_str().map(|s| s.to_string());
-                            chunk.tool_call_name = v["content_block"]["name"].as_str().map(|s| s.to_string());
-                            yield Ok(chunk);
+                            yield Ok(ChatChunk {
+                                tool_call_index: v["index"].as_u64().map(|i| i as usize),
+                                tool_call_id: v["content_block"]["id"]
+                                    .as_str()
+                                    .map(str::to_owned),
+                                tool_call_name: v["content_block"]["name"]
+                                    .as_str()
+                                    .map(str::to_owned),
+                                ..Default::default()
+                            });
                         }
                     }
                     "message_delta" => {
@@ -1778,10 +1789,11 @@ impl ProviderAdapter {
                                 "max_tokens" => (FinishReason::Length, Some("max_tokens".to_string())),
                                 _ => (FinishReason::Stop, Some(fr.to_string())),
                             };
-                            let mut chunk = ChatChunk::default();
-                            chunk.finish_reason = Some(m.0);
-                            chunk.raw_finish = m.1;
-                            yield Ok(chunk);
+                            yield Ok(ChatChunk {
+                                finish_reason: Some(m.0),
+                                raw_finish: m.1,
+                                ..Default::default()
+                            });
                         }
                     }
                     "error" => {
@@ -2595,8 +2607,8 @@ mod tests {
                 while let Some(nl) = buf.find('\n') {
                     let line: String = buf.drain(..=nl).collect();
                     let line = line.trim_end_matches(['\r', '\n']).to_string();
-                    if line.starts_with("data:") {
-                        let data = line["data:".len()..].trim_start().to_string();
+                    if let Some(rest) = line.strip_prefix("data:") {
+                        let data = rest.trim_start().to_string();
                         if data == "[DONE]" {
                             break 'chunks;
                         }
@@ -2639,10 +2651,10 @@ mod tests {
                 while let Some(nl) = buf.find('\n') {
                     let line: String = buf.drain(..=nl).collect();
                     let line = line.trim_end_matches(['\r', '\n']).to_string();
-                    if line.starts_with("event:") {
-                        pending_event = line["event:".len()..].trim_start().to_string();
-                    } else if line.starts_with("data:") {
-                        let data = line["data:".len()..].trim_start().to_string();
+                    if let Some(rest) = line.strip_prefix("event:") {
+                        pending_event = rest.trim_start().to_string();
+                    } else if let Some(rest) = line.strip_prefix("data:") {
+                        let data = rest.trim_start().to_string();
                         if data == "[DONE]" {
                             break 'chunks;
                         }

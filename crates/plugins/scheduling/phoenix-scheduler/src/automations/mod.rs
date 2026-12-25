@@ -1,4 +1,3 @@
-pub mod automations;
 pub mod cron;
 pub mod job;
 pub mod outcome;
@@ -7,6 +6,7 @@ pub mod router;
 pub mod schedule;
 pub mod service;
 pub mod spec;
+pub mod tool;
 
 pub use plugin::AutomationPlugin;
 

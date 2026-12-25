@@ -285,10 +285,12 @@ mod tests {
             .insert("services.register".into());
         set.configure("phoenix.bots.mode_registry", registry_activation)
             .unwrap();
-        let mut mode_activation = phoenix_plugins::PluginActivation::default();
-        mode_activation.settings = serde_json::json!({
-            "instruction": "Use the operator-configured planning focus."
-        });
+        let mode_activation = phoenix_plugins::PluginActivation {
+            settings: serde_json::json!({
+                "instruction": "Use the operator-configured planning focus."
+            }),
+            ..phoenix_plugins::PluginActivation::default()
+        };
         set.configure(&plugin_id, mode_activation).unwrap();
 
         let mut host = phoenix_plugins::PluginHost::new();
@@ -299,7 +301,7 @@ mod tests {
         );
         let mode_status = host
             .statuses()
-            .into_iter()
+            .iter()
             .find(|status| status.id == plugin_id)
             .expect("the mode plugin is mounted");
         assert!(

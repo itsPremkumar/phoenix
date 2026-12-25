@@ -206,13 +206,13 @@ fn rich_change_rows(
             '+' => {
                 if theme.mode == ColorMode::TrueColor {
                     (
-                        ThemeBg::ToolDiffAddedBg,
+                        ThemeBg::ToolDiffAdded,
                         ThemeColor::ToolDiffAdded,
                         ThemeColor::MdCodeBlock,
                     )
                 } else {
                     (
-                        ThemeBg::ToolPanelBg,
+                        ThemeBg::ToolPanel,
                         ThemeColor::ToolDiffAdded,
                         ThemeColor::ToolDiffAdded,
                     )
@@ -221,20 +221,20 @@ fn rich_change_rows(
             '-' => {
                 if theme.mode == ColorMode::TrueColor {
                     (
-                        ThemeBg::ToolDiffRemovedBg,
+                        ThemeBg::ToolDiffRemoved,
                         ThemeColor::ToolDiffRemoved,
                         ThemeColor::MdCodeBlock,
                     )
                 } else {
                     (
-                        ThemeBg::ToolPanelBg,
+                        ThemeBg::ToolPanel,
                         ThemeColor::ToolDiffRemoved,
                         ThemeColor::ToolDiffRemoved,
                     )
                 }
             }
             _ => (
-                ThemeBg::ToolPanelBg,
+                ThemeBg::ToolPanel,
                 ThemeColor::ToolDiffContext,
                 ThemeColor::MdCodeBlock,
             ),

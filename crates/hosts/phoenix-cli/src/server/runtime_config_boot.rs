@@ -687,8 +687,10 @@ default_model = "{default_model}"
 
     #[test]
     fn boot_layers_carry_the_workspace_and_plugin_tables() {
-        let mut config = Config::default();
-        config.default_model = Some("p/m".into());
+        let mut config = Config {
+            default_model: Some("p/m".into()),
+            ..Config::default()
+        };
         config.plugins.insert("alpha".into(), Default::default());
 
         let layers = boot_layers(&config);
@@ -867,8 +869,10 @@ default_model = "{default_model}"
         let temp = tempfile::tempdir().expect("temp dir");
         let targets = seed_targets(temp.path());
         let handle = model_config_handle(&targets);
-        let mut config = Config::default();
-        config.default_model = Some("missing/model".into());
+        let config = Config {
+            default_model: Some("missing/model".into()),
+            ..Config::default()
+        };
 
         let error =
             RuntimeConfigBoot::start_with_model_config_and_targets(config, &handle, targets)
@@ -884,8 +888,10 @@ default_model = "{default_model}"
     #[tokio::test]
     async fn invalid_boot_is_fatal() {
         let temp = tempfile::tempdir().expect("temp dir");
-        let mut config = Config::default();
-        config.default_model = Some("missing/model".into());
+        let config = Config {
+            default_model: Some("missing/model".into()),
+            ..Config::default()
+        };
 
         let error = RuntimeConfigBoot::start(config, temp.path())
             .await

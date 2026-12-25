@@ -260,7 +260,7 @@ impl CognitionRepo {
                     vec![
                         ("id", value(Self::entity_id(&row.record_id))),
                         ("salience", value(salience)),
-                        ("now", value(now.clone())),
+                        ("now", value(now)),
                     ],
                 )
                 .await
@@ -373,7 +373,7 @@ impl CognitionRepo {
         let now = now_datetime();
         let t_valid = match &input.t_valid {
             Some(stamp) => datetime_from_rfc3339(stamp)?,
-            None => now.clone(),
+            None => now,
         };
         let duplicates: Vec<FactRow> = self
             .engine
@@ -410,7 +410,7 @@ impl CognitionRepo {
             let mut params = vec![
                 ("id", value(fact_row_id(&row.fact_id))),
                 ("confidence", value(confidence)),
-                ("now", value(now.clone())),
+                ("now", value(now)),
             ];
             if let Some(source) = source {
                 params.push(("source", value(source)));
@@ -434,7 +434,7 @@ impl CognitionRepo {
                             ("kind", value(input.kind.as_str())),
                             ("owner", value(owner.owner_id.clone())),
                             ("scope", value(owner.scope.clone())),
-                            ("t_valid", value(t_valid.clone())),
+                            ("t_valid", value(t_valid)),
                         ],
                     )
                     .await
@@ -1044,20 +1044,13 @@ impl CognitionRepo {
     pub async fn board_write(
         &self,
         owner: &OwnerScope,
-        swarm_id: &str,
-        topic: &str,
-        key: &str,
-        content: &str,
-        content_kind: BlackboardKind,
-        written_by: &str,
-        visibility: &str,
-        expires_at: Option<String>,
+        input: BlackboardWriteInput<'_>,
     ) -> CognitionResult<BlackboardRecord> {
         let now = now_datetime();
         let record_id = uuid();
         let mut supersedes = None;
         let mut revision = 1;
-        if !key.is_empty() {
+        if !input.key.is_empty() {
             let actives: Vec<BlackboardRow> = self
                 .engine
                 .query_with(
@@ -1066,9 +1059,9 @@ impl CognitionRepo {
                      AND state = 'active' AND owner_id = $owner AND scope = $scope \
                      ORDER BY revision DESC LIMIT 1;",
                     vec![
-                        ("swarm", value(swarm_id.to_string())),
-                        ("topic", value(topic.to_string())),
-                        ("key", value(key.to_string())),
+                        ("swarm", value(input.swarm_id.to_string())),
+                        ("topic", value(input.topic.to_string())),
+                        ("key", value(input.key.to_string())),
                         ("owner", value(owner.owner_id.clone())),
                         ("scope", value(owner.scope.clone())),
                     ],
@@ -1091,7 +1084,7 @@ impl CognitionRepo {
                                 )),
                             ),
                             ("next", value(record_id.clone())),
-                            ("now", value(now.clone())),
+                            ("now", value(now)),
                         ],
                     )
                     .await
@@ -1113,32 +1106,38 @@ impl CognitionRepo {
                     ("record_id", value(record_id.clone())),
                     ("owner", value(owner.owner_id.clone())),
                     ("scope", value(owner.scope.clone())),
-                    ("swarm", value(swarm_id.to_string())),
-                    ("topic", value(topic.to_string())),
-                    ("key", value(key.to_string())),
-                    ("content", value(content.to_string())),
-                    ("kind", value(content_kind.as_str())),
-                    ("by", value(written_by.to_string())),
+                    ("swarm", value(input.swarm_id.to_string())),
+                    ("topic", value(input.topic.to_string())),
+                    ("key", value(input.key.to_string())),
+                    ("content", value(input.content.to_string())),
+                    ("kind", value(input.content_kind.as_str())),
+                    ("by", value(input.written_by.to_string())),
                     ("revision", value(revision)),
                     ("supersedes", optional(supersedes.clone())),
-                    ("visibility", value(visibility.to_string())),
+                    ("visibility", value(input.visibility.to_string())),
                     (
                         "expires",
-                        optional(expires_at.map(|s| datetime_from_rfc3339(&s)).transpose()?),
+                        optional(
+                            input
+                                .expires_at
+                                .as_deref()
+                                .map(datetime_from_rfc3339)
+                                .transpose()?,
+                        ),
                     ),
-                    ("now", value(now.clone())),
+                    ("now", value(now)),
                 ],
             )
             .await
             .map_err(storage)?;
         Ok(BlackboardRecord {
             record_id,
-            swarm_id: swarm_id.to_string(),
-            topic: topic.to_string(),
-            key: key.to_string(),
-            content: content.to_string(),
-            content_kind,
-            written_by: written_by.to_string(),
+            swarm_id: input.swarm_id.to_string(),
+            topic: input.topic.to_string(),
+            key: input.key.to_string(),
+            content: input.content.to_string(),
+            content_kind: input.content_kind,
+            written_by: input.written_by.to_string(),
             revision,
             supersedes,
             superseded_by: None,
@@ -1515,7 +1514,7 @@ impl CognitionRepo {
                     ("to", value(to_agent.to_string())),
                     ("summary", value(summary.to_string())),
                     ("payload", value(payload.to_string())),
-                    ("now", value(now.clone())),
+                    ("now", value(now)),
                     (
                         "expires",
                         optional(expires_at.map(|s| datetime_from_rfc3339(&s)).transpose()?),
@@ -1900,7 +1899,7 @@ impl CognitionRepo {
                         ("description", value(description.to_string())),
                         ("steps", value(steps_json)),
                         ("triggers", value(triggers.clone())),
-                        ("now", value(now.clone())),
+                        ("now", value(now)),
                         ("owner", value(owner.owner_id.clone())),
                     ],
                 )
@@ -1943,7 +1942,7 @@ impl CognitionRepo {
                     ("steps", value(steps_json)),
                     ("triggers", value(triggers.clone())),
                     ("sources", value(source_refs.clone())),
-                    ("now", value(now.clone())),
+                    ("now", value(now)),
                 ],
             )
             .await
@@ -2107,13 +2106,7 @@ impl CognitionRepo {
     pub async fn insert_hierarchy_node(
         &self,
         owner: &OwnerScope,
-        level: i64,
-        parent_id: Option<String>,
-        content: &str,
-        covers_from: Option<String>,
-        covers_to: Option<String>,
-        source_ids: Vec<String>,
-        token_count: i64,
+        input: HierarchyNodeInput,
     ) -> CognitionResult<HierarchyNode> {
         let record_id = uuid();
         self.engine
@@ -2130,29 +2123,31 @@ impl CognitionRepo {
                     ("record_id", value(record_id.clone())),
                     ("owner", value(owner.owner_id.clone())),
                     ("scope", value(owner.scope.clone())),
-                    ("level", value(level.clamp(0, 3))),
-                    ("parent", optional(parent_id.clone())),
-                    ("content", value(content.to_string())),
+                    ("level", value(input.level.clamp(0, 3))),
+                    ("parent", optional(input.parent_id.clone())),
+                    ("content", value(input.content.clone())),
                     (
                         "from",
                         optional(
-                            covers_from
-                                .clone()
-                                .map(|s| datetime_from_rfc3339(&s))
+                            input
+                                .covers_from
+                                .as_deref()
+                                .map(datetime_from_rfc3339)
                                 .transpose()?,
                         ),
                     ),
                     (
                         "to",
                         optional(
-                            covers_to
-                                .clone()
-                                .map(|s| datetime_from_rfc3339(&s))
+                            input
+                                .covers_to
+                                .as_deref()
+                                .map(datetime_from_rfc3339)
                                 .transpose()?,
                         ),
                     ),
-                    ("sources", value(source_ids.clone())),
-                    ("tokens", value(token_count)),
+                    ("sources", value(input.source_ids.clone())),
+                    ("tokens", value(input.token_count)),
                     ("now", value(now_datetime())),
                 ],
             )
@@ -2160,13 +2155,13 @@ impl CognitionRepo {
             .map_err(storage)?;
         Ok(HierarchyNode {
             record_id,
-            level: level.clamp(0, 3),
-            parent_id,
-            content: content.to_string(),
-            covers_from,
-            covers_to,
-            source_ids,
-            token_count,
+            level: input.level.clamp(0, 3),
+            parent_id: input.parent_id,
+            content: input.content,
+            covers_from: input.covers_from,
+            covers_to: input.covers_to,
+            source_ids: input.source_ids,
+            token_count: input.token_count,
             created_at: now_datetime().to_string(),
         })
     }
@@ -2460,7 +2455,7 @@ impl CognitionRepo {
                 vec![
                     ("owner", value(owner.owner_id.clone())),
                     ("swarm", value(swarm_id.to_string())),
-                    ("at", value(at.clone())),
+                    ("at", value(at)),
                     ("limit", value(limit)),
                 ],
             )

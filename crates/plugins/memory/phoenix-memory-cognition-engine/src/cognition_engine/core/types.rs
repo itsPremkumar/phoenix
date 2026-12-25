@@ -365,6 +365,18 @@ impl BlackboardKind {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct BlackboardWriteInput<'a> {
+    pub swarm_id: &'a str,
+    pub topic: &'a str,
+    pub key: &'a str,
+    pub content: &'a str,
+    pub content_kind: BlackboardKind,
+    pub written_by: &'a str,
+    pub visibility: &'a str,
+    pub expires_at: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BlackboardRecord {
     pub record_id: String,
@@ -619,6 +631,17 @@ pub struct SkillRecord {
     pub version: i64,
     pub source_refs: Vec<String>,
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HierarchyNodeInput {
+    pub level: i64,
+    pub parent_id: Option<String>,
+    pub content: String,
+    pub covers_from: Option<String>,
+    pub covers_to: Option<String>,
+    pub source_ids: Vec<String>,
+    pub token_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

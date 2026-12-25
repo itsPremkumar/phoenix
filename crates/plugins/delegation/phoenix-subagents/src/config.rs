@@ -80,16 +80,22 @@ mod tests {
 
     #[test]
     fn broken_values_are_named_refusals() {
-        let mut config = SubagentsConfig::default();
-        config.max_concurrent_children = 0;
+        let config = SubagentsConfig {
+            max_concurrent_children: 0,
+            ..SubagentsConfig::default()
+        };
         assert!(config.validate().is_err());
 
-        let mut config = SubagentsConfig::default();
-        config.default_strategy = "  ".into();
+        let config = SubagentsConfig {
+            default_strategy: "  ".into(),
+            ..SubagentsConfig::default()
+        };
         assert!(config.validate().is_err());
 
-        let mut config = SubagentsConfig::default();
-        config.default_owner = String::new();
+        let config = SubagentsConfig {
+            default_owner: String::new(),
+            ..SubagentsConfig::default()
+        };
         assert!(config.validate().is_err());
     }
 

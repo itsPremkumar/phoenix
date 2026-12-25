@@ -1954,7 +1954,7 @@ fn register_desktop_repository_service(
 /// This is the single mapping authority: the control session receives it as
 /// its plugin settings, and the CLI seeds the API-side policy with the same
 /// value through
-/// [`phoenix_api_execution::execution::operator::install_computer_policy`],
+/// `phoenix_api_execution::execution::operator::install_computer_policy`,
 /// so the two sides cannot drift to different defaults.
 #[cfg(feature = "desktop")]
 #[must_use]

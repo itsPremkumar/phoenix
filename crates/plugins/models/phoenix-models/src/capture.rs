@@ -353,35 +353,39 @@ pub fn coverage_report() -> CoverageSummary {
     }
 }
 
-pub fn build_event(
-    provider: &str,
-    seam: &str,
-    method: &str,
-    url: &str,
-    request_headers: &[(String, String)],
-    request_body: Option<&Value>,
-    status: Option<u16>,
-    response_body: Option<&str>,
-    duration_ms: u64,
-    error: Option<String>,
-    redactor: &Redactor,
-) -> CaptureEvent {
+#[derive(Debug)]
+pub struct CaptureEventInput<'a> {
+    pub provider: &'a str,
+    pub seam: &'a str,
+    pub method: &'a str,
+    pub url: &'a str,
+    pub request_headers: &'a [(String, String)],
+    pub request_body: Option<&'a Value>,
+    pub status: Option<u16>,
+    pub response_body: Option<&'a str>,
+    pub duration_ms: u64,
+    pub error: Option<String>,
+}
+
+pub fn build_event(input: CaptureEventInput<'_>, redactor: &Redactor) -> CaptureEvent {
     CaptureEvent {
         id: format!("cap_{}", uuid::Uuid::new_v4().simple()),
         at: chrono::Utc::now().to_rfc3339(),
-        provider: provider.to_string(),
-        seam: seam.to_string(),
-        method: method.to_string(),
-        url: phoenix_security::capture::redact_url(url, redactor),
-        request_headers: phoenix_security::capture::redact_headers(request_headers, redactor),
-        request_body: request_body.map(|body| {
+        provider: input.provider.to_string(),
+        seam: input.seam.to_string(),
+        method: input.method.to_string(),
+        url: phoenix_security::capture::redact_url(input.url, redactor),
+        request_headers: phoenix_security::capture::redact_headers(input.request_headers, redactor),
+        request_body: input.request_body.map(|body| {
             let redacted = phoenix_security::capture::redact_json(body, redactor);
             bounded(&redacted.to_string())
         }),
-        status,
-        response_body: response_body.map(|body| bounded(&redactor.redact(body))),
-        duration_ms,
-        error: error.map(|error| redactor.redact(&error)),
+        status: input.status,
+        response_body: input
+            .response_body
+            .map(|body| bounded(&redactor.redact(body))),
+        duration_ms: input.duration_ms,
+        error: input.error.map(|error| redactor.redact(&error)),
     }
 }
 
@@ -424,20 +428,23 @@ mod tests {
     fn a_capture_never_holds_a_credential() {
         let mut redactor = Redactor::new();
         redactor.register_secret("sk-super-secret-value");
+        let request_body = serde_json::json!({"model": "gpt-4o", "key": "sk-super-secret-value"});
         let event = build_event(
-            "openai",
-            "provider-transport-completion",
-            "POST",
-            "https://api.example.invalid/v1/chat/completions",
-            &[(
-                "Authorization".to_string(),
-                "Bearer sk-super-secret-value".to_string(),
-            )],
-            Some(&serde_json::json!({"model": "gpt-4o", "key": "sk-super-secret-value"})),
-            Some(200),
-            Some("{\"ok\":true}"),
-            12,
-            None,
+            CaptureEventInput {
+                provider: "openai",
+                seam: "provider-transport-completion",
+                method: "POST",
+                url: "https://api.example.invalid/v1/chat/completions",
+                request_headers: &[(
+                    "Authorization".to_string(),
+                    "Bearer sk-super-secret-value".to_string(),
+                )],
+                request_body: Some(&request_body),
+                status: Some(200),
+                response_body: Some("{\"ok\":true}"),
+                duration_ms: 12,
+                error: None,
+            },
             &redactor,
         );
         let rendered = serde_json::to_string(&event).unwrap();
@@ -450,16 +457,18 @@ mod tests {
         let redactor = Redactor::new();
         let big = "x".repeat(MAX_CAPTURE_BODY_BYTES + 100);
         let event = build_event(
-            "openai",
-            "provider-transport-completion",
-            "POST",
-            "https://api.example.invalid/v1/chat/completions",
-            &[],
-            None,
-            Some(200),
-            Some(&big),
-            1,
-            None,
+            CaptureEventInput {
+                provider: "openai",
+                seam: "provider-transport-completion",
+                method: "POST",
+                url: "https://api.example.invalid/v1/chat/completions",
+                request_headers: &[],
+                request_body: None,
+                status: Some(200),
+                response_body: Some(&big),
+                duration_ms: 1,
+                error: None,
+            },
             &redactor,
         );
         let body = event.response_body.unwrap();

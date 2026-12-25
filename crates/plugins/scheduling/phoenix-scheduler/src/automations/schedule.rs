@@ -120,7 +120,7 @@ impl Schedule {
                 anchor,
             } => {
                 let every = *every_seconds;
-                if every < 1 || every > MAX_INTERVAL_SECONDS {
+                if !(1..=MAX_INTERVAL_SECONDS).contains(&every) {
                     return Err(ScheduleError::IntervalOutOfRange);
                 }
                 let anchor = parse_instant(anchor)?;

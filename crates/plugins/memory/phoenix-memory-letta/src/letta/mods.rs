@@ -266,7 +266,7 @@ impl ModRegistry {
                 panels.push((installed.mod_id.clone(), panel));
             }
         }
-        panels.sort_by(|left, right| left.1.order.cmp(&right.1.order));
+        panels.sort_by_key(|panel| panel.1.order);
         panels
     }
 

@@ -151,7 +151,7 @@ pub struct PromoteRequest {
 
 /// A rollback request naming the skill and the revision to restore.
 #[derive(Debug, Deserialize)]
-pub struct RollbackRequest {
+pub struct BotLearningRollbackRequest {
     pub skill: String,
     pub revision: u64,
     #[serde(default)]
@@ -464,7 +464,7 @@ impl BotLearningHub {
     pub async fn rollback(
         &self,
         bot_id: &str,
-        request: RollbackRequest,
+        request: BotLearningRollbackRequest,
     ) -> Result<RevisionView, TransitionError> {
         let bot_id = bot_key(bot_id)?;
         let _guard = self.transitions.lock().await;
@@ -819,7 +819,7 @@ async fn rollback(
     Extension(hub): Extension<Arc<BotLearningHub>>,
     Extension(principal): Extension<Principal>,
     Path(bot_id): Path<String>,
-    Json(mut request): Json<RollbackRequest>,
+    Json(mut request): Json<BotLearningRollbackRequest>,
 ) -> Response {
     let (hub, actor) = match request_context(&hub, &principal) {
         Ok(context) => context,

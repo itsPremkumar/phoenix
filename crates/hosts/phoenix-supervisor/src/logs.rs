@@ -153,8 +153,7 @@ impl Write for RotatingWriter {
         self.rotate_if_full()?;
         match self.file.as_mut() {
             Some(file) => file.write(buffer),
-            None => Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
+            None => Err(std::io::Error::other(
                 "the rotating writer has no open file",
             )),
         }

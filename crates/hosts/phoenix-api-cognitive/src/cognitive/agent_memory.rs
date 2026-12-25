@@ -256,7 +256,7 @@ async fn overview(ScopedAppState(state): ScopedAppState) -> Response {
                 .collect();
             Json(json!({"data": data, "scope": scope})).into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -275,7 +275,7 @@ async fn list_records(
             None => {
                 return api_error(
                     StatusCode::BAD_REQUEST,
-                    &format!("`{name}` is not a known memory type"),
+                    format!("`{name}` is not a known memory type"),
                 );
             }
         },
@@ -286,7 +286,7 @@ async fn list_records(
         match state.memory.list_typed(*memory_type, &scope, limit).await {
             Ok(records) => items.extend(records),
             Err(error) => {
-                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
             }
         }
     }
@@ -296,7 +296,7 @@ async fn list_records(
                 items.extend(records);
             }
             Err(error) => {
-                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
             }
         }
     }
@@ -318,7 +318,7 @@ async fn create_record(
             None => {
                 return api_error(
                     StatusCode::BAD_REQUEST,
-                    &format!("`{name}` is not a known memory type"),
+                    format!("`{name}` is not a known memory type"),
                 );
             }
         },
@@ -356,7 +356,7 @@ async fn create_record(
         Err(phoenix_core::PhoenixError::Invalid(message)) => {
             api_error(StatusCode::BAD_REQUEST, &message)
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -370,7 +370,7 @@ async fn get_record(
     match state.memory.get(&record_id).await {
         Ok(Some(item)) => Json(json!({"data": item})).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "memory not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -383,10 +383,10 @@ async fn forget_record(
     }
     match state.memory.get(&record_id).await {
         Ok(None) => api_error(StatusCode::NOT_FOUND, "memory not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
         Ok(Some(_)) => match state.memory.forget(&record_id).await {
             Ok(()) => StatusCode::NO_CONTENT.into_response(),
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
         },
     }
 }
@@ -416,7 +416,7 @@ async fn invalidate_record(
         }))
         .into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "memory not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -440,7 +440,7 @@ async fn recall(
             None => {
                 return api_error(
                     StatusCode::BAD_REQUEST,
-                    &format!("`{name}` is not a known memory type"),
+                    format!("`{name}` is not a known memory type"),
                 );
             }
         },
@@ -471,7 +471,7 @@ async fn recall(
         Err(phoenix_core::PhoenixError::Invalid(message)) => {
             return api_error(StatusCode::BAD_REQUEST, &message);
         }
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     let assembler =
         match memory_plugin_service(&state, phoenix_memory::MemoryPlugin::CONTEXT_PLUGIN, || {
@@ -533,7 +533,7 @@ async fn list_preferences(
             let data: Vec<Value> = preferences.iter().map(preference_json).collect();
             Json(json!({"data": data, "scope": scope})).into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -571,7 +571,7 @@ async fn set_preference(
             None => {
                 return api_error(
                     StatusCode::BAD_REQUEST,
-                    &format!("`{name}` is not a known sensitivity"),
+                    format!("`{name}` is not a known sensitivity"),
                 );
             }
         },
@@ -583,7 +583,7 @@ async fn set_preference(
             None => {
                 return api_error(
                     StatusCode::BAD_REQUEST,
-                    &format!("`{name}` is not a known consent state"),
+                    format!("`{name}` is not a known consent state"),
                 );
             }
         },
@@ -616,7 +616,7 @@ async fn set_preference(
         Err(phoenix_core::PhoenixError::Invalid(message)) => {
             api_error(StatusCode::BAD_REQUEST, &message)
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -638,7 +638,7 @@ async fn delete_preference(
     match preferences.remove(&preference_id).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "preference not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -675,7 +675,7 @@ async fn relations(
                 .collect();
             Json(json!({"data": data})).into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -688,7 +688,7 @@ async fn create_relation(
         None => {
             return api_error(
                 StatusCode::BAD_REQUEST,
-                &format!("`{}` is not a known relation", body.relation),
+                format!("`{}` is not a known relation", body.relation),
             );
         }
     };
@@ -706,7 +706,7 @@ async fn create_relation(
         Err(phoenix_core::PhoenixError::Invalid(message)) => {
             api_error(StatusCode::BAD_REQUEST, &message)
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -739,7 +739,7 @@ async fn summaries(
                 .collect();
             Json(json!({"data": data})).into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -775,7 +775,7 @@ async fn conflicts(
                 .collect();
             Json(json!({"data": data})).into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -804,7 +804,7 @@ async fn resolve_conflict(
         Err(phoenix_core::PhoenixError::Invalid(message)) => {
             api_error(StatusCode::BAD_REQUEST, &message)
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -830,7 +830,7 @@ async fn consolidate(
             "trimmed": report.trimmed,
         }))
         .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -865,7 +865,7 @@ async fn reinforce_record(
     match state.memory.reinforce(&record_id).await {
         Ok(true) => Json(json!({"reinforced": record_id})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "memory not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -884,7 +884,7 @@ async fn record_outcome(
     {
         Ok(true) => Json(json!({"recorded": record_id, "success": body.success})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "memory not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -919,7 +919,7 @@ async fn benchmark(
         Err(phoenix_core::PhoenixError::Invalid(message)) => {
             api_error(StatusCode::BAD_REQUEST, &message)
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -939,7 +939,7 @@ async fn backup(
     };
     match backup.export(&scope).await {
         Ok(document) => Json(json!({"data": document})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -949,14 +949,14 @@ async fn restore(
 ) -> Response {
     let raw = match serde_json::to_string(&body.backup) {
         Ok(raw) => raw,
-        Err(error) => return api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, error.to_string()),
     };
     let document = match phoenix_memory::backup::parse_backup(&raw) {
         Ok(document) => document,
         Err(phoenix_core::PhoenixError::Invalid(message)) => {
             return api_error(StatusCode::BAD_REQUEST, &message);
         }
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     let backup = match memory_plugin_service(&state, "phoenix.memory.backup", || {
         phoenix_memory::MemoryBackupService::new(state.memory.clone())
@@ -966,7 +966,7 @@ async fn restore(
     };
     match backup.import(&document).await {
         Ok(report) => Json(json!({"data": report})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -988,7 +988,7 @@ async fn summarize(
         .await
     {
         Ok(messages) => messages,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     let turns: Vec<phoenix_memory::Turn> = messages
         .iter()
@@ -1016,7 +1016,7 @@ async fn summarize(
         Err(phoenix_core::PhoenixError::Invalid(message)) => {
             api_error(StatusCode::BAD_REQUEST, &message)
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1053,7 +1053,7 @@ async fn proposals(
                 .collect();
             Json(json!({"data": data, "scope": scope})).into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1071,7 +1071,7 @@ async fn plan(
     };
     match consolidation.plan(&scope).await {
         Ok(proposal) => (StatusCode::CREATED, Json(json!({"data": proposal}))).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1097,7 +1097,7 @@ async fn apply_proposal(
             Err(phoenix_core::PhoenixError::Invalid(message)) => {
                 api_error(StatusCode::BAD_REQUEST, &message)
             }
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
         },
         "reject" => match consolidation
             .reject(&proposal_id, body.note.as_deref())
@@ -1105,11 +1105,11 @@ async fn apply_proposal(
         {
             Ok(true) => Json(json!({"rejected": proposal_id})).into_response(),
             Ok(false) => api_error(StatusCode::CONFLICT, "the proposal is not pending"),
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
         },
         other => api_error(
             StatusCode::BAD_REQUEST,
-            &format!("`{other}` is not a known action; use apply or reject"),
+            format!("`{other}` is not a known action; use apply or reject"),
         ),
     }
 }
@@ -1128,7 +1128,7 @@ async fn dream(
     };
     match consolidation.dream(&scope).await {
         Ok(report) => Json(json!({"data": report, "scope": scope})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1164,7 +1164,7 @@ async fn consensus(
             }))
             .into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1184,7 +1184,7 @@ async fn record_divergences(
     };
     match service.record_divergences(&scope).await {
         Ok(recorded) => Json(json!({"recorded": recorded, "scope": scope})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1246,7 +1246,7 @@ async fn beliefs(
                 .collect();
             Json(json!({"data": data, "scope": scope})).into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1278,7 +1278,7 @@ async fn claim_belief(
         Err(phoenix_core::PhoenixError::Invalid(message)) => {
             api_error(StatusCode::BAD_REQUEST, &message)
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1295,7 +1295,7 @@ async fn retract_belief(
     match service.retract(&belief_id, None).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "the belief was not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1327,7 +1327,7 @@ async fn experiences(
                 .collect();
             Json(json!({"data": data, "scope": scope})).into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1359,7 +1359,7 @@ async fn record_experience(
         Err(phoenix_core::PhoenixError::Invalid(message)) => {
             api_error(StatusCode::BAD_REQUEST, &message)
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1382,7 +1382,7 @@ async fn record_experience_outcome(
             Json(json!({"recorded": experience_id, "success": body.success})).into_response()
         }
         Ok(false) => api_error(StatusCode::NOT_FOUND, "the experience was not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1408,7 +1408,7 @@ async fn simulate_consequence(
     };
     match simulator.simulate(&scope, &body.action).await {
         Ok(consequences) => Json(json!({"data": consequences})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1421,7 +1421,7 @@ async fn failure_counts(ScopedAppState(state): ScopedAppState) -> Response {
                 .collect();
             Json(json!({"data": data})).into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1496,7 +1496,7 @@ async fn repair(
     };
     match sentinel.repair(&scope).await {
         Ok(report) => Json(json!({"data": report, "summary": report.summary()})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1516,14 +1516,11 @@ async fn health(
     };
     match health.report(&scope).await {
         Ok(report) => {
-            let status = if report.healthy {
-                StatusCode::OK
-            } else {
-                StatusCode::OK
-            };
-            (status, Json(json!({"data": report}))).into_response()
+            // The report is still a success even when `report.healthy` is false:
+            // the caller asked a question and got an answer in the `healthy` field.
+            (StatusCode::OK, Json(json!({"data": report}))).into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1543,7 +1540,7 @@ async fn decay(
         .unwrap_or_else(|| state.config.memory.scope_name());
     let rows = match state.memory.list_all(&scope, 500).await {
         Ok(rows) => rows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     let data: Vec<Value> = rows
         .into_iter()

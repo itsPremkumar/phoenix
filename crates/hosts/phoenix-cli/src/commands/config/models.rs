@@ -905,7 +905,7 @@ fn list_rows(
     catalog
         .models
         .iter()
-        .filter(|model| allowed.map_or(true, |ids| ids.contains(&model.canonical_id)))
+        .filter(|model| allowed.is_none_or(|ids| ids.contains(&model.canonical_id)))
         .map(|model| {
             let aliases = aliases_for(catalog, &model.canonical_id);
             let mut row = json!({
@@ -951,7 +951,7 @@ fn list_text(catalog: &Catalog, profile: &str, json: bool, include_source: bool)
         .filter(|model| {
             allowed
                 .as_ref()
-                .map_or(true, |ids| ids.contains(&model.canonical_id))
+                .is_none_or(|ids| ids.contains(&model.canonical_id))
         })
         .collect();
     let alias_count = catalog
@@ -1231,10 +1231,7 @@ fn show(args: ConfigModelsTargetArgs, operation: &str) -> Result<i32> {
 fn decode_chunked(body: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut rest = body;
-    loop {
-        let Some(end) = rest.windows(2).position(|pair| pair == b"\r\n") else {
-            break;
-        };
+    while let Some(end) = rest.windows(2).position(|pair| pair == b"\r\n") {
         let size_text = String::from_utf8_lossy(&rest[..end]);
         let size = usize::from_str_radix(size_text.split(';').next().unwrap_or("0").trim(), 16)
             .unwrap_or(0);

@@ -230,26 +230,30 @@ impl ConsolidationService {
     }
 
     pub async fn plan(&self, scope: &str) -> Result<ConsolidationProposal> {
-        let mut plan = ConsolidationPlan::default();
-
-        plan.facts = self.planned_facts(scope).await?;
-
-        for item in self.promotion_candidates(scope).await? {
-            plan.promote.push(Promotion {
+        let facts = self.planned_facts(scope).await?;
+        let promote = self
+            .promotion_candidates(scope)
+            .await?
+            .into_iter()
+            .map(|item| Promotion {
                 from: item.memory_type,
                 to: MemoryType::LongTerm,
-                source_id: item.id.clone(),
+                source_id: item.id,
                 target_id: String::new(),
-            });
-        }
+            })
+            .collect();
+        let expire = self.expired_candidates(scope).await?;
+        let trim = self.trim_candidates(scope).await?;
+        let conflicts = self.detect_conflicts(scope).await?;
 
-        plan.expire = self.expired_candidates(scope).await?;
-
-        plan.trim = self.trim_candidates(scope).await?;
-
-        for conflict in self.detect_conflicts(scope).await? {
-            plan.conflicts.push(conflict);
-        }
+        let plan = ConsolidationPlan {
+            facts,
+            promote,
+            expire,
+            trim,
+            conflicts,
+            ..ConsolidationPlan::default()
+        };
 
         let id = MemoryId::new().to_string();
         let proposal = ConsolidationProposal {
@@ -902,16 +906,8 @@ pub fn polarity(words: &HashSet<String>) -> Option<bool> {
         let has_positive = contains_term(words, positive);
         let has_negative = contains_term(words, negative);
         match (has_positive, has_negative) {
-            (true, false) => {
-                if verdict.is_none() {
-                    verdict = Some(true);
-                }
-            }
-            (false, true) => {
-                if verdict.is_none() {
-                    verdict = Some(false);
-                }
-            }
+            (true, false) if verdict.is_none() => verdict = Some(true),
+            (false, true) if verdict.is_none() => verdict = Some(false),
             _ => {}
         }
     }

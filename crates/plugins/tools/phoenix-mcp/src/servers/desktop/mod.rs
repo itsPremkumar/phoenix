@@ -29,10 +29,10 @@
 //! `desktop_act` is still pending instead of queueing behind it.
 
 use std::fmt;
-use std::sync::Arc;
+use std::future::Future;
+use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
-use once_cell::sync::Lazy;
 use parking_lot::RwLock;
 use phoenix_desktop_types::{
     Action, ControlError, Envelope, Observation, ObservationId, OverlayShape, Status,
@@ -40,11 +40,12 @@ use phoenix_desktop_types::{
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{
-        CallToolResult, ErrorCode, ErrorData, Implementation, InitializeResult, ServerCapabilities,
-        ServerConfig,
+        CallToolResult, ErrorCode, ErrorData, Implementation, InitializeResult, ListToolsResult,
+        PaginatedRequestParams, ServerCapabilities, ServerConfig,
     },
     schemars::JsonSchema,
-    tool, tool_handler, tool_router, ServerHandler,
+    service::{MaybeSendFuture, RequestContext},
+    tool, tool_handler, tool_router, RoleServer, ServerHandler,
 };
 use schemars::{json_schema, Schema, SchemaGenerator};
 use serde::Deserialize;
@@ -179,6 +180,7 @@ impl DesktopControlLocator {
     }
 
     /// Remove the installed service, returning it.
+    #[must_use]
     pub fn clear(&self) -> Option<Arc<dyn DesktopControl>> {
         self.control.write().take()
     }
@@ -203,7 +205,8 @@ impl DesktopControlLocator {
 }
 
 /// Process-wide locator the built-in desktop MCP server reads.
-static PROCESS_LOCATOR: Lazy<DesktopControlLocator> = Lazy::new(DesktopControlLocator::default);
+static PROCESS_LOCATOR: LazyLock<DesktopControlLocator> =
+    LazyLock::new(DesktopControlLocator::default);
 
 /// The process-wide desktop control locator.
 #[must_use]
@@ -296,11 +299,11 @@ impl DesktopServer {
     pub async fn desktop_observe(&self) -> CallToolResult {
         let (_permit, control) = match self.dispatch().await {
             Ok(dispatch) => dispatch,
-            Err(error) => return tool_error(error),
+            Err(error) => return tool_error(&error),
         };
         match control.observe().await {
             Ok(observation) => observation_result(&observation),
-            Err(error) => tool_error(DesktopToolError::Control(error)),
+            Err(error) => tool_error(&DesktopToolError::Control(error)),
         }
     }
 
@@ -334,14 +337,14 @@ impl DesktopServer {
         };
         let (_permit, control) = match self.dispatch().await {
             Ok(dispatch) => dispatch,
-            Err(error) => return Ok(tool_error(error)),
+            Err(error) => return Ok(tool_error(&error)),
         };
         match control.act(envelope, params.action).await {
             Ok(()) => Ok(CallToolResult::structured(json!({
                 "sentinel": params.sentinel,
                 "dispatched": true,
             }))),
-            Err(error) => Ok(tool_error(DesktopToolError::Control(error))),
+            Err(error) => Ok(tool_error(&DesktopToolError::Control(error))),
         }
     }
 
@@ -367,11 +370,11 @@ impl DesktopServer {
         let count = shapes.len();
         let (_permit, control) = match self.dispatch().await {
             Ok(dispatch) => dispatch,
-            Err(error) => return Ok(tool_error(error)),
+            Err(error) => return Ok(tool_error(&error)),
         };
         match control.annotate(shapes).await {
             Ok(()) => Ok(CallToolResult::structured(json!({ "shapes": count }))),
-            Err(error) => Ok(tool_error(DesktopToolError::Control(error))),
+            Err(error) => Ok(tool_error(&DesktopToolError::Control(error))),
         }
     }
 
@@ -383,7 +386,7 @@ impl DesktopServer {
     pub async fn session_status(&self) -> CallToolResult {
         match self.priority() {
             Ok(control) => status_result(control.status()),
-            Err(error) => tool_error(error),
+            Err(error) => tool_error(&error),
         }
     }
 
@@ -395,7 +398,7 @@ impl DesktopServer {
     pub async fn session_stop(&self) -> CallToolResult {
         let control = match self.priority() {
             Ok(control) => control,
-            Err(error) => return tool_error(error),
+            Err(error) => return tool_error(&error),
         };
         let status = control.status();
         if status.state.is_terminal() {
@@ -403,7 +406,7 @@ impl DesktopServer {
         }
         match control.stop().await {
             Ok(()) => status_result(control.status()),
-            Err(error) => tool_error(DesktopToolError::Control(error)),
+            Err(error) => tool_error(&DesktopToolError::Control(error)),
         }
     }
 
@@ -415,11 +418,11 @@ impl DesktopServer {
     pub async fn session_resume(&self) -> CallToolResult {
         let (_permit, control) = match self.dispatch().await {
             Ok(dispatch) => dispatch,
-            Err(error) => return tool_error(error),
+            Err(error) => return tool_error(&error),
         };
         match control.resume().await {
             Ok(()) => status_result(control.status()),
-            Err(error) => tool_error(DesktopToolError::Control(error)),
+            Err(error) => tool_error(&DesktopToolError::Control(error)),
         }
     }
 }
@@ -439,6 +442,18 @@ impl ServerHandler for DesktopServer {
                  priority even while another call is pending."
                     .to_string(),
             )
+    }
+
+    fn list_tools(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + MaybeSendFuture + '_ {
+        std::future::ready(crate::servers::list_tools_for_router(
+            &self.tool_router,
+            request.as_ref(),
+            &context,
+        ))
     }
 }
 
@@ -571,8 +586,8 @@ fn invalid_arguments(message: String) -> ErrorData {
 }
 
 /// Render a dispatch failure as a typed tool-level error result.
-fn tool_error(error: DesktopToolError) -> CallToolResult {
-    let kind = match &error {
+fn tool_error(error: &DesktopToolError) -> CallToolResult {
+    let kind = match error {
         DesktopToolError::Unavailable => "unavailable",
         DesktopToolError::Control(_) => "control",
         DesktopToolError::ExecutorClosed => "executor_closed",
@@ -744,15 +759,15 @@ mod tests {
     }
 
     /// A locator with one scripted control installed.
-    fn scripted() -> Result<(DesktopControlLocator, Arc<ScriptedControl>)> {
+    fn scripted() -> (DesktopControlLocator, Arc<ScriptedControl>) {
         let control = Arc::new(ScriptedControl::new());
         let locator = DesktopControlLocator::new();
         locator.install(control.clone());
-        Ok((locator, control))
+        (locator, control)
     }
 
     /// A `desktop_act` argument object carrying `sentinel` and `action`.
-    fn act_arguments(sentinel: &str, action: serde_json::Value) -> Result<JsonObject> {
+    fn act_arguments(sentinel: &str, action: &serde_json::Value) -> Result<JsonObject> {
         json!({ "sentinel": sentinel, "action": action })
             .as_object()
             .cloned()
@@ -769,7 +784,7 @@ mod tests {
 
     #[tokio::test]
     async fn tools_list_contains_exactly_the_advertised_desktop_tools() -> Result<()> {
-        let (locator, _control) = scripted()?;
+        let (locator, _control) = scripted();
         let harness = connect(DesktopServer::with_locator(locator)).await?;
         let listed = harness.client.peer().list_tools(None).await?;
         let names: BTreeSet<&str> = listed.tools.iter().map(|tool| tool.name.as_ref()).collect();
@@ -817,12 +832,12 @@ mod tests {
 
     #[tokio::test]
     async fn session_stop_is_answered_while_desktop_act_is_pending() -> Result<()> {
-        let (locator, control) = scripted()?;
+        let (locator, control) = scripted();
         let harness = connect(DesktopServer::with_locator(locator)).await?;
         let peer = harness.client.peer().clone();
 
         let act_peer = peer.clone();
-        let act_arguments = act_arguments("obs-1", json!({"kind": "wait", "ms": 60_000}))?;
+        let act_arguments = act_arguments("obs-1", &json!({"kind": "wait", "ms": 60_000}))?;
         let act = tokio::spawn(async move {
             act_peer
                 .call_tool_once(
@@ -901,19 +916,19 @@ mod tests {
 
     #[tokio::test]
     async fn malformed_act_arguments_are_typed_errors() -> Result<()> {
-        let (locator, _control) = scripted()?;
+        let (locator, _control) = scripted();
         let harness = connect(DesktopServer::with_locator(locator)).await?;
         let peer = harness.client.peer().clone();
 
         for (arguments, expected) in [
             (
-                act_arguments("not-a-sentinel", json!({"kind": "wait", "ms": 1}))?,
+                act_arguments("not-a-sentinel", &json!({"kind": "wait", "ms": 1}))?,
                 "sentinel",
             ),
             (
                 act_arguments(
                     "obs-1",
-                    json!({"kind": "click", "target": {"point": {"x": 2.0, "y": 0.5}},
+                    &json!({"kind": "click", "target": {"point": {"x": 2.0, "y": 0.5}},
                            "button": "left", "count": 1}),
                 )?,
                 "action",
@@ -939,7 +954,7 @@ mod tests {
     #[tokio::test]
     async fn annotation_batches_beyond_the_hud_bounds_are_refused_before_the_adapter() -> Result<()>
     {
-        let (locator, control) = scripted()?;
+        let (locator, control) = scripted();
         let harness = connect(DesktopServer::with_locator(locator)).await?;
         let peer = harness.client.peer().clone();
 
@@ -994,7 +1009,7 @@ mod tests {
 
     #[tokio::test]
     async fn annotation_batches_reach_the_adapter_once_and_an_empty_batch_clears() -> Result<()> {
-        let (locator, control) = scripted()?;
+        let (locator, control) = scripted();
         let harness = connect(DesktopServer::with_locator(locator)).await?;
         let peer = harness.client.peer().clone();
 

@@ -100,23 +100,17 @@ impl LocalOcrOutcome {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct LocalOcrConfig {
     pub tesseract_binary: Option<String>,
 }
 
-impl Default for LocalOcrConfig {
-    fn default() -> Self {
-        Self {
-            tesseract_binary: None,
-        }
-    }
-}
+pub type LocalOcrRunner<'a> = &'a dyn Fn(&str, &[u8]) -> Result<String, EngineFailure>;
 
 pub fn ocr_local(
     config: &LocalOcrConfig,
     image: &[u8],
-    run_binary: &dyn Fn(&str, &[u8]) -> Result<String, EngineFailure>,
+    run_binary: LocalOcrRunner<'_>,
 ) -> LocalOcrOutcome {
     let mut rows: Vec<Value> = Vec::new();
     let mut failures: Vec<Value> = Vec::new();

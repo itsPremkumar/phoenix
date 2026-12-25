@@ -215,7 +215,7 @@ fn activate(registry: CanonicalModelRegistry) -> Result<()> {
 }
 
 /// Installs a registry derived from a **runtime** catalog snapshot into the
-/// existing [`ACTIVE_REGISTRY`] using the same single-write-lock `activate()`
+/// existing `ACTIVE_REGISTRY` using the same single-write-lock `activate()`
 /// path as cached/remote installs. No reader ever observes a half-built
 /// registry, and a parse failure leaves the previous registry untouched.
 ///

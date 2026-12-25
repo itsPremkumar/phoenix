@@ -50,6 +50,7 @@ pub enum HookEvent {
 }
 
 impl HookEvent {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             HookEvent::SessionStart => "session_start",
@@ -90,6 +91,7 @@ impl HookEvent {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         let normalized = value.trim().to_ascii_lowercase().replace(['-', ' '], "_");
         Some(match normalized.as_str() {
@@ -132,6 +134,7 @@ impl HookEvent {
         })
     }
 
+    #[must_use]
     pub fn is_blocking(self) -> bool {
         matches!(
             self,
@@ -143,6 +146,7 @@ impl HookEvent {
         )
     }
 
+    #[must_use]
     pub fn default_timeout_ms(self) -> u64 {
         match self {
             HookEvent::UserPromptSubmit
@@ -183,6 +187,7 @@ pub enum HookDecision {
 }
 
 impl HookDecision {
+    #[must_use]
     pub fn denial(&self) -> Option<&str> {
         match self {
             HookDecision::Deny(reason) => Some(reason),
@@ -190,6 +195,7 @@ impl HookDecision {
         }
     }
 
+    #[must_use]
     pub fn additional_context(&self) -> Option<&str> {
         match self {
             HookDecision::Context(context) => Some(context),
@@ -210,6 +216,12 @@ pub enum HookError {
     Timeout,
 }
 
+/// Execute an allowlisted hook command with a JSON payload on stdin.
+///
+/// # Errors
+/// Returns [`HookError::NotAllowlisted`] if `hook.command` is not in `allowlist`,
+/// [`HookError::Payload`] if `payload` cannot be serialized, [`HookError::Io`] on
+/// spawn or pipe errors, or [`HookError::Timeout`] if the hook exceeds `hook.timeout_ms`.
 pub fn run_hook(
     hook: &HookConfig,
     allowlist: &[String],
@@ -266,7 +278,7 @@ pub fn run_hook(
         return Ok(HookDecision::Allow);
     }
     match serde_json::from_str::<serde_json::Value>(trimmed) {
-        Ok(value) => Ok(interpret(value)),
+        Ok(value) => Ok(interpret(&value)),
         Err(_) => Ok(HookDecision::Allow),
     }
 }
@@ -317,7 +329,7 @@ fn write_payload(stdin: &mut impl Write, payload: &serde_json::Value) -> Result<
     Ok(())
 }
 
-fn interpret(value: serde_json::Value) -> HookDecision {
+fn interpret(value: &serde_json::Value) -> HookDecision {
     let decision = value
         .get("decision")
         .and_then(|decision| decision.as_str())
@@ -350,7 +362,6 @@ fn interpret(value: serde_json::Value) -> HookDecision {
     }
 }
 
-#[cfg(windows)]
 fn wait_with_timeout(
     child: &mut std::process::Child,
     timeout_ms: u64,
@@ -361,30 +372,12 @@ fn wait_with_timeout(
             Ok(Some(status)) => return Ok(status),
             Ok(None) => {
                 if std::time::Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(HookError::Timeout);
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            Err(error) => return Err(HookError::Io(error)),
-        }
-    }
-}
-
-#[cfg(not(windows))]
-fn wait_with_timeout(
-    child: &mut std::process::Child,
-    timeout_ms: u64,
-) -> Result<std::process::ExitStatus, HookError> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms.max(1));
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(status),
-            Ok(None) => {
-                if std::time::Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    if let Err(kill_error) = child.kill() {
+                        tracing::warn!(%kill_error, "timed-out hook child could not be killed");
+                    }
+                    if let Err(wait_error) = child.wait() {
+                        tracing::warn!(%wait_error, "timed-out hook child could not be waited on");
+                    }
                     return Err(HookError::Timeout);
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
@@ -409,12 +402,12 @@ mod tests {
             blocking: false,
             timeout_ms: 1000,
         };
-        let error = run_hook(&hook, &["git".to_string()], &json!({})).unwrap_err();
-        assert!(matches!(error, HookError::NotAllowlisted));
+        let result = run_hook(&hook, &["git".to_string()], &json!({}));
+        assert!(matches!(result, Err(HookError::NotAllowlisted)));
     }
 
     #[test]
-    fn a_failing_hook_is_reported_but_never_fatal() {
+    fn a_failing_hook_is_reported_but_never_fatal() -> Result<(), HookError> {
         let hook = HookConfig {
             event: HookEvent::PreToolUse,
             command: "cmd".into(),
@@ -423,8 +416,9 @@ mod tests {
             blocking: false,
             timeout_ms: 5_000,
         };
-        let decision = run_hook(&hook, &["cmd".to_string()], &json!({})).unwrap();
+        let decision = run_hook(&hook, &["cmd".to_string()], &json!({}))?;
         assert!(matches!(decision, HookDecision::Failed(_)));
+        Ok(())
     }
 
     #[cfg(windows)]
@@ -539,13 +533,13 @@ mod tests {
 
     #[test]
     fn a_block_decision_carries_its_reason() {
-        let decision = interpret(json!({"decision": "block", "reason": "the tests are failing"}));
+        let decision = interpret(&json!({"decision": "block", "reason": "the tests are failing"}));
         assert_eq!(decision.denial(), Some("the tests are failing"));
     }
 
     #[test]
     fn a_hook_may_add_context_without_deciding_anything() {
-        let decision = interpret(json!({
+        let decision = interpret(&json!({
             "hookSpecificOutput": {"additionalContext": "the migration is done"}
         }));
         assert_eq!(decision.additional_context(), Some("the migration is done"));
@@ -554,8 +548,11 @@ mod tests {
 
     #[test]
     fn a_hook_that_says_nothing_allows() {
-        assert_eq!(interpret(json!({})), HookDecision::Allow);
-        assert_eq!(interpret(json!({"decision": "allow"})), HookDecision::Allow);
+        assert_eq!(interpret(&json!({})), HookDecision::Allow);
+        assert_eq!(
+            interpret(&json!({"decision": "allow"})),
+            HookDecision::Allow
+        );
     }
 
     #[test]
@@ -567,7 +564,7 @@ mod tests {
 
     struct FailingWriter;
 
-    impl std::io::Write for FailingWriter {
+    impl Write for FailingWriter {
         fn write(&mut self, _buffer: &[u8]) -> std::io::Result<usize> {
             Err(std::io::Error::new(
                 std::io::ErrorKind::BrokenPipe,

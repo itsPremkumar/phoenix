@@ -71,7 +71,7 @@ pub async fn runs(thread: Option<&str>, json: bool) -> Result<()> {
         println!("no recipe runs were recorded.");
         return Ok(());
     }
-    println!("{:<40} {:<24} {:<12} {}", "ID", "RECIPE", "STATE", "THREAD");
+    println!("{:<40} {:<24} {:<12} THREAD", "ID", "RECIPE", "STATE");
     for row in rows {
         println!(
             "{:<40} {:<24} {:<12} {}",

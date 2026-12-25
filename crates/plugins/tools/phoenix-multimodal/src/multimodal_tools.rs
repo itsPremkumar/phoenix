@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
@@ -90,7 +90,7 @@ pub fn browser_spec() -> ToolSpec {
     .with_categories(&["browser", "web"])
 }
 
-pub async fn execute_transcribe(chain: &phoenix_voice::SttChain, audio: &PathBuf) -> ToolOutput {
+pub async fn execute_transcribe(chain: &phoenix_voice::SttChain, audio: &Path) -> ToolOutput {
     match chain.transcribe(audio).await {
         Ok(text) => {
             let structured = json!({"text": text, "path": audio.display().to_string()});

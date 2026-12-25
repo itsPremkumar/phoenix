@@ -59,19 +59,14 @@ pub struct Thread {
     pub last_trigger_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TicketDomain {
+    #[default]
     Coding,
     Sre,
     Research,
     General,
-}
-
-impl Default for TicketDomain {
-    fn default() -> Self {
-        Self::Coding
-    }
 }
 
 impl std::fmt::Display for TicketDomain {

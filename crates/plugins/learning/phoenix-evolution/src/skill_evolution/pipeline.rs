@@ -292,15 +292,17 @@ pub async fn run_skill_evolution_with_executor(
     let mut budget = BudgetUse::default();
     let result = async {
         let baseline = evaluate(
-            router,
-            executor,
-            skill_name,
-            &original,
-            examples,
-            config,
-            config.repeats,
-            &cancel,
-            &gate,
+            EvaluateInput {
+                router,
+                executor,
+                skill_name,
+                skill: &original,
+                examples,
+                config,
+                repeats: config.repeats,
+                cancel: &cancel,
+                gate: &gate,
+            },
             &mut budget,
         )
         .await?;
@@ -354,15 +356,17 @@ pub async fn run_skill_evolution_with_executor(
                     continue;
                 }
                 let scores = evaluate(
-                    router,
-                    executor,
-                    skill_name,
-                    &proposal,
-                    examples,
-                    config,
-                    config.repeats,
-                    &cancel,
-                    &gate,
+                    EvaluateInput {
+                        router,
+                        executor,
+                        skill_name,
+                        skill: &proposal,
+                        examples,
+                        config,
+                        repeats: config.repeats,
+                        cancel: &cancel,
+                        gate: &gate,
+                    },
                     &mut budget,
                 )
                 .await?;
@@ -527,18 +531,33 @@ struct ExampleScore {
     feedback: String,
 }
 
-async fn evaluate(
-    router: &ModelRouter,
-    executor: &dyn SkillTaskExecutor,
-    skill_name: &str,
-    skill: &str,
-    examples: &[EvaluationExample],
-    config: &EvolutionConfig,
+struct EvaluateInput<'a> {
+    router: &'a ModelRouter,
+    executor: &'a dyn SkillTaskExecutor,
+    skill_name: &'a str,
+    skill: &'a str,
+    examples: &'a [EvaluationExample],
+    config: &'a EvolutionConfig,
     repeats: usize,
-    cancel: &CancellationToken,
-    gate: &Semaphore,
+    cancel: &'a CancellationToken,
+    gate: &'a Semaphore,
+}
+
+async fn evaluate(
+    input: EvaluateInput<'_>,
     budget: &mut BudgetUse,
 ) -> Result<Vec<ExampleScore>, EvolutionError> {
+    let EvaluateInput {
+        router,
+        executor,
+        skill_name,
+        skill,
+        examples,
+        config,
+        repeats,
+        cancel,
+        gate,
+    } = input;
     let mut scores = Vec::with_capacity(examples.len() * repeats);
     for trial in 0..repeats {
         for (example_index, example) in examples.iter().enumerate() {

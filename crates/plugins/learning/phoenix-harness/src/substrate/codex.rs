@@ -182,7 +182,7 @@ impl Substrate for CodexSubstrate {
         let argv = self.exec_argv(&request.task_ref, &workspace, &model);
         let env = self.exec_env(&current_env());
         let output = super::run_with_deadline(
-            &mut Command::new(&argv[0])
+            Command::new(&argv[0])
                 .args(&argv[1..])
                 .current_dir(&workspace)
                 .envs(&env),
@@ -366,8 +366,7 @@ fn render_item(item: &Value, lines: &mut Vec<String>, obs_trunc: usize, args_tru
     match kind {
         "command_execution" => {
             let command = clip(
-                &item
-                    .get("command")
+                item.get("command")
                     .and_then(Value::as_str)
                     .unwrap_or_default(),
                 args_trunc,
@@ -378,8 +377,7 @@ fn render_item(item: &Value, lines: &mut Vec<String>, obs_trunc: usize, args_tru
             let failed =
                 status == Some("failed") || exit_code.map(|code| code != 0).unwrap_or(false);
             let mut observation = clip(
-                &item
-                    .get("aggregated_output")
+                item.get("aggregated_output")
                     .and_then(Value::as_str)
                     .unwrap_or_default(),
                 obs_trunc,

@@ -169,18 +169,16 @@ pub fn analyze(cards: &[BoardCard]) -> DependencyAnalysis {
     // Orphan dependencies: deps that don't resolve to any card id
     for card in cards {
         for dep in &card.dependencies {
-            if !card_ids.contains(dep) {
-                if !orphans.contains(dep) {
-                    orphans.push(dep.clone());
-                }
+            if !card_ids.contains(dep) && !orphans.contains(dep) {
+                orphans.push(dep.clone());
             }
         }
     }
 
     // Sort chains longest first
-    chains.sort_by(|a, b| b.len().cmp(&a.len()));
+    chains.sort_by_key(|a| std::cmp::Reverse(a.len()));
     // Sort cycles by their canonical representation
-    cycles.sort_by(|a, b| a.cmp(b));
+    cycles.sort();
     // Sort orphans
     orphans.sort();
 

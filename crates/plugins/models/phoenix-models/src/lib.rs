@@ -36,9 +36,9 @@ pub use capabilities::{
     CapabilityIssueKind, CapabilityNeed, CapabilityReport,
 };
 pub use capture::{
-    build_capture, build_event, coverage_report, CaptureEvent, CaptureSink, CoverageEntry,
-    CoverageStatus, CoverageSummary, FileCaptureSink, MemoryCaptureSink, NoopCaptureSink,
-    TeeCaptureSink,
+    build_capture, build_event, coverage_report, CaptureEvent, CaptureEventInput, CaptureSink,
+    CoverageEntry, CoverageStatus, CoverageSummary, FileCaptureSink, MemoryCaptureSink,
+    NoopCaptureSink, TeeCaptureSink,
 };
 pub use catalog_plugin::ModelCatalogPlugin;
 pub use circuit::CircuitBreaker;

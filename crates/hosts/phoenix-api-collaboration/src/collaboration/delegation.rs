@@ -174,7 +174,7 @@ async fn list_run_delegations(
             Err(error) => {
                 return phoenix_api_kernel::api_error(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    &error.public_message(),
+                    error.public_message(),
                 );
             }
         },

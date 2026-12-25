@@ -536,8 +536,8 @@ mod tests {
 
         let lineage = repository
             .record_artifact_lineage(
-                Some(thread.clone()),
-                Some(run.clone()),
+                Some(thread),
+                Some(run),
                 "note.txt",
                 "file",
                 b"hello",

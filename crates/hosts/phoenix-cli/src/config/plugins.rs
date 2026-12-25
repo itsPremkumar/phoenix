@@ -71,8 +71,7 @@ fn verify_external_plugin(
     root: Option<&std::path::Path>,
     catalog_path: Option<&std::path::Path>,
 ) -> Result<()> {
-    let default_root =
-        phoenix_plugins::default_plugin_directory().unwrap_or_else(|| registry_root());
+    let default_root = phoenix_plugins::default_plugin_directory().unwrap_or_else(registry_root);
     let root = root.unwrap_or(&default_root);
     let default_catalog = phoenix_plugins::default_catalog_path(root);
     let catalog_path = catalog_path.unwrap_or(&default_catalog);
@@ -172,10 +171,7 @@ fn list_packages(registry: &Registry, query: Option<&str>, json: bool) -> Result
         }
         return Ok(());
     }
-    println!(
-        "{:<32} {:<10} {:<10} {}",
-        "ID", "VERSION", "STATE", "DESCRIPTION"
-    );
+    println!("{:<32} {:<10} {:<10} DESCRIPTION", "ID", "VERSION", "STATE");
     for package in &packages {
         println!(
             "{:<32} {:<10} {:<10} {}",
@@ -232,8 +228,8 @@ pub async fn list_linked(json: bool) -> Result<()> {
         println!("(no plugins are mounted)");
     } else {
         println!(
-            "{:<40} {:<24} {:<10} {:<36} {}",
-            "ID", "CATEGORY", "STATE", "CAPABILITIES", "DETAILS"
+            "{:<40} {:<24} {:<10} {:<36} DETAILS",
+            "ID", "CATEGORY", "STATE", "CAPABILITIES"
         );
     }
     for entry in &entries {

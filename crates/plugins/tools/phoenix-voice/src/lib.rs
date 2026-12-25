@@ -1554,7 +1554,7 @@ cat "$audio" > "$out/$stem.txt"
     }
 
     /// Regression: the voicebox path must refuse oversized audio before it
-    /// reads the file, like the OpenAI path.
+    /// reads the file, like the `OpenAI` path.
     #[tokio::test]
     async fn oversized_voicebox_audio_is_refused_before_it_is_read() {
         ensure_rustls_crypto_provider();

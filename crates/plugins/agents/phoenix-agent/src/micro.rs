@@ -142,7 +142,7 @@ mod tests {
     fn prose_is_never_touched() {
         let history = vec![
             Message::user("a question"),
-            Message::assistant(&"x".repeat(10_000)),
+            Message::assistant("x".repeat(10_000)),
             tool("fs_read", &"y".repeat(10_000)),
             tool("fs_read", &"z".repeat(10_000)),
         ];

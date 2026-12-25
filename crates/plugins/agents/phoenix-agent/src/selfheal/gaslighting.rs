@@ -80,13 +80,8 @@ impl SelfHealDetector for GaslightingDetector {
     }
 
     fn inspect(&self, context: &SelfHealContext<'_>) -> Option<SelfHealAction> {
-        let stripped = GaslightingDetector::strip(context.text)?;
-        Some(SelfHealAction::Strip {
+        GaslightingDetector::strip(context.text).map(|_| SelfHealAction::Strip {
             reason: "the response opened with a capability disclaimer".to_string(),
-        })
-        .map(|action| {
-            let _ = stripped;
-            action
         })
     }
 }

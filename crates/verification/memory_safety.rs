@@ -203,8 +203,8 @@ impl MemorySafetyEngine {
         if source.contains("extern ") {
             risks.push(CriticalFunction {
                 path: String::new(),
-                criticality_reason: CriticalityReason::FFI,
-                specification_category: SpecificationCategory::FFI,
+                criticality_reason: CriticalityReason::Ffi,
+                specification_category: SpecificationCategory::Ffi,
             });
         }
 

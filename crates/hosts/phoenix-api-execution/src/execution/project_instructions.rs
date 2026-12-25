@@ -55,7 +55,7 @@ fn instruction_error(error: PhoenixError) -> Response {
         )
             .into_response();
     }
-    api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+    api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
 }
 
 /// The addressed project, or the 404 every sibling project route answers.

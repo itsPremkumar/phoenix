@@ -92,6 +92,32 @@ pub struct SearchHit {
 
 pub use phoenix_storage_surrealdb::records::PendingMemoryProposal;
 
+/// Input payload for writing a validated memory record with an explicit provenance source.
+#[derive(Debug)]
+pub struct MemoryAddInput<'a> {
+    pub kind: String,
+    pub scope: String,
+    pub content: String,
+    pub summary: Option<String>,
+    pub tags: &'a [&'a str],
+    pub confidence: f64,
+    pub salience: f64,
+    pub source_kind: &'a str,
+}
+
+/// Input payload for staging a pending background memory proposal for operator review.
+#[derive(Debug, Clone)]
+pub struct StageProposalInput {
+    pub kind: String,
+    pub scope: String,
+    pub content: String,
+    pub summary: Option<String>,
+    pub tags: Vec<String>,
+    pub confidence: f64,
+    pub salience: f64,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryTreeNode {
     pub label: String,
@@ -144,7 +170,7 @@ impl MemoryService {
             .memory_type
             .as_deref()
             .and_then(MemoryType::parse)
-            .unwrap_or_else(|| match request.category.as_str() {
+            .unwrap_or(match request.category.as_str() {
                 "episodic" => MemoryType::Episodic,
                 "context" => MemoryType::Working,
                 "instructions" => MemoryType::Prospective,
@@ -511,7 +537,7 @@ impl MemoryService {
             .map_err(PhoenixError::from)?;
         if !updated {
             return Err(PhoenixError::NotFound {
-                entity: "procedural_memory".into(),
+                entity: "procedural_memory",
                 id: record_id.to_string(),
             });
         }
@@ -520,7 +546,7 @@ impl MemoryService {
             .await
             .map_err(PhoenixError::from)?
             .ok_or_else(|| PhoenixError::NotFound {
-                entity: "procedural_memory".into(),
+                entity: "procedural_memory",
                 id: record_id.to_string(),
             })?;
         let confidence = record.confidence;
@@ -1336,24 +1362,30 @@ impl MemoryService {
         confidence: f64,
         salience: f64,
     ) -> Result<String> {
-        self.add_with_source(
-            kind, scope, content, summary, tags, confidence, salience, "agent",
-        )
+        self.add_with_source(MemoryAddInput {
+            kind: kind.into(),
+            scope: scope.into(),
+            content: content.into(),
+            summary: summary.map(Into::into),
+            tags,
+            confidence,
+            salience,
+            source_kind: "agent",
+        })
         .await
     }
 
-    pub async fn add_with_source(
-        &self,
-        kind: impl Into<String>,
-        scope: impl Into<String>,
-        content: impl Into<String>,
-        summary: Option<impl Into<String>>,
-        tags: &[&str],
-        confidence: f64,
-        salience: f64,
-        source_kind: &str,
-    ) -> Result<String> {
-        let kind = kind.into();
+    pub async fn add_with_source(&self, input: MemoryAddInput<'_>) -> Result<String> {
+        let MemoryAddInput {
+            kind,
+            scope,
+            content,
+            summary,
+            tags,
+            confidence,
+            salience,
+            source_kind,
+        } = input;
         let memory_type = MemoryType::parse(&kind)
             .ok_or_else(|| PhoenixError::Invalid(format!("unknown memory type `{kind}`")))?;
         if !self.capture_enabled(memory_type) {
@@ -1371,14 +1403,12 @@ impl MemoryService {
                 "memory confidence and salience must be finite values in [0, 1]".into(),
             ));
         }
-        let content: String = content.into();
-        let summary: Option<String> = summary.map(Into::into);
         let item = self
             .write(MemoryWrite {
                 memory_type: Some(memory_type),
-                scope: Some(scope.into()),
-                content: content.into(),
-                summary: summary.map(Into::into),
+                scope: Some(scope),
+                content,
+                summary,
                 tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
                 source_kind: Some(source_kind.to_string()),
                 confidence: Some(confidence),
@@ -1390,17 +1420,17 @@ impl MemoryService {
         Ok(item.id)
     }
 
-    pub async fn stage_proposal(
-        &self,
-        kind: String,
-        scope: String,
-        content: String,
-        summary: Option<String>,
-        tags: Vec<String>,
-        confidence: f64,
-        salience: f64,
-        reason: String,
-    ) -> Result<PendingMemoryProposal> {
+    pub async fn stage_proposal(&self, input: StageProposalInput) -> Result<PendingMemoryProposal> {
+        let StageProposalInput {
+            kind,
+            scope,
+            content,
+            summary,
+            tags,
+            confidence,
+            salience,
+            reason,
+        } = input;
         let memory_type = MemoryType::parse(&kind)
             .ok_or_else(|| PhoenixError::Invalid(format!("unknown memory type `{kind}`")))?;
         if !self.capture_enabled(memory_type) {

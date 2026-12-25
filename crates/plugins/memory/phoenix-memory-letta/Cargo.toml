@@ -14,7 +14,6 @@ phoenix-config.workspace = true
 phoenix-core.workspace = true
 phoenix-plugins.workspace = true
 phoenix-plugin-sdk.workspace = true
-phoenix-security.workspace = true
 serde.workspace = true
 sha2.workspace = true
 surrealdb.workspace = true

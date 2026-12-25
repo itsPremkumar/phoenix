@@ -116,7 +116,7 @@ fn user_block_renders_box_rows() {
 
 fn user_block_styles() -> (Style, Style, Style, Style, Style) {
     let theme = theme();
-    let bg = theme.bg_style(ThemeBg::UserMessageBg);
+    let bg = theme.bg_style(ThemeBg::UserMessage);
     let body = theme.fg_style(ThemeColor::UserMessageText);
     let on_bg = |fg: Style| bg.patch(fg);
     (

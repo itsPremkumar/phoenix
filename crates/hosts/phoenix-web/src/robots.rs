@@ -43,7 +43,7 @@ impl Robots {
                         agents.clear();
                     }
                     let agent = value.to_ascii_lowercase();
-                    if !agents.iter().any(|existing| *existing == agent) {
+                    if !agents.contains(&agent) {
                         agents.push(agent.clone());
                     }
                     robots.groups.entry(agent).or_default();
@@ -75,10 +75,8 @@ impl Robots {
                     }
                     last_was_agent = false;
                 }
-                "sitemap" => {
-                    if !value.is_empty() {
-                        robots.sitemaps.push(value.to_string());
-                    }
+                "sitemap" if !value.is_empty() => {
+                    robots.sitemaps.push(value.to_string());
                 }
                 _ => {}
             }

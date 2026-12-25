@@ -58,6 +58,31 @@ pre-push:
       glob: ".github/workflows/*.yml"
       # Pinned actionlint (config/versions.json); blocks invalid workflow YAML/expressions.
       run: node scripts/qa/run-actionlint.mjs -color
+    - name: rust-bypass-guard
+      # Blocks unreviewed unsafe sites (including #[unsafe(...)] and static mut),
+      # lint suppressions, and compiler warning/cap/bootstrap overrides.
+      run: node scripts/qa/rust-bypass-check.mjs
+    - name: rust-integrity-ratchet
+      # Monotonic ratchet over unsafe sites and allow/expect attributes in crates/.
+      run: node scripts/integrity/check-integrity.mjs
+    - name: rust-strictness-ratchet
+      # Enforces [lints] workspace = true and #![forbid(unsafe_code)] ratchet.
+      run: node scripts/qa/rust-strictness-ratchet.mjs
+    - name: rust-dependency-policy
+      # Blocks known CVEs, yanked crates, disallowed licenses, wildcards, and unapproved sources.
+      run: cargo deny check
+    - name: frontend-dependency-audit
+      # Blocks high/critical frontend advisories in frontend/bun.lock.
+      run: node scripts/qa/bun-audit.mjs
+    - name: centralization-literals
+      # Enforces single-source endpoint and toolchain-version authorities.
+      run: node scripts/centralization/inventory-literals.mjs --check
+    - name: table-literals-ratchet
+      # Prevents new raw table-name string literals outside schema constants.
+      run: node scripts/centralization/check-table-literals.mjs --check
+    - name: db-migration-destructive-lint
+      # Blocks unreviewed DROP/REMOVE/DELETE/TRUNCATE migration statements.
+      run: node scripts/qa/db-migration-smoke.mjs --lint --migrations-dir crates/platform/storage/phoenix-storage-schema/migrations --allowlist config/db-migration-lint-allowlist.json
     - name: changed-scope-rust
       # The script consumes Git's pre-push ref list, checks the exact pushed
       # commit in a temporary worktree, and serializes Cargo/isolated DB runs.

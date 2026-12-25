@@ -150,10 +150,11 @@ async fn peer_addresses(
             if validate_peer_url(&parsed, &["http", "https"]).is_ok() && endpoints.http.is_none() {
                 endpoints.http = Some(address);
             }
-        } else if parsed.scheme() == "ws" || parsed.scheme() == "wss" {
-            if validate_peer_url(&parsed, &["ws", "wss"]).is_ok() && endpoints.websocket.is_none() {
-                endpoints.websocket = Some(address);
-            }
+        } else if (parsed.scheme() == "ws" || parsed.scheme() == "wss")
+            && validate_peer_url(&parsed, &["ws", "wss"]).is_ok()
+            && endpoints.websocket.is_none()
+        {
+            endpoints.websocket = Some(address);
         }
     }
     if endpoints.http.is_none() && endpoints.websocket.is_none() {

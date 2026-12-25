@@ -105,11 +105,8 @@ impl BotNotificationPreferences {
             .zip(preferences.quiet_hours_end.as_deref())
             .and_then(|(start, end)| Some((parse_hhmm(start)?, parse_hhmm(end)?)))
             .is_some_and(|(start, end)| in_quiet_window(start, end, minute_of_day));
-        if quiet && priority_rank(notification.priority.as_deref()) < priority_rank(Some("urgent"))
-        {
-            return Ok(false);
-        }
-        Ok(true)
+        Ok(!(quiet
+            && priority_rank(notification.priority.as_deref()) < priority_rank(Some("urgent"))))
     }
 }
 

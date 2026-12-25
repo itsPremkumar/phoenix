@@ -135,7 +135,7 @@ async fn reading_a_queued_batch_never_starts_its_pending_item() {
     let thread_id = ThreadId::new();
     repositories
         .conversations
-        .create_thread(thread_id.clone(), Some("LIF4-4 read pin"), None)
+        .create_thread(thread_id, Some("LIF4-4 read pin"), None)
         .await
         .expect("create the parent thread");
     let batch_id = format!("batch_read_pin_{}", uuid::Uuid::new_v4().simple());

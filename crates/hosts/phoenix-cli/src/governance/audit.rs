@@ -63,8 +63,8 @@ async fn list(
         return Ok(());
     }
     println!(
-        "{:<8} {:<14} {:<14} {:<12} {}",
-        "SEQ", "KIND", "OUTCOME", "ACTION", "SUMMARY"
+        "{:<8} {:<14} {:<14} {:<12} SUMMARY",
+        "SEQ", "KIND", "OUTCOME", "ACTION"
     );
     for row in &rows {
         println!(

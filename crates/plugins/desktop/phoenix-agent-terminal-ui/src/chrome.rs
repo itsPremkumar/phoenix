@@ -812,7 +812,7 @@ pub fn render_speed_footer(text: &str, theme: &Theme, width: usize) -> Line {
 
 #[must_use]
 pub fn editor_background(theme: &Theme) -> ratatui::style::Style {
-    theme.bg_style(ThemeBg::UserMessageBg)
+    theme.bg_style(ThemeBg::UserMessage)
 }
 #[cfg(test)]
 mod tests;

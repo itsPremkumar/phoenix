@@ -852,10 +852,10 @@ async fn connectivity_payload(recheck: bool) -> Value {
     })
     .await;
 
-    let (targets, latencies) = match probed {
-        Ok(value) => value,
-        Err(_) => (Vec::new(), Vec::new()),
-    };
+    let (targets, latencies) = probed.unwrap_or_else(|error| {
+        tracing::warn!(error = %error, "connectivity probe task failed");
+        (Vec::new(), Vec::new())
+    });
     let probed_targets = targets.len();
 
     let (state, state_detail) = match (targets.is_empty(), latencies.is_empty()) {
@@ -937,7 +937,7 @@ async fn security_audit(State(state): State<AppState>, principal: Principal) -> 
             Ok(id) => match recent_run_events(&state, &principal, id, 200).await {
                 Ok(events) => events,
                 Err(error) => {
-                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
                 }
             },
             Err(_) => continue,
@@ -1420,13 +1420,13 @@ async fn run_supervision(
         Ok(Some(_)) => {}
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
         Err(error) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
         }
     }
     let events = match recent_run_events(&state, &principal, run_id, 10_000).await {
         Ok(events) => events,
         Err(error) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
         }
     };
     let calls = phoenix_orchestrator::supervision::calls_from_events(&events);
@@ -1472,7 +1472,7 @@ async fn rsi_forecast(State(state): State<AppState>, principal: Principal) -> Re
         Err(error) => {
             return phoenix_api_kernel::api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &format!(
+                format!(
                     "the run history could not be read: {}",
                     error.public_message()
                 ),
@@ -1484,7 +1484,7 @@ async fn rsi_forecast(State(state): State<AppState>, principal: Principal) -> Re
         Ok(value) => Json(value).into_response(),
         Err(error) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("the forecast could not be read: {error}"),
+            format!("the forecast could not be read: {error}"),
         ),
     }
 }
@@ -1496,7 +1496,7 @@ async fn rsi_calibration(State(state): State<AppState>) -> Response {
         .await
     {
         Ok(recorded) => recorded,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     let predictions: Vec<phoenix_orchestrator::rsi::Prediction> = recorded
         .iter()
@@ -1510,7 +1510,7 @@ async fn rsi_calibration(State(state): State<AppState>) -> Response {
         Ok(value) => Json(value).into_response(),
         Err(error) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("the calibration could not be read: {error}"),
+            format!("the calibration could not be read: {error}"),
         ),
     }
 }
@@ -1565,7 +1565,7 @@ async fn file_write_intents(
         .await
     {
         Ok(intents) => Json(json!({ "data": intents, "count": intents.len() })).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1609,7 +1609,7 @@ async fn reconcile_file_write_intent(
             StatusCode::CONFLICT,
             "intent is not owned by this principal, is no longer active, or its lease has not expired",
         ),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1638,7 +1638,7 @@ async fn artifact_lineage(
             "data": artifacts.iter().map(artifact_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1668,7 +1668,7 @@ async fn run_artifacts(
             "data": artifacts.iter().map(artifact_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1747,7 +1747,7 @@ async fn list_notifications(
         .await
     {
         Ok(rows) => rows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     let records = notification_page(&notifications, &filter, page_limit);
     let list = phoenix_contracts::NotificationList {
@@ -1791,7 +1791,7 @@ async fn create_notification(
         .insert_notification(&notification)
         .await
     {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (
         StatusCode::CREATED,
@@ -1806,7 +1806,7 @@ async fn list_preferences(State(state): State<AppState>, principal: Principal) -
         .await
     {
         Ok(rows) => rows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     Json(json!({
         "data": preferences.iter().map(preference_json).collect::<Vec<_>>()
@@ -1833,12 +1833,12 @@ async fn set_preferences(
             .set_notification_preference(kind, enabled, channel)
             .await
         {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
         }
     }
     let preferences = match repository.list_notification_preferences().await {
         Ok(rows) => rows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     Json(json!({
         "data": preferences.iter().map(preference_json).collect::<Vec<_>>()
@@ -1852,7 +1852,7 @@ async fn unread_count(State(state): State<AppState>, principal: Principal) -> Re
         .await
     {
         Ok(count) => count as u64,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     Json(phoenix_contracts::notifications::UnreadCount {
         unread_count: Some(count),
@@ -1867,7 +1867,7 @@ async fn read_all(State(state): State<AppState>, principal: Principal) -> Respon
         .await
     {
         Ok(read) => read as u64,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     Json(phoenix_contracts::notifications::MarkedRead { marked_read: read }).into_response()
 }
@@ -1883,7 +1883,7 @@ async fn read_one(
     {
         Ok(true) => Json(json!({"id": notification_id, "read": true})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "notification not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1898,7 +1898,7 @@ async fn dismiss_notification(
     {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "notification not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1917,7 +1917,7 @@ async fn test_notification(State(state): State<AppState>, principal: Principal) 
         .insert_notification(&notification)
         .await
     {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (
         StatusCode::CREATED,
@@ -1933,7 +1933,7 @@ async fn benchmark_suites(State(state): State<AppState>) -> Response {
         .await
     {
         Ok(results) => results,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     let mut suites: std::collections::BTreeMap<String, (usize, f64)> =
         std::collections::BTreeMap::new();
@@ -1960,7 +1960,7 @@ async fn benchmark_results(
         .await
     {
         Ok(results) => results,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     Json(json!({
         "data": results.iter().map(benchmark_json).collect::<Vec<_>>()
@@ -1999,7 +1999,7 @@ async fn run_benchmark(
         .insert_benchmark_result(&result)
         .await
     {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
     }
     (StatusCode::CREATED, Json(benchmark_json(&result))).into_response()
 }
@@ -2018,7 +2018,7 @@ async fn pending_credentials(State(state): State<AppState>, principal: Principal
                     Json(json!({"data": legacy.iter().map(credential_json).collect::<Vec<_>>() }))
                         .into_response()
                 }
-                Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+                Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
             }
         }
         Err(response) => return response,
@@ -2042,7 +2042,7 @@ async fn pending_credentials(State(state): State<AppState>, principal: Principal
                 .into_response();
             }
             Err(error) => {
-                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
             }
         }
     }
@@ -2228,7 +2228,7 @@ async fn clear_credentials(State(state): State<AppState>, principal: Principal) 
         let requests = match repository.list_credential_requests().await {
             Ok(requests) => requests,
             Err(error) => {
-                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
             }
         };
         for request in requests
@@ -2242,7 +2242,7 @@ async fn clear_credentials(State(state): State<AppState>, principal: Principal) 
                 Ok(true) => legacy_cleared += 1,
                 Ok(false) => {}
                 Err(error) => {
-                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
                 }
             }
         }

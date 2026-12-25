@@ -124,10 +124,10 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
         error: Some("provider unavailable".into()),
         failure_class: Some("provider".into()),
         model: None,
-        created_at: now.clone(),
+        created_at: now,
         updated_at: None,
-        started_at: now.clone(),
-        ended_at: Some(now.clone()),
+        started_at: now,
+        ended_at: Some(now),
         finished_at: Some(now),
         steps: 0,
         tokens_in: 0,
@@ -556,7 +556,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     // The compatibility store never received the thread, so its state read
     // is a not-found rather than an empty list.
     assert!(matches!(
-        sqlite.list_thread_state(&id.to_string()).await,
+        sqlite.list_thread_state(id).await,
         Err(phoenix_core::PhoenixError::NotFound { .. })
     ));
 
@@ -603,7 +603,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     // The compatibility store never received the thread, so its history read
     // is a not-found rather than an empty list.
     assert!(matches!(
-        sqlite.list_thread_history(&id.to_string(), 10).await,
+        sqlite.list_thread_history(id, 10).await,
         Err(phoenix_core::PhoenixError::NotFound { .. })
     ));
 
@@ -805,7 +805,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{branch}");
     assert_eq!(branch["name"], "surreal-checkpoint");
-    assert_absent(sqlite.list_thread_branches(&id.to_string()).await);
+    assert_absent(sqlite.list_thread_branches(id).await);
 
     conversations
         .scoped_to("local-user")
@@ -2314,7 +2314,7 @@ async fn frontend_tool_ledger_route_uses_injected_surreal_repository() {
         error: None,
         failure_class: None,
         model: None,
-        created_at: now.clone(),
+        created_at: now,
         updated_at: None,
         started_at: now,
         ended_at: None,

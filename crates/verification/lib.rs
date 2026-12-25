@@ -21,16 +21,15 @@
 //!
 //! ## Basic verification workflow
 //!
-//! ```
+//! ```no_run
 //! use phoenix_verification::{VerificationEngine, EngineConfig};
-//! use std::path::Path;
 //!
 //! // Create engine with standard configuration
 //! let config = EngineConfig::default();
 //! let mut engine = VerificationEngine::new(config);
 //!
 //! // Verify a crate
-//! let results = engine.verify_crate("crates/kernel/phoenix-core/Cargo.toml").await;
+//! let results = engine.verify_crate("crates/kernel/phoenix-core/Cargo.toml");
 //! ```
 //!
 //! ## Risk-based quality gates
@@ -49,11 +48,10 @@
 //!
 //! ```no_run
 //! use phoenix_verification::run_integrity_ratchet;
-//! use std::path::Path;
 //!
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 //! // Check integrity against baseline
-//! let result = run_integrity_ratchet(Path::new(".")).await?;
+//! let result = run_integrity_ratchet(".").await?;
 //! # Ok(())
 //! # }
 //! ```
@@ -67,8 +65,9 @@ pub use phoenix_verification_engine::{
     CriticalityReason, EngineConfig, SpecificationCategory, VerificationEngine, VerificationStatus,
 };
 pub use phoenix_verification_evidence::{
-    EvidenceReport, EvidenceRepository, EvidenceStatistics, FailedProofInfo, HealthSummary,
+    EvidenceReport, EvidenceRepository, EvidenceStatistics, FailedProofInfo,
     IntegrityCrateEvidence, IntegrityEvidence, RecentVerification, VerificationEvidence,
+    VerificationHealthSummary,
 };
 pub use phoenix_verification_harness::{
     execute_tool, load_baseline, run_integrity_ratchet, run_quality_gates, save_baseline,

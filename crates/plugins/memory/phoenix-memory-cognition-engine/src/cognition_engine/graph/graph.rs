@@ -67,7 +67,7 @@ pub fn extract_heuristic(text: &str, source_ref: Option<String>) -> Vec<FactInpu
         .map(|reference| vec![reference])
         .unwrap_or_default();
     let mut facts: Vec<FactInput> = Vec::new();
-    for sentence in text.split(|c: char| matches!(c, '.' | '!' | '?' | ';' | '\n')) {
+    for sentence in text.split(['.', '!', '?', ';', '\n']) {
         if facts.len() >= MAX_FACTS {
             break;
         }

@@ -6,9 +6,10 @@ pub const MAX_COMMAND_FILE_BYTES: usize = 256 * 1024;
 
 pub const MAX_COMMAND_PROMPT_CHARS: usize = 16_384;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CommandAction {
+    #[default]
     Prompt,
     System,
 }
@@ -19,12 +20,6 @@ impl CommandAction {
             CommandAction::Prompt => "prompt",
             CommandAction::System => "system",
         }
-    }
-}
-
-impl Default for CommandAction {
-    fn default() -> Self {
-        CommandAction::Prompt
     }
 }
 

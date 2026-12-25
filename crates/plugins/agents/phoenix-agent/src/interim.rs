@@ -48,9 +48,7 @@ pub fn is_interim_acknowledgement(text: &str) -> bool {
     if normalized.is_empty() {
         return false;
     }
-    normalized_acknowledgements()
-        .iter()
-        .any(|acknowledgement| normalized == *acknowledgement)
+    normalized_acknowledgements().contains(&normalized)
 }
 
 fn normalized_acknowledgements() -> &'static [String] {

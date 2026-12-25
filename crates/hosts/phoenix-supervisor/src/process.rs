@@ -230,10 +230,9 @@ pub fn terminate_pid(pid: u32) -> std::io::Result<()> {
         if status.success() {
             Ok(())
         } else {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                format!("taskkill could not stop the process {pid}"),
-            ))
+            Err(std::io::Error::other(format!(
+                "taskkill could not stop the process {pid}"
+            )))
         }
     }
     #[cfg(not(any(unix, windows)))]

@@ -86,9 +86,10 @@ impl Default for CatchUpPolicy {
 }
 
 /// Maximum number of occurrences claimed in a single tick.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ClaimBatch {
     /// Canonical scheduler bound: 2.
+    #[default]
     Two,
     /// Legacy automations bound: 32.
     ThirtyTwo,
@@ -114,16 +115,11 @@ impl ClaimBatch {
     }
 }
 
-impl Default for ClaimBatch {
-    fn default() -> Self {
-        Self::Two
-    }
-}
-
 /// How manual (`run_now`) triggers interact with the durable receipt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ManualMode {
     /// Only scheduled occurrences are dispatched.
+    #[default]
     ScheduledOnly,
     /// Re-arm the next occurrence before the current one executes (QA-122).
     ReArmBeforeExecute,
@@ -158,12 +154,6 @@ impl ManualMode {
             Self::RunNowBypass { trigger_label } => trigger_label,
             _ => Self::SCHEDULE_LABEL,
         }
-    }
-}
-
-impl Default for ManualMode {
-    fn default() -> Self {
-        Self::ScheduledOnly
     }
 }
 
@@ -346,9 +336,10 @@ impl TickReport {
 }
 
 /// Health reported by a feature.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Health {
     /// Everything required by the feature is available.
+    #[default]
     Healthy,
     /// The feature is usable but degraded.
     Degraded(String),
@@ -360,12 +351,6 @@ impl Health {
     /// Whether the feature reports full health.
     pub fn is_healthy(&self) -> bool {
         matches!(self, Self::Healthy)
-    }
-}
-
-impl Default for Health {
-    fn default() -> Self {
-        Self::Healthy
     }
 }
 

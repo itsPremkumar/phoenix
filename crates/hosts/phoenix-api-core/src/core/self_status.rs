@@ -38,7 +38,7 @@ async fn self_status(
                 Err(error) => {
                     return phoenix_api_kernel::api_error(
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        &error.public_message(),
+                        error.public_message(),
                     );
                 }
             };
@@ -47,7 +47,7 @@ async fn self_status(
                 Err(error) => {
                     return phoenix_api_kernel::api_error(
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        &error.public_message(),
+                        error.public_message(),
                     );
                 }
             };
@@ -77,7 +77,7 @@ async fn self_status(
             Err(error) => {
                 return phoenix_api_kernel::api_error(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    &error.public_message(),
+                    error.public_message(),
                 );
             }
         }
@@ -125,10 +125,9 @@ async fn list_thread_scorecards(
             "total": scorecards.len(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &error.public_message(),
-        ),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+        }
     }
 }
 

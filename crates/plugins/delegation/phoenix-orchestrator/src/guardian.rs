@@ -65,15 +65,12 @@ impl ApprovalReviewer for DenyingApprovalReviewer {
     }
 }
 
+type ReviewerFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, PhoenixError>> + Send>>;
+type ReviewerFn = dyn Fn(String) -> ReviewerFuture + Send + Sync;
+
 pub struct ModelReviewer {
-    inner: Arc<
-        dyn Fn(
-                String,
-            ) -> std::pin::Pin<
-                Box<dyn std::future::Future<Output = Result<String, PhoenixError>> + Send>,
-            > + Send
-            + Sync,
-    >,
+    inner: Arc<ReviewerFn>,
 }
 
 impl ModelReviewer {

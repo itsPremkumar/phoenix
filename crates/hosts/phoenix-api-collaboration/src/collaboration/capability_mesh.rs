@@ -18,7 +18,7 @@ async fn query_records(
         .capabilities()
         .list_records(bot_name)
         .await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))
+        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
 }
 
 pub fn router() -> Router<AppState> {
@@ -107,7 +107,7 @@ async fn list_records(
     {
         Ok(records) => Json(json!({"data": records.iter().map(record_json).collect::<Vec<_>>()}))
             .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -144,7 +144,7 @@ async fn record(State(state): State<AppState>, Json(body): Json<RecordRequest>) 
         updated_at: None,
     };
     if let Err(error) = state.capabilities().upsert_record(&record).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (StatusCode::CREATED, Json(record_json(&record))).into_response()
 }
@@ -366,7 +366,7 @@ async fn compose(State(state): State<AppState>, Json(body): Json<ComposeRequest>
     }
     let members = match serde_json::to_string(&members) {
         Ok(members) => members,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     let composition = CapabilityCompositionRow {
         id: format!("cmp_{}", uuid::Uuid::now_v7().simple()),

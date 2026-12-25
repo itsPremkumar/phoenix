@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 use tokio::process::Command;
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW_FLAG: u32 = 0x08000000;
+const CREATE_NO_WINDOW_FLAG: u32 = 0x0800_0000;
 
 pub trait SubprocessExt {
     fn set_no_window(&mut self) -> &mut Self;

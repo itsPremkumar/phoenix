@@ -1,7 +1,7 @@
 ﻿{
     "schema_version":  1,
     "checker":  "scripts/qa-plugin-format.ps1",
-    "generated_utc":  "2026-12-24T18:13:42.9187743Z",
+    "generated_utc":  "2026-12-25T05:47:11.6075334Z",
     "method":  "Source snapshot of PhoenixPlugin IDs, register_required_route/register_tool/register_service, health endpoints and ToolSpec names; cfg(test) code excluded; removals compared to the previous ledger and required to have a docs/PLUGIN_MIGRATIONS.md entry",
     "baseline":  "qa/plugin-format-ledger.json",
     "summary":  {

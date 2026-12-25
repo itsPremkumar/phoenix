@@ -27,8 +27,8 @@ pub use commands::{
 };
 pub use config::{SurrealConfig, SurrealEndpoint};
 pub use dreaming::{
-    DreamCounter, DreamProposal, DreamRun, DreamSettings, DreamState, DreamStore, DreamTrigger,
-    ProposalState,
+    DreamCounter, DreamProposal, DreamProposalInput, DreamRun, DreamSettings, DreamState,
+    DreamStore, DreamTrigger, ProposalState,
 };
 pub use engine::SurrealEngine;
 pub use error::{LettaError, LettaResult};

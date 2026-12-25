@@ -67,9 +67,11 @@ pub async fn search(
         return Err("the search query must be at most 512 bytes".into());
     }
     let limit = limit.clamp(1, 10);
-    let mut config = crate::http::ClientConfig::default();
-    config.timeout = Duration::from_secs(10);
-    config.user_agent = "phoenix-web-search/1.0".into();
+    let config = crate::http::ClientConfig {
+        timeout: Duration::from_secs(10),
+        user_agent: "phoenix-web-search/1.0".into(),
+        ..crate::http::ClientConfig::default()
+    };
     let client = WebClient::with_config(config).map_err(|error| error.to_string())?;
     let results = match backend {
         SearchBackend::DuckDuckGo => search_duckduckgo(client, query, limit).await?,
@@ -138,9 +140,11 @@ async fn search_duckduckgo(
     query: &str,
     limit: usize,
 ) -> Result<Vec<SearchResult>, String> {
-    let mut options = crate::search::SearchOptions::default();
-    options.limit = limit;
-    options.providers = Some(vec![crate::search::ProviderId::DuckDuckGoHtml]);
+    let options = crate::search::SearchOptions {
+        limit,
+        providers: Some(vec![crate::search::ProviderId::DuckDuckGoHtml]),
+        ..crate::search::SearchOptions::default()
+    };
     let engine = crate::search::SearchEngine::new(client);
     let report = engine.search(query, &options).await;
     if report.hits.is_empty() && !report.failures.is_empty() {

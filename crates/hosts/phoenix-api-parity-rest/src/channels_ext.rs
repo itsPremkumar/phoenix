@@ -920,7 +920,7 @@ async fn activate_channel(
                 ))
             })?;
         decrypt_channel_secret(&envelope, &owner, &channel, name)
-            .map_err(|error| credential_encryption_unavailable(error))
+            .map_err(credential_encryption_unavailable)
     };
     let setting = |name: &str| -> Option<String> {
         record

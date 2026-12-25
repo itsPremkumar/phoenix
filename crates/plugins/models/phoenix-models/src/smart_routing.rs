@@ -190,7 +190,7 @@ pub fn score(shape: &RequestShape) -> ComplexityScore {
         push(Dimension::TurnCount, 1.0);
     }
 
-    contributions.sort_by(|left, right| left.dimension.cmp(&right.dimension));
+    contributions.sort_by_key(|entry| entry.dimension);
     let total = contributions.iter().map(|entry| entry.weight).sum();
     ComplexityScore {
         total,

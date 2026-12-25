@@ -207,7 +207,7 @@ async fn load_workflow(state: &AppState, workflow_id: &str) -> Result<WorkflowRo
         Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "workflow not found")),
         Err(error) => Err(api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &error.to_string(),
+            error.to_string(),
         )),
     }
 }
@@ -218,7 +218,7 @@ async fn load_run(state: &AppState, run_id: &str) -> Result<WorkflowRunRow, Resp
         Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "run not found")),
         Err(error) => Err(api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &error.to_string(),
+            error.to_string(),
         )),
     }
 }
@@ -232,7 +232,7 @@ async fn load_run_events(
         .workflows()
         .list_workflow_run_events(run_id, limit)
         .await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))
+        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
 }
 
 async fn run_update_refusal(state: &AppState, run_id: &str) -> Response {
@@ -242,7 +242,7 @@ async fn run_update_refusal(state: &AppState, run_id: &str) -> Response {
             "the run changed before the update could be applied",
         ),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "run not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -300,7 +300,7 @@ async fn accessible_workflows(
             .workflows()
             .list_workflows(window)
             .await
-            .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+            .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
         let returned = rows.len();
         let accessible: Vec<WorkflowRow> = rows
             .into_iter()
@@ -365,7 +365,7 @@ async fn load_accessible_trigger(
         Err(error) => {
             return Err(api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &error.to_string(),
+                error.to_string(),
             ));
         }
     };
@@ -423,7 +423,7 @@ async fn create_workflow(
         } else {
             StatusCode::INTERNAL_SERVER_ERROR
         };
-        return api_error(status, &error.to_string());
+        return api_error(status, error.to_string());
     }
     created_json_response(workflow_json(&workflow))
 }
@@ -456,7 +456,7 @@ async fn delete_workflow(
     match state.workflows().delete_workflow(&workflow_id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "workflow not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -473,7 +473,7 @@ async fn list_plans(
     }
     match state.workflows().list_workflow_plans(&workflow_id).await {
         Ok(plans) => json_list_response(&plans, plan_json),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -499,7 +499,7 @@ async fn create_plan(
     for _ in 0..MAX_PLAN_CREATE_ATTEMPTS {
         let existing = match state.workflows().list_workflow_plans(&workflow.id).await {
             Ok(plans) => plans,
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
         };
         let version = match existing.iter().map(|plan| plan.version).max() {
             Some(previous) => match previous.checked_add(1) {
@@ -535,7 +535,7 @@ async fn create_plan(
         match state.workflows().insert_workflow_plan(&plan).await {
             Ok(()) => return created_json_response(plan_json(&plan)),
             Err(PhoenixError::Conflict(message)) => conflict_message = Some(message),
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
         }
     }
     match conflict_message {
@@ -566,7 +566,7 @@ async fn plan_diff(
     {
         Ok(Some(plan)) => plan,
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "plan version not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     let against_version = query
         .against
@@ -577,7 +577,7 @@ async fn plan_diff(
         .await
     {
         Ok(plan) => plan,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     let other_graph = other
         .as_ref()
@@ -636,7 +636,7 @@ async fn approve_plan(
     {
         Ok(Some(plan)) => plan,
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "plan version not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     if let Err(error) = plan_json(&plan) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, error);
@@ -655,7 +655,7 @@ async fn approve_plan(
             StatusCode::CONFLICT,
             format!("plan version {version} is `{current}`; only a draft can be approved"),
         ),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -692,7 +692,7 @@ async fn list_runs(
             .await
         {
             Ok(runs) => runs,
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
         };
         let returned = runs.len();
         let accessible: Vec<WorkflowRunRow> = match accessible_ids.as_ref() {
@@ -841,7 +841,7 @@ async fn step_run(
             Json(json!({"id": run.id, "node": node, "state": "running"})).into_response()
         }
         Ok(false) => run_update_refusal(&state, &run.id).await,
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -979,7 +979,7 @@ async fn signal_run(
             Json(json!({"id": run.id, "signals": signal_count})).into_response()
         }
         Ok(false) => run_update_refusal(&state, &run.id).await,
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1134,7 +1134,7 @@ async fn fork_run(
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
     };
     if let Err(error) = state.workflows().insert_workflow_run(&fork).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     let _ = body;
     // A fork is a fresh run of the same graph — it executes like one.
@@ -1194,7 +1194,7 @@ async fn patch_run(
     match updated {
         Ok(true) => Json(json!({"id": run.id, "results": results})).into_response(),
         Ok(false) => run_update_refusal(&state, &run.id).await,
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1456,7 +1456,7 @@ async fn bind_project(
             Ok(Some(_)) => {}
             Ok(None) => return api_error(StatusCode::NOT_FOUND, "project not found"),
             Err(error) => {
-                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
             }
         }
     }
@@ -1469,7 +1469,7 @@ async fn bind_project(
     {
         Ok(true) => Json(json!({"id": run.id, "project_id": project_id})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "run not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1487,7 +1487,7 @@ async fn list_worktrees(
     };
     let worktrees = match state.workflows().list_workflow_worktrees(&run.id).await {
         Ok(worktrees) => worktrees,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     Json(json!({"data": worktrees.iter().map(worktree_json).collect::<Vec<_>>()})).into_response()
 }
@@ -1510,7 +1510,7 @@ async fn release_worktree(
     {
         Ok(true) => Json(json!({"released": true, "node": node_id})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "worktree not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1601,7 +1601,7 @@ async fn create_trigger(
         created_at: chrono::Utc::now().to_rfc3339(),
     };
     if let Err(error) = state.workflows().insert_workflow_trigger(&trigger).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     created_json_response(trigger_json(&trigger))
 }
@@ -1666,7 +1666,7 @@ async fn due_triggers(
             due.push(trigger);
         }
     }
-    json_paginated_list_response(&due, page.next_cursor, |trigger| trigger_json(*trigger))
+    json_paginated_list_response(&due, page.next_cursor, |trigger| trigger_json(trigger))
 }
 
 async fn get_trigger(
@@ -1697,7 +1697,7 @@ async fn delete_trigger(
     match state.workflows().delete_workflow_trigger(&trigger_id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "trigger not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1719,7 +1719,7 @@ async fn arm_trigger(
     {
         Ok(true) => Json(json!({"id": trigger_id, "state": "armed"})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "trigger not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1741,7 +1741,7 @@ async fn disarm_trigger(
     {
         Ok(true) => Json(json!({"id": trigger_id, "state": "disarmed"})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "trigger not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1778,7 +1778,7 @@ async fn list_quarantine(State(state): State<AppState>, principal: Principal) ->
     }
     match state.workflows().list_workflow_quarantine(500).await {
         Ok(records) => json_list_response(&records, quarantine_json),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1793,7 +1793,7 @@ async fn get_quarantine(
     match state.workflows().get_workflow_quarantine(&record_id).await {
         Ok(Some(record)) => json_response(quarantine_json(&record)),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "quarantine record not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1832,7 +1832,7 @@ async fn resolve_quarantine(
     let record = match state.workflows().get_workflow_quarantine(record_id).await {
         Ok(Some(record)) => record,
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "quarantine record not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     if record.state != "open" {
         return api_error(
@@ -1862,7 +1862,7 @@ async fn resolve_quarantine(
                 Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
             },
             Ok(None) => api_error(StatusCode::NOT_FOUND, "quarantine record not found"),
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
         },
         Ok(false) => match state.workflows().get_workflow_quarantine(record_id).await {
             Ok(Some(resolved)) => api_error(
@@ -1873,9 +1873,9 @@ async fn resolve_quarantine(
                 ),
             ),
             Ok(None) => api_error(StatusCode::NOT_FOUND, "quarantine record not found"),
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
         },
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1885,7 +1885,7 @@ async fn system_durability(State(state): State<AppState>, principal: Principal) 
     }
     let runs = match state.workflows().list_workflow_runs(None, 1000).await {
         Ok(runs) => runs,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     let running = runs
         .iter()
@@ -1894,7 +1894,7 @@ async fn system_durability(State(state): State<AppState>, principal: Principal) 
     // Read the engine from the live configuration instead of asserting it.
     let engine = match serde_json::to_value(state.config.database.engine) {
         Ok(engine) => engine,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     // Phoenix has no in-process journal: durability belongs to the external
     // store, and this read-only route runs no barrier, so it reports what it
@@ -1921,7 +1921,7 @@ async fn system_executors(State(state): State<AppState>, principal: Principal) -
     }
     let workflows = match state.workflows().list_workflows(1000).await {
         Ok(workflows) => workflows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     let mut executors: Vec<String> = workflows.iter().map(|w| w.executor.clone()).collect();
     executors.sort();
@@ -1935,7 +1935,7 @@ async fn system_registries(State(state): State<AppState>, principal: Principal) 
     }
     let workflows = match state.workflows().list_workflows(1000).await {
         Ok(workflows) => workflows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     let trigger_count = match count_workflow_triggers(&state).await {
         Ok(count) => count,
@@ -1943,7 +1943,7 @@ async fn system_registries(State(state): State<AppState>, principal: Principal) 
     };
     let runs = match state.workflows().list_workflow_runs(None, 1000).await {
         Ok(runs) => runs,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     Json(json!({
         "workflows": workflows.len(),
@@ -1963,7 +1963,7 @@ async fn count_workflow_triggers(state: &AppState) -> Result<usize, Response> {
             .workflows()
             .list_workflow_triggers_page(None, cursor.as_deref(), WORKFLOW_TRIGGER_PAGE_MAX)
             .await
-            .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+            .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
         count = count.checked_add(page.triggers.len()).ok_or_else(|| {
             api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -2012,7 +2012,7 @@ async fn dynamic_execute(
         updated_at: None,
     };
     if let Err(error) = state.workflows().insert_workflow(&workflow).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     created_json_response(workflow_json(&workflow))
 }
@@ -2027,7 +2027,7 @@ async fn dynamic_perceive(
     }
     let workflows = match state.workflows().list_workflows(10_000).await {
         Ok(workflows) => workflows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     let observed = workflows
         .iter()
@@ -2058,7 +2058,7 @@ async fn hydrate(
     };
     let plans = match state.workflows().list_workflow_plans(&workflow.id).await {
         Ok(plans) => plans,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     let runs = match state
         .workflows()
@@ -2066,7 +2066,7 @@ async fn hydrate(
         .await
     {
         Ok(runs) => runs,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     Json(json!({
         "id": workflow.id,
@@ -2233,9 +2233,9 @@ async fn apply_run_state(
                 "the run changed before the state transition could be applied",
             ),
             Ok(None) => api_error(StatusCode::NOT_FOUND, "run not found"),
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
         },
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 

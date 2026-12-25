@@ -364,7 +364,7 @@ pub fn builtin_toolsets() -> Vec<Toolset> {
         Toolset::new(
             "code",
             "Call the tools from a JavaScript program instead of one call at a time.",
-            &code_mode_tool_names(),
+            code_mode_tool_names(),
             &[],
         ),
         Toolset::new(
@@ -385,6 +385,17 @@ pub fn builtin_toolsets() -> Vec<Toolset> {
             &[],
         ),
     ]
+}
+
+// The `code` toolset lists the Code Mode tool; with the code-mode feature
+// disabled the list is empty and the toolset registers nothing.
+#[cfg(feature = "code-mode")]
+fn code_mode_tool_names() -> &'static [&'static str] {
+    &[crate::code_mode::CODE_MODE_TOOL]
+}
+#[cfg(not(feature = "code-mode"))]
+fn code_mode_tool_names() -> &'static [&'static str] {
+    &[]
 }
 
 #[cfg(test)]
@@ -518,15 +529,4 @@ mod tests {
             .as_deref()
             .is_some_and(|error| error.contains("cycle"))));
     }
-}
-
-// The `code` toolset lists the Code Mode tool; with the code-mode feature
-// disabled the list is empty and the toolset registers nothing.
-#[cfg(feature = "code-mode")]
-fn code_mode_tool_names() -> &'static [&'static str] {
-    &[crate::code_mode::CODE_MODE_TOOL]
-}
-#[cfg(not(feature = "code-mode"))]
-fn code_mode_tool_names() -> &'static [&'static str] {
-    &[]
 }

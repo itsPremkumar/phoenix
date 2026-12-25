@@ -147,7 +147,7 @@ impl AutomationManageTool {
             .await
             .map_err(|error| error.to_string())?
             .ok_or_else(|| format!("automation `{id}` was not found"))?;
-        Ok(serde_json::to_value(&job).map_err(|error| error.to_string())?)
+        serde_json::to_value(&job).map_err(|error| error.to_string())
     }
 
     async fn create(&self, arguments: &Value) -> Result<Value, String> {

@@ -1,5 +1,8 @@
 {
   "names": [
+    "BOT_EVENT_LOG_COMPONENT",
+    "MAX_BOT_LOG_LINES",
+    "RolePreset",
     "WORK_TOOLSETS"
   ]
 }

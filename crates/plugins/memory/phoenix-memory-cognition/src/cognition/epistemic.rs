@@ -247,7 +247,7 @@ impl EpistemicService {
             .store()
             .get_belief(id)
             .await?
-            .map(|row| belief_from_row(row)))
+            .map(belief_from_row))
     }
 
     pub async fn beliefs(&self, scope: &str) -> Result<Vec<Belief>> {

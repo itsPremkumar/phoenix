@@ -780,7 +780,7 @@ impl GoalEngine {
                 Some(&staff::autopilot_swarm_name(&goal.title)),
                 max_concurrency,
                 None,
-                (!plan_summary.is_empty()).then(|| plan_summary.as_str()),
+                (!plan_summary.is_empty()).then_some(plan_summary.as_str()),
                 &members,
                 "autopilot",
             )

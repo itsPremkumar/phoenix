@@ -41,7 +41,7 @@ fn list(json: bool) -> Result<()> {
         println!("Searched: {}", search_summary());
         return Ok(());
     }
-    println!("{:<28} {:<10} {}", "NAME", "STATE", "TITLE");
+    println!("{:<28} {:<10} TITLE", "NAME", "STATE");
     for recipe in &recipes {
         let state = if recipe.valid { "ok" } else { "broken" };
         println!(

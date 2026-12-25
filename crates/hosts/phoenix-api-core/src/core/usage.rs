@@ -114,11 +114,9 @@ async fn dashboard(State(state): State<AppState>, Query(query): Query<DashboardQ
     }
     // Sort the category and its AL-06 flag together so the injected JSON
     // cannot attribute an unknown cost to the wrong category.
-    let mut category_rows: Vec<(CategoryUsage, bool)> = categories
-        .into_iter()
-        .zip(category_unknown.into_iter())
-        .collect();
-    category_rows.sort_by(|left, right| right.0.cost_micros.cmp(&left.0.cost_micros));
+    let mut category_rows: Vec<(CategoryUsage, bool)> =
+        categories.into_iter().zip(category_unknown).collect();
+    category_rows.sort_by_key(|row| std::cmp::Reverse(row.0.cost_micros));
     let category_unknown: Vec<bool> = category_rows.iter().map(|(_, unknown)| *unknown).collect();
     let categories: Vec<CategoryUsage> = category_rows
         .into_iter()

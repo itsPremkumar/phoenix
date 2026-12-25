@@ -78,11 +78,16 @@ pub struct WidgetPlacementCapture {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct RenderTimingCapture {
-    pub prepare_ms: f32,
-    pub draw_ms: f32,
-    pub total_ms: f32,
-    pub messages_ms: Option<f32>,
-    pub widgets_ms: Option<f32>,
+    #[serde(rename = "prepare_ms")]
+    pub prepare: f32,
+    #[serde(rename = "draw_ms")]
+    pub draw: f32,
+    #[serde(rename = "total_ms")]
+    pub total: f32,
+    #[serde(rename = "messages_ms")]
+    pub messages: Option<f32>,
+    #[serde(rename = "widgets_ms")]
+    pub widgets: Option<f32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -128,6 +133,30 @@ impl From<Rect> for RectCapture {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct DiagramStateSnapshot {
+    #[serde(rename = "diagram_mode")]
+    pub mode: Option<String>,
+    #[serde(rename = "diagram_focus")]
+    pub focus: bool,
+    #[serde(rename = "diagram_index")]
+    pub index: usize,
+    #[serde(rename = "diagram_count")]
+    pub count: usize,
+    #[serde(rename = "diagram_scroll_x")]
+    pub scroll_x: i32,
+    #[serde(rename = "diagram_scroll_y")]
+    pub scroll_y: i32,
+    #[serde(rename = "diagram_pane_ratio")]
+    pub pane_ratio: u8,
+    #[serde(rename = "diagram_pane_enabled")]
+    pub pane_enabled: bool,
+    #[serde(rename = "diagram_pane_position")]
+    pub pane_position: Option<String>,
+    #[serde(rename = "diagram_zoom")]
+    pub zoom: u8,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct StateSnapshot {
     pub is_processing: bool,
     pub input_len: usize,
@@ -139,16 +168,8 @@ pub struct StateSnapshot {
     pub streaming_text_len: usize,
     pub has_suggestions: bool,
     pub status: String,
-    pub diagram_mode: Option<String>,
-    pub diagram_focus: bool,
-    pub diagram_index: usize,
-    pub diagram_count: usize,
-    pub diagram_scroll_x: i32,
-    pub diagram_scroll_y: i32,
-    pub diagram_pane_ratio: u8,
-    pub diagram_pane_enabled: bool,
-    pub diagram_pane_position: Option<String>,
-    pub diagram_zoom: u8,
+    #[serde(flatten)]
+    pub diagram: DiagramStateSnapshot,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -249,7 +270,7 @@ pub fn record_frame(frame: FrameCapture) {
 
     let mut buffer = get_frame_buffer()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     if let Some(last) = buffer.frames.back() {
         let dominated = frame.state == last.state
@@ -273,6 +294,11 @@ fn debug_path() -> PathBuf {
         .join("visual-debug.txt")
 }
 
+/// Dump captured frames to the visual debug text file.
+///
+/// # Errors
+/// Returns an I/O error if creating parent directories, creating the dump file,
+/// or writing frame records fails.
 pub fn dump_to_file() -> std::io::Result<PathBuf> {
     let path = debug_path();
 
@@ -282,7 +308,7 @@ pub fn dump_to_file() -> std::io::Result<PathBuf> {
 
     let buffer = get_frame_buffer()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut file = File::create(&path)?;
 
     writeln!(file, "=== PHOENIX VISUAL DEBUG DUMP ===")?;
@@ -312,16 +338,19 @@ pub fn dump_to_file() -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
+#[must_use]
 pub fn latest_frame() -> Option<FrameCapture> {
     let buffer = get_frame_buffer().lock().ok()?;
     buffer.frames.back().cloned()
 }
 
+#[must_use]
 pub fn latest_frame_json() -> Option<String> {
     let frame = latest_frame()?;
     serde_json::to_string_pretty(&frame).ok()
 }
 
+#[must_use]
 pub fn latest_frame_json_normalized() -> Option<String> {
     let frame = latest_frame()?;
     let normalized = normalize_frame(&frame);
@@ -329,9 +358,7 @@ pub fn latest_frame_json_normalized() -> Option<String> {
 }
 
 fn estimate_json_bytes<T: Serialize>(value: &T) -> usize {
-    serde_json::to_vec(value)
-        .map(|bytes| bytes.len())
-        .unwrap_or(0)
+    serde_json::to_vec(value).map_or(0, |bytes| bytes.len())
 }
 
 pub fn debug_memory_profile() -> VisualDebugMemoryProfile {
@@ -359,12 +386,13 @@ pub fn debug_memory_profile() -> VisualDebugMemoryProfile {
     }
 }
 
-pub fn normalize_frame(frame: &FrameCapture) -> serde_json::Value {
-    let json = serde_json::to_value(frame).unwrap_or(serde_json::Value::Null);
+#[must_use]
+pub fn normalize_frame(frame: &FrameCapture) -> Value {
+    let json = serde_json::to_value(frame).unwrap_or(Value::Null);
     normalize_json_value(json)
 }
 
-fn normalize_json_value(value: serde_json::Value) -> serde_json::Value {
+fn normalize_json_value(value: Value) -> Value {
     use serde_json::Value;
 
     match value {
@@ -485,6 +513,7 @@ fn normalize_string(s: &str) -> String {
     result
 }
 
+#[must_use]
 pub fn frames_equal_normalized(a: &FrameCapture, b: &FrameCapture) -> bool {
     let norm_a = normalize_frame(a);
     let norm_b = normalize_frame(b);
@@ -492,6 +521,14 @@ pub fn frames_equal_normalized(a: &FrameCapture, b: &FrameCapture) -> bool {
 }
 
 fn write_frame(file: &mut File, frame: &FrameCapture) -> std::io::Result<()> {
+    write_frame_state_and_layout(file, frame)?;
+    write_frame_rendered(file, frame)?;
+    write_frame_extras(file, frame)?;
+    writeln!(file)?;
+    Ok(())
+}
+
+fn write_frame_state_and_layout(file: &mut File, frame: &FrameCapture) -> std::io::Result<()> {
     writeln!(file, "--- Frame {} ---", frame.frame_id)?;
     writeln!(file, "Time: {:?}", frame.timestamp)?;
     writeln!(
@@ -523,33 +560,19 @@ fn write_frame(file: &mut File, frame: &FrameCapture) -> std::io::Result<()> {
         "  estimated_content_height: {}",
         frame.layout.estimated_content_height
     )?;
-    if let Some(r) = frame.layout.messages_area {
-        writeln!(
-            file,
-            "  messages_area: ({}, {}) {}x{}",
-            r.x, r.y, r.width, r.height
-        )?;
-    }
-    if let Some(r) = frame.layout.status_area {
-        writeln!(
-            file,
-            "  status_area: ({}, {}) {}x{}",
-            r.x, r.y, r.width, r.height
-        )?;
-    }
-    if let Some(r) = frame.layout.queued_area {
-        writeln!(
-            file,
-            "  queued_area: ({}, {}) {}x{}",
-            r.x, r.y, r.width, r.height
-        )?;
-    }
-    if let Some(r) = frame.layout.input_area {
-        writeln!(
-            file,
-            "  input_area: ({}, {}) {}x{}",
-            r.x, r.y, r.width, r.height
-        )?;
+    for (name, area) in [
+        ("messages_area", frame.layout.messages_area),
+        ("status_area", frame.layout.status_area),
+        ("queued_area", frame.layout.queued_area),
+        ("input_area", frame.layout.input_area),
+    ] {
+        if let Some(r) = area {
+            writeln!(
+                file,
+                "  {name}: ({}, {}) {}x{}",
+                r.x, r.y, r.width, r.height
+            )?;
+        }
     }
     writeln!(
         file,
@@ -576,17 +599,20 @@ fn write_frame(file: &mut File, frame: &FrameCapture) -> std::io::Result<()> {
             )?;
         }
     }
+    Ok(())
+}
 
+fn write_frame_rendered(file: &mut File, frame: &FrameCapture) -> std::io::Result<()> {
     writeln!(file, "Rendered:")?;
     writeln!(file, "  status_line: {:?}", frame.rendered_text.status_line)?;
     if let Some(hint) = &frame.rendered_text.input_hint {
-        writeln!(file, "  input_hint: {:?}", hint)?;
+        writeln!(file, "  input_hint: {hint:?}")?;
     }
     writeln!(file, "  input_area: {:?}", frame.rendered_text.input_area)?;
     if !frame.rendered_text.queued_messages.is_empty() {
         writeln!(file, "  queued_messages:")?;
         for (i, msg) in frame.rendered_text.queued_messages.iter().enumerate() {
-            writeln!(file, "    [{}]: {:?}", i, msg)?;
+            writeln!(file, "    [{i}]: {msg:?}")?;
         }
     }
     if !frame.rendered_text.recent_messages.is_empty() {
@@ -616,16 +642,15 @@ fn write_frame(file: &mut File, frame: &FrameCapture) -> std::io::Result<()> {
             )?;
         }
     }
+    Ok(())
+}
 
+fn write_frame_extras(file: &mut File, frame: &FrameCapture) -> std::io::Result<()> {
     if let Some(timing) = &frame.render_timing {
         writeln!(
             file,
             "Timing: prepare={:.2}ms draw={:.2}ms total={:.2}ms messages={:?} widgets={:?}",
-            timing.prepare_ms,
-            timing.draw_ms,
-            timing.total_ms,
-            timing.messages_ms,
-            timing.widgets_ms
+            timing.prepare, timing.draw, timing.total, timing.messages, timing.widgets
         )?;
     }
 
@@ -646,35 +671,33 @@ fn write_frame(file: &mut File, frame: &FrameCapture) -> std::io::Result<()> {
     if !frame.render_order.is_empty() {
         writeln!(file, "Render order:")?;
         for step in &frame.render_order {
-            writeln!(file, "  - {}", step)?;
+            writeln!(file, "  - {step}")?;
         }
     }
 
     if let Some(mermaid) = &frame.mermaid {
-        writeln!(file, "Mermaid: {}", mermaid)?;
+        writeln!(file, "Mermaid: {mermaid}")?;
     }
     if let Some(side_panel) = &frame.side_panel {
-        writeln!(file, "Side panel: {}", side_panel)?;
+        writeln!(file, "Side panel: {side_panel}")?;
     }
     if let Some(markdown) = &frame.markdown {
-        writeln!(file, "Markdown: {}", markdown)?;
+        writeln!(file, "Markdown: {markdown}")?;
     }
     if let Some(theme) = &frame.theme {
-        writeln!(file, "Theme: {}", theme)?;
+        writeln!(file, "Theme: {theme}")?;
     }
 
     if !frame.anomalies.is_empty() {
         writeln!(file, "ANOMALIES:")?;
         for anomaly in &frame.anomalies {
-            writeln!(file, "  ⚠ {}", anomaly)?;
+            writeln!(file, "  ⚠ {anomaly}")?;
         }
     }
-
-    writeln!(file)?;
     Ok(())
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct FrameCaptureBuilder {
     pub layout: LayoutCapture,
     pub state: StateSnapshot,
@@ -692,6 +715,7 @@ pub struct FrameCaptureBuilder {
 }
 
 impl FrameCaptureBuilder {
+    #[must_use]
     pub fn new(width: u16, height: u16) -> Self {
         Self {
             terminal_size: (width, height),
@@ -709,6 +733,7 @@ impl FrameCaptureBuilder {
         }
     }
 
+    #[must_use]
     pub fn build(self) -> FrameCapture {
         FrameCapture {
             frame_id: 0,
@@ -750,8 +775,7 @@ pub fn check_shift_enter_anomaly(
 
     if input_text.to_lowercase().contains("shift") && input_text.to_lowercase().contains("enter") {
         builder.anomaly(format!(
-            "INPUT CONTAINS 'shift'+'enter' - possible hint leak: {:?}",
-            input_text
+            "INPUT CONTAINS 'shift'+'enter' - possible hint leak: {input_text:?}"
         ));
     }
 }

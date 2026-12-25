@@ -351,7 +351,7 @@ mod tests {
         .unwrap();
 
         let output = execute(
-            &[dir.clone()],
+            std::slice::from_ref(&dir),
             &CodeGraphArguments {
                 action: "symbols".into(),
                 name: Some("answer".into()),
@@ -378,7 +378,7 @@ mod tests {
         .unwrap();
 
         let output = execute(
-            &[dir.clone()],
+            std::slice::from_ref(&dir),
             &CodeGraphArguments {
                 action: "callers".into(),
                 name: Some("target".into()),

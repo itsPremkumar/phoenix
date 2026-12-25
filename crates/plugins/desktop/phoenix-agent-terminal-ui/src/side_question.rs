@@ -119,7 +119,7 @@ impl SideQuestionPane {
         cancel_hint: &str,
         width: usize,
     ) -> Vec<crate::Line> {
-        let bg = theme.bg_style(ThemeBg::ToolPanelBg);
+        let bg = theme.bg_style(ThemeBg::ToolPanel);
         let user_text = theme.fg_style(ThemeColor::UserMessageText);
         let accent = theme.fg_style(ThemeColor::Accent);
         let dim = theme.fg_style(ThemeColor::Dim);
@@ -238,7 +238,7 @@ fn wrap_row(line: &crate::Line, width: usize) -> Vec<crate::Line> {
 }
 
 fn render_bubble(text: &str, theme: &Theme, width: usize) -> Vec<crate::Line> {
-    let bg = theme.bg_style(ThemeBg::UserMessageBg);
+    let bg = theme.bg_style(ThemeBg::UserMessage);
     let text_style = theme.fg_style(ThemeColor::UserMessageText);
     let content_width = width.saturating_sub(PADDING_X * 2).max(1);
     let mut rows: Vec<crate::Line> = vec![vec![crate::Span::styled(" ".repeat(width.max(1)), bg)]];

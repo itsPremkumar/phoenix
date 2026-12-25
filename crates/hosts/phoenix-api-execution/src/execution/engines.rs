@@ -20,7 +20,7 @@ fn error_response(error: PhoenixError) -> Response {
         )
             .into_response();
     }
-    phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+    phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
 }
 
 pub fn router() -> Router<AppState> {
@@ -145,7 +145,7 @@ async fn capture_reminder(
                 .into_response()
         }
         Err(error) => {
-            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, error.public_message())
         }
     }
 }
@@ -233,7 +233,7 @@ async fn record_utility(
         }))
         .into_response(),
         Err(error) => {
-            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, error.public_message())
         }
     }
 }

@@ -1758,8 +1758,10 @@ mod tests {
 
     #[test]
     fn identical_consecutive_failures_escalate_after_the_restart_budget() {
-        let mut service = phoenix_config::ServiceConfig::default();
-        service.max_restarts = 3;
+        let service = phoenix_config::ServiceConfig {
+            max_restarts: 3,
+            ..Default::default()
+        };
         let limit = consecutive_failure_limit(&service);
         assert_eq!(limit, 4);
 
@@ -1793,8 +1795,10 @@ mod tests {
 
     #[test]
     fn the_consecutive_failure_limit_comes_from_the_restart_budget() {
-        let mut service = phoenix_config::ServiceConfig::default();
-        service.max_restarts = 10;
+        let mut service = phoenix_config::ServiceConfig {
+            max_restarts: 10,
+            ..Default::default()
+        };
         assert_eq!(consecutive_failure_limit(&service), 11);
         // A zero budget means the first failure is already one too many.
         service.max_restarts = 0;
@@ -2108,9 +2112,11 @@ mod tests {
 
     #[test]
     fn the_cooldowns_are_derived_from_config_not_hardcoded() {
-        let mut service = phoenix_config::ServiceConfig::default();
-        service.restart_window_seconds = 900;
-        service.backoff_max_ms = 30_000;
+        let mut service = phoenix_config::ServiceConfig {
+            restart_window_seconds: 900,
+            backoff_max_ms: 30_000,
+            ..Default::default()
+        };
         assert_eq!(crash_loop_cooldown(&service), Duration::from_secs(900));
         assert_eq!(kill_switch_ttl(&service), Duration::from_secs(900));
         service.backoff_max_ms = 1_200_000;
@@ -2180,17 +2186,19 @@ mod tests {
         paths.ensure_directories()?;
 
         let now = Utc::now();
-        let mut journal = crate::journal::SupervisorJournal::default();
         // The crash loop is still inside its cooldown: releasing the switch
         // must not erase the marker the watchdog is honoring.
-        journal.crash_loop = Some(CrashLoop {
-            detected_at: now - chrono::Duration::seconds(120),
-            restarts_in_window: 4,
-            window_seconds: 300,
-            summary: "four restarts".into(),
-            cooldown_until: Some(now + chrono::Duration::seconds(3600)),
-            recovered_at: None,
-        });
+        let mut journal = crate::journal::SupervisorJournal {
+            crash_loop: Some(CrashLoop {
+                detected_at: now - chrono::Duration::seconds(120),
+                restarts_in_window: 4,
+                window_seconds: 300,
+                summary: "four restarts".into(),
+                cooldown_until: Some(now + chrono::Duration::seconds(3600)),
+                recovered_at: None,
+            }),
+            ..Default::default()
+        };
         journal.engage_kill_switch(
             now - chrono::Duration::seconds(3600),
             "crash loop",

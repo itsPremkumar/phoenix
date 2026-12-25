@@ -260,7 +260,7 @@ pub fn estimate_swarm(
     let spans_components =
         (goal_lower.contains("frontend") && goal_lower.contains("backend")) || files_count >= 3;
     if code_signal && spans_components {
-        let workers = files_count.max(3).min(6);
+        let workers = files_count.clamp(3, 6);
         let serial_seconds = 180.0;
         let parallel_stage_seconds = 50.0;
         let overhead_seconds = 15.0;

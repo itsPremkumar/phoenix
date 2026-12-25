@@ -286,13 +286,7 @@ mod tests {
 
         let repository_b = SurrealFileIntentRepository::new(engine.clone(), "owner-b");
         let b_intent = repository_b
-            .begin_file_write(
-                Some(thread.clone()),
-                Some(run.clone()),
-                "shared.txt",
-                "write",
-                "fs_write",
-            )
+            .begin_file_write(Some(thread), Some(run), "shared.txt", "write", "fs_write")
             .await
             .expect("owner-b intent is recorded");
 
@@ -324,13 +318,7 @@ mod tests {
 
         let repository_b = SurrealFileIntentRepository::new(engine.clone(), "owner-b");
         let _b_intent = repository_b
-            .begin_file_write(
-                Some(thread.clone()),
-                None,
-                "thread.txt",
-                "write",
-                "fs_write",
-            )
+            .begin_file_write(Some(thread), None, "thread.txt", "write", "fs_write")
             .await
             .expect("owner-b intent is recorded");
 

@@ -160,7 +160,7 @@ pub fn build(records: &[UsageRecord]) -> InsightsReport {
             ts: record.ts.clone(),
         })
         .collect();
-    slowest.sort_by(|a, b| b.latency_ms.cmp(&a.latency_ms));
+    slowest.sort_by_key(|a| std::cmp::Reverse(a.latency_ms));
     slowest.truncate(5);
     report.slowest = slowest;
     report

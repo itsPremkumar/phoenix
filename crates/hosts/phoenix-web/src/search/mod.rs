@@ -372,7 +372,7 @@ impl SearchEngine {
             let group: Vec<Arc<dyn SearchProvider>> = selected
                 .iter()
                 .filter(|provider| provider.tier() == tier)
-                .map(|provider| Arc::clone(provider))
+                .map(Arc::clone)
                 .collect();
             if group.is_empty() {
                 continue;

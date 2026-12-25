@@ -72,7 +72,7 @@ impl IdentityService {
         self.store.put_session(&session).await?;
         self.store
             .append_event(&SwarmEvent::new(
-                &format!("evt:hb:{}:{}", session_id, now),
+                format!("evt:hb:{}:{}", session_id, now),
                 Some(session.swarm_id.clone()),
                 None,
                 Some(session.worker_id.clone()),
@@ -123,7 +123,7 @@ impl IdentityService {
                 self.store.put_session(&s).await?;
                 self.store
                     .append_event(&SwarmEvent::new(
-                        &format!("evt:disc:{}", s.session_id),
+                        format!("evt:disc:{}", s.session_id),
                         Some(swarm_id.to_string()),
                         None,
                         Some(s.worker_id.clone()),
@@ -153,7 +153,7 @@ impl IdentityService {
         self.store.put_session(&session).await?;
         self.store
             .append_event(&SwarmEvent::new(
-                &format!("evt:drain:{}", session_id),
+                format!("evt:drain:{}", session_id),
                 Some(session.swarm_id.clone()),
                 None,
                 Some(session.worker_id.clone()),

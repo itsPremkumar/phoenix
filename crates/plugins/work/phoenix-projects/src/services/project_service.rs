@@ -50,7 +50,7 @@ impl ProjectService {
             .get_project(owner_id, project_id)
             .await?
             .ok_or_else(|| PhoenixError::NotFound {
-                entity: "Project".into(),
+                entity: "Project",
                 id: project_id.to_string(),
             })
     }
@@ -251,7 +251,7 @@ impl ProjectService {
             .get_member(project_id, bot_name)
             .await?
             .ok_or_else(|| PhoenixError::NotFound {
-                entity: "ProjectMember".into(),
+                entity: "ProjectMember",
                 id: format!("{project_id}::{bot_name}"),
             })?;
 

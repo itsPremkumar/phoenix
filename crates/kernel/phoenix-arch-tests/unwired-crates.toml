@@ -252,3 +252,33 @@ detail = "The JavaScript workflow runtime."
 name = "phoenix-agent-terminal-ui"
 reason = "feature"
 detail = "A second complete terminal UI, 4.9 MB. Phase 3 resolves it against phoenix-tui."
+
+[[crates]]
+name = "phoenix-file-search"
+reason = "feature"
+detail = "Standalone fuzzy file search crate and CLI; not yet mounted in the main binary."
+
+[[crates]]
+name = "phoenix-outbound-proxy"
+reason = "feature"
+detail = "Standalone outbound HTTP/WinHttp proxy auto-detection crate; not yet wired into the host network stack."
+
+[[crates]]
+name = "phoenix-pipeline"
+reason = "feature"
+detail = "Standalone hook pipeline crate; phoenix-agent currently uses phoenix-hooks directly."
+
+[[crates]]
+name = "phoenix-python"
+reason = "feature"
+detail = "Optional Python sidecar supervision stub; no host currently mounts it."
+
+[[crates]]
+name = "phoenix-sdk-types"
+reason = "feature"
+detail = "Shared ACP/agent SDK contract types; external SDK consumers depend on it rather than phoenix-cli."
+
+[[crates]]
+name = "phoenix-verification"
+reason = "root"
+detail = "Formal verification and quality engineering harness root crate; run directly rather than linked into phoenix-cli."

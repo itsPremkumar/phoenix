@@ -418,9 +418,8 @@ mod tests {
         assert_eq!(decoded, verdict);
         assert_eq!(decoded.outcome, "accept");
         assert_eq!(decoded.rules, vec!["ci-fix".to_string()]);
-        assert_eq!(
+        assert!(
             RouteVerdict::decode("not json").is_none(),
-            true,
             "garbage never decodes into a verdict"
         );
     }

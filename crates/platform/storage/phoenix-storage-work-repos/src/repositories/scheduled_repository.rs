@@ -1390,7 +1390,7 @@ mod tests {
             let run = seed_run(
                 format!("stale-{index}"),
                 &job_ids[index % job_ids.len()],
-                stale_started.clone(),
+                stale_started,
                 index as i64,
             );
             engine
@@ -1401,11 +1401,11 @@ mod tests {
                 .await
                 .unwrap();
         }
-        for index in 0..3 {
+        for (index, job_id) in job_ids.iter().enumerate().take(3) {
             let run = seed_run(
                 format!("fresh-{index}"),
-                &job_ids[index],
-                fresh_started.clone(),
+                job_id,
+                fresh_started,
                 index as i64,
             );
             engine

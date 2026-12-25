@@ -13,20 +13,15 @@ pub const EFFECT_DEAD_LETTER_FAILURES: u32 = 10;
 
 pub const ORDERED_KINDS: &[&str] = &["relay", "notice", "reply"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EffectState {
+    #[default]
     Pending,
     Running,
     Done,
     /// Terminal failure: retained for diagnosis but never claimed again.
     Dead,
-}
-
-impl Default for EffectState {
-    fn default() -> Self {
-        Self::Pending
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,10 +92,7 @@ pub fn kind_is_unhealthy(max_consecutive_failures: u32) -> bool {
     max_consecutive_failures >= EFFECT_UNHEALTHY_FAILURES
 }
 
-pub fn ordered_claim_head<'a>(
-    pending_rows_seq_order: &'a [EffectRow],
-    now: i64,
-) -> Option<&'a EffectRow> {
+pub fn ordered_claim_head(pending_rows_seq_order: &[EffectRow], now: i64) -> Option<&EffectRow> {
     let head = pending_rows_seq_order.first()?;
     if head.due <= now {
         Some(head)

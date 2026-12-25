@@ -16,6 +16,7 @@ pub enum SourceCategory {
 }
 
 impl SourceCategory {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             SourceCategory::Academic => "academic",
@@ -29,6 +30,7 @@ impl SourceCategory {
         }
     }
 
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value.trim().to_lowercase().as_str() {
             "academic" => SourceCategory::Academic,
@@ -43,6 +45,7 @@ impl SourceCategory {
         })
     }
 
+    #[must_use]
     pub fn all() -> [SourceCategory; 8] {
         [
             SourceCategory::Academic,
@@ -446,6 +449,7 @@ pub struct LivePlan {
     pub query: String,
 }
 
+#[must_use]
 pub fn plan(query: &str, config: &AgentEyeConfig) -> LivePlan {
     let allowed: BTreeSet<String> = config
         .allowlist
@@ -476,6 +480,7 @@ pub fn plan(query: &str, config: &AgentEyeConfig) -> LivePlan {
     }
 }
 
+#[must_use]
 pub fn source(id: &str) -> Option<&'static SourceFunction> {
     let id = id.trim().to_lowercase();
     CATALOG.iter().find(|source| source.id == id)
@@ -512,6 +517,7 @@ const REFUSED_HOSTS: &[&str] = &[
     "instance-data",
 ];
 
+#[must_use]
 pub fn fetch_refusal(url: &str) -> Option<FetchRefusal> {
     let url = url.trim();
     let (scheme, rest) = url.split_once("://")?;
@@ -547,12 +553,12 @@ fn private_address(host: &str) -> Option<String> {
     let octets: Vec<&str> = host.split('.').collect();
     if octets.len() == 4 {
         let numbers: Option<Vec<u8>> = octets.iter().map(|part| part.parse::<u8>().ok()).collect();
-        if let Some(numbers) = numbers {
-            let private = numbers[0] == 10
-                || (numbers[0] == 172 && (16..32).contains(&numbers[1]))
-                || (numbers[0] == 192 && numbers[1] == 168)
-                || (numbers[0] == 127)
-                || (numbers[0] == 0);
+        if let Some([first, second, _, _]) = numbers.as_deref() {
+            let private = *first == 10
+                || (*first == 172 && (16..32).contains(second))
+                || (*first == 192 && *second == 168)
+                || *first == 127
+                || *first == 0;
             if private {
                 return Some(host.to_string());
             }
@@ -607,7 +613,7 @@ mod tests {
     #[test]
     fn an_empty_allowlist_reaches_nothing() {
         let plan = plan("anything", &AgentEyeConfig::default());
-        assert!(plan.sources.is_empty());
+        assert_eq!(plan.sources, Vec::new());
         assert_eq!(plan.excluded.len(), CATALOG.len());
     }
 
@@ -618,7 +624,7 @@ mod tests {
             max_fan_out: 100,
         };
         let plan = plan("anything", &config);
-        assert!(!plan.sources.is_empty());
+        assert_ne!(plan.sources, Vec::new());
         assert!(plan
             .sources
             .iter()

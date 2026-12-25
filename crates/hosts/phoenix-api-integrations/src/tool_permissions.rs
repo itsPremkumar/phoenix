@@ -22,7 +22,7 @@ fn error_response(error: PhoenixError) -> Response {
         )
             .into_response();
     }
-    crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+    crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
 }
 
 pub fn router() -> Router<AppState> {

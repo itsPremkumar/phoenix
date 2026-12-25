@@ -370,7 +370,7 @@ async fn persist_batch_submission(
         "status": "queued", "paused": false, "cancel_requested": false,
         "items": items, "created_at": now, "updated_at": now,
     });
-    if let Some(digest) = digest.as_deref() {
+    if let Some(digest) = digest {
         body["submission_digest"] = json!(digest);
     }
     match ledger
@@ -510,7 +510,7 @@ impl PhoenixTool for BatchTaskTool {
         };
         match conversations
             .scoped_to(owner_id)
-            .get_thread(thread_id.clone())
+            .get_thread(*thread_id)
             .await
         {
             Ok(Some(_)) => {}
@@ -594,7 +594,7 @@ impl PhoenixTool for BatchTaskTool {
 }
 
 fn effective_live_window(requested: Option<usize>, item_count: usize) -> Result<usize, usize> {
-    let maximum = item_count.min(MAX_BATCH_ITEMS).max(1);
+    let maximum = item_count.clamp(1, MAX_BATCH_ITEMS);
     match requested {
         Some(value) if !(1..=maximum).contains(&value) => Err(maximum),
         Some(value) => Ok(value),
@@ -823,7 +823,7 @@ async fn ensure_parent_thread(
     };
     match repository
         .scoped_to(&owner(principal))
-        .get_thread(thread_id.clone())
+        .get_thread(thread_id)
         .await
     {
         Ok(Some(_)) => Ok(thread_id),
@@ -1136,14 +1136,13 @@ fn evaluate_batch_acceptance_records(
                 return None;
             }
             ("exact_text_readback", None, Some(expected))
-        } else if let Some(captures) = artifact.captures(criterion) {
+        } else {
+            let captures = artifact.captures(criterion)?;
             let path = captures.get(1)?.as_str().trim();
             if path.is_empty() || path.len() > 1_024 {
                 return None;
             }
             ("artifact_digest", Some(path), None)
-        } else {
-            return None;
         };
 
         if kind == "auto_test" {
@@ -1998,7 +1997,7 @@ async fn advance_batch(
         )
         .await?;
         if let Err(error) = conversations
-            .create_thread(child_thread.clone(), Some(&label), None)
+            .create_thread(child_thread, Some(&label), None)
             .await
         {
             let mut failed = record.body.clone();
@@ -2024,7 +2023,7 @@ async fn advance_batch(
         }
         match assigned_agent
             .clone()
-            .start_api_run(run_id.clone(), child_thread.clone(), prompt, None)
+            .start_api_run(run_id, child_thread, prompt, None)
             .await
         {
             Ok(_) => {
@@ -2043,7 +2042,7 @@ async fn advance_batch(
                     // released when an active run ends. No child run was
                     // created, so drop the empty child thread and return the
                     // claim to the queue; the next worker tick retries it.
-                    if let Err(cleanup) = conversations.delete_thread(child_thread.clone()).await {
+                    if let Err(cleanup) = conversations.delete_thread(child_thread).await {
                         tracing::warn!(
                             %cleanup,
                             item_id = %id,
@@ -2396,7 +2395,7 @@ pub async fn enqueue_command_subagent(
     };
     match conversations
         .scoped_to(owner_id)
-        .get_thread(thread_id.clone())
+        .get_thread(thread_id)
         .await
     {
         Ok(Some(_)) => {}
@@ -2823,9 +2822,9 @@ async fn export_results(
     let lines = get_items(&record.body)
         .into_iter()
         .map(|mut item| {
-            item.as_object_mut().map(|object| {
+            if let Some(object) = item.as_object_mut() {
                 object.remove("prompt");
-            });
+            }
             serde_json::to_string(&item).unwrap_or_else(|_| "{}".to_owned())
         })
         .collect::<Vec<_>>()
@@ -3151,11 +3150,10 @@ mod tests {
             "timed_out":false, "truncated":false
         });
         let evidence = make_evidence(json!({"timeout_seconds":60}), passing.clone());
-        assert_eq!(
+        assert!(
             evaluate_auto_test_receipt(&evidence.0, &evidence.1, &evidence.2, &evidence.3)
                 .unwrap()
-                .0,
-            true
+                .0
         );
 
         let custom_command = make_evidence(json!({"test_command":"cargo test"}), passing);

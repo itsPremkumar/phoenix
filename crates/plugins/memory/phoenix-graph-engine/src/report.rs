@@ -39,7 +39,7 @@ pub fn structural_report(
     top_predicates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     top_predicates.truncate(8);
 
-    let mut facts: Vec<&GraphRelationRow> = edges.iter().copied().collect();
+    let mut facts: Vec<&GraphRelationRow> = edges.to_vec();
     facts.sort_by(|a, b| {
         b.weight
             .total_cmp(&a.weight)

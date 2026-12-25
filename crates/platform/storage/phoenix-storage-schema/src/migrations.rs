@@ -37,7 +37,7 @@
 //! Re-baselining is never silent. It requires the explicit opt-in
 //! `PHOENIX_MIGRATION_REBASELINE=1` and is only offered when an applied row's
 //! checksum is the exact SHA-256 of the known pre-token file bytes (listed in
-//! [`LEGACY_TOKEN_CHECKSUMS`]). Migration [`REBASELINE_MIGRATION_VERSION`]
+//! `LEGACY_TOKEN_CHECKSUMS`). Migration [`REBASELINE_MIGRATION_VERSION`]
 //! then performs a narrow `UPDATE schema_version SET checksum = ...` guarded
 //! by both the old checksum and the migration name: no data row is touched,
 //! so table row counts are unchanged by construction. Any other checksum,

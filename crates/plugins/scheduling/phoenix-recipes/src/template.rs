@@ -742,10 +742,10 @@ fn truthy(value: &Value) -> bool {
         Value::Null => false,
         Value::Bool(flag) => *flag,
         Value::Number(number) => number.as_f64().map(|n| n != 0.0).unwrap_or(false),
-        Value::String(text) => match text.trim().to_ascii_lowercase().as_str() {
-            "false" | "no" | "off" | "0" | "" => false,
-            _ => true,
-        },
+        Value::String(text) => !matches!(
+            text.trim().to_ascii_lowercase().as_str(),
+            "false" | "no" | "off" | "0" | ""
+        ),
         Value::Array(items) => !items.is_empty(),
         Value::Object(map) => !map.is_empty(),
     }

@@ -377,7 +377,7 @@ const DEFAULT_A2A_URL: &str = "http://localhost:7421/";
 
 impl AgentCardView {
     /// Materializes the shape as a JSON value with its original key casing and
-    /// number/string types. The A2A card uses [`DEFAULT_A2A_URL`]; callers that
+    /// number/string types. The A2A card uses `DEFAULT_A2A_URL`; callers that
     /// serve on a different origin use [`Self::to_value_with_url`].
     #[must_use]
     pub fn to_value(self) -> Value {

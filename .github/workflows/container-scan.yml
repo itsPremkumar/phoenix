@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
 
       - name: Read build inputs from config/versions.json and config/endpoints.json
         id: versions
@@ -32,11 +34,15 @@ jobs:
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "phoenix_port=$($e.phoenix)`n")
 
       - name: Build the production image locally (do not push)
+        env:
+          BUN_VERSION: ${{ steps.versions.outputs.bun }}
+          RUST_VERSION: ${{ steps.versions.outputs.rust }}
+          PHOENIX_PORT: ${{ steps.versions.outputs.phoenix_port }}
         run: |
           docker build --pull \
-            --build-arg BUN_VERSION=${{ steps.versions.outputs.bun }} \
-            --build-arg RUST_VERSION=${{ steps.versions.outputs.rust }} \
-            --build-arg PHOENIX_PORT=${{ steps.versions.outputs.phoenix_port }} \
+            --build-arg "BUN_VERSION=${BUN_VERSION}" \
+            --build-arg "RUST_VERSION=${RUST_VERSION}" \
+            --build-arg "PHOENIX_PORT=${PHOENIX_PORT}" \
             -f deploy/Dockerfile.production -t phoenix:scan .
 
       - name: Scan image with Trivy

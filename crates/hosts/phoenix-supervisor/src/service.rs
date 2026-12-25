@@ -226,7 +226,7 @@ fn render_task_scheduler(spec: &ServiceSpec) -> Registration {
         "schtasks /Create /TN \"{}\" /TR \"{}\" /SC ONLOGON /RL LIMITED /F\n",
         spec.label, task_command
     ));
-    contents.push_str("\n");
+    contents.push('\n');
     contents.push_str("The scheduled task starts the supervisor at every logon.\n");
     contents.push_str(
         "PREREQUISITE: this user-scope task needs an interactive logon; after a reboot\n",
@@ -259,7 +259,7 @@ fn render_task_scheduler_onstart(spec: &ServiceSpec) -> Registration {
         "schtasks /Create /TN \"{}\" /TR \"{}\" /SC ONSTART /RU SYSTEM /RL HIGHEST /F\n",
         spec.label, task_command
     ));
-    contents.push_str("\n");
+    contents.push('\n');
     contents.push_str("The task starts the supervisor at boot in session 0 as SYSTEM;\n");
     contents.push_str("no interactive logon is required. The tray is a separate, per-user\n");
     contents.push_str("registration and is optional for headless operation.\n");
@@ -363,7 +363,7 @@ pub fn render_task_scheduler_watchdog_for(spec: &ServiceSpec) -> Registration {
         "schtasks /Create /TN \"{}\" /TR \"{}\" /SC MINUTE /MO 1 {} /F\n",
         spec.label, task_command, privileges
     ));
-    contents.push_str("\n");
+    contents.push('\n');
     contents.push_str("The scheduled task runs one watchdog pass every minute.\n");
     contents.push_str("Each pass restarts the supervisor or the tray if it died,\n");
     contents.push_str("and stands down while a stop request is on file.\n");

@@ -288,6 +288,12 @@
                            "reason":  "default local llama.cpp LFM3-Omni sidecar loopback endpoint",
                            "value":  "127.0.0.1:9931",
                            "kind":  "host"
+                       },
+                       {
+                           "path":  "crates/kernel/phoenix-arch-tests/baselines/g5-surrealdb-versions.json",
+                           "reason":  "generated architecture gate baseline (phoenix-arch-gates --update-baselines); records the pinned workspace surrealdb version from Cargo.toml",
+                           "value":  "4.1.5",
+                           "kind":  "version"
                        }
                    ]
 }

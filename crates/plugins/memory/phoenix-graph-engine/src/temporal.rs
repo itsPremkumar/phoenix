@@ -3,8 +3,7 @@ use surrealdb::types::Datetime;
 
 pub fn year_hint(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
-    let mut windows = bytes.windows(4).enumerate();
-    while let Some((start, digits)) = windows.next() {
+    for (start, digits) in bytes.windows(4).enumerate() {
         if digits.iter().all(u8::is_ascii_digit)
             && (start == 0 || !bytes[start - 1].is_ascii_digit())
             && (start + 4 >= bytes.len() || !bytes[start + 4].is_ascii_digit())

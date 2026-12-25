@@ -4,8 +4,6 @@
 //! Core verification orchestration for Phoenix. This module provides the
 //! fundamental types and engine structure used across the verification subsystem.
 
-#![allow(unused)]
-
 use std::collections::BTreeMap;
 use std::time::SystemTime;
 
@@ -97,7 +95,7 @@ pub enum CriticalityReason {
     Unsafe,
     Invariant,
     Concurrency,
-    FFI,
+    Ffi,
     Configuration,
     Model,
     Performance,
@@ -111,7 +109,7 @@ pub enum SpecificationCategory {
     Arithmetic,
     Safety,
     Concurrency,
-    FFI,
+    Ffi,
     Lifecycle,
     BusinessLogic,
     Other(String),
@@ -126,16 +124,38 @@ pub enum VerificationResourceProfile {
     Remote,
 }
 
+/// Formal verification backend toggles.
+#[derive(Debug, Clone, Default)]
+pub struct FormalVerifiers {
+    pub kani: bool,
+    pub creusot: bool,
+    pub verus: bool,
+}
+
+/// Static analysis and security verifier toggles.
+#[derive(Debug, Clone)]
+pub struct StaticVerifiers {
+    pub miri: bool,
+    pub clippy: bool,
+    pub cargo_audit: bool,
+}
+
+impl Default for StaticVerifiers {
+    fn default() -> Self {
+        Self {
+            miri: false,
+            clippy: true,
+            cargo_audit: true,
+        }
+    }
+}
+
 /// Engine configuration.
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
     pub generate_specifications: bool,
-    pub run_kani: bool,
-    pub run_creusot: bool,
-    pub run_verus: bool,
-    pub run_miri: bool,
-    pub run_clippy: bool,
-    pub run_cargo_audit: bool,
+    pub formal_verifiers: FormalVerifiers,
+    pub static_verifiers: StaticVerifiers,
     pub run_cargo_deny: bool,
     pub max_verification_time: u64,
     pub fail_unsupported: bool,
@@ -146,12 +166,8 @@ impl Default for EngineConfig {
     fn default() -> Self {
         Self {
             generate_specifications: true,
-            run_kani: false,
-            run_creusot: false,
-            run_verus: false,
-            run_miri: false,
-            run_clippy: true,
-            run_cargo_audit: true,
+            formal_verifiers: FormalVerifiers::default(),
+            static_verifiers: StaticVerifiers::default(),
             run_cargo_deny: true,
             max_verification_time: 300,
             fail_unsupported: true,
@@ -169,20 +185,28 @@ pub struct CriticalFunction {
 }
 
 /// Main verification engine.
+#[derive(Debug)]
 pub struct VerificationEngine {
     config: EngineConfig,
     results: Vec<VerificationResult>,
 }
 
 impl VerificationEngine {
-    pub fn new(config: EngineConfig) -> Self {
+    #[must_use]
+    pub const fn new(config: EngineConfig) -> Self {
         Self {
             config,
             results: Vec::new(),
         }
     }
 
-    pub async fn verify_file(&mut self, file_path: &str) -> VerificationResult {
+    /// Return the active engine configuration.
+    #[must_use]
+    pub const fn config(&self) -> &EngineConfig {
+        &self.config
+    }
+
+    pub fn verify_file(&mut self, file_path: &str) -> VerificationResult {
         let result = VerificationResult {
             path: file_path.to_string(),
             status: VerificationStatus::Unverified,
@@ -195,21 +219,19 @@ impl VerificationEngine {
         result
     }
 
-    pub async fn verify_crate(&mut self, cargo_toml_path: &str) -> Vec<VerificationResult> {
-        let crate_dir = std::path::Path::new(cargo_toml_path)
-            .parent()
-            .expect("cargo_toml_path must have a parent")
-            .to_string_lossy()
-            .to_string();
+    pub fn verify_crate(&mut self, cargo_toml_path: &str) -> Vec<VerificationResult> {
+        let Some(crate_dir) = std::path::Path::new(cargo_toml_path).parent() else {
+            return Vec::new();
+        };
 
         let mut results = Vec::new();
 
-        if let Ok(entries) = std::fs::read_dir(&crate_dir) {
+        if let Ok(entries) = std::fs::read_dir(crate_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.extension().map_or(false, |ext| ext == "rs") {
+                if path.extension().is_some_and(|ext| ext == "rs") {
                     let file_path = path.to_string_lossy().to_string();
-                    let result = self.verify_file(&file_path).await;
+                    let result = self.verify_file(&file_path);
                     results.push(result);
                 }
             }
@@ -218,14 +240,15 @@ impl VerificationEngine {
         results
     }
 
-    pub fn identify_critical_functions(&self, source: &str) -> Vec<CriticalFunction> {
+    #[must_use]
+    pub fn identify_critical_functions(source: &str) -> Vec<CriticalFunction> {
         let mut critical = Vec::new();
 
         if source.contains("unsafe {")
             || source.contains("unsafe fn")
             || source.contains("unsafe impl")
         {
-            for (i, line) in source.lines().enumerate() {
+            for line in source.lines() {
                 if line.contains("unsafe {")
                     || line.contains("unsafe fn ")
                     || line.contains("unsafe impl ")
@@ -253,8 +276,8 @@ impl VerificationEngine {
         if source.contains("extern ") || source.contains("C function") {
             critical.push(CriticalFunction {
                 path: String::new(),
-                criticality_reason: CriticalityReason::FFI,
-                specification_category: SpecificationCategory::FFI,
+                criticality_reason: CriticalityReason::Ffi,
+                specification_category: SpecificationCategory::Ffi,
             });
         }
 
@@ -269,6 +292,7 @@ impl VerificationEngine {
         critical
     }
 
+    #[must_use]
     pub fn collect_results(&self) -> VerificationSummary {
         let total = self.results.len();
         let by_status: BTreeMap<VerificationStatus, usize> =
@@ -328,17 +352,18 @@ pub struct VerificationSummary {
 }
 
 /// Run integrity ratchet check.
-pub async fn run_integrity_ratchet(root: &str) -> anyhow::Result<IntegrityRatchetResult> {
+#[must_use]
+pub fn run_integrity_ratchet(_root: &str) -> IntegrityRatchetResult {
     // Placeholder - actual implementation uses integrity check script
-    Ok(IntegrityRatchetResult {
+    IntegrityRatchetResult {
         total_unsafe: 0,
         total_allow_expect: 0,
         crate_breakdown: BTreeMap::new(),
         measured: SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as u64,
-    })
+            .unwrap_or_default()
+            .as_secs(),
+    }
 }
 
 /// Integrity ratchet result.

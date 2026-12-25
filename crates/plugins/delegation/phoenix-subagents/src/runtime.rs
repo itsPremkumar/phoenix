@@ -680,7 +680,7 @@ impl SubagentRuntime {
         let (done_tx, done_rx) = watch::channel(None::<SubagentResult<ChildResult>>);
         let cancel = CancelFlag::new();
         let ctx = ChildContext {
-            run_id: run_id.clone(),
+            run_id,
             request,
             spec,
             budget,
@@ -1063,10 +1063,9 @@ impl SubagentRuntime {
         run_id: &RunId,
         timeout: Duration,
     ) -> Option<SubagentResult<ChildResult>> {
-        match tokio::time::timeout(timeout, self.collect(run_id)).await {
-            Ok(outcome) => Some(outcome),
-            Err(_) => None,
-        }
+        tokio::time::timeout(timeout, self.collect(run_id))
+            .await
+            .ok()
     }
 
     pub async fn wait_all(
@@ -1075,7 +1074,7 @@ impl SubagentRuntime {
     ) -> Vec<(RunId, SubagentResult<ChildResult>)> {
         let mut outcomes = Vec::with_capacity(handles.len());
         for handle in handles {
-            let run_id = handle.run_id.clone();
+            let run_id = handle.run_id;
             outcomes.push((run_id, handle.collect().await));
         }
         outcomes
@@ -1424,7 +1423,7 @@ mod tests {
         assert_eq!(snapshot.strategies, 5);
 
         let handle = runtime
-            .spawn(SpawnRequest::new("find the leak").as_preset("deep-research"))
+            .spawn(SpawnRequest::new("find the leak").with_preset("deep-research"))
             .await
             .expect("a valid spawn");
         assert!(!handle.is_settled());
@@ -1442,7 +1441,7 @@ mod tests {
     async fn an_unknown_preset_fails_closed_and_names_the_fix() {
         let runtime = runtime(4);
         let error = runtime
-            .spawn(SpawnRequest::new("x").as_preset("does-not-exist"))
+            .spawn(SpawnRequest::new("x").with_preset("does-not-exist"))
             .await
             .expect_err("fail closed");
         match error {
@@ -1458,7 +1457,7 @@ mod tests {
     async fn collect_by_id_works_for_live_and_finished_runs() {
         let runtime = runtime(4);
         let handle = runtime.spawn(SpawnRequest::new("goal a")).await.unwrap();
-        let run_id = handle.run_id.clone();
+        let run_id = handle.run_id;
         let result = runtime.collect(&run_id).await.unwrap();
         assert_eq!(result.run_id, run_id.to_string());
 
@@ -1567,7 +1566,7 @@ mod tests {
     async fn resume_replays_a_completed_run_and_bumps_attempts() {
         let runtime = runtime(4);
         let handle = runtime.spawn(SpawnRequest::new("replay me")).await.unwrap();
-        let original = handle.run_id.clone();
+        let original = handle.run_id;
         let _ = handle.collect().await.unwrap();
 
         let resumed = runtime
@@ -1605,7 +1604,7 @@ mod tests {
             serde_json::json!(["step one", "step two"]),
         );
         let handle = runtime.spawn(request).await.unwrap();
-        let parent_id = handle.run_id.clone();
+        let parent_id = handle.run_id;
         let result = handle.collect().await.unwrap();
         assert!(result.answer.contains("step one: done: step one"));
         assert!(result.answer.contains("step two: done: step two"));

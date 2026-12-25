@@ -49,9 +49,9 @@ pub fn parse_pattern(text: &str) -> Result<Pattern, String> {
     if text.is_empty() {
         return Err("a pattern is needed".into());
     }
-    if text.starts_with("call ") {
+    if let Some(rest) = text.strip_prefix("call ") {
         return Ok(Pattern::Call {
-            function: Some(text[5..].trim().to_string()),
+            function: Some(rest.trim().to_string()),
         });
     }
     if let Some((receiver, method)) = text.split_once('.') {

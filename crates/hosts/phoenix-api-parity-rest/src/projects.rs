@@ -779,197 +779,6 @@ fn parse_manual_note(body: &Value) -> Result<Option<String>, &'static str> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use async_trait::async_trait;
-    use serde_json::json;
-    use std::sync::{Arc, Mutex};
-
-    #[test]
-    fn optional_manual_note_accepts_missing_and_null_but_rejects_invalid_values() {
-        assert_eq!(parse_manual_note(&json!({})), Ok(None));
-        assert_eq!(parse_manual_note(&json!({ "note": null })), Ok(None));
-        assert_eq!(
-            parse_manual_note(&json!({ "note": "  investigate  " })),
-            Ok(Some("investigate".to_string()))
-        );
-        assert_eq!(
-            parse_manual_note(&json!({ "note": "  " })),
-            Err("`note` must not be empty when supplied")
-        );
-        assert_eq!(
-            parse_manual_note(&json!({ "note": 7 })),
-            Err("`note` must be a string when supplied")
-        );
-    }
-
-    /// Ledger that can be read but fails the test if a read path writes.
-    #[derive(Default)]
-    struct ReadOnlyLedger {
-        records: Mutex<std::collections::HashMap<(String, String), LedgerRecord>>,
-    }
-
-    #[async_trait]
-    impl CapabilityLedger for ReadOnlyLedger {
-        fn scoped_to(&self, _owner_id: &str) -> Arc<dyn CapabilityLedger> {
-            panic!("a GET must not re-scope the ledger")
-        }
-
-        async fn put(
-            &self,
-            collection: &str,
-            record_id: &str,
-            _state: &str,
-            _body: Value,
-            _expected_version: Option<u64>,
-        ) -> phoenix_core::Result<LedgerRecord> {
-            panic!("a GET must not write: put({collection}/{record_id})")
-        }
-
-        async fn get(
-            &self,
-            collection: &str,
-            record_id: &str,
-        ) -> phoenix_core::Result<Option<LedgerRecord>> {
-            Ok(self
-                .records
-                .lock()
-                .unwrap()
-                .get(&(collection.to_owned(), record_id.to_owned()))
-                .cloned())
-        }
-
-        async fn list(
-            &self,
-            _collection: &str,
-            _state: Option<&str>,
-            _limit: usize,
-        ) -> phoenix_core::Result<Vec<LedgerRecord>> {
-            panic!("a GET must not list through this fake")
-        }
-
-        async fn delete(&self, collection: &str, record_id: &str) -> phoenix_core::Result<bool> {
-            panic!("a GET must not delete: delete({collection}/{record_id})")
-        }
-
-        async fn append_event(
-            &self,
-            collection: &str,
-            record_id: &str,
-            _kind: &str,
-            _body: Value,
-        ) -> phoenix_core::Result<phoenix_storage_surrealdb::capability_ledger::LedgerEvent>
-        {
-            panic!("a GET must not append an event: {collection}/{record_id}")
-        }
-
-        async fn events(
-            &self,
-            _collection: &str,
-            _record_id: &str,
-            _after_seq: u64,
-            _limit: usize,
-        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::capability_ledger::LedgerEvent>>
-        {
-            panic!("a GET must not read events through this fake")
-        }
-    }
-
-    fn stored(collection: &str, state: &str, body: Value) -> LedgerRecord {
-        LedgerRecord {
-            collection: collection.to_owned(),
-            record_id: "p1".to_owned(),
-            owner_id: "owner".to_owned(),
-            state: state.to_owned(),
-            version: 3,
-            body,
-            created_at: "2026-01-01T00:00:00Z".to_owned(),
-            updated_at: "2026-01-02T00:00:00Z".to_owned(),
-        }
-    }
-
-    #[tokio::test]
-    async fn a_status_read_never_creates_the_record_it_reports() {
-        let ledger: Arc<dyn CapabilityLedger> = Arc::new(ReadOnlyLedger::default());
-        let record = load_existing(&ledger, RSI, "p1").await.unwrap();
-        assert!(record.is_none());
-    }
-
-    #[test]
-    fn a_missing_rsi_record_reads_as_idle() {
-        let body = rsi_status_body("p1", None);
-        assert_eq!(body["project_id"], "p1");
-        assert_eq!(body["state"], "idle");
-        assert_eq!(body["cycles"], json!(0));
-        assert_eq!(body["next_step"], json!(1));
-        assert!(body["latest"].is_null());
-        assert!(body["best_metric"].is_null());
-    }
-
-    #[test]
-    fn a_stored_rsi_record_still_reports_its_cycles() {
-        let record = stored(
-            RSI,
-            "idle",
-            json!({
-                "cycles": [
-                    {"step": 1, "metric": 0.5},
-                    {"step": 2, "metric": 0.9},
-                    {"step": 3, "metric": 0.7},
-                ],
-                "next_step": 4,
-            }),
-        );
-        let body = rsi_status_body("p1", Some(&record));
-        assert_eq!(body["cycles"], json!(3));
-        assert_eq!(body["next_step"], json!(4));
-        assert_eq!(body["best_metric"], json!(0.9));
-        assert_eq!(body["latest"]["step"], json!(3));
-    }
-
-    #[test]
-    fn a_missing_avo_record_reads_as_an_empty_lineage() {
-        let body = avo_lineage_body("p1", None);
-        assert_eq!(body["count"], json!(0));
-        assert_eq!(body["versions"], json!([]));
-        assert_eq!(body["pareto_frontier"], json!([]));
-        assert!(body["head_id"].is_null());
-        assert_eq!(body["supervisor_status"]["available"], false);
-    }
-
-    #[test]
-    fn a_missing_self_config_record_reads_as_observed() {
-        let body = self_config_status_body("p1", None);
-        assert_eq!(body["state"], "observed");
-        assert_eq!(body["version"], json!(0));
-        assert_eq!(body["profile"], json!({}));
-        assert_eq!(body["inferences"], json!(0));
-        assert_eq!(body["tunings"], json!(0));
-    }
-
-    #[test]
-    fn a_missing_meta_record_reads_as_an_empty_lineage() {
-        let body = meta_lineage_body("p1", None);
-        assert!(body["active_revision"].is_null());
-        assert_eq!(body["revisions"], json!([]));
-        assert_eq!(body["benchmarks"], json!([]));
-        assert_eq!(body["hotswaps"], json!([]));
-    }
-
-    #[test]
-    fn a_stored_meta_record_still_reports_its_revisions() {
-        let record = stored(
-            META,
-            "compiled",
-            json!({"active_revision": 2, "revisions": [{"revision": 1}, {"revision": 2}]}),
-        );
-        let body = meta_lineage_body("p1", Some(&record));
-        assert_eq!(body["active_revision"], json!(2));
-        assert_eq!(body["revisions"].as_array().unwrap().len(), 2);
-    }
-}
-
 async fn perpetual_consolidate(
     State(state): State<AppState>,
     principal: Principal,
@@ -2169,4 +1978,195 @@ async fn add_perpetual_goal(
     conflict(format!(
         "perpetual goals for `{project_id}` changed concurrently; retry"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn optional_manual_note_accepts_missing_and_null_but_rejects_invalid_values() {
+        assert_eq!(parse_manual_note(&json!({})), Ok(None));
+        assert_eq!(parse_manual_note(&json!({ "note": null })), Ok(None));
+        assert_eq!(
+            parse_manual_note(&json!({ "note": "  investigate  " })),
+            Ok(Some("investigate".to_string()))
+        );
+        assert_eq!(
+            parse_manual_note(&json!({ "note": "  " })),
+            Err("`note` must not be empty when supplied")
+        );
+        assert_eq!(
+            parse_manual_note(&json!({ "note": 7 })),
+            Err("`note` must be a string when supplied")
+        );
+    }
+
+    /// Ledger that can be read but fails the test if a read path writes.
+    #[derive(Default)]
+    struct ReadOnlyLedger {
+        records: Mutex<std::collections::HashMap<(String, String), LedgerRecord>>,
+    }
+
+    #[async_trait]
+    impl CapabilityLedger for ReadOnlyLedger {
+        fn scoped_to(&self, _owner_id: &str) -> Arc<dyn CapabilityLedger> {
+            panic!("a GET must not re-scope the ledger")
+        }
+
+        async fn put(
+            &self,
+            collection: &str,
+            record_id: &str,
+            _state: &str,
+            _body: Value,
+            _expected_version: Option<u64>,
+        ) -> phoenix_core::Result<LedgerRecord> {
+            panic!("a GET must not write: put({collection}/{record_id})")
+        }
+
+        async fn get(
+            &self,
+            collection: &str,
+            record_id: &str,
+        ) -> phoenix_core::Result<Option<LedgerRecord>> {
+            Ok(self
+                .records
+                .lock()
+                .unwrap()
+                .get(&(collection.to_owned(), record_id.to_owned()))
+                .cloned())
+        }
+
+        async fn list(
+            &self,
+            _collection: &str,
+            _state: Option<&str>,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<LedgerRecord>> {
+            panic!("a GET must not list through this fake")
+        }
+
+        async fn delete(&self, collection: &str, record_id: &str) -> phoenix_core::Result<bool> {
+            panic!("a GET must not delete: delete({collection}/{record_id})")
+        }
+
+        async fn append_event(
+            &self,
+            collection: &str,
+            record_id: &str,
+            _kind: &str,
+            _body: Value,
+        ) -> phoenix_core::Result<phoenix_storage_surrealdb::capability_ledger::LedgerEvent>
+        {
+            panic!("a GET must not append an event: {collection}/{record_id}")
+        }
+
+        async fn events(
+            &self,
+            _collection: &str,
+            _record_id: &str,
+            _after_seq: u64,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::capability_ledger::LedgerEvent>>
+        {
+            panic!("a GET must not read events through this fake")
+        }
+    }
+
+    fn stored(collection: &str, state: &str, body: Value) -> LedgerRecord {
+        LedgerRecord {
+            collection: collection.to_owned(),
+            record_id: "p1".to_owned(),
+            owner_id: "owner".to_owned(),
+            state: state.to_owned(),
+            version: 3,
+            body,
+            created_at: "2026-01-01T00:00:00Z".to_owned(),
+            updated_at: "2026-01-02T00:00:00Z".to_owned(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_status_read_never_creates_the_record_it_reports() {
+        let ledger: Arc<dyn CapabilityLedger> = Arc::new(ReadOnlyLedger::default());
+        let record = load_existing(&ledger, RSI, "p1").await.unwrap();
+        assert!(record.is_none());
+    }
+
+    #[test]
+    fn a_missing_rsi_record_reads_as_idle() {
+        let body = rsi_status_body("p1", None);
+        assert_eq!(body["project_id"], "p1");
+        assert_eq!(body["state"], "idle");
+        assert_eq!(body["cycles"], json!(0));
+        assert_eq!(body["next_step"], json!(1));
+        assert!(body["latest"].is_null());
+        assert!(body["best_metric"].is_null());
+    }
+
+    #[test]
+    fn a_stored_rsi_record_still_reports_its_cycles() {
+        let record = stored(
+            RSI,
+            "idle",
+            json!({
+                "cycles": [
+                    {"step": 1, "metric": 0.5},
+                    {"step": 2, "metric": 0.9},
+                    {"step": 3, "metric": 0.7},
+                ],
+                "next_step": 4,
+            }),
+        );
+        let body = rsi_status_body("p1", Some(&record));
+        assert_eq!(body["cycles"], json!(3));
+        assert_eq!(body["next_step"], json!(4));
+        assert_eq!(body["best_metric"], json!(0.9));
+        assert_eq!(body["latest"]["step"], json!(3));
+    }
+
+    #[test]
+    fn a_missing_avo_record_reads_as_an_empty_lineage() {
+        let body = avo_lineage_body("p1", None);
+        assert_eq!(body["count"], json!(0));
+        assert_eq!(body["versions"], json!([]));
+        assert_eq!(body["pareto_frontier"], json!([]));
+        assert!(body["head_id"].is_null());
+        assert_eq!(body["supervisor_status"]["available"], false);
+    }
+
+    #[test]
+    fn a_missing_self_config_record_reads_as_observed() {
+        let body = self_config_status_body("p1", None);
+        assert_eq!(body["state"], "observed");
+        assert_eq!(body["version"], json!(0));
+        assert_eq!(body["profile"], json!({}));
+        assert_eq!(body["inferences"], json!(0));
+        assert_eq!(body["tunings"], json!(0));
+    }
+
+    #[test]
+    fn a_missing_meta_record_reads_as_an_empty_lineage() {
+        let body = meta_lineage_body("p1", None);
+        assert!(body["active_revision"].is_null());
+        assert_eq!(body["revisions"], json!([]));
+        assert_eq!(body["benchmarks"], json!([]));
+        assert_eq!(body["hotswaps"], json!([]));
+    }
+
+    #[test]
+    fn a_stored_meta_record_still_reports_its_revisions() {
+        let record = stored(
+            META,
+            "compiled",
+            json!({"active_revision": 2, "revisions": [{"revision": 1}, {"revision": 2}]}),
+        );
+        let body = meta_lineage_body("p1", Some(&record));
+        assert_eq!(body["active_revision"], json!(2));
+        assert_eq!(body["revisions"].as_array().unwrap().len(), 2);
+    }
 }

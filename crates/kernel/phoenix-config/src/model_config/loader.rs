@@ -302,7 +302,7 @@ pub fn load_from(sources: &SourceSet, generation: u64) -> Result<ModelConfig, Lo
     let models_file = read_source(&sources.models)?;
     let providers_file = read_source(&sources.providers)?;
     let operator_file = read_source(&sources.operator)?;
-    let read_ms = read_started.elapsed().as_millis() as u64;
+    let read_ms = u64::try_from(read_started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
     let models_text =
         std::str::from_utf8(&models_file.bytes).map_err(|source| LoadError::Utf8 {
@@ -335,11 +335,11 @@ pub fn load_from(sources: &SourceSet, generation: u64) -> Result<ModelConfig, Lo
             path: operator_file.path.clone(),
             source,
         })?;
-    let parse_ms = parse_started.elapsed().as_millis() as u64;
+    let parse_ms = u64::try_from(parse_started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
     let validate_started = Instant::now();
     let issues = validate_all(&models, &providers, &operator);
-    let validate_ms = validate_started.elapsed().as_millis() as u64;
+    let validate_ms = u64::try_from(validate_started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if !issues.is_empty() {
         return Err(LoadError::Validation(
             issues.into_iter().map(|issue| issue.to_string()).collect(),
@@ -351,7 +351,7 @@ pub fn load_from(sources: &SourceSet, generation: u64) -> Result<ModelConfig, Lo
     // would re-run on the same immutable inputs, so building from the
     // validated configs cannot fail (same pattern as `resolve_layers`).
     let catalog = ResolvedCatalog::from_configs(&models, &providers);
-    let resolve_ms = resolve_started.elapsed().as_millis() as u64;
+    let resolve_ms = u64::try_from(resolve_started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
     tracing::debug!(
         read_ms,

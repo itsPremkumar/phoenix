@@ -551,7 +551,7 @@ mod tests {
                 &sender,
                 &name,
                 bot,
-                addr.clone(),
+                addr,
                 payload.clone(),
                 title.clone(),
             )
@@ -567,7 +567,7 @@ mod tests {
                 &sender,
                 &name,
                 bot,
-                addr.clone(),
+                addr,
                 payload.clone(),
                 title.clone(),
             )

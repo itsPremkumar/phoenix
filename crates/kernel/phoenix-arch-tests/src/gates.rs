@@ -489,16 +489,22 @@ pub fn source_uses_crate(contents: &str, lib: &str) -> bool {
 }
 
 fn file_in_dependency_scope(relative_path: &str, section: DependencySection) -> bool {
+    let is_crate_root_source = !relative_path.contains('/') && relative_path != "build.rs";
     match section {
-        DependencySection::Normal => relative_path.starts_with("src/"),
+        DependencySection::Normal => relative_path.starts_with("src/") || is_crate_root_source,
         DependencySection::Dev => {
             relative_path.starts_with("src/")
+                || is_crate_root_source
                 || relative_path.starts_with("tests/")
                 || relative_path.starts_with("benches/")
                 || relative_path.starts_with("examples/")
         }
         DependencySection::Build => relative_path == "build.rs",
     }
+}
+
+fn is_not_nested_crate(entry: &walkdir::DirEntry) -> bool {
+    entry.depth() == 0 || !entry.file_type().is_dir() || !entry.path().join("Cargo.toml").is_file()
 }
 
 pub fn unused_workspace_deps(
@@ -524,6 +530,7 @@ pub fn unused_workspace_deps(
             let mut used = false;
             for entry in walkdir::WalkDir::new(&member_root)
                 .into_iter()
+                .filter_entry(is_not_nested_crate)
                 .filter_map(Result::ok)
             {
                 let path = entry.path();
@@ -727,7 +734,7 @@ pub struct Concern {
 pub const CONCERNS: &[Concern] = &[
     Concern {
         name: "provider wire formats",
-        owner: "phoenix-provider-types",
+        owner: "phoenix-provider-formats",
         markers: &[
             "format_messages",
             "format_tools",
@@ -780,12 +787,12 @@ pub const CONCERNS: &[Concern] = &[
     },
     Concern {
         name: "deterministic embedder",
-        owner: "phoenix-storage-surrealdb",
+        owner: "phoenix-storage-contracts",
         markers: &["HashingEmbedding", "HashingEmbedder"],
     },
     Concern {
         name: "rank fusion",
-        owner: "phoenix-memory",
+        owner: "phoenix-memory-service",
         markers: &["RRF_K", "rrf_fuse", "rrf_score", "reciprocal_rank_fusion"],
     },
     Concern {
@@ -878,6 +885,7 @@ pub fn concern_owners(
             let member_root = root.join(&member.path);
             for entry in walkdir::WalkDir::new(&member_root)
                 .into_iter()
+                .filter_entry(is_not_nested_crate)
                 .filter_map(Result::ok)
             {
                 let path = entry.path();
@@ -1487,6 +1495,7 @@ pub fn declared_type_names(repo_root: &Path) -> BTreeMap<String, BTreeSet<String
         let member_root = repo_root.join(&member.path);
         for entry in walkdir::WalkDir::new(&member_root)
             .into_iter()
+            .filter_entry(is_not_nested_crate)
             .filter_map(Result::ok)
         {
             let path = entry.path();

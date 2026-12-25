@@ -291,7 +291,7 @@ pub fn slugify(title: &str) -> String {
 pub fn load_recipe(
     name: &str,
     supplied: &[(String, String)],
-    user_prompt: Option<&dyn Fn(&str, &str) -> Result<String, RecipeError>>,
+    user_prompt: Option<crate::params::UserPromptFn<'_>>,
 ) -> Result<Recipe, RecipeError> {
     let path = find_recipe_file(name)?;
     let file = read_recipe_file(&path)?;

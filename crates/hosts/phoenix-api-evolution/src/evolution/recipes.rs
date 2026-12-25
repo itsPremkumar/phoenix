@@ -39,7 +39,7 @@ async fn list_runs(State(state): State<AppState>) -> Response {
                 .collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -74,7 +74,7 @@ async fn resume(State(state): State<AppState>, Path(run_id): Path<String>) -> Re
             )
                 .into_response()
         }
-        Err(error) => api_error(StatusCode::NOT_FOUND, &error.to_string()),
+        Err(error) => api_error(StatusCode::NOT_FOUND, error.to_string()),
     }
 }
 
@@ -119,7 +119,7 @@ async fn show(State(_state): State<AppState>, Path(name): Path<String>) -> Respo
             }))
             .into_response()
         }
-        Err(error) => api_error(StatusCode::NOT_FOUND, &error.to_string()),
+        Err(error) => api_error(StatusCode::NOT_FOUND, error.to_string()),
     }
 }
 
@@ -135,7 +135,7 @@ async fn validate(State(_state): State<AppState>, Path(name): Path<String>) -> R
             }))
             .into_response()
         }
-        Err(error) => api_error(StatusCode::NOT_FOUND, &error.to_string()),
+        Err(error) => api_error(StatusCode::NOT_FOUND, error.to_string()),
     }
 }
 
@@ -170,7 +170,7 @@ async fn plan(
     };
     let plan = match phoenix_recipes::loader::load_recipe_plan(&name, &values) {
         Ok(plan) => plan,
-        Err(error) => return api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, error.to_string()),
     };
     {
         Json(json!({
@@ -202,7 +202,7 @@ async fn render(
             "yaml": recipe.to_yaml().unwrap_or_default(),
         }))
         .into_response(),
-        Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+        Err(error) => api_error(StatusCode::BAD_REQUEST, error.to_string()),
     }
 }
 
@@ -225,11 +225,11 @@ async fn run(
     };
     let plan = match phoenix_recipes::loader::load_recipe_plan(&name, &values) {
         Ok(plan) => plan,
-        Err(error) => return api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, error.to_string()),
     };
     let thread_id = match resolve_thread(&state, body.thread_id.as_deref()).await {
         Ok(thread_id) => thread_id,
-        Err(error) => return api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, error.to_string()),
     };
     let runner = phoenix_agent::RecipeRunner::new(state.agent.clone());
     match runner.run_durable(thread_id, &plan, &name).await {
@@ -261,7 +261,7 @@ async fn run(
             )
                 .into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -318,11 +318,11 @@ pub struct SaveRecipeResult {
 async fn save_recipe(State(_state): State<AppState>, Json(body): Json<SaveRecipe>) -> Response {
     let recipe: Recipe = match serde_json::from_value(body.recipe) {
         Ok(recipe) => recipe,
-        Err(error) => return api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, error.to_string()),
     };
     let report = phoenix_recipes::validate_recipe(&recipe);
     if !report.is_valid() {
-        return api_error(StatusCode::BAD_REQUEST, &report.error_text());
+        return api_error(StatusCode::BAD_REQUEST, report.error_text());
     }
     let directory = std::path::PathBuf::from(".phoenix").join("recipes");
     match phoenix_recipes::save_recipe(&recipe, &directory) {
@@ -331,6 +331,6 @@ async fn save_recipe(State(_state): State<AppState>, Json(body): Json<SaveRecipe
             path: path.display().to_string(),
         })
         .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }

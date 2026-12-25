@@ -828,7 +828,7 @@ pub async fn run_sequential(
             decisions,
         })
         .await;
-        record_sessions(&mut ledger, &[composed.clone()]);
+        record_sessions(&mut ledger, std::slice::from_ref(&composed));
         result.stages.push(composed.clone());
         result
             .trees

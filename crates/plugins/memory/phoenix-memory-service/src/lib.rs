@@ -5,8 +5,8 @@ pub use phoenix_memory_types::policy;
 pub use phoenix_memory_types::types;
 pub use phoenix_storage_surrealdb as storage_backend;
 pub use service::{
-    cosine, truncate_utf8, try_row_to_item, Embedder, MemoryItem, MemoryService, MemoryWrite,
-    SearchHit,
+    cosine, truncate_utf8, try_row_to_item, Embedder, MemoryAddInput, MemoryItem, MemoryService,
+    MemoryWrite, SearchHit, StageProposalInput,
 };
 
 #[derive(Debug, thiserror::Error)]

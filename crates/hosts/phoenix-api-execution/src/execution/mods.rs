@@ -100,7 +100,7 @@ async fn read_chain(State(state): State<AppState>, Query(query): Query<ConsoleQu
         Err(error) => {
             return phoenix_api_kernel::api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &error.public_message(),
+                error.public_message(),
             );
         }
     };
@@ -109,7 +109,7 @@ async fn read_chain(State(state): State<AppState>, Query(query): Query<ConsoleQu
         Err(error) => {
             return phoenix_api_kernel::api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &error.public_message(),
+                error.public_message(),
             );
         }
     };
@@ -118,7 +118,7 @@ async fn read_chain(State(state): State<AppState>, Query(query): Query<ConsoleQu
         Err(error) => {
             return phoenix_api_kernel::api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &error.public_message(),
+                error.public_message(),
             );
         }
     };
@@ -139,10 +139,9 @@ async fn read_audit(State(state): State<AppState>, Query(query): Query<ConsoleQu
             "data": audit.iter().map(audit_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &error.public_message(),
-        ),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+        }
     }
 }
 
@@ -153,10 +152,9 @@ async fn read_holds(State(state): State<AppState>, Query(query): Query<ConsoleQu
             "data": holds.iter().map(hold_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &error.public_message(),
-        ),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+        }
     }
 }
 
@@ -175,7 +173,7 @@ async fn create_hold(
     {
         Ok(hold) => hold,
         Err(error) => {
-            return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+            return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, error.public_message())
         }
     };
     let _ = mods
@@ -226,7 +224,7 @@ async fn resolve_hold(
             "no held command with that identifier",
         ),
         Err(error) => {
-            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, error.public_message())
         }
     }
 }
@@ -237,7 +235,7 @@ async fn preview(State(state): State<AppState>, Json(body): Json<PreviewRequest>
         Err(error) => {
             return phoenix_api_kernel::api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &error.public_message(),
+                error.public_message(),
             );
         }
     };

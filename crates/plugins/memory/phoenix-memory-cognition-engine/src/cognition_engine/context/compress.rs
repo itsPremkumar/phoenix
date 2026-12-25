@@ -34,7 +34,7 @@ pub fn extractive(text: &str, query: &str, budget_bytes: usize) -> String {
         .map(|term| term.to_lowercase())
         .collect();
     let sentences: Vec<&str> = text
-        .split(|c: char| c == '.' || c == '\n')
+        .split(['.', '\n'])
         .map(str::trim)
         .filter(|sentence| !sentence.is_empty())
         .collect();
@@ -106,11 +106,10 @@ mod tests {
                     Kappa lambda mu. Nu xi omicron. Pi rho sigma.";
         let compressed = extractive(text, "gamma", 80);
         assert!(compressed.len() <= 80);
-        let first = compressed.find("Alpha").map(|at| at);
-        let later = compressed.find("Kappa").map(|at| at);
-        match (first, later) {
-            (Some(a), Some(b)) => assert!(a < b, "kept sentences stay in original order"),
-            _ => {}
+        let first = compressed.find("Alpha");
+        let later = compressed.find("Kappa");
+        if let (Some(a), Some(b)) = (first, later) {
+            assert!(a < b, "kept sentences stay in original order");
         }
     }
 

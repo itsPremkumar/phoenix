@@ -3911,8 +3911,7 @@ impl CompanyWorkspace {
             .await
             .map_err(storage)?;
         let employment_count = company.employments.len();
-        let mut persisted_employments = 0usize;
-        for employment in &company.employments {
+        for (persisted_employments, employment) in company.employments.iter().enumerate() {
             self.repository
                 .hire_employee(employment)
                 .await
@@ -3927,7 +3926,6 @@ impl CompanyWorkspace {
                     );
                     storage(error)
                 })?;
-            persisted_employments += 1;
         }
         {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());

@@ -22,22 +22,34 @@ pub struct SelfMoaSeq {
     conversation: RwLock<Arc<Conversation>>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct SelfMoaSeqOptions {
+    pub name: String,
+    pub model_name: String,
+    pub temperature: f32,
+    pub num_samples: usize,
+    pub window_size: usize,
+    pub reserved_slots: usize,
+    pub max_loops: usize,
+    pub output_type: OutputType,
+}
+
 impl SelfMoaSeq {
-    pub fn new(
-        ctx: SwarmContext,
-        name: impl Into<String>,
-        model_name: impl Into<String>,
-        temperature: f32,
-        num_samples: usize,
-        window_size: usize,
-        reserved_slots: usize,
-        max_loops: usize,
-        output_type: OutputType,
-    ) -> Self {
+    pub fn new(ctx: SwarmContext, options: SelfMoaSeqOptions) -> Self {
+        let SelfMoaSeqOptions {
+            name,
+            model_name,
+            temperature,
+            num_samples,
+            window_size,
+            reserved_slots,
+            max_loops,
+            output_type,
+        } = options;
         Self {
             ctx,
-            name: name.into(),
-            model_name: model_name.into(),
+            name,
+            model_name,
             temperature,
             num_samples: num_samples.max(1),
             window_size: window_size.max(1),
@@ -838,14 +850,16 @@ mod tests {
         let ctx = SwarmContext::new(llm);
         let swarm = SelfMoaSeq::new(
             ctx,
-            "self-moa",
-            "model",
-            0.7,
-            4,
-            3,
-            0,
-            10,
-            OutputType::Final,
+            SelfMoaSeqOptions {
+                name: "self-moa".into(),
+                model_name: "model".into(),
+                temperature: 0.7,
+                num_samples: 4,
+                window_size: 3,
+                reserved_slots: 0,
+                max_loops: 10,
+                output_type: OutputType::Final,
+            },
         );
         let out = swarm.run("question").await.unwrap();
         assert_eq!(out, Value::String("agg".into()));

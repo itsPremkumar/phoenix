@@ -23,8 +23,16 @@ enum TemplateRef {
 pub static SWIFTIDE_TERA: LazyLock<RwLock<Tera>> = LazyLock::new(|| RwLock::new(Tera::default()));
 
 impl Prompt {
+    /// Extends the global `Tera` template registry with templates from `other`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `SWIFTIDE_TERA` lock is poisoned or if extending the
+    /// underlying `Tera` registry fails.
     pub fn extend(other: &Tera) -> Result<()> {
-        let mut swiftide_tera = SWIFTIDE_TERA.write().unwrap();
+        let mut swiftide_tera = SWIFTIDE_TERA
+            .write()
+            .map_err(|_| anyhow::anyhow!("SWIFTIDE_TERA lock poisoned"))?;
         swiftide_tera.extend(other)?;
         Ok(())
     }
@@ -63,6 +71,12 @@ impl Prompt {
         self
     }
 
+    /// Renders the prompt template with any attached context.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if rendering the template fails or if the `SWIFTIDE_TERA`
+    /// lock is poisoned.
     pub fn render(&self) -> Result<String> {
         if self.context.is_none()
             && let TemplateRef::OneOff(ref template) = self.template_ref
@@ -82,7 +96,7 @@ impl Prompt {
             }
             TemplateRef::Tera(template) => SWIFTIDE_TERA
                 .read()
-                .unwrap()
+                .map_err(|_| anyhow::anyhow!("SWIFTIDE_TERA lock poisoned"))?
                 .render(template.as_ref(), &context)
                 .context("Failed to render template"),
         }

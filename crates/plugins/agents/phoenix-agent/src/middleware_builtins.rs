@@ -343,7 +343,7 @@ mod tests {
     #[test]
     fn token_budget_denies_once_exhausted() {
         let middleware = TokenBudgetMiddleware::new(1_000);
-        let mut response = ChatResponse {
+        let response = ChatResponse {
             content: String::new(),
             tool_calls: Vec::new(),
             reasoning_content: None,
@@ -357,7 +357,7 @@ mod tests {
             latency_ms: 10,
             raw_finish: None,
         };
-        middleware.on_model_response(&context(), &mut response.clone());
+        middleware.on_model_response(&context(), &response);
         assert_eq!(middleware.used_tokens(), 1_100);
         match middleware.on_tool_call(&context(), &call("fs_read", json!({}))) {
             ToolGate::Deny(reason) => assert!(reason.contains("token budget")),

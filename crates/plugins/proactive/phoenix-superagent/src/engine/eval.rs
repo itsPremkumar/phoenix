@@ -514,7 +514,7 @@ pub fn policy_snapshot_from_domain(policy: &Policy) -> PolicySnapshot {
                 .get(source_id)
                 .map(|set| set.iter().cloned().collect())
                 .unwrap_or_default(),
-            cells: cells_from_matrix(&policy, source_id),
+            cells: cells_from_matrix(policy, source_id),
         })
         .collect();
 
@@ -653,8 +653,10 @@ mod tests {
     }
 
     fn policy(mode: AcceptMode) -> Policy {
-        let mut policy = Policy::default();
-        policy.accept_mode = mode;
+        let mut policy = Policy {
+            accept_mode: mode,
+            ..Policy::default()
+        };
         policy
             .allowed_members
             .insert("github".into(), ["alice".to_string()].into());
@@ -1016,8 +1018,10 @@ mod tests {
 
     #[test]
     fn policy_snapshot_bridge_maps_rules_sources_and_cells() {
-        let mut policy = Policy::default();
-        policy.accept_mode = AcceptMode::Auto;
+        let mut policy = Policy {
+            accept_mode: AcceptMode::Auto,
+            ..Policy::default()
+        };
         policy.allowed_members.insert(
             "github".into(),
             ["alice".to_string(), "bob".to_string()].into(),

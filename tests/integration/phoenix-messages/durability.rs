@@ -33,7 +33,13 @@ async fn rooms_and_messages_are_read_back_from_the_store() {
     let writer = SurrealMessagesStore::new(store.clone());
     let rooms = writer.list_rooms().await.unwrap();
     assert!(rooms.iter().any(|room| room.name == "legacy-room"));
-    assert_eq!(rooms.iter().filter(|room| room.name == "legacy-room").count(), 1);
+    assert_eq!(
+        rooms
+            .iter()
+            .filter(|room| room.name == "legacy-room")
+            .count(),
+        1
+    );
     let migrated = writer.list_room_messages("legacy-room", 10).await.unwrap();
     assert_eq!(migrated.len(), 1);
     assert_eq!(migrated[0].id, "legacy-1");
@@ -58,7 +64,7 @@ async fn rooms_and_messages_are_read_back_from_the_store() {
     writer.save_message(&message).await.unwrap();
     writer
         .save_dm_message(
-            &ChatMessage::new("dm-1", "coder", "direct hello", "text").to_recipient("reviewer"),
+            &ChatMessage::new("dm-1", "coder", "direct hello", "text").with_recipient("reviewer"),
         )
         .await
         .unwrap();

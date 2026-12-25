@@ -335,6 +335,7 @@ test("rejects compiler lint caps and warning overrides in build configuration", 
     [".github/workflows/ci.yml", 'run: cargo check -- --force-warn unused_variables\n'],
     [".github/workflows/ci.yml", 'run: cargo rustc -p sample -- -Adead_code\n'],
     ["powershell/build/check.ps1", 'rustc src/main.rs -A dead_code\n'],
+    [".github/workflows/ci.yml", 'env:\n  RUSTC_BOOTSTRAP: "1"\n'],
   ];
 
   for (const [file, source] of bypasses) {
@@ -388,4 +389,27 @@ test("rejects using --update-baseline and --force-baseline together", (t) => {
   const update = runCheck(root, "--update-baseline", "--force-baseline");
   assert.equal(update.status, 2);
   assert.match(update.stderr, /not both/);
+});
+
+test("rejects unreviewed Rust 2024 #[unsafe(...)] attributes and static mut", (t) => {
+  const root = createFixture(t, {
+    rustFiles: {
+      "src/lib.rs": [
+        "#[unsafe(no_mangle)]",
+        "pub extern \"C\" fn exported() {}",
+        "static mut GLOBAL: usize = 0;",
+        "",
+      ].join("\n"),
+    },
+    baseline: {
+      schema_version: 1,
+      files: {
+        "src/lib.rs": { unsafeSites: [], suppressions: [] },
+      },
+    },
+  });
+
+  const check = runCheck(root);
+  assert.equal(check.status, 1);
+  assert.match(check.stderr, /2 unreviewed unsafe site\(s\)/);
 });

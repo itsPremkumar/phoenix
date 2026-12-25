@@ -4,9 +4,10 @@
 //! SDK reversible-effect unwind. They have no dependency on a host or store.
 
 /// How a failing job reaches a terminal state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TerminalPolicy {
     /// Dead-letter after ten consecutive failures (canonical scheduler).
+    #[default]
     DeadLetterAfter10,
     /// Dead-letter after five consecutive failures (legacy automation loop).
     DeadLetterAfter5,
@@ -60,12 +61,6 @@ impl TerminalPolicy {
     /// Whether reversible SDK effects must be unwound before terminal state.
     pub const fn unwind_reversible_effects(&self) -> bool {
         matches!(*self, Self::ReversibleEffectUnwind { .. })
-    }
-}
-
-impl Default for TerminalPolicy {
-    fn default() -> Self {
-        Self::DeadLetterAfter10
     }
 }
 

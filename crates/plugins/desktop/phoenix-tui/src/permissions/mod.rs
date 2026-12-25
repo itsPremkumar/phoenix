@@ -898,10 +898,10 @@ pub mod safety {
     }
 
     fn permissions_base_dir() -> PathBuf {
-        if let Ok(dir) = std::env::var("PHOENIX_PERMISSIONS_DIR") {
-            if !dir.trim().is_empty() {
-                return PathBuf::from(dir);
-            }
+        if let Ok(dir) = std::env::var("PHOENIX_PERMISSIONS_DIR")
+            && !dir.trim().is_empty()
+        {
+            return PathBuf::from(dir);
         }
         let home = std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))

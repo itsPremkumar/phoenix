@@ -32,7 +32,7 @@ fn skills_error_response(error: phoenix_core::PhoenixError) -> Response {
     // A non-facade error is a real server/storage fault. Never recurse here:
     // the previous unconditional self-call overflowed the stack and aborted
     // the whole server on any ordinary storage error in a skills handler.
-    phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+    phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
 }
 
 pub fn router(state: AppState) -> Router<AppState> {
@@ -407,7 +407,7 @@ async fn update_skill(
             .update_skill_description(&skill_name, description)
             .await
         {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
         }
     }
     // The catalogue derives `enabled` from the installed row. Persist the UI
@@ -429,7 +429,7 @@ async fn update_skill(
             Ok(())
         };
         if let Err(error) = result {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
         }
         enabled = requested;
     }
@@ -593,7 +593,7 @@ async fn install_skill(
         )
         .await
     {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     let mut revision_persisted = false;
     if let Some(text) = body.body.as_deref() {
@@ -615,7 +615,7 @@ async fn install_skill(
             // answered `installed: true`, so the skill body silently vanished.
             return api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &format!("the skill was registered but its body could not be saved: {error}"),
+                format!("the skill was registered but its body could not be saved: {error}"),
             );
         }
         revision_persisted = true;
@@ -695,7 +695,7 @@ async fn create_proposal(
         review_note: None,
     };
     if let Err(error) = state.skills().insert_skill_proposal(&proposal).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (StatusCode::CREATED, Json(proposal_json(&proposal))).into_response()
 }
@@ -734,7 +734,7 @@ async fn review_proposal(
     {
         Ok(true) => Json(json!({"id": proposal_id, "state": decision})).into_response(),
         Ok(false) => api_error(StatusCode::CONFLICT, "the proposal was already reviewed"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -898,7 +898,7 @@ async fn graduate(State(state): State<AppState>, Path(skill_name): Path<String>)
         .await
     {
         Ok(()) => Json(json!({"skill_name": skill_name, "tier": "graduated"})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -988,7 +988,7 @@ async fn put_custom(
     {
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("the skill row could not be written: {error}"),
+            format!("the skill row could not be written: {error}"),
         );
     }
     let version = state
@@ -1006,7 +1006,7 @@ async fn put_custom(
         created_at: chrono::Utc::now().to_rfc3339(),
     };
     if let Err(error) = state.skills().insert_skill_revision(&revision).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     if let Err(error) = state
         .store
@@ -1025,7 +1025,7 @@ async fn put_custom(
     {
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("the skill revision was saved but its search document could not be indexed: {error}"),
+            format!("the skill revision was saved but its search document could not be indexed: {error}"),
         );
     }
     (StatusCode::CREATED, Json(revision_json(&revision))).into_response()
@@ -1050,13 +1050,13 @@ async fn delete_custom(
             {
                 return api_error(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    &format!("the skill was deleted but its search document could not be removed: {error}"),
+                    format!("the skill was deleted but its search document could not be removed: {error}"),
                 );
             }
             (StatusCode::NO_CONTENT).into_response()
         }
         Ok(false) => api_error(StatusCode::NOT_FOUND, "skill not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1147,7 +1147,7 @@ async fn rollback_custom(
         created_at: chrono::Utc::now().to_rfc3339(),
     };
     if let Err(error) = state.skills().insert_skill_revision(&revision).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (StatusCode::CREATED, Json(revision_json(&revision))).into_response()
 }
@@ -1175,7 +1175,7 @@ async fn get_evolution(State(state): State<AppState>, Path(proposal_id): Path<St
     match state.skills().get_skill_proposal(&proposal_id).await {
         Ok(Some(proposal)) => Json(proposal_json(&proposal)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "proposal not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1323,7 +1323,7 @@ async fn rollback_evolution(
     {
         Ok(true) => Json(json!({"id": proposal_id, "state": "rejected"})).into_response(),
         Ok(false) => api_error(StatusCode::CONFLICT, "the proposal was already reviewed"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1376,7 +1376,7 @@ async fn distil(State(state): State<AppState>, Json(body): Json<Value>) -> Respo
         review_note: None,
     };
     if let Err(error) = state.skills().insert_skill_proposal(&proposal).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (StatusCode::CREATED, Json(proposal_json(&proposal))).into_response()
 }
@@ -1420,14 +1420,14 @@ async fn publish(State(state): State<AppState>, Json(body): Json<Value>) -> Resp
         return api_error(StatusCode::BAD_REQUEST, "the skill name must not be empty");
     }
     if let Err(error) = state.skills().insert_skill_proposal(&proposal).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (StatusCode::CREATED, Json(proposal_json(&proposal))).into_response()
 }
 
 async fn pin_skill(State(state): State<AppState>, Path(skill_name): Path<String>) -> Response {
     if let Err(error) = state.skills().pin_skill(&skill_name).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     Json(json!({"skill_name": skill_name, "pinned": true})).into_response()
 }
@@ -1439,7 +1439,7 @@ async fn restore_skill(State(state): State<AppState>, Path(skill_name): Path<Str
         .await
     {
         Ok(()) => Json(json!({"skill_name": skill_name, "tier": "loadable"})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 

@@ -2780,7 +2780,7 @@ async fn usage(state: &AppState, owner: &str) -> Result<Value, Response> {
         output,
         json!({
             "action": "usage_report",
-            "totals": serde_json::to_value(&totals).unwrap_or(Value::Null),
+            "totals": serde_json::to_value(totals).unwrap_or(Value::Null),
             "cost_unknown": totals.cost_unknown,
             "models": models,
         }),
@@ -3389,7 +3389,7 @@ mod tests {
     fn derived_status_is_fail_closed() {
         assert_eq!(derive_overall(&[]), "not_ready");
         let pass = probe_check("a", true, "ok".into(), None);
-        assert_eq!(derive_overall(&[pass.clone()]), "ready");
+        assert_eq!(derive_overall(std::slice::from_ref(&pass)), "ready");
         let unknown = probe_check("b", false, "not run".into(), Some("unknown"));
         assert_eq!(derive_overall(&[pass.clone(), unknown.clone()]), "degraded");
         let failed = probe_check("c", false, "no".into(), None);

@@ -277,11 +277,13 @@ impl RealtimeWatcher {
             }
         }
         self.live.store(false, Ordering::Relaxed);
-        if ever_established || cancel.is_cancelled() || first_error.is_none() {
-            Ok(())
-        } else {
-            Err(first_error.expect("checked above"))
+        if ever_established || cancel.is_cancelled() {
+            return Ok(());
         }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        Ok(())
     }
 
     async fn serve_once(&self, cancel: &CancellationToken) -> WatchOutcome {
@@ -649,81 +651,84 @@ mod tests {
     async fn ticket_event_stream_emits_compact_event_on_change() {
         let engine = test_engine().await;
         let hubs = test_hubs(&engine);
-        let stream = ticket_event_stream(&hubs, Some("ws-a".into()))
-            .await
-            .expect("event stream");
-        let mut stream = std::pin::pin!(stream);
-        engine
-            .execute(
-                "CREATE superagent_ticket:mine SET workspace = 'ws-a', logical_id = 'ticket-1', \
+        {
+            let stream = ticket_event_stream(&hubs, Some("ws-a".into()))
+                .await
+                .expect("event stream");
+            let mut stream = std::pin::pin!(stream);
+            engine
+                .execute(
+                    "CREATE superagent_ticket:mine SET workspace = 'ws-a', logical_id = 'ticket-1', \
                  title = 'Render me', stage = 'queued', active_attention = { prompt: 'why?' };",
-            )
-            .await
-            .expect("ticket insert");
-        let event = tokio::time::timeout(Duration::from_secs(2), stream.next())
-            .await
-            .expect("event within 2s")
-            .expect("stream alive");
-        assert_eq!(event.id, "ticket-1");
-        assert_eq!(event.action, "CREATE");
-        assert_eq!(event.stage.as_deref(), Some("queued"));
-        assert_eq!(event.title.as_deref(), Some("Render me"));
-        let attention = event.attention.expect("attention passes through");
-        assert_eq!(attention["prompt"], serde_json::json!("why?"));
-        engine
-            .execute(
-                "CREATE superagent_ticket:notmine SET workspace = 'ws-b', logical_id = 'ticket-2', \
+                )
+                .await
+                .expect("ticket insert");
+            let event = tokio::time::timeout(Duration::from_secs(2), stream.next())
+                .await
+                .expect("event within 2s")
+                .expect("stream alive");
+            assert_eq!(event.id, "ticket-1");
+            assert_eq!(event.action, "CREATE");
+            assert_eq!(event.stage.as_deref(), Some("queued"));
+            assert_eq!(event.title.as_deref(), Some("Render me"));
+            let attention = event.attention.expect("attention passes through");
+            assert_eq!(attention["prompt"], serde_json::json!("why?"));
+            engine
+                .execute(
+                    "CREATE superagent_ticket:notmine SET workspace = 'ws-b', logical_id = 'ticket-2', \
                  title = 'x', stage = 'queued';",
-            )
-            .await
-            .expect("cross insert");
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        engine
-            .execute(
-                "CREATE superagent_ticket:mine2 SET workspace = 'ws-a', logical_id = 'ticket-3', \
+                )
+                .await
+                .expect("cross insert");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            engine
+                .execute(
+                    "CREATE superagent_ticket:mine2 SET workspace = 'ws-a', logical_id = 'ticket-3', \
                  title = 'second', stage = 'queued';",
-            )
-            .await
-            .expect("second own insert");
-        let event = tokio::time::timeout(Duration::from_secs(2), stream.next())
-            .await
-            .expect("second event within 2s")
-            .expect("stream alive");
-        assert_eq!(event.id, "ticket-3");
-        drop(stream);
+                )
+                .await
+                .expect("second own insert");
+            let event = tokio::time::timeout(Duration::from_secs(2), stream.next())
+                .await
+                .expect("second event within 2s")
+                .expect("stream alive");
+            assert_eq!(event.id, "ticket-3");
+        }
     }
 
     #[tokio::test]
     async fn dropping_event_stream_ends_subscription_cleanly() {
         let engine = test_engine().await;
         let hubs = test_hubs(&engine);
-        let stream = ticket_event_stream(&hubs, None)
-            .await
-            .expect("event stream");
-        let mut stream = std::pin::pin!(stream);
-        engine
-            .execute("CREATE superagent_ticket:before SET title = 'x';")
-            .await
-            .expect("pre-drop insert");
-        let _event = tokio::time::timeout(Duration::from_secs(2), stream.next())
-            .await
-            .expect("event within 2s")
-            .expect("stream alive");
-        drop(stream);
-        let stream2 = ticket_event_stream(&hubs, None)
-            .await
-            .expect("second event stream after drop");
-        let mut stream2 = std::pin::pin!(stream2);
-        engine
-            .execute("CREATE superagent_ticket:after SET title = 'y';")
-            .await
-            .expect("post-drop insert");
-        let event = tokio::time::timeout(Duration::from_secs(2), stream2.next())
-            .await
-            .expect("second stream still delivers within 2s")
-            .expect("second stream alive");
-        assert_eq!(event.id, "after");
-        drop(stream2);
+        {
+            let stream = ticket_event_stream(&hubs, None)
+                .await
+                .expect("event stream");
+            let mut stream = std::pin::pin!(stream);
+            engine
+                .execute("CREATE superagent_ticket:before SET title = 'x';")
+                .await
+                .expect("pre-drop insert");
+            let _event = tokio::time::timeout(Duration::from_secs(2), stream.next())
+                .await
+                .expect("event within 2s")
+                .expect("stream alive");
+        }
+        {
+            let stream2 = ticket_event_stream(&hubs, None)
+                .await
+                .expect("second event stream after drop");
+            let mut stream2 = std::pin::pin!(stream2);
+            engine
+                .execute("CREATE superagent_ticket:after SET title = 'y';")
+                .await
+                .expect("post-drop insert");
+            let event = tokio::time::timeout(Duration::from_secs(2), stream2.next())
+                .await
+                .expect("second stream still delivers within 2s")
+                .expect("second stream alive");
+            assert_eq!(event.id, "after");
+        }
     }
 
     #[tokio::test]

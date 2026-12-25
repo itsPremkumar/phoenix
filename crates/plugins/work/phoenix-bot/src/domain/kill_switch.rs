@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct KillSwitchState {
     pub engaged: bool,
     pub reason: Option<String>,
@@ -12,15 +12,4 @@ pub struct KillSwitchState {
     /// undated.
     #[serde(default)]
     pub engaged_at_error: Option<String>,
-}
-
-impl Default for KillSwitchState {
-    fn default() -> Self {
-        Self {
-            engaged: false,
-            reason: None,
-            engaged_at: None,
-            engaged_at_error: None,
-        }
-    }
 }

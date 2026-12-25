@@ -246,11 +246,11 @@ async fn failed_run_counts_use_owner_scoped_surreal_records() {
             error: None,
             failure_class,
             model: None,
-            created_at: now.clone(),
+            created_at: now,
             updated_at: None,
-            started_at: now.clone(),
-            ended_at: Some(now.clone()),
-            finished_at: Some(now.clone()),
+            started_at: now,
+            ended_at: Some(now),
+            finished_at: Some(now),
             steps: 0,
             tokens_in: 0,
             tokens_out: 0,
@@ -321,9 +321,11 @@ async fn phoenix_memory_rows_round_trip_with_owner_scoped_vectors() {
         .write_phoenix_row("owner-1", &row)
         .await
         .expect("write the Phoenix row and its derived vector");
-    let mut filter = phoenix_storage_surrealdb::MemoryRecordFilter::default();
-    filter.scope = Some("workspace".into());
-    filter.contains = Some("NATIVE surrealdb".into());
+    let mut filter = phoenix_storage_surrealdb::MemoryRecordFilter {
+        scope: Some("workspace".into()),
+        contains: Some("NATIVE surrealdb".into()),
+        ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
+    };
     let listed = store
         .list_phoenix_rows("owner-1", &filter, 10)
         .await

@@ -26,13 +26,13 @@ where
         if status.state != phoenix_plugins::PluginState::Active {
             return Err(api_error(
                 StatusCode::SERVICE_UNAVAILABLE,
-                &format!("memory plugin `{plugin_id}` is not active"),
+                format!("memory plugin `{plugin_id}` is not active"),
             ));
         }
         state.tools.runtime_service::<T>().ok_or_else(|| {
             api_error(
                 StatusCode::SERVICE_UNAVAILABLE,
-                &format!("memory plugin `{plugin_id}` did not publish its required service"),
+                format!("memory plugin `{plugin_id}` did not publish its required service"),
             )
         })?
     } else if state.plugin_statuses.is_empty() {
@@ -40,7 +40,7 @@ where
     } else {
         return Err(api_error(
             StatusCode::SERVICE_UNAVAILABLE,
-            &format!("memory plugin `{plugin_id}` is not part of the active composition"),
+            format!("memory plugin `{plugin_id}` is not part of the active composition"),
         ));
     };
     Ok(std::sync::Arc::new(

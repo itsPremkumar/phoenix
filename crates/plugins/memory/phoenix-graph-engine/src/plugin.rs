@@ -112,11 +112,13 @@ mod tests {
 
         let mut set = PluginSet::new();
         set.register(plugin.clone()).unwrap();
-        let mut activation = PluginActivation::default();
-        activation.grants = BTreeSet::from([
-            "services.register".to_string(),
-            "routes.register".to_string(),
-        ]);
+        let activation = PluginActivation {
+            grants: BTreeSet::from([
+                "services.register".to_string(),
+                "routes.register".to_string(),
+            ]),
+            ..PluginActivation::default()
+        };
         set.configure(GraphPlugin::ID, activation).unwrap();
         let mut host = PluginHost::new();
         set.mount_with_config(&mut host, &BTreeMap::new())
@@ -152,8 +154,10 @@ mod tests {
         let plugin = Arc::new(GraphPlugin::disabled());
         let mut set = PluginSet::new();
         set.register(plugin).unwrap();
-        let mut activation = PluginActivation::default();
-        activation.enabled = false;
+        let activation = PluginActivation {
+            enabled: false,
+            ..PluginActivation::default()
+        };
         set.configure(GraphPlugin::ID, activation).unwrap();
 
         let mut host = PluginHost::new();

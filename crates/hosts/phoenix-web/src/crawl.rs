@@ -92,10 +92,8 @@ pub async fn crawl(
                     result.sitemaps.push(candidate.clone());
                     for entry in document.urls {
                         let url = entry.loc.clone();
-                        if allowed(&url, &host, options, &rules) {
-                            if seen.insert(normalize(&url)) {
-                                queue.push((url, 1));
-                            }
+                        if allowed(&url, &host, options, &rules) && seen.insert(normalize(&url)) {
+                            queue.push((url, 1));
                         }
                     }
                     for nested in document.sitemaps {
@@ -265,12 +263,11 @@ fn allowed(url: &str, host: &str, options: &CrawlOptions, rules: &Robots) -> boo
         return false;
     };
     let target_host = target_host.to_ascii_lowercase();
-    if target_host != host {
-        if !(options.follow_subdomains && target_host.ends_with(&format!(".{host}"))
+    if target_host != host
+        && !(options.follow_subdomains && target_host.ends_with(&format!(".{host}"))
             || (options.follow_subdomains && host.ends_with(&format!(".{target_host}"))))
-        {
-            return false;
-        }
+    {
+        return false;
     }
     let path = parsed.path();
     if options.exclude.iter().any(|pattern| path.contains(pattern)) {

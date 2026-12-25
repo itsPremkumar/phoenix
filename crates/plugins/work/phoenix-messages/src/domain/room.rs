@@ -2,9 +2,10 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RoomStatus {
+    #[default]
     Active,
     Archived,
     Paused,
@@ -28,15 +29,10 @@ impl RoomStatus {
     }
 }
 
-impl Default for RoomStatus {
-    fn default() -> Self {
-        Self::Active
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RoomMode {
+    #[default]
     Mention,
     Moderated,
     Quorum,
@@ -63,12 +59,6 @@ impl RoomMode {
             "round_robin" => Self::RoundRobin,
             _ => Self::Mention,
         }
-    }
-}
-
-impl Default for RoomMode {
-    fn default() -> Self {
-        Self::Mention
     }
 }
 

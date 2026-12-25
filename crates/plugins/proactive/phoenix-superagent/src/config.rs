@@ -203,17 +203,12 @@ pub struct ExecutionConfig {
 
 /// Explicit completion policy for assignments. Kept in config so an operator
 /// can require independently measured checks instead of attestation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CompletionPolicy {
+    #[default]
     Attested,
     Measured,
-}
-
-impl Default for CompletionPolicy {
-    fn default() -> Self {
-        Self::Attested
-    }
 }
 
 impl CompletionPolicy {
@@ -438,8 +433,10 @@ mod tests {
         invalid.default_scope.project = "   ".into();
         assert!(invalid.validate().is_err());
 
-        let mut conventional = SuperagentConfig::default();
-        conventional.default_scope = ProjectScope::new("team-ws", "proj-alpha");
+        let conventional = SuperagentConfig {
+            default_scope: ProjectScope::new("team-ws", "proj-alpha"),
+            ..SuperagentConfig::default()
+        };
         assert!(conventional.default_scope.is_canonical_kebab());
         conventional.validate().unwrap();
     }
@@ -450,8 +447,10 @@ mod tests {
         assert_eq!(config.max_workers, 3, "plan §5.B B4 default");
         assert_eq!(config.clamped_max_workers(), 3);
 
-        let mut clamped = SuperagentConfig::default();
-        clamped.max_workers = 0;
+        let mut clamped = SuperagentConfig {
+            max_workers: 0,
+            ..SuperagentConfig::default()
+        };
         assert_eq!(clamped.clamped_max_workers(), 1, "0 clamps up to the floor");
         clamped.max_workers = 99;
         assert_eq!(
@@ -500,14 +499,16 @@ mod tests {
 
     #[test]
     fn policy_max_capabilities_roundtrips_through_serde() {
-        let mut config = SuperagentConfig::default();
-        config.policy_max_capabilities = Capabilities {
-            fs: vec![crate::mandate::PathSpec {
-                glob: "src/**".into(),
-                write: true,
-            }],
-            max_turns: 40,
-            ..Capabilities::default()
+        let config = SuperagentConfig {
+            policy_max_capabilities: Capabilities {
+                fs: vec![crate::mandate::PathSpec {
+                    glob: "src/**".into(),
+                    write: true,
+                }],
+                max_turns: 40,
+                ..Capabilities::default()
+            },
+            ..SuperagentConfig::default()
         };
         let back: SuperagentConfig =
             serde_json::from_value(serde_json::to_value(&config).unwrap()).unwrap();

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Verification Evidence Manager for Phoenix.
 //!
 //! Manages the collection, storage, and retrieval of verification proof evidence.
@@ -70,11 +72,9 @@ pub struct EvidenceRepository {
 }
 
 impl EvidenceRepository {
-    /// Create a new evidence repository.
+    /// Create a new evidence repository pointing at `storage_dir`.
+    #[must_use]
     pub fn new(storage_dir: &str) -> Self {
-        // Ensure the storage directory exists
-        let _ = std::fs::create_dir_all(storage_dir);
-
         Self {
             storage_dir: storage_dir.to_string(),
             evidence_cache: BTreeMap::new(),
@@ -82,7 +82,12 @@ impl EvidenceRepository {
     }
 
     /// Store verification evidence.
+    ///
+    /// # Errors
+    /// Returns an error if creating the storage directory, serializing the
+    /// evidence record, or writing the file fails.
     pub fn store_evidence(&mut self, evidence: &VerificationEvidence) -> anyhow::Result<()> {
+        std::fs::create_dir_all(&self.storage_dir)?;
         // Generate a file path for the evidence
         let file_name = format!("{}.json", evidence.evidence_id);
         let file_path = Path::new(&self.storage_dir).join(&file_name);
@@ -99,16 +104,19 @@ impl EvidenceRepository {
     }
 
     /// Retrieve stored evidence by ID.
+    #[must_use]
     pub fn retrieve_evidence(&self, evidence_id: &str) -> Option<VerificationEvidence> {
         self.evidence_cache.get(evidence_id).cloned()
     }
 
     /// List all stored evidence IDs.
+    #[must_use]
     pub fn list_evidence(&self) -> Vec<String> {
         self.evidence_cache.keys().cloned().collect()
     }
 
     /// List all evidence files in the storage directory.
+    #[must_use]
     pub fn list_evidence_files(&self) -> Vec<String> {
         let dir = Path::new(&self.storage_dir);
         if !dir.exists() {
@@ -117,8 +125,8 @@ impl EvidenceRepository {
 
         match std::fs::read_dir(dir) {
             Ok(entries) => entries
-                .filter_map(|e| e.ok())
-                .filter(|e| e.path().extension().map_or(false, |ext| ext == "json"))
+                .filter_map(Result::ok)
+                .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
                 .map(|e| e.file_name().to_string_lossy().to_string())
                 .collect(),
             Err(_) => Vec::new(),
@@ -126,10 +134,13 @@ impl EvidenceRepository {
     }
 
     /// Delete evidence records older than the specified age (in seconds).
+    ///
+    /// # Errors
+    /// Returns an error if removing an existing evidence file fails.
     pub fn cleanup_old_evidence(&mut self, max_age_seconds: u64) -> anyhow::Result<()> {
         let now = SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
+            .unwrap_or_default()
             .as_secs();
 
         let to_remove: Vec<String> = self
@@ -137,15 +148,13 @@ impl EvidenceRepository {
             .iter()
             .filter(|(_, evidence)| {
                 // Check the timestamp of the evidence
-                let evidence_age = now
-                    .checked_sub(
-                        evidence
-                            .timestamp
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap()
-                            .as_secs(),
-                    )
-                    .unwrap_or(0);
+                let evidence_age = now.saturating_sub(
+                    evidence
+                        .timestamp
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs(),
+                );
 
                 evidence_age > max_age_seconds
             })
@@ -155,9 +164,11 @@ impl EvidenceRepository {
         for id in &to_remove {
             // Remove the file
             if self.evidence_cache.remove(id).is_some() {
-                let file_name = format!("{}.json", id);
+                let file_name = format!("{id}.json");
                 let file_path = Path::new(&self.storage_dir).join(&file_name);
-                let _ = std::fs::remove_file(file_path);
+                if file_path.exists() {
+                    std::fs::remove_file(&file_path)?;
+                }
             }
         }
 
@@ -165,6 +176,7 @@ impl EvidenceRepository {
     }
 
     /// Get statistics about the evidence repository.
+    #[must_use]
     pub fn get_statistics(&self) -> EvidenceStatistics {
         let total = self.evidence_cache.len();
         let by_status: BTreeMap<VerificationStatus, usize> =
@@ -211,7 +223,7 @@ pub struct EvidenceReport {
     /// List of recently verified items
     pub recent_verifications: Vec<RecentVerification>,
     /// Overall health summary
-    pub health_summary: HealthSummary,
+    pub health_summary: VerificationHealthSummary,
     /// List of failed proofs
     pub failed_proofs: Vec<FailedProofInfo>,
     /// List of unsupported code
@@ -237,7 +249,7 @@ pub struct RecentVerification {
 
 /// Health summary for the verification system.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HealthSummary {
+pub struct VerificationHealthSummary {
     /// Whether the system is operational
     pub operational: bool,
     /// Last successful verification timestamp
@@ -267,16 +279,21 @@ pub struct FailedProofInfo {
 
 impl EvidenceRepository {
     /// Create a new evidence repository with a default storage path.
+    ///
+    /// # Errors
+    /// Returns an error if creating the default evidence storage directory fails.
     pub fn default_repo() -> anyhow::Result<Self> {
         // Use a .verification/evidence directory relative to the project root
         let project_root =
             std::env::var("PHOENIX_PROJECT_ROOT").unwrap_or_else(|_| ".".to_string());
-        let storage_dir = format!("{}/.verification/evidence", project_root);
+        let storage_dir = format!("{project_root}/.verification/evidence");
+        std::fs::create_dir_all(&storage_dir)?;
         Ok(Self::new(&storage_dir))
     }
 
-    /// Export a JSON report suitable for dashboard consumption.
-    pub fn export_report(&self) -> anyhow::Result<EvidenceReport> {
+    /// Export a report suitable for dashboard consumption.
+    #[must_use]
+    pub fn export_report(&self) -> EvidenceReport {
         let status_counts: BTreeMap<String, usize> =
             self.evidence_cache
                 .values()
@@ -315,7 +332,9 @@ impl EvidenceRepository {
             .map(|e| {
                 format!(
                     "{:?}",
-                    e.timestamp.duration_since(std::time::UNIX_EPOCH).unwrap()
+                    e.timestamp
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
                 )
             });
 
@@ -333,7 +352,7 @@ impl EvidenceRepository {
                     evidence
                         .timestamp
                         .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap()
+                        .unwrap_or_default()
                 ),
                 counterexamples_found: !evidence.counterexamples.is_empty(),
             })
@@ -346,10 +365,10 @@ impl EvidenceRepository {
             .map(|e| e.verified_path.clone())
             .collect();
 
-        Ok(EvidenceReport {
+        EvidenceReport {
             status_counts,
             recent_verifications: recent,
-            health_summary: HealthSummary {
+            health_summary: VerificationHealthSummary {
                 operational: !self.evidence_cache.is_empty(),
                 last_successful_verification: last_success,
                 average_verification_duration_ms: 0.0, // Would need timing data
@@ -357,7 +376,7 @@ impl EvidenceRepository {
             },
             failed_proofs,
             unsupported_code: unsupported,
-        })
+        }
     }
 }
 
@@ -383,34 +402,28 @@ mod tests {
 
         assert_eq!(evidence.verified_path, "crates/test/src/lib.rs");
         assert_eq!(evidence.status, VerificationStatus::Verified);
-        assert!(evidence.counterexamples.is_empty());
+        assert_eq!(evidence.counterexamples, Vec::<String>::new());
     }
 
     #[test]
     fn test_verification_status_discriminants() {
-        assert_eq!(
-            format!("{:?}", VerificationStatus::Verified),
-            "VerificationStatus::Verified"
-        );
-        assert_eq!(
-            format!("{:?}", VerificationStatus::Failed),
-            "VerificationStatus::Failed"
-        );
+        assert_eq!(format!("{:?}", VerificationStatus::Verified), "Verified");
+        assert_eq!(format!("{:?}", VerificationStatus::Failed), "Failed");
         assert_eq!(
             format!("{:?}", VerificationStatus::Unverified),
-            "VerificationStatus::Unverified"
+            "Unverified"
         );
         assert_eq!(
             format!("{:?}", VerificationStatus::Unsupported),
-            "VerificationStatus::Unsupported"
+            "Unsupported"
         );
     }
 
     #[test]
     fn test_evidence_report_creation() -> anyhow::Result<()> {
         let repo = EvidenceRepository::default_repo()?;
-        let report = repo.export_report()?;
-        assert!(report.recent_verifications.is_empty());
+        let report = repo.export_report();
+        assert_eq!(report.recent_verifications.len(), 0);
         Ok(())
     }
 

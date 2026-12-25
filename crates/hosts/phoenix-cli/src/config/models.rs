@@ -23,10 +23,7 @@ pub fn list(json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
     }
-    println!(
-        "{:<32} {:<14} {:<24} {}",
-        "ID", "PROVIDER", "MODEL", "ALIASES"
-    );
+    println!("{:<32} {:<14} {:<24} ALIASES", "ID", "PROVIDER", "MODEL");
     for model in &config.models {
         let marker = if default_id.as_deref() == Some(model.id.as_str()) {
             " (default)"
@@ -69,7 +66,7 @@ pub fn providers(json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
     }
-    println!("{:<20} {:<22} {:<22} {}", "NAME", "BASE URL", "AUTH", "ENV");
+    println!("{:<20} {:<22} {:<22} ENV", "NAME", "BASE URL", "AUTH");
     for profile in registry.all() {
         println!(
             "{:<20} {:<22} {:<22} {}",

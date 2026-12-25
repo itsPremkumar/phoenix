@@ -231,7 +231,7 @@ mod tests {
         let output = output([stdout(""), stderr("")]);
 
         assert!(output.is_empty());
-        assert!(output.chunks().is_empty());
+        assert_eq!(output.chunks(), []);
     }
 
     fn output(chunks: impl IntoIterator<Item = CommandOutputChunk>) -> CommandOutput {

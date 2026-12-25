@@ -281,7 +281,7 @@ impl HybridRetriever {
                     if candidate.embedding.len() != query_vector.len() {
                         return None;
                     }
-                    let similarity = cosine(&query_vector, &candidate.embedding).max(0.0);
+                    let similarity = cosine(query_vector, &candidate.embedding).max(0.0);
                     Some((candidate.row.id, similarity))
                 })
                 .filter(|(_, similarity)| *similarity > 0.05)

@@ -21,6 +21,11 @@ impl EstimateTokens for CharEstimator {
 }
 
 pub trait Estimatable: Send + Sync {
+    /// Returns the text segments that contribute to the token estimate.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if preparing or rendering the value for estimation fails.
     fn for_estimate(&self) -> Result<Vec<Cow<'_, str>>>;
 
     fn additional_tokens(&self) -> usize {

@@ -234,17 +234,18 @@ pub async fn publish_card(config: &PeerGitHubConfig, card: &Value) -> Result<Val
 }
 
 fn valid_repository(repository: &str) -> bool {
-    let mut parts = repository.split('/');
-    let valid_part = |part: &str| {
+    fn valid_part(part: &str) -> bool {
         !part.is_empty()
             && part != "."
             && part != ".."
             && part.chars().all(|character| {
                 character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.')
             })
-    };
-    parts.next().is_some_and(|part| valid_part(part))
-        && parts.next().is_some_and(|part| valid_part(part))
+    }
+
+    let mut parts = repository.split('/');
+    parts.next().is_some_and(valid_part)
+        && parts.next().is_some_and(valid_part)
         && parts.next().is_none()
 }
 

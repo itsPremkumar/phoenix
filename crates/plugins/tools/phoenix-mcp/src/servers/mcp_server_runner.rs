@@ -20,12 +20,13 @@ impl FromStr for McpCommand {
             "computercontroller" => Ok(McpCommand::ComputerController),
             "memory" => Ok(McpCommand::Memory),
             "tutorial" => Ok(McpCommand::Tutorial),
-            _ => Err(format!("Invalid command: {}", s)),
+            _ => Err(format!("Invalid command: {s}")),
         }
     }
 }
 
 impl McpCommand {
+    #[must_use]
     pub fn name(&self) -> &str {
         match self {
             McpCommand::AutoVisualiser => "autovisualiser",
@@ -36,6 +37,12 @@ impl McpCommand {
     }
 }
 
+/// Serve an MCP server handler over stdio until the session finishes.
+///
+/// # Errors
+///
+/// Returns an error if initializing the stdio transport or waiting for the
+/// service to shut down fails.
 pub async fn serve<S>(server: S) -> Result<()>
 where
     S: rmcp::ServerHandler,

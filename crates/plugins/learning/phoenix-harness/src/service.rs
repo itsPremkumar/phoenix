@@ -310,19 +310,19 @@ impl HarnessService {
                 "the resolved task stream is empty; nothing would run".to_string(),
             ));
         }
-        crate::identity::RunIdentity::of(
-            &self.adapter.spec().name,
-            self.adapter.substrate().name(),
-            self.settings.k,
-            &modes,
-            self.settings.seed,
-            &self.settings.tag,
-            &self.settings.split,
-            &ordered,
-            &self.proposer_channel(),
-            &self.proposer_model(),
-            &self.selector_model(),
-        )
+        crate::identity::RunIdentity::of(crate::identity::RunIdentityInput {
+            benchmark: &self.adapter.spec().name,
+            substrate: self.adapter.substrate().name(),
+            k: self.settings.k,
+            modes: &modes,
+            seed: self.settings.seed,
+            tag: &self.settings.tag,
+            split: &self.settings.split,
+            task_stream: &ordered,
+            proposer_channel: &self.proposer_channel(),
+            proposer_model: &self.proposer_model(),
+            selector_model: &self.selector_model(),
+        })
         .commit(&self.settings.runs_root)?;
         let config = report::HarnessRunConfig {
             adapter: self.adapter.clone(),

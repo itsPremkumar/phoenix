@@ -112,24 +112,24 @@ pub enum Incoming {
     },
 }
 
-pub fn parse_message(line: &str) -> Result<Incoming, (Option<Value>, AcpError)> {
+pub fn parse_message(line: &str) -> Result<Incoming, Box<(Option<Value>, AcpError)>> {
     let value: Value = match serde_json::from_str(line) {
         Ok(value) => value,
         Err(error) => {
-            return Err((
+            return Err(Box::new((
                 None,
                 AcpError::new(
                     code::PARSE_ERROR,
                     format!("the message is not valid JSON: {error}"),
                 ),
-            ))
+            )))
         }
     };
     let Some(object) = value.as_object() else {
-        return Err((
+        return Err(Box::new((
             None,
             AcpError::new(code::INVALID_REQUEST, "the message is not a JSON object"),
-        ));
+        )));
     };
     if !object.contains_key("method") {
         if object.contains_key("result") || object.contains_key("error") {
@@ -140,18 +140,18 @@ pub fn parse_message(line: &str) -> Result<Incoming, (Option<Value>, AcpError)> 
                 .and_then(|error| serde_json::from_value::<ResponseError>(error.clone()).ok());
             return Ok(Incoming::Response { id, result, error });
         }
-        return Err((
+        return Err(Box::new((
             object.get("id").cloned(),
             AcpError::new(code::INVALID_REQUEST, "the message has no `method`"),
-        ));
+        )));
     }
     let method = match object.get("method").and_then(Value::as_str) {
         Some(method) => method.to_string(),
         None => {
-            return Err((
+            return Err(Box::new((
                 object.get("id").cloned(),
                 AcpError::new(code::INVALID_REQUEST, "the message has no `method`"),
-            ))
+            )))
         }
     };
     Ok(Incoming::Request(Request {
@@ -161,16 +161,16 @@ pub fn parse_message(line: &str) -> Result<Incoming, (Option<Value>, AcpError)> 
     }))
 }
 
-pub fn parse_request(line: &str) -> Result<Request, (Option<Value>, AcpError)> {
+pub fn parse_request(line: &str) -> Result<Request, Box<(Option<Value>, AcpError)>> {
     match parse_message(line)? {
         Incoming::Request(request) => Ok(request),
-        Incoming::Response { id, .. } => Err((
+        Incoming::Response { id, .. } => Err(Box::new((
             Some(id),
             AcpError::new(
                 code::INVALID_REQUEST,
                 "the message is a response, not a request",
             ),
-        )),
+        ))),
     }
 }
 
@@ -198,14 +198,14 @@ mod tests {
 
     #[test]
     fn invalid_json_is_a_parse_error() {
-        let (id, error) = parse_request("{not json").expect_err("refused");
+        let (id, error) = *parse_request("{not json").expect_err("refused");
         assert!(id.is_none());
         assert_eq!(error.code, code::PARSE_ERROR);
     }
 
     #[test]
     fn a_message_without_a_method_is_an_invalid_request() {
-        let (id, error) = parse_request(r#"{"jsonrpc":"2.0","id":7}"#).expect_err("refused");
+        let (id, error) = *parse_request(r#"{"jsonrpc":"2.0","id":7}"#).expect_err("refused");
         assert_eq!(id, Some(json!(7)));
         assert_eq!(error.code, code::INVALID_REQUEST);
     }
