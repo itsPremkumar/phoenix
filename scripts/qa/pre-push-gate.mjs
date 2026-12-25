@@ -177,6 +177,37 @@ function isRustRelevant(file) {
     || file.startsWith("crates/") && file.endsWith("Cargo.toml");
 }
 
+const RUST_WORKTREE_PATHS = [
+  "crates/",
+  "tests/",
+  "apps/",
+  "Cargo.toml",
+  "Cargo.lock",
+  "rust-toolchain.toml",
+  "rustfmt.toml",
+  "clippy.toml",
+  "config/",
+  ".cargo/",
+  "powershell/tests/",
+  "powershell/shared/",
+];
+
+/**
+ * Reuse the main checkout when it already matches the exact pushed commit with
+ * zero tracked or untracked changes across Rust, Cargo, config, and test runner
+ * paths. Otherwise materialize a deterministic detached worktree under the
+ * serialized Cargo target slot so uncommitted edits cannot leak into the gate.
+ */
+export function canReuseCheckout(head, { root = ROOT } = {}) {
+  const currentHead = String(git(["rev-parse", "HEAD"], { root, allowFailure: true })).trim();
+  if (!currentHead || currentHead !== head) return false;
+  const dirty = git(
+    ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ...RUST_WORKTREE_PATHS],
+    { root, binary: true },
+  );
+  return dirty.length === 0;
+}
+
 function isWorkspaceWide(file) {
   return file === "Cargo.toml"
     || file === "Cargo.lock"
@@ -396,24 +427,35 @@ async function runGate({ refsInput, remoteName }) {
       continue;
     }
 
-    const worktree = join(tmpdir(), `phoenix-pre-push-${randomUUID()}`);
-    git(["worktree", "add", "--detach", worktree, candidate.head]);
+    const target = targetDirectory();
+    mkdirSync(target, { recursive: true });
+    const waitSeconds = Number(process.env.PHOENIX_PRE_PUSH_SLOT_WAIT_SECONDS ?? 60);
+    if (!Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 3600) {
+      throw new Error("PHOENIX_PRE_PUSH_SLOT_WAIT_SECONDS must be an integer from 0 to 3600");
+    }
+    const timeoutSeconds = Number(process.env.PHOENIX_PRE_PUSH_TIMEOUT_SECONDS ?? 3600);
+    if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 7200) {
+      throw new Error("PHOENIX_PRE_PUSH_TIMEOUT_SECONDS must be an integer from 1 to 7200");
+    }
+    const unlockCargo = await acquireDirectoryLock(join(target, ".cargo-slot"), waitSeconds);
+    let unlockDb = null;
+    const reuseCheckout = canReuseCheckout(candidate.head);
+    // Use the clean checkout directly when it matches candidate.head verbatim
+    // so Cargo fingerprints stay warm; otherwise use a deterministic space-free
+    // detached worktree under the serialized Cargo slot.
+    const worktree = reuseCheckout ? ROOT : join(target, "pre-push-wt");
     try {
-      const target = targetDirectory();
-      mkdirSync(target, { recursive: true });
-      const waitSeconds = Number(process.env.PHOENIX_PRE_PUSH_SLOT_WAIT_SECONDS ?? 60);
-      if (!Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 3600) {
-        throw new Error("PHOENIX_PRE_PUSH_SLOT_WAIT_SECONDS must be an integer from 0 to 3600");
+      if (!reuseCheckout) {
+        if (existsSync(worktree)) {
+          git(["worktree", "remove", "--force", worktree], { allowFailure: true });
+          rmSync(worktree, { recursive: true, force: true });
+        }
+        git(["worktree", "prune"], { allowFailure: true });
+        git(["worktree", "add", "--detach", worktree, candidate.head]);
       }
-      const timeoutSeconds = Number(process.env.PHOENIX_PRE_PUSH_TIMEOUT_SECONDS ?? 3600);
-      if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 7200) {
-        throw new Error("PHOENIX_PRE_PUSH_TIMEOUT_SECONDS must be an integer from 1 to 7200");
-      }
-      const unlockCargo = await acquireDirectoryLock(join(target, ".cargo-slot"), waitSeconds);
-      let unlockDb = null;
       try {
         const steps = buildSteps(plan, worktree);
-        console.log(`[pre-push] ${candidate.head.slice(0, 12)}: ${plan.reason}; ${plan.workspaceWide ? "workspace tests" : `tests for ${plan.packages.map((item) => item.name).join(", ")}`}.`);
+        console.log(`[pre-push] ${candidate.head.slice(0, 12)}: ${plan.reason}; ${plan.workspaceWide ? "workspace tests" : `tests for ${plan.packages.map((item) => item.name).join(", ")}`}${reuseCheckout ? " (reusing clean checkout)" : ""}.`);
         const logDirectory = join(tmpdir(), `phoenix-pre-push-logs-${randomUUID()}`);
         mkdirSync(logDirectory, { recursive: true });
         const environment = {
@@ -452,15 +494,17 @@ async function runGate({ refsInput, remoteName }) {
         }
         if (exitCode === 0) rmSync(logDirectory, { recursive: true, force: true });
       } finally {
-        try { unlockDb?.(); } finally { unlockCargo(); }
+        if (!reuseCheckout) {
+          try {
+            git(["worktree", "remove", worktree]);
+          } catch (error) {
+            console.error(`[pre-push] Could not remove temporary worktree ${worktree}: ${error.message}`);
+            exitCode = 1;
+          }
+        }
       }
     } finally {
-      try {
-        git(["worktree", "remove", worktree]);
-      } catch (error) {
-        console.error(`[pre-push] Could not remove temporary worktree ${worktree}: ${error.message}`);
-        exitCode = 1;
-      }
+      try { unlockDb?.(); } finally { unlockCargo(); }
     }
     if (exitCode !== 0) break;
   }

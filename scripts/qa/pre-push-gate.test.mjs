@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { buildSteps, cargoProcessProblem, collectPushedChanges, frontendGateProblem, packageFromManifest, parsePushInput, planRustChecks } from "./pre-push-gate.mjs";
+import { buildSteps, canReuseCheckout, cargoProcessProblem, collectPushedChanges, frontendGateProblem, packageFromManifest, parsePushInput, planRustChecks } from "./pre-push-gate.mjs";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "phoenix-pre-push-test-"));
@@ -113,6 +113,14 @@ test("frontend checks refuse to verify a different or dirty pushed tree", (t) =>
   mkdirSync(join(root, "frontend", "src"), { recursive: true });
   writeFileSync(join(root, "frontend", "src", "App.tsx"), "export const App = null;\n");
   assert.match(frontendGateProblem(pushed, { root }), /uncommitted changes/);
+});
+
+test("clean checkout at pushed HEAD can reuse Cargo cache; dirty or different commits isolate", (t) => {
+  const { root, base, head } = fixture(t);
+  assert.equal(canReuseCheckout(head, { root }), true);
+  assert.equal(canReuseCheckout(base, { root }), false);
+  writeFileSync(join(root, "crates", "sample", "src", "lib.rs"), "pub fn value() -> u8 { 3 }\n");
+  assert.equal(canReuseCheckout(head, { root }), false);
 });
 
 test("installed pre-push config consumes Git refs and keeps backend checks one-shot", () => {
