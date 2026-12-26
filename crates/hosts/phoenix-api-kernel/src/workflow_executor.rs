@@ -93,11 +93,11 @@ fn run_event(run_id: &str, kind: &str, node: Option<&str>, payload: Value) -> Wo
     }
 }
 
+type ParsedWorkflowGraph = (BTreeMap<String, Value>, Vec<(String, String)>);
+
 /// Parse the stored graph into nodes + ordered edges. Accepts the shapes the
 /// UI and API produce: nodes as a map, edges as `[{from,to}|{source,target}|[from,to]]`.
-fn parse_graph(
-    graph_json: &str,
-) -> Result<(BTreeMap<String, Value>, Vec<(String, String)>), String> {
+fn parse_graph(graph_json: &str) -> Result<ParsedWorkflowGraph, String> {
     let parsed: Value = serde_json::from_str(graph_json)
         .map_err(|error| format!("stored workflow plan graph is invalid JSON: {error}"))?;
     let mut nodes = BTreeMap::new();
@@ -280,10 +280,10 @@ pub fn unfinished_attempt(events: &[WorkflowRunEventRow], node_id: &str) -> Opti
                 }
                 open = attempt;
             }
-            NODE_COMPLETED_EVENT | NODE_FAILED_EVENT | NODE_SUPERSEDED_EVENT => {
-                if attempt.is_some() && attempt == open {
-                    open = None;
-                }
+            NODE_COMPLETED_EVENT | NODE_FAILED_EVENT | NODE_SUPERSEDED_EVENT
+                if attempt.is_some() && attempt == open =>
+            {
+                open = None;
             }
             _ => {}
         }

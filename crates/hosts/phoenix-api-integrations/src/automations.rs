@@ -92,15 +92,17 @@ fn parse_schedule(value: &Value) -> Result<Schedule, String> {
     // CLI already follow: `every_seconds` alone means "start this interval now".
     let mut value = value.clone();
     if let Some(object) = value.as_object_mut() {
-        if object.get("kind").and_then(Value::as_str) == Some("every") && !object.contains_key("anchor") {
+        if object.get("kind").and_then(Value::as_str) == Some("every")
+            && !object.contains_key("anchor")
+        {
             object.insert(
                 "anchor".into(),
                 Value::String(chrono::Utc::now().to_rfc3339()),
             );
         }
     }
-    let schedule: Schedule = serde_json::from_value(value)
-        .map_err(|error| format!("invalid schedule: {error}"))?;
+    let schedule: Schedule =
+        serde_json::from_value(value).map_err(|error| format!("invalid schedule: {error}"))?;
     schedule.validate().map_err(|error| error.to_string())?;
     Ok(schedule)
 }
@@ -175,7 +177,7 @@ async fn list(
             let data = jobs.iter().map(job_json).collect::<Vec<_>>();
             Json(json!({"data": data})).into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -220,7 +222,7 @@ async fn create(
     };
     match state.automations.create(request).await {
         Ok(job) => (StatusCode::CREATED, Json(job_json(&job))).into_response(),
-        Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+        Err(error) => api_error(StatusCode::BAD_REQUEST, error.to_string()),
     }
 }
 
@@ -228,7 +230,7 @@ async fn show(State(state): State<AppState>, Path(id): Path<String>) -> Response
     match state.automations.get(&id).await {
         Ok(Some(job)) => Json(job_json(&job)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "automation not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -242,7 +244,7 @@ async fn update(
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "automation not found"),
         Err(error) => {
             tracing::error!(automation = %id, %error, "could not read the automation before updating it");
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
         }
     };
     if let Some(name) = body.name {
@@ -289,7 +291,7 @@ async fn update(
     }
     match state.automations.update(&job).await {
         Ok(updated) => Json(job_json(&updated)).into_response(),
-        Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+        Err(error) => api_error(StatusCode::BAD_REQUEST, error.to_string()),
     }
 }
 
@@ -297,7 +299,7 @@ async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> Respon
     match state.automations.remove(&id).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "automation not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -312,7 +314,7 @@ async fn runs(
             let data = rows.iter().map(run_json).collect::<Vec<_>>();
             Json(json!({"data": data})).into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -323,7 +325,7 @@ async fn recent_runs(State(state): State<AppState>, Query(query): Query<ListQuer
             let data = rows.iter().map(run_json).collect::<Vec<_>>();
             Json(json!({"data": data})).into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -331,7 +333,7 @@ async fn run_now(State(state): State<AppState>, Path(id): Path<String>) -> Respo
     match state.automations.run_now(&id).await {
         Ok(Some(run)) => Json(run_json(&run)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "automation not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -341,7 +343,7 @@ async fn enable(State(state): State<AppState>, Path(id): Path<String>) -> Respon
         Err(phoenix_scheduler::automations::AutomationError::NotFound(_)) => {
             api_error(StatusCode::NOT_FOUND, "automation not found")
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -351,7 +353,7 @@ async fn disable(State(state): State<AppState>, Path(id): Path<String>) -> Respo
         Err(phoenix_scheduler::automations::AutomationError::NotFound(_)) => {
             api_error(StatusCode::NOT_FOUND, "automation not found")
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 

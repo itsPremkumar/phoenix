@@ -13,18 +13,13 @@ pub const DEFAULT_CAPACITY: usize = 512;
 
 pub const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DecisionMode {
     Off,
+    #[default]
     Shadow,
     Live,
-}
-
-impl Default for DecisionMode {
-    fn default() -> Self {
-        DecisionMode::Shadow
-    }
 }
 
 impl DecisionMode {

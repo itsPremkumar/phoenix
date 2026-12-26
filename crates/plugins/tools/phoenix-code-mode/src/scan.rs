@@ -30,7 +30,11 @@ pub fn scan_script(code: &str) -> ScriptScan {
         };
         let start = index + offset;
         index = start + "tools".len();
-        if start > 0 && bytes.get(start - 1).is_some_and(|&byte| is_ident_byte(byte)) {
+        if start > 0
+            && bytes
+                .get(start - 1)
+                .is_some_and(|&byte| is_ident_byte(byte))
+        {
             continue;
         }
         if bytes.get(index).is_some_and(|&byte| is_ident_byte(byte)) {

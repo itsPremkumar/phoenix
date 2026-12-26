@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-durable-agent"
+publish = false
 description = "The durable agent loop for Phoenix Durable: generation/tool/compaction task definitions, steering, prompt assembly, and model adapters"
 version.workspace = true
 edition.workspace = true
@@ -21,3 +22,5 @@ uuid.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]

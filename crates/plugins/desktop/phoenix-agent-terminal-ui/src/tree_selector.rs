@@ -28,7 +28,10 @@ enum Mode {
         entry_id: String,
         input: SearchInput,
     },
-    Summarize { target_id: String, selected: usize },
+    Summarize {
+        target_id: String,
+        selected: usize,
+    },
     CustomPrompt {
         target_id: String,
         input: SearchInput,
@@ -342,7 +345,7 @@ fn input_row(theme: &Theme, width: usize, input: &SearchInput) -> Line {
         width.saturating_sub(2),
         input.value(),
         input.cursor(),
-         true,
+        true,
     ));
     truncate_line(&row, width, "")
 }

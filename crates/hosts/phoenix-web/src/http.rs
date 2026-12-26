@@ -23,16 +23,11 @@ pub enum WebError {
     #[error("the request failed: {0}")]
     Request(String),
     #[error("the server answered with status {status}")]
-    Status {
-        status: u16,
-        excerpt: String,
-    },
+    Status { status: u16, excerpt: String },
     #[error("the response could not be read: {0}")]
     Decode(String),
     #[error("{host} is in a cooldown after repeated failures")]
-    CircuitOpen {
-        host: String,
-    },
+    CircuitOpen { host: String },
     #[error("the request timed out")]
     Timeout,
 }
@@ -508,9 +503,8 @@ impl WebClient {
 
 impl Default for WebClient {
     fn default() -> Self {
-        Self::new().unwrap_or_else(|_| {
-            unreachable!("the default web client configuration must build")
-        })
+        Self::new()
+            .unwrap_or_else(|_| unreachable!("the default web client configuration must build"))
     }
 }
 

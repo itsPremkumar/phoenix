@@ -771,34 +771,31 @@ pub fn validate_eval_decision(rules: &RuleSet, args: &EvalDecideToolArgs) -> Res
         }
     }
 
-    match args.decision.as_str() {
-        "accept" => {
-            if args.matched_rules.is_empty() {
-                return Err(
-                    "accept requires at least one matched rule; record an explicit ignore when nothing matched"
-                        .into(),
-                );
-            }
-            if !direction_is_settled(&args.direction) {
-                return Err(
-                    "accept requires a settled direction: implementation_requested=true, requires_design_decision=false, and non-empty target_basis and evidence"
-                        .into(),
-                );
-            }
-            if args.intent_evidence.trim().is_empty() {
-                return Err("accept requires non-empty intent_evidence".into());
-            }
-            if args
-                .worktree_name
-                .as_deref()
-                .map(str::trim)
-                .unwrap_or_default()
-                .is_empty()
-            {
-                return Err("accept requires a worktree_name for the isolated workdir".into());
-            }
+    if args.decision == "accept" {
+        if args.matched_rules.is_empty() {
+            return Err(
+                "accept requires at least one matched rule; record an explicit ignore when nothing matched"
+                    .into(),
+            );
         }
-        _ => {}
+        if !direction_is_settled(&args.direction) {
+            return Err(
+                "accept requires a settled direction: implementation_requested=true, requires_design_decision=false, and non-empty target_basis and evidence"
+                    .into(),
+            );
+        }
+        if args.intent_evidence.trim().is_empty() {
+            return Err("accept requires non-empty intent_evidence".into());
+        }
+        if args
+            .worktree_name
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .is_empty()
+        {
+            return Err("accept requires a worktree_name for the isolated workdir".into());
+        }
     }
     Ok(())
 }

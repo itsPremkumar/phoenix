@@ -98,12 +98,13 @@ mod tests {
     use axum::extract::{ws, State, WebSocketUpgrade};
     use axum::response::Response;
     use axum::routing::get;
-    use futures_util::{SinkExt, StreamExt};
+    use futures_util::StreamExt;
     use tokio::sync::Semaphore;
     use tokio_util::sync::CancellationToken;
 
     #[tokio::test]
-    async fn startup_router_serves_liveness_but_keeps_readiness_and_api_routes_closed() -> Result<(), Box<dyn std::error::Error>> {
+    async fn startup_router_serves_liveness_but_keeps_readiness_and_api_routes_closed(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let (router, publisher) = StartupRouter::new();
 
         let live_request = Request::builder().uri("/api/live").body(Body::empty())?;
@@ -114,7 +115,13 @@ mod tests {
             .map_err(|never| -> Box<dyn std::error::Error> { match never {} })?;
         assert_eq!(live_response.status(), StatusCode::OK);
 
-        for path in ["/api/ready", "/api/health", "/health", "/health/ready", "/api/threads"] {
+        for path in [
+            "/api/ready",
+            "/api/health",
+            "/health",
+            "/health/ready",
+            "/api/threads",
+        ] {
             let request = Request::builder().uri(path).body(Body::empty())?;
             let response = router
                 .clone()
@@ -129,9 +136,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn startup_router_publishes_the_complete_router_once() -> Result<(), Box<dyn std::error::Error>> {
+    async fn startup_router_publishes_the_complete_router_once(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let (router, publisher) = StartupRouter::new();
-        let full_router = Router::new().route("/ready-after-startup", axum::routing::get(|| async { "ready" }));
+        let full_router = Router::new().route(
+            "/ready-after-startup",
+            axum::routing::get(|| async { "ready" }),
+        );
 
         assert!(publisher.publish(full_router));
         assert!(publisher.is_ready());

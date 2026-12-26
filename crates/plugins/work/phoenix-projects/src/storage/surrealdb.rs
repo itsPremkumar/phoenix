@@ -336,7 +336,10 @@ impl ProjectPluginRepository for SurrealProjectStore {
     }
 
     async fn list_members(&self, project_id: &str) -> Result<Vec<ProjectMember>> {
-        let rows = self.aggregate_projects().list_domain_rows("crew", project_id).await?;
+        let rows = self
+            .aggregate_projects()
+            .list_domain_rows("crew", project_id)
+            .await?;
         Ok(rows.into_iter().filter_map(Self::member).collect())
     }
 
@@ -379,18 +382,25 @@ impl ProjectPluginRepository for SurrealProjectStore {
         self.hydrate().await?;
         let value = serde_json::to_value(decision)
             .map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))?;
-        self.aggregate_projects().put_domain_row("decisions", value).await
+        self.aggregate_projects()
+            .put_domain_row("decisions", value)
+            .await
     }
 
     async fn log_event(&self, event: &ProjectEvent) -> Result<()> {
         self.hydrate().await?;
         let value = serde_json::to_value(event)
             .map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))?;
-        self.aggregate_projects().put_domain_row("events", value).await
+        self.aggregate_projects()
+            .put_domain_row("events", value)
+            .await
     }
 
     async fn list_events(&self, project_id: &str, limit: usize) -> Result<Vec<ProjectEvent>> {
-        let rows = self.aggregate_projects().list_domain_rows("events", project_id).await?;
+        let rows = self
+            .aggregate_projects()
+            .list_domain_rows("events", project_id)
+            .await?;
         let mut events: Vec<ProjectEvent> = rows
             .into_iter()
             .filter_map(|value| serde_json::from_value(value).ok())
@@ -401,7 +411,10 @@ impl ProjectPluginRepository for SurrealProjectStore {
     }
 
     async fn list_locks(&self, project_id: &str) -> Result<Vec<ProjectLock>> {
-        let rows = self.aggregate_projects().list_domain_rows("locks", project_id).await?;
+        let rows = self
+            .aggregate_projects()
+            .list_domain_rows("locks", project_id)
+            .await?;
         Ok(rows
             .into_iter()
             .filter_map(|value| serde_json::from_value(value).ok())
@@ -473,14 +486,7 @@ mod tests {
         folder: &str,
     ) -> Project {
         service
-            .create_project_in(
-                owner,
-                name,
-                "Shared instructions",
-                None,
-                None,
-                Some(folder),
-            )
+            .create_project_in(owner, name, "Shared instructions", None, None, Some(folder))
             .await
             .expect("fixture project creates")
     }
@@ -566,7 +572,10 @@ mod tests {
             .await
             .expect("bot A reassigns the third project");
 
-        assert_eq!(resolved_project_id(&service, &owner, "bot-a").await, third.id);
+        assert_eq!(
+            resolved_project_id(&service, &owner, "bot-a").await,
+            third.id
+        );
         assert_eq!(
             resolved_project_id(&service, &owner, "bot-b").await,
             second.id,
@@ -578,7 +587,8 @@ mod tests {
     async fn clearing_a_home_project_cannot_resurrect_the_old_assignment() {
         let (service, owner) = home_project_service();
         let project =
-            create_home_project_fixture(&service, &owner, "Cleared project", "C:/work/cleared").await;
+            create_home_project_fixture(&service, &owner, "Cleared project", "C:/work/cleared")
+                .await;
 
         service
             .assign_home_project(&owner, "bot-a", &project.id)
@@ -687,7 +697,8 @@ mod tests {
 
         let migrated = Project::new("project-migrated", "Shared Name", "owner-a");
         let blocked = Project::new("project-blocked", "Conflicting Name", "owner-a");
-        let legacy = serde_json::to_string(&vec![migrated, blocked]).expect("legacy projects serialize");
+        let legacy =
+            serde_json::to_string(&vec![migrated, blocked]).expect("legacy projects serialize");
         store
             .kv_set(SurrealProjectStore::PROJECTS_KEY, &legacy)
             .await

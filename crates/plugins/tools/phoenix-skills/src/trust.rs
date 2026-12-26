@@ -10,7 +10,10 @@ pub enum SkillTrust {
 }
 
 impl SkillTrust {
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -19,7 +22,10 @@ impl SkillTrust {
         }
     }
 
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn exposes_body(&self) -> bool {
         matches!(self, SkillTrust::Trusted)
@@ -46,7 +52,10 @@ impl SkillTrustPolicy {
         }
     }
 
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn trust_for(&self, source: SkillSource) -> SkillTrust {
         if self.treat_all_as_installed {

@@ -35,8 +35,8 @@ fn list(config: &Config, json: bool) -> Result<()> {
         return Ok(());
     }
     println!(
-        "{:<40} {:<14} {:<10} {:<10} {}",
-        "ID", "PROVIDER", "STATUS", "DURATION", "URL"
+        "{:<40} {:<14} {:<10} {:<10} URL",
+        "ID", "PROVIDER", "STATUS", "DURATION"
     );
     for event in &events {
         println!(
@@ -68,7 +68,7 @@ fn show(config: &Config, id: &str) -> Result<()> {
 
 fn coverage() -> Result<()> {
     let report = phoenix_models::coverage_report();
-    println!("{:<40} {:<14} {}", "SEAM", "STATUS", "NOTE");
+    println!("{:<40} {:<14} NOTE", "SEAM", "STATUS");
     for entry in &report.entries {
         println!(
             "{:<40} {:<14} {}",

@@ -284,8 +284,8 @@ async fn derive_signals(
     let now = crate::routes::iso_now();
 
     if let Some(repository) = state.scheduled_job_repository.as_ref() {
-        let jobs = phoenix_storage_surrealdb::drain_scheduled_jobs(repository.as_ref(), None)
-            .await?;
+        let jobs =
+            phoenix_storage_surrealdb::drain_scheduled_jobs(repository.as_ref(), None).await?;
         for job in jobs {
             if job.state.as_str() == "active" && job.next_run_at < now {
                 signals.push(Signal {
@@ -324,7 +324,9 @@ async fn derive_signals(
         }
     }
 
-    let queued = ledger.list("multimodal_request", Some("queued"), 200).await?;
+    let queued = ledger
+        .list("multimodal_request", Some("queued"), 200)
+        .await?;
     if !queued.is_empty() {
         signals.push(Signal {
             kind: "executor_missing",
@@ -652,7 +654,10 @@ mod tests {
     fn a_non_boolean_flag_is_named_not_coerced() {
         let refusal = sentinel_run_mode(Some(&json!({"auto_heal": "yes"})))
             .expect_err("a string flag must be refused");
-        assert!(refusal.contains("`auto_heal` must be a boolean"), "{refusal}");
+        assert!(
+            refusal.contains("`auto_heal` must be a boolean"),
+            "{refusal}"
+        );
     }
 
     #[test]
@@ -708,8 +713,7 @@ mod tests {
             status: Some("  open  ".to_owned()),
         };
         assert_eq!(
-            sentinel_window(&query, DEFAULT_ESCALATION_WINDOW)
-                .map(|window| window.status),
+            sentinel_window(&query, DEFAULT_ESCALATION_WINDOW).map(|window| window.status),
             Ok(Some("open".to_owned()))
         );
         for status in ["", "   "] {
@@ -718,8 +722,7 @@ mod tests {
                 status: Some(status.to_owned()),
             };
             assert_eq!(
-                sentinel_window(&query, DEFAULT_ESCALATION_WINDOW)
-                    .map(|window| window.status),
+                sentinel_window(&query, DEFAULT_ESCALATION_WINDOW).map(|window| window.status),
                 Ok(None)
             );
         }
@@ -727,7 +730,9 @@ mod tests {
 
     fn page(total: usize, rows: usize, total_complete: bool) -> SentinelPage {
         SentinelPage {
-            rows: (0..rows).map(|index| json!({"id": format!("row_{index}")})).collect(),
+            rows: (0..rows)
+                .map(|index| json!({"id": format!("row_{index}")}))
+                .collect(),
             total,
             total_complete,
             limit: 2,
@@ -791,8 +796,8 @@ mod tests {
         let refusal = resolution_note(&json!({"note": over_long}))
             .expect_err("an over-long note must be refused");
         assert!(refusal.contains("at most 2000"), "{refusal}");
-        let refusal = resolution_note(&json!({"note": 7}))
-            .expect_err("a non-string note must be refused");
+        let refusal =
+            resolution_note(&json!({"note": 7})).expect_err("a non-string note must be refused");
         assert!(refusal.contains("must be a string"), "{refusal}");
     }
 }

@@ -20,7 +20,12 @@ async fn a_paused_loop_leaves_the_active_rotation_and_resume_restores_it() {
         .create_goal_loop("thread-1", "ship the port", &[], 8, None)
         .await
         .unwrap();
-    assert!(repositories.goals.active_goal_loop("thread-1").await.unwrap().is_some());
+    assert!(repositories
+        .goals
+        .active_goal_loop("thread-1")
+        .await
+        .unwrap()
+        .is_some());
 
     let state = repositories
         .goals
@@ -49,7 +54,12 @@ async fn a_paused_loop_leaves_the_active_rotation_and_resume_restores_it() {
         .await
         .unwrap();
     assert_eq!(state, GoalState::Active);
-    assert!(repositories.goals.active_goal_loop("thread-1").await.unwrap().is_some());
+    assert!(repositories
+        .goals
+        .active_goal_loop("thread-1")
+        .await
+        .unwrap()
+        .is_some());
 }
 
 #[tokio::test]
@@ -78,7 +88,15 @@ async fn a_judged_turn_does_not_resurrect_a_paused_loop() {
         .await
         .unwrap()
         .is_none());
-    assert_eq!(repositories.goals.list_goal_turns(&goal_id).await.unwrap().len(), 1);
+    assert_eq!(
+        repositories
+            .goals
+            .list_goal_turns(&goal_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -101,14 +119,16 @@ async fn a_cancelled_loop_is_durable_and_out_of_rotation() {
         .await
         .unwrap();
     assert_eq!(state, GoalState::Cancelled);
-    assert!(repositories
-        .goals
-        .get_goal_loop(&goal_id)
-        .await
-        .unwrap()
-        .unwrap()
-        .state
-        == GoalState::Cancelled);
+    assert!(
+        repositories
+            .goals
+            .get_goal_loop(&goal_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state
+            == GoalState::Cancelled
+    );
 }
 
 #[tokio::test]
@@ -132,7 +152,10 @@ async fn one_owners_pause_does_not_touch_another_owners_loop() {
 
     let other = repositories.goals.scoped_to("mallory");
     assert!(other.get_goal_loop(&goal_id).await.unwrap().is_none());
-    assert!(other.set_goal_state(&goal_id, GoalState::Paused).await.is_err());
+    assert!(other
+        .set_goal_state(&goal_id, GoalState::Paused)
+        .await
+        .is_err());
     assert_eq!(
         repositories
             .goals

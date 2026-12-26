@@ -26,11 +26,7 @@ pub trait AuditReadRepository: Send + Sync {
         limit: usize,
         kind: Option<AuditKind>,
     ) -> Result<Vec<AuditRow>>;
-    async fn list_recent_for_owner(
-        &self,
-        owner_id: &str,
-        limit: usize,
-    ) -> Result<Vec<AuditRow>>;
+    async fn list_recent_for_owner(&self, owner_id: &str, limit: usize) -> Result<Vec<AuditRow>>;
     async fn latest_cursor_for_owner(&self, owner_id: &str) -> Result<i64>;
     async fn get_for_owner(&self, owner_id: &str, id: &str) -> Result<Option<AuditRow>>;
 }

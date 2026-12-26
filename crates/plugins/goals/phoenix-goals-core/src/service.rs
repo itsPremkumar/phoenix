@@ -159,9 +159,9 @@ impl GoalsService for RepositoryGoalsService {
 
     async fn transition_goal(&self, id: GoalId, next: GoalState) -> StorageResult<GoalRow> {
         let Some(goal) = self.tasks.get_goal(id).await? else {
-            return Err(
-                phoenix_core::PhoenixError::Invalid(format!("goal {id} does not exist")).into(),
-            );
+            return Err(phoenix_core::PhoenixError::Invalid(format!(
+                "goal {id} does not exist"
+            )));
         };
         let current = GoalState::parse(&goal.state).ok_or_else(|| {
             phoenix_core::PhoenixError::Invalid(format!(
@@ -176,16 +176,14 @@ impl GoalsService for RepositoryGoalsService {
                     "completing a goal requires the goal contract repository, which this \
                      storage backend does not provide"
                         .into(),
-                )
-                .into());
+                ));
             };
             let integrity = contracts.check_goal_integrity(id).await?;
             if !integrity.complete {
                 return Err(phoenix_core::PhoenixError::Invalid(format!(
                     "goal {id} cannot be completed: {} acceptance criteria are unmet",
                     integrity.unmet.len()
-                ))
-                .into());
+                )));
             }
         }
         self.tasks.update_goal_state(id, next).await?;
@@ -193,7 +191,6 @@ impl GoalsService for RepositoryGoalsService {
             phoenix_core::PhoenixError::Invalid(format!(
                 "goal {id} disappeared while transitioning"
             ))
-            .into()
         })
     }
 
@@ -206,8 +203,7 @@ impl GoalsService for RepositoryGoalsService {
             Some(contracts) => contracts.check_goal_integrity(id).await,
             None => Err(phoenix_core::PhoenixError::Invalid(
                 "goal integrity checks are unavailable for the configured storage backend".into(),
-            )
-            .into()),
+            )),
         }
     }
 

@@ -1,10 +1,10 @@
 use anyhow::{bail, Context, Result};
 use phoenix_storage_surrealdb::checkpoint::CheckpointStore;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-pub fn create(root: &PathBuf, id: &str, message: &str) -> Result<()> {
-    let store =
-        CheckpointStore::open(root.clone()).map_err(|error| anyhow::anyhow!(error.to_string()))?;
+pub fn create(root: &Path, id: &str, message: &str) -> Result<()> {
+    let store = CheckpointStore::open(root.to_path_buf())
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let checkpoint = store
         .create(id, message)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
@@ -17,9 +17,9 @@ pub fn create(root: &PathBuf, id: &str, message: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn list(root: &PathBuf, json: bool) -> Result<()> {
-    let store =
-        CheckpointStore::open(root.clone()).map_err(|error| anyhow::anyhow!(error.to_string()))?;
+pub fn list(root: &Path, json: bool) -> Result<()> {
+    let store = CheckpointStore::open(root.to_path_buf())
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let checkpoints = store
         .list()
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
@@ -45,9 +45,9 @@ pub fn list(root: &PathBuf, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn diff(root: &PathBuf, id: &str) -> Result<()> {
-    let store =
-        CheckpointStore::open(root.clone()).map_err(|error| anyhow::anyhow!(error.to_string()))?;
+pub fn diff(root: &Path, id: &str) -> Result<()> {
+    let store = CheckpointStore::open(root.to_path_buf())
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let text = store
         .diff(id)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
@@ -59,9 +59,9 @@ pub fn diff(root: &PathBuf, id: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn restore(root: &PathBuf, id: &str) -> Result<()> {
-    let store =
-        CheckpointStore::open(root.clone()).map_err(|error| anyhow::anyhow!(error.to_string()))?;
+pub fn restore(root: &Path, id: &str) -> Result<()> {
+    let store = CheckpointStore::open(root.to_path_buf())
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let changed = store
         .restore(id)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;

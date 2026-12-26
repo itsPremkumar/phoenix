@@ -16,9 +16,11 @@ use phoenix_surreal_engine::config::DatabaseSettings;
 use uuid::Uuid;
 
 fn test_config() -> SurrealConfig {
-    let mut settings = DatabaseSettings::default();
-    settings.namespace = "phoenix_test".to_string();
-    settings.database = format!("schema_invariants_{}", Uuid::new_v4().simple());
+    let settings = DatabaseSettings {
+        namespace: "phoenix_test".to_string(),
+        database: format!("schema_invariants_{}", Uuid::new_v4().simple()),
+        ..DatabaseSettings::default()
+    };
     SurrealConfig::from_settings(&settings).expect("test SurrealDB config")
 }
 
@@ -141,7 +143,14 @@ async fn evolution_and_notification_repositories_round_trip() {
         .await
         .expect("stage update");
     evolution
-        .finish_evolution_experiment("exp-1", "completed", "completed", Some(0.5), Some(0.7), None)
+        .finish_evolution_experiment(
+            "exp-1",
+            "completed",
+            "completed",
+            Some(0.5),
+            Some(0.7),
+            None,
+        )
         .await
         .expect("finish experiment");
     let finished = evolution

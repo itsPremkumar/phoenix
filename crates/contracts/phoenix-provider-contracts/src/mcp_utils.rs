@@ -11,7 +11,9 @@ pub fn extract_text_from_resource(resource: &ResourceContents) -> String {
         } => match base64::engine::general_purpose::STANDARD.decode(blob) {
             Ok(bytes) => {
                 let byte_len = bytes.len();
-                if let Ok(text) = String::from_utf8(bytes) { sanitize_unicode_tags(&text) } else {
+                if let Ok(text) = String::from_utf8(bytes) {
+                    sanitize_unicode_tags(&text)
+                } else {
                     let mime = mime_type
                         .as_ref()
                         .map_or("application/octet-stream", String::as_str);

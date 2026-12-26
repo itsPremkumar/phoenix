@@ -13,20 +13,15 @@ pub const EFFECT_DEAD_LETTER_FAILURES: u32 = 10;
 
 pub const ORDERED_KINDS: &[&str] = &["relay", "notice", "reply"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EffectState {
+    #[default]
     Pending,
     Running,
     Done,
     /// Terminal failure: retained for diagnosis but never claimed again.
     Dead,
-}
-
-impl Default for EffectState {
-    fn default() -> Self {
-        Self::Pending
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,10 +92,7 @@ pub fn kind_is_unhealthy(max_consecutive_failures: u32) -> bool {
     max_consecutive_failures >= EFFECT_UNHEALTHY_FAILURES
 }
 
-pub fn ordered_claim_head<'a>(
-    pending_rows_seq_order: &'a [EffectRow],
-    now: i64,
-) -> Option<&'a EffectRow> {
+pub fn ordered_claim_head(pending_rows_seq_order: &[EffectRow], now: i64) -> Option<&EffectRow> {
     let head = pending_rows_seq_order.first()?;
     if head.due <= now {
         Some(head)
@@ -282,10 +274,7 @@ impl Effects {
                         error = %message,
                         "effect dead-lettered after repeated failures"
                     );
-                    return self
-                        .store
-                        .dead_effect(key, generation, message)
-                        .await;
+                    return self.store.dead_effect(key, generation, message).await;
                 }
                 let due = now.saturating_add(backoff.delay_ms(attempts));
                 self.store
@@ -648,11 +637,7 @@ mod tests {
         let mut now = now_ms();
         let mut key = String::new();
         for _ in 0..EFFECT_DEAD_LETTER_FAILURES {
-            let row = effects
-                .claim("delivery", 1, now)
-                .await
-                .unwrap()
-                .remove(0);
+            let row = effects.claim("delivery", 1, now).await.unwrap().remove(0);
             key = row.key.clone();
             now = now.saturating_add(DEFAULT_BACKOFF.delay_ms(row.attempts + 1));
             assert!(effects
@@ -798,11 +783,7 @@ mod tests {
             .unwrap();
         let mut now = now_ms();
         for _ in 0..EFFECT_DEAD_LETTER_FAILURES {
-            let row = effects
-                .claim("delivery", 1, now)
-                .await
-                .unwrap()
-                .remove(0);
+            let row = effects.claim("delivery", 1, now).await.unwrap().remove(0);
             now = now.saturating_add(DEFAULT_BACKOFF.delay_ms(row.attempts + 1));
             effects
                 .fail(

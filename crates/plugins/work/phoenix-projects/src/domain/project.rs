@@ -1,9 +1,10 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectStatus {
+    #[default]
     Active,
     Archived,
 }
@@ -21,12 +22,6 @@ impl ProjectStatus {
             "archived" => Self::Archived,
             _ => Self::Active,
         }
-    }
-}
-
-impl Default for ProjectStatus {
-    fn default() -> Self {
-        Self::Active
     }
 }
 

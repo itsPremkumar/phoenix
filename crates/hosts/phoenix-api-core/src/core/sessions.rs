@@ -71,7 +71,7 @@ async fn list_peers(State(state): State<AppState>) -> Response {
                 .collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -105,7 +105,7 @@ async fn register_peer(
         created_at: String::new(),
     };
     if let Err(error) = state.cross_sessions().register_session_peer(&peer).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     if let Ok(thread_id) = ThreadId::from_str(&body.session_id) {
         let conversations = state
@@ -124,7 +124,7 @@ async fn unregister_peer(State(state): State<AppState>, Path(name): Path<String>
     match state.cross_sessions().unregister_session_peer(&name).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "no such session"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -153,7 +153,10 @@ async fn list_messages(
                     Vec::new()
                 }
             } {
-                match repository.list_session_messages(&peer.session_id, limit).await {
+                match repository
+                    .list_session_messages(&peer.session_id, limit)
+                    .await
+                {
                     Ok(messages) => all.extend(messages),
                     Err(error) => {
                         failure = Some(error);
@@ -190,7 +193,7 @@ async fn list_messages(
                 .collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -212,7 +215,7 @@ async fn decide_message(
         None => {
             return api_error(
                 StatusCode::BAD_REQUEST,
-                &format!(
+                format!(
                     "`{}` is not a decision; use `accept` or `refuse`",
                     body.decision.trim()
                 ),
@@ -231,7 +234,7 @@ async fn decide_message(
     {
         Ok(true) => Json(json!({"id": message_id, "status": status.as_str()})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "no such message"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 

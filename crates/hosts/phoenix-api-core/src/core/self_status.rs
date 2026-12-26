@@ -38,11 +38,19 @@ async fn self_status(
                 Err(error) => {
                     return phoenix_api_kernel::api_error(
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        &error.public_message(),
+                        error.public_message(),
                     );
                 }
             };
-            let recent = match repository.recent_scorecards(5).await { Ok(recent) => recent, Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()); } };
+            let recent = match repository.recent_scorecards(5).await {
+                Ok(recent) => recent,
+                Err(error) => {
+                    return phoenix_api_kernel::api_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        error.public_message(),
+                    );
+                }
+            };
             (efficacy, recent)
         }
         None => (
@@ -66,7 +74,12 @@ async fn self_status(
     let pending_proposals = if state.memory_plugin_available {
         match state.memory.pending_proposals().await {
             Ok(proposals) => proposals,
-            Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()); }
+            Err(error) => {
+                return phoenix_api_kernel::api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    error.public_message(),
+                );
+            }
         }
     } else {
         Vec::new()
@@ -112,7 +125,9 @@ async fn list_thread_scorecards(
             "total": scorecards.len(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+        }
     }
 }
 

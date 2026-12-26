@@ -227,5 +227,3 @@ fn isolated_database_name() -> String {
         .unwrap_or_default();
     format!("letta_test_{}_{nanos}_{sequence}", std::process::id())
 }
-
-

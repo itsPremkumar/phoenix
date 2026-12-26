@@ -57,7 +57,11 @@ async fn health_check() -> Response {
 }
 
 async fn get_generations_summary(State(state): State<EvolutionRouterState>) -> Response {
-    match state.service.generations_summary(SUMMARY_EXPERIMENT_LIMIT).await {
+    match state
+        .service
+        .generations_summary(SUMMARY_EXPERIMENT_LIMIT)
+        .await
+    {
         Ok(summary) => Json(json!({
             "active_candidates": summary.active_candidates,
             "promoted_variants": summary.promoted_variants,
@@ -91,27 +95,20 @@ mod tests {
 
     #[tokio::test]
     async fn bound_generations_summary_returns_real_registry_values() {
-        let repositories = SurrealRepositories::open_isolated(
-            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
-        )
-        .await
-        .expect("the isolated external test store opens");
-        let registry = CandidateRegistry::new(Arc::new(repositories.store_for_owner(
-            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
-        )));
+        let repositories =
+            SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+                .await
+                .expect("the isolated external test store opens");
+        let registry = CandidateRegistry::new(Arc::new(
+            repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+        ));
         let target = EvolutionTarget::new(TargetKind::Prompt, "route");
         registry
             .create_experiment("exp-1", &target, "{}", None, None)
             .await
             .unwrap();
-        let mut candidate = Candidate::proposed(
-            "cand-1",
-            "exp-1",
-            0,
-            TargetKind::Prompt,
-            "route",
-            "a body",
-        );
+        let mut candidate =
+            Candidate::proposed("cand-1", "exp-1", 0, TargetKind::Prompt, "route", "a body");
         candidate.state = CandidateState::Approved;
         registry.store_candidate(&candidate).await.unwrap();
         let service = Arc::new(EvolutionService::new(

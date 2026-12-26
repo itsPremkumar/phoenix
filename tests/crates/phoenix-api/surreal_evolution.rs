@@ -9,7 +9,10 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn evolution_routes_scope_surreal_records_and_keep_sqlite_empty() {
-    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+        .await
+        .unwrap()
+        .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),

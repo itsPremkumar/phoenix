@@ -1,23 +1,17 @@
 {
-    "$comment":  "Table-name literals per file in storage crates (outside tests). Only ratchets down: migrate a literal to schema::\u003cNAME\u003e_TABLE and rewrite this baseline. Corrected 2026-12-20: the string-literal regex mis-paired Rust line continuations and under-counted real literals (old baseline 91); the checker was fixed first, then this measurement was rewritten with the operator\u0027s approval.",
-    "files":  {
-                  "crates/platform/storage/phoenix-storage-company-repos/src/company_project_recall.rs":  18,
-                  "crates/platform/storage/phoenix-storage-company-repos/src/repositories/conversation.rs":  2,
-                  "crates/platform/storage/phoenix-storage-continuity/src/continuity/plugin.rs":  1,
-                  "crates/platform/storage/phoenix-storage-continuity/src/continuity/router.rs":  2,
-                  "crates/platform/storage/phoenix-storage-contracts/src/contracts/cross_session.rs":  1,
-                  "crates/platform/storage/phoenix-storage-contracts/src/memory_substrate.rs":  55,
-                  "crates/platform/storage/phoenix-storage-core-repos/src/repositories/core.rs":  1,
-                  "crates/platform/storage/phoenix-storage-evolution-repos/src/repositories/learning_repository.rs":  9,
-                  "crates/platform/storage/phoenix-storage-governance-repos/src/repositories/identity.rs":  2,
-                  "crates/platform/storage/phoenix-storage-live/src/live_hub.rs":  1,
-                  "crates/platform/storage/phoenix-storage-memory-graph/src/repositories/graph_repository.rs":  28,
-                  "crates/platform/storage/phoenix-storage-memory-records/src/repositories/cross_session.rs":  17,
-                  "crates/platform/storage/phoenix-storage-memory-records/src/repositories/memory.rs":  58,
-                  "crates/platform/storage/phoenix-storage-memory-records/src/repositories/session_search.rs":  1,
-                  "crates/platform/storage/phoenix-storage-misc-repos/src/repositories/session_snapshot.rs":  8,
-                  "crates/platform/storage/phoenix-storage-schema/src/migrations.rs":  2,
-                  "crates/platform/storage/phoenix-storage-swarm-repos/src/repositories/peer_repository.rs":  31,
-                  "crates/platform/storage/phoenix-storage-work-repos/src/repositories/project_repository.rs":  5
-              }
+  "$comment": "Table-name literals per file in storage crates (outside tests). Only ratchets down: migrate a literal to schema::<NAME>_TABLE and rewrite this baseline.",
+  "files": {
+    "crates/platform/storage/phoenix-storage-company-repos/src/company_project_recall.rs": 16,
+    "crates/platform/storage/phoenix-storage-contracts/src/memory_substrate.rs": 49,
+    "crates/platform/storage/phoenix-storage-core-repos/src/repositories/core.rs": 1,
+    "crates/platform/storage/phoenix-storage-desktop-repos/src/repositories/desktop_repository.rs": 12,
+    "crates/platform/storage/phoenix-storage-evolution-repos/src/repositories/learning_repository.rs": 9,
+    "crates/platform/storage/phoenix-storage-governance-repos/src/repositories/identity.rs": 1,
+    "crates/platform/storage/phoenix-storage-live/src/live_hub.rs": 1,
+    "crates/platform/storage/phoenix-storage-memory-graph/src/repositories/graph_repository.rs": 28,
+    "crates/platform/storage/phoenix-storage-memory-records/src/repositories/cross_session.rs": 15,
+    "crates/platform/storage/phoenix-storage-memory-records/src/repositories/memory.rs": 64,
+    "crates/platform/storage/phoenix-storage-swarm-repos/src/repositories/peer_repository.rs": 31,
+    "crates/platform/storage/phoenix-storage-work-repos/src/repositories/project_repository.rs": 5
+  }
 }

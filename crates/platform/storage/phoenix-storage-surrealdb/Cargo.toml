@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-storage-surrealdb"
+publish = false
 version.workspace = true
 description = "The SurrealDB backend for Phoenix: the primary durable store, plus the persistence engine, git shadow checkpoints, attachment store, artifact verification and continuity engine (the former phoenix-persistence, phoenix-checkpoint, phoenix-attachment-store, phoenix-artifact and phoenix-continuity crates)"
 edition = "2021"
@@ -314,3 +315,5 @@ phoenix-surreal-engine = { workspace = true }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 uuid.workspace = true
+
+[lints]

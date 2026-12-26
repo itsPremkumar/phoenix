@@ -955,7 +955,11 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         limit: usize,
     ) -> Result<Vec<GroupMessageRow>> {
         let owner = self.message_owner(group_id).await?;
-        let limit = if limit == usize::MAX { 1_000_000 } else { limit };
+        let limit = if limit == usize::MAX {
+            1_000_000
+        } else {
+            limit
+        };
         // Newest page, returned oldest-first. A bounded read is the tail of the
         // transcript: its last row is the newest message, so a read cursor or
         // "read up to here" marker derived from it points at the latest
@@ -2277,7 +2281,9 @@ mod tests {
 
         let page = repository.list_group_messages("room", 2).await.unwrap();
         assert_eq!(
-            page.iter().map(|message| message.id.as_str()).collect::<Vec<_>>(),
+            page.iter()
+                .map(|message| message.id.as_str())
+                .collect::<Vec<_>>(),
             vec!["m2", "m3"],
             "a bounded read must be the newest page, still oldest-first"
         );

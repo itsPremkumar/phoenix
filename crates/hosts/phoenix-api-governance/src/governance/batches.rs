@@ -109,7 +109,7 @@ async fn create_batch(
         )
             .into_response(),
         Err(error) => {
-            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, error.public_message())
         }
     }
 }
@@ -137,7 +137,7 @@ async fn existing_batch_lifecycle(
         )),
         Err(error) => Err(phoenix_api_kernel::api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &error.public_message(),
+            error.public_message(),
         )),
     }
 }
@@ -169,7 +169,7 @@ async fn admit_delegation(
         Err(error) => {
             return Err(phoenix_api_kernel::api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &error.public_message(),
+                error.public_message(),
             ))
         }
     };
@@ -181,7 +181,7 @@ async fn admit_delegation(
         Err(error) => {
             return Err(phoenix_api_kernel::api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &error.public_message(),
+                error.public_message(),
             ))
         }
     };
@@ -190,7 +190,7 @@ async fn admit_delegation(
         Err(error) => {
             return Err(phoenix_api_kernel::api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &error.public_message(),
+                error.public_message(),
             ))
         }
     };
@@ -311,10 +311,9 @@ async fn list_batches(State(state): State<AppState>, Query(query): Query<BatchQu
             "data": batches.iter().map(batch_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &error.public_message(),
-        ),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+        }
     }
 }
 
@@ -342,10 +341,9 @@ async fn batch_tasks(
             "data": tasks.iter().map(task_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &error.public_message(),
-        ),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+        }
     }
 }
 
@@ -398,10 +396,9 @@ async fn update_batch_task(
         Ok(false) => {
             phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "task not found or not pending")
         }
-        Err(error) => phoenix_api_kernel::api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &error.public_message(),
-        ),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+        }
     }
 }
 
@@ -418,7 +415,7 @@ async fn update_batch_state(
         Ok(true) => Json(json!({"updated": true})).into_response(),
         Ok(false) => phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "batch not found"),
         Err(error) => {
-            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+            phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, error.public_message())
         }
     }
 }

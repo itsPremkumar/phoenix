@@ -1,9 +1,9 @@
 use std::sync::OnceLock;
 
-use icu_properties::CodePointSetData;
 use icu_properties::props::{
     BidiControl, DefaultIgnorableCodePoint, EmojiModifier, ExtendedPictographic, VariationSelector,
 };
+use icu_properties::CodePointSetData;
 use regex::Regex;
 use serde_json::Value;
 
@@ -51,18 +51,15 @@ pub fn hidden_chars(text: &str) -> Vec<(usize, char)> {
                 .position(|&ch| !is_tag(ch))
                 .map_or(chars.len(), |len| index + len);
             let run = chars.get(index..end).unwrap_or_default();
-            let flag = previous == Some('\u{1f3f4}')
-                && run.len() > 1
-                && run.last() == Some(&'\u{e007f}')
-                && run
-                    .get(..run.len() - 1)
-                    .unwrap_or_default()
-                    .iter()
-                    .all(|ch| matches!(ch, '\u{e0030}'..='\u{e0039}' | '\u{e0061}'..='\u{e007a}'));
+            let flag =
+                previous == Some('\u{1f3f4}')
+                    && run.len() > 1
+                    && run.last() == Some(&'\u{e007f}')
+                    && run.get(..run.len() - 1).unwrap_or_default().iter().all(
+                        |ch| matches!(ch, '\u{e0030}'..='\u{e0039}' | '\u{e0061}'..='\u{e007a}'),
+                    );
             if !flag {
-                hidden.extend(
-                    (index..end).filter_map(|at| chars.get(at).map(|ch| (at, *ch))),
-                );
+                hidden.extend((index..end).filter_map(|at| chars.get(at).map(|ch| (at, *ch))));
             }
             index = end;
             continue;
@@ -266,8 +263,16 @@ fn key_spellings(key: &str) -> [String; 2] {
 pub fn is_sensitive_key_name(key: &str) -> bool {
     key_spellings(key).iter().any(|normalized| {
         SENSITIVE_KEY_NAMES.contains(&normalized.as_str())
-            || ["_authorization", "_cookie", "_passwd", "_password", "_secret", "_token"]
-                .iter().any(|suffix| normalized.ends_with(suffix))
+            || [
+                "_authorization",
+                "_cookie",
+                "_passwd",
+                "_password",
+                "_secret",
+                "_token",
+            ]
+            .iter()
+            .any(|suffix| normalized.ends_with(suffix))
             || (normalized.ends_with("_key")
                 && !matches!(normalized.as_str(), "public_key" | "endpoint_key"))
     })

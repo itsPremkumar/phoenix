@@ -12,11 +12,8 @@ axum.workspace = true
 chrono.workspace = true
 phoenix-config.workspace = true
 phoenix-core.workspace = true
-phoenix-models.workspace = true
 phoenix-plugins.workspace = true
 phoenix-plugin-sdk.workspace = true
-phoenix-security.workspace = true
-phoenix-utils.workspace = true
 serde.workspace = true
 sha2.workspace = true
 surrealdb.workspace = true
@@ -35,3 +32,5 @@ serde_json.workspace = true
 tempfile.workspace = true
 
 
+
+[lints]

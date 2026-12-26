@@ -238,4 +238,3 @@ mod linux_tests {
         disable_process_dumping().expect("prctl(PR_SET_DUMPABLE, 0) must succeed");
     }
 }
-

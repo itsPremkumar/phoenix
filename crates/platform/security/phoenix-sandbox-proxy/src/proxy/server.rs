@@ -632,7 +632,13 @@ mod tests {
             assert_eq!(greeting, [0x05, 0x00], "the proxy must accept the greeting");
 
             let host = b"blocked.example";
-            let mut request = vec![0x05, 0x01, 0x00, SOCKS5_DOMAIN, u8::try_from(host.len()).unwrap()];
+            let mut request = vec![
+                0x05,
+                0x01,
+                0x00,
+                SOCKS5_DOMAIN,
+                u8::try_from(host.len()).unwrap(),
+            ];
             request.extend_from_slice(host);
             request.extend_from_slice(&443u16.to_be_bytes());
             stream.write_all(&request).unwrap();

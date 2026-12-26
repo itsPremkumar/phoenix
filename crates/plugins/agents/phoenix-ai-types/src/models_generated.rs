@@ -4543,7 +4543,10 @@ mod tests {
         for model in get_models("phoenix-inference") {
             let Some(crate::types::CompatKind::OpenAiCompletions(compat)) = model.compat_kind()
             else {
-                panic!("phoenix-inference model {} carries a compat object", model.id);
+                panic!(
+                    "phoenix-inference model {} carries a compat object",
+                    model.id
+                );
             };
             assert_ne!(
                 compat.thinking_format,

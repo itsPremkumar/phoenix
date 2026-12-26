@@ -10,7 +10,7 @@
                        {
                            "path":  "phoenix.toml.example",
                            "kind":  "version",
-                           "value":  "4.1.0",
+                           "value":  "4.1.5",
                            "reason":  "example SurrealDB component path in a comment"
                        },
                        {
@@ -34,7 +34,7 @@
                        {
                            "path":  "Cargo.toml",
                            "kind":  "version",
-                           "value":  "4.1.0",
+                           "value":  "4.1.5",
                            "reason":  "workspace surrealdb pin; toolchain_pins_agree asserts it equals config/versions.json"
                        },
                        {
@@ -269,6 +269,30 @@
                            "path":  "tests/qa-gates/gate_self_test.ps1",
                            "reason":  "planted literals are the test",
                            "value":  "*",
+                           "kind":  "version"
+                       },
+                       {
+                           "path":  "scripts/qa/pre-push-gate.mjs",
+                           "reason":  "short space-free Windows Cargo target directory fallback when PHOENIX_TARGET_DIR and CARGO_TARGET_DIR are unset",
+                           "value":  "C:\\\\phx-t",
+                           "kind":  "machine-path"
+                       },
+                       {
+                           "path":  "config/lfm3-omni.provider.json",
+                           "reason":  "default local llama.cpp LFM3-Omni sidecar loopback endpoint",
+                           "value":  "127.0.0.1:9931",
+                           "kind":  "host"
+                       },
+                       {
+                           "path":  "crates/plugins/models/phoenix-model-providers/src/providers/llama_cpp_omni.rs",
+                           "reason":  "default local llama.cpp LFM3-Omni sidecar loopback endpoint",
+                           "value":  "127.0.0.1:9931",
+                           "kind":  "host"
+                       },
+                       {
+                           "path":  "crates/kernel/phoenix-arch-tests/baselines/g5-surrealdb-versions.json",
+                           "reason":  "generated architecture gate baseline (phoenix-arch-gates --update-baselines); records the pinned workspace surrealdb version from Cargo.toml",
+                           "value":  "4.1.5",
                            "kind":  "version"
                        }
                    ]

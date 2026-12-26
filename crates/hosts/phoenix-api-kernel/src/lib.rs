@@ -404,6 +404,15 @@ impl AppState {
         std::sync::Arc::new(phoenix_bot::BotService::new(repository))
     }
 
+    pub fn bot_service_for(&self, owner: &str) -> std::sync::Arc<phoenix_bot::BotService> {
+        let repository = std::sync::Arc::new(
+            phoenix_bot::SurrealBotStore::new(self.bots().scoped_to(owner))
+                .with_config(self.bot_config().scoped_to(owner))
+                .with_messages(self.agent_messages().scoped_to(owner)),
+        );
+        std::sync::Arc::new(phoenix_bot::BotService::new(repository))
+    }
+
     pub fn managed_subagents(
         &self,
     ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::ManagedSubagentRepository> {

@@ -5,7 +5,7 @@ use phoenix_memory::MemoryServiceBinding;
 use phoenix_tools::ToolInvocationGuard;
 use tokio_util::sync::CancellationToken;
 
-use crate::{AgentRunner, AgentTurnOutput, AgentTurnRequest};
+use crate::{AgentRunner, AgentTurnOutput, AgentTurnRequest, TurnExecution};
 
 pub struct ScopedAgentTurnRequest {
     pub turn: AgentTurnRequest,
@@ -220,10 +220,7 @@ impl AgentRunner {
             });
         }
         let _permit = runner.admit_turn()?;
-        let cancellation = request
-            .turn
-            .cancellation
-            .unwrap_or_else(CancellationToken::new);
+        let cancellation = request.turn.cancellation.unwrap_or_default();
         runner
             .runs()
             .create_run_with_parent(
@@ -273,17 +270,17 @@ impl AgentRunner {
                     "agent.budget.max_wall_clock_secs is required for host-scoped turns".into(),
                 )
             })?;
-        let mut execution = Box::pin(runner.execute_turn_inner(
+        let mut execution = Box::pin(runner.execute_turn_inner(TurnExecution {
             thread_id,
-            &request.turn.content,
-            request.turn.attachments,
-            None,
-            cancellation.clone(),
-            None,
-            request.parent_run_id,
-            Some(run_id),
-            true,
-        ));
+            content: &request.turn.content,
+            attachments: request.turn.attachments,
+            task_link: None,
+            cancellation: cancellation.clone(),
+            events: None,
+            parent_run_id: request.parent_run_id,
+            run_id_override: Some(run_id),
+            run_precreated: true,
+        }));
         let result = tokio::select! {
             result = &mut execution => result,
             _ = tokio::time::sleep(Duration::from_secs(deadline_seconds)) => {
@@ -444,7 +441,8 @@ mod tests {
             _spec: &ToolSpec,
         ) -> std::result::Result<(), String> {
             if self.deny
-                || invocation.owner_id.as_deref() != Some("local")
+                || invocation.owner_id.as_deref()
+                    != Some(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
                 || invocation.run_id.is_none()
                 || invocation.thread_id.is_none()
             {

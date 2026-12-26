@@ -84,45 +84,19 @@ macro_rules! id_type {
     };
 }
 
-id_type!(
-    ThreadId, "thr", "thread"
-);
-id_type!(
-    RunId, "run", "run"
-);
-id_type!(
-    GoalId, "goal", "goal"
-);
-id_type!(
-    TaskId, "task", "task"
-);
-id_type!(
-    MessageId, "msg", "message"
-);
-id_type!(
-    MemoryId, "mem", "memory"
-);
-id_type!(
-    AgentId, "agt", "agent"
-);
-id_type!(
-    SwarmId, "swm", "swarm"
-);
-id_type!(
-    AgentMessageId, "amsg", "agent message"
-);
-id_type!(
-    EventId, "evt", "event"
-);
-id_type!(
-    ApprovalId, "apr", "approval"
-);
-id_type!(
-    ArtifactId, "art", "artifact"
-);
-id_type!(
-    AutomationId, "auto", "automation"
-);
+id_type!(ThreadId, "thr", "thread");
+id_type!(RunId, "run", "run");
+id_type!(GoalId, "goal", "goal");
+id_type!(TaskId, "task", "task");
+id_type!(MessageId, "msg", "message");
+id_type!(MemoryId, "mem", "memory");
+id_type!(AgentId, "agt", "agent");
+id_type!(SwarmId, "swm", "swarm");
+id_type!(AgentMessageId, "amsg", "agent message");
+id_type!(EventId, "evt", "event");
+id_type!(ApprovalId, "apr", "approval");
+id_type!(ArtifactId, "art", "artifact");
+id_type!(AutomationId, "auto", "automation");
 
 /// Mint a short, prefixed identifier: `{prefix}-{first `len` hex chars of a UUID v4}`.
 ///
@@ -131,7 +105,12 @@ id_type!(
 /// The `len` characters are taken from `Uuid::simple()` (32 lowercase hex chars).
 #[must_use]
 pub fn short_id(prefix: &str, len: usize) -> String {
-    let hex: String = Uuid::new_v4().simple().to_string().chars().take(len).collect();
+    let hex: String = Uuid::new_v4()
+        .simple()
+        .to_string()
+        .chars()
+        .take(len)
+        .collect();
     format!("{prefix}-{hex}")
 }
 

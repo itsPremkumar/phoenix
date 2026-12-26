@@ -4,12 +4,12 @@ use std::time::{Duration, Instant};
 use ratatui::crossterm::{
     event::{self, Event, KeyCode, KeyModifiers},
     execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::prelude::*;
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
-use phoenix_tui::render::swarm_gallery::{GalleryMember, humanize_age, render_gallery};
+use phoenix_tui::render::swarm_gallery::{humanize_age, render_gallery, GalleryMember};
 
 struct MockWorker {
     name: String,

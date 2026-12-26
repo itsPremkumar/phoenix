@@ -27,9 +27,11 @@ use support::{json as body_json, request_simple as request};
 async fn external_app() -> (Router, SurrealRepositories, String) {
     use phoenix_storage_surrealdb::config::DatabaseSettings;
 
-    let mut settings = DatabaseSettings::default();
-    settings.namespace = "phoenix_test".into();
-    settings.database = format!("api_sentinel_{}", uuid::Uuid::new_v4().simple());
+    let mut settings = DatabaseSettings {
+        namespace: "phoenix_test".into(),
+        database: format!("api_sentinel_{}", uuid::Uuid::new_v4().simple()),
+        ..Default::default()
+    };
     if settings.endpoint.is_none() && settings.path.is_none() {
         settings.endpoint = std::env::var("PHOENIX_SURREAL_ENDPOINT").ok();
         if settings.endpoint.is_none() {
@@ -86,12 +88,7 @@ async fn external_app() -> (Router, SurrealRepositories, String) {
     (app, repositories, database)
 }
 
-async fn seed_escalation(
-    repositories: &SurrealRepositories,
-    id: &str,
-    state: &str,
-    kind: &str,
-) {
+async fn seed_escalation(repositories: &SurrealRepositories, id: &str, state: &str, kind: &str) {
     repositories
         .capability_ledger
         .put(
@@ -182,8 +179,13 @@ async fn the_escalation_list_applies_limit_and_status_and_declares_truncation() 
     assert_eq!(full["returned"], json!(3));
     assert_eq!(full["truncated"], json!(false));
 
-    let bounded =
-        request(&app, "GET", "/api/autonomy/sentinel/escalations?limit=2", None).await;
+    let bounded = request(
+        &app,
+        "GET",
+        "/api/autonomy/sentinel/escalations?limit=2",
+        None,
+    )
+    .await;
     assert_eq!(bounded.status(), StatusCode::OK);
     let bounded = body_json(bounded).await;
     assert_eq!(bounded["limit"], json!(2));
@@ -208,8 +210,13 @@ async fn the_escalation_list_applies_limit_and_status_and_declares_truncation() 
     let rows = open["escalations"].as_array().expect("escalation rows");
     assert!(rows.iter().all(|row| row["state"] == "open"));
 
-    let refused =
-        request(&app, "GET", "/api/autonomy/sentinel/escalations?limit=201", None).await;
+    let refused = request(
+        &app,
+        "GET",
+        "/api/autonomy/sentinel/escalations?limit=201",
+        None,
+    )
+    .await;
     assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
     let refused = body_json(refused).await;
     assert!(refused["error"]

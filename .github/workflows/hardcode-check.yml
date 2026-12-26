@@ -17,11 +17,13 @@ concurrency:
 
 jobs:
   hardcode-check:
-    name: Secret/PII sweep, drift report and frontend types
+    name: Repository safety and type checks
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
         # Guards against the sweep scripts running without a work tree:
         # both use git grep / git ls-files over tracked files.
 
@@ -70,7 +72,19 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File powershell/qa/gates/qa-plugin-format.ps1
 
-      - uses: actions/setup-node@v4
+      - name: PowerShell contract tests (blocking)
+        # The plain-assertion suites exercise scripts without starting Phoenix
+        # or connecting to any configured database endpoint.
+        shell: pwsh
+        run: ./powershell/tests/Run-PowerShellTests.ps1
+
+      - name: PowerShell static analysis (blocking)
+        # PSScriptAnalyzer with a checked-in settings file and a dated ratchet
+        # baseline. New/high-severity violations fail; existing debt is baselined.
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./powershell/qa/gates/check-powershell-lint.ps1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ steps.versions.outputs.node }}
 
@@ -94,6 +108,12 @@ jobs:
         shell: pwsh
         run: ./powershell/qa/gates/check-surrealql.ps1
 
+      - name: DB migration destructive-statement lint (blocking)
+        # Ratchet: existing reviewed destructive migration statements are
+        # allowlisted in config/db-migration-lint-allowlist.json. New
+        # unreviewed DROP/REMOVE/DELETE/TRUNCATE statements fail the job.
+        run: node scripts/qa/db-migration-smoke.mjs --lint --migrations-dir crates/platform/storage/phoenix-storage-schema/migrations --allowlist config/db-migration-lint-allowlist.json
+
       - name: Validate checked-in config files against the generated schema (blocking)
         # The validation rules live in phoenix-config (Rust) and are emitted to
         # qa/config-schema.json; the checked-in artifact is verified by
@@ -102,19 +122,23 @@ jobs:
         # logic is duplicated inside CI and no Rust build is needed here.
         run: node scripts/config-schema-check.mjs
 
-      - name: Model config TOML authority check (blocking)
-        # Single gate for the I1-I10 invariants in
-        # docs/ARCHITECTURE.md §§6 and 8: check-model-config.mjs
-        # validates the TOML authority, generate-model-config.mjs --check enforces
-        # that generated JSON is byte-reproducible, generate-model-rules.mjs --check
-        # proves the checked-in Rust constants still match the invariant spec, and
-        # the node test suite covers the gate's positive and negative controls.
-        # E_PRICE_KEY_COLLISION stays advisory here until operator sign-off.
-        # No -ReportOnly / no continue-on-error: any command failing fails this job.
-        run: |
-          node scripts/model-config/check-model-config.mjs
-          node scripts/model-config/model-config.mjs check
-          node --test tests/qa-gates/model-config.test.mjs
+      - name: Validate model config TOML authority (blocking)
+        run: node scripts/model-config/check-model-config.mjs
+
+      - name: Check generated model config artifacts (blocking)
+        run: node scripts/model-config/generate-model-config.mjs --check
+
+      - name: Check model config invariants (blocking)
+        run: node scripts/model-config/model-config.mjs check
+
+      - name: Check generated model rules (blocking)
+        run: node scripts/model-config/generate-model-rules.mjs --check
+
+      - name: Test model rule generation across checkout line endings (blocking)
+        run: node --test scripts/model-config/generate-model-rules.test.mjs
+
+      - name: Test model config gate positive and negative controls (blocking)
+        run: node --test tests/qa-gates/model-config.test.mjs
 
       - name: Endpoint and version centralization check (blocking)
         # Classifies every host/port and toolchain-version literal against the
@@ -135,6 +159,9 @@ jobs:
         working-directory: frontend
         # Guards against lockfile drift; reproducible, no full test suite.
         run: bun install --frozen-lockfile
+
+      - name: Frontend dependency audit (blocking)
+        run: node scripts/qa/bun-audit.mjs
 
       - name: Typecheck frontend (blocking)
         working-directory: frontend

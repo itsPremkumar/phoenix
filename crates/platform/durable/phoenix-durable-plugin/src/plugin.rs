@@ -60,6 +60,10 @@ fn ensure_durable_storage(kind: &str) -> Result<(), String> {
 }
 
 impl DurablePluginSettings {
+    /// Parse durable plugin settings from a JSON configuration object.
+    ///
+    /// # Errors
+    /// Returns an error string if the JSON value does not match [`DurablePluginSettings`].
     pub fn from_value(value: &serde_json::Value) -> Result<Self, String> {
         serde_json::from_value(value.clone()).map_err(|e| format!("invalid durable settings: {e}"))
     }
@@ -81,6 +85,7 @@ impl DurablePluginSettings {
     }
 
     fn endpoint_with(&self, configured: Option<&str>) -> Result<SurrealEndpoint, String> {
+        const DEFAULT_PATH: &str = "data/phoenix-durable";
         if let Some(url) = self
             .url
             .as_deref()
@@ -94,7 +99,6 @@ impl DurablePluginSettings {
         }
         // Server-first: the durable plugin only joins the shared external
         // SurrealDB service. A file path is not a supported storage endpoint.
-        const DEFAULT_PATH: &str = "data/phoenix-durable";
         if self.path != DEFAULT_PATH && !self.path.trim().is_empty() {
             return Err("local datastore paths are unsupported; configure the external SurrealDB `url` instead".into());
         }
@@ -150,7 +154,17 @@ pub struct DurablePlugin {
     harness: Arc<tokio::sync::Mutex<Option<Arc<Harness>>>>,
 }
 
+impl std::fmt::Debug for DurablePlugin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DurablePlugin")
+            .field("settings", &self.settings)
+            .field("has_model_client", &self.model_client.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 impl DurablePlugin {
+    #[must_use]
     pub fn new(
         settings: DurablePluginSettings,
         model_client: Option<Arc<dyn ModelClient>>,
@@ -166,6 +180,10 @@ impl DurablePlugin {
         self.harness.lock().await.clone()
     }
 
+    /// Return the active durable harness handle.
+    ///
+    /// # Errors
+    /// Returns [`HarnessError::Closed`] if the plugin has not been activated yet.
     pub async fn try_harness(&self) -> Result<Arc<Harness>, HarnessError> {
         self.harness
             .lock()
@@ -270,9 +288,12 @@ impl PhoenixPlugin for DurablePlugin {
 
     async fn deactivate(&self) -> Result<(), String> {
         if let Some(harness) = self.harness.lock().await.as_ref() {
-            let _ = harness
+            if let Err(error) = harness
                 .close(&phoenix_durable_core::Ctx::background())
-                .await;
+                .await
+            {
+                tracing::warn!(%error, "durable harness close returned an error during deactivation");
+            }
         }
         Ok(())
     }
@@ -290,35 +311,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_explicit_url_wins_over_the_shared_endpoint() {
+    fn an_explicit_url_wins_over_the_shared_endpoint() -> Result<(), String> {
         let settings = DurablePluginSettings {
             url: Some("ws://surreal.example:9500".into()),
             ..DurablePluginSettings::default()
         };
-        let endpoint = settings
-            .endpoint_with(Some("ws://other.example:9600"))
-            .expect("explicit url");
+        let endpoint = settings.endpoint_with(Some("ws://other.example:9600"))?;
         assert_eq!(endpoint.as_url(), "ws://surreal.example:9500");
+        Ok(())
     }
 
     #[test]
-    fn the_shared_endpoint_is_used_when_no_url_is_set() {
+    fn the_shared_endpoint_is_used_when_no_url_is_set() -> Result<(), String> {
         let settings = DurablePluginSettings::default();
-        let endpoint = settings
-            .endpoint_with(Some("ws://surreal.example:9500"))
-            .expect("configured endpoint");
+        let endpoint = settings.endpoint_with(Some("ws://surreal.example:9500"))?;
         assert_eq!(endpoint.as_url(), "ws://surreal.example:9500");
+        Ok(())
     }
 
     #[test]
     fn a_missing_endpoint_fails_closed() {
         let settings = DurablePluginSettings::default();
-        let error = settings
-            .endpoint_with(None)
-            .expect_err("no endpoint must not fall back to a guessed URL");
+        let result = settings.endpoint_with(None);
         assert!(
-            error.contains("no SurrealDB endpoint configured"),
-            "{error}"
+            matches!(&result, Err(error) if error.contains("no SurrealDB endpoint configured")),
+            "expected missing-endpoint error, got {result:?}"
         );
     }
 
@@ -328,20 +345,19 @@ mod tests {
             path: "operator-selected-local-path".into(),
             ..DurablePluginSettings::default()
         };
-        let error = settings
-            .endpoint_with(None)
-            .expect_err("durable storage must use the external SurrealDB service");
-        assert!(error.contains("local datastore paths are unsupported"));
+        let result = settings.endpoint_with(None);
+        assert!(
+            matches!(&result, Err(error) if error.contains("local datastore paths are unsupported")),
+            "expected local-path rejection, got {result:?}"
+        );
     }
 
     #[test]
     fn the_memory_backend_is_refused_as_non_durable() {
-        let error = ensure_durable_storage("memory")
-            .expect_err("a memory backend must not satisfy the durable plugin");
-        assert!(error.contains("not durable"), "{error}");
+        let result = ensure_durable_storage("memory");
         assert!(
-            error.contains("surreal"),
-            "the error must name the durable alternative: {error}"
+            matches!(&result, Err(error) if error.contains("not durable") && error.contains("surreal")),
+            "expected non-durable memory rejection naming surreal, got {result:?}"
         );
         assert!(
             ensure_durable_storage(&DurablePluginSettings::default().storage).is_ok(),

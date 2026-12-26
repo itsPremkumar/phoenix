@@ -18,7 +18,7 @@ Yes: a Rust workspace of 167 Phoenix crates (plus 2 vendored crates) with a Reac
 
 ### What database does Phoenix use?
 
-An external SurrealDB server (pinned 4.1.0, `ws://127.0.0.1:8000` by default) is the only durable store. Phoenix never embeds a database engine in-process.
+An external SurrealDB server (pinned 4.1.5, `ws://127.0.0.1:8000` by default) is the only durable store. Phoenix never embeds a database engine in-process.
 
 ### Does Phoenix support multiple agents?
 

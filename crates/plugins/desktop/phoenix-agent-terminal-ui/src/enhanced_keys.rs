@@ -155,30 +155,28 @@ pub(crate) fn enable(out: &mut Stdout) -> Result<()> {
         KITTY_ACTIVE.load(Ordering::SeqCst),
         QUERY_IN_FLIGHT.load(Ordering::SeqCst),
     ) {
-        KittyAction::Probe => {
-            match local_keyboard_capability() {
-                KeyboardCapability::Supported => {
-                    KITTY_PROBED.store(true, Ordering::SeqCst);
-                    record_kitty_supported();
-                    if !KITTY_ACTIVE.load(Ordering::SeqCst) {
-                        for _ in 0..STALE_LEVEL_DRAIN {
-                            write_all(out, POP_KITTY_FLAGS)?;
-                        }
-                        write_all(out, ENABLE_KITTY_FLAGS)?;
-                        KITTY_ACTIVE.store(true, Ordering::SeqCst);
+        KittyAction::Probe => match local_keyboard_capability() {
+            KeyboardCapability::Supported => {
+                KITTY_PROBED.store(true, Ordering::SeqCst);
+                record_kitty_supported();
+                if !KITTY_ACTIVE.load(Ordering::SeqCst) {
+                    for _ in 0..STALE_LEVEL_DRAIN {
+                        write_all(out, POP_KITTY_FLAGS)?;
                     }
-                }
-                KeyboardCapability::Unsupported => {
-                    KITTY_PROBED.store(true, Ordering::SeqCst);
-                }
-                KeyboardCapability::Unknown => {
-                    if !QUERY_IN_FLIGHT.swap(true, Ordering::SeqCst) {
-                        KITTY_PROBED.store(true, Ordering::SeqCst);
-                        spawn_kitty_probe();
-                    }
+                    write_all(out, ENABLE_KITTY_FLAGS)?;
+                    KITTY_ACTIVE.store(true, Ordering::SeqCst);
                 }
             }
-        }
+            KeyboardCapability::Unsupported => {
+                KITTY_PROBED.store(true, Ordering::SeqCst);
+            }
+            KeyboardCapability::Unknown => {
+                if !QUERY_IN_FLIGHT.swap(true, Ordering::SeqCst) {
+                    KITTY_PROBED.store(true, Ordering::SeqCst);
+                    spawn_kitty_probe();
+                }
+            }
+        },
         KittyAction::PushFlags => {
             if !KITTY_ACTIVE.load(Ordering::SeqCst) {
                 for _ in 0..STALE_LEVEL_DRAIN {

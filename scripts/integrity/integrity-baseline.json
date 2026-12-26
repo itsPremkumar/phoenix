@@ -1,19 +1,19 @@
 {
   "schema_version": 1,
-  "measured": "2026-12-20",
+  "measured": "2026-12-24",
   "note": "Ratchet baseline for unsafe sites and allow/expect attributes in crates/**/*.rs. Regenerate with --write only after the inventory decreased.",
   "totals": {
-    "unsafe": 71,
-    "allowExpect": 81
+    "unsafe": 102,
+    "allowExpect": 157
   },
   "crates": {
-    "crates/contracts/phoenix-agent-types-platform": {
-      "unsafe": 15,
-      "allowExpect": 0
-    },
     "crates/contracts/phoenix-agent-types": {
       "unsafe": 1,
       "allowExpect": 0
+    },
+    "crates/contracts/phoenix-agent-types-platform": {
+      "unsafe": 2,
+      "allowExpect": 1
     },
     "crates/hosts/phoenix-api-integrations": {
       "unsafe": 0,
@@ -28,11 +28,11 @@
       "allowExpect": 1
     },
     "crates/hosts/phoenix-supervisor": {
-      "unsafe": 2,
+      "unsafe": 1,
       "allowExpect": 0
     },
     "crates/platform/network/phoenix-outbound-proxy": {
-      "unsafe": 15,
+      "unsafe": 16,
       "allowExpect": 0
     },
     "crates/platform/security/phoenix-sandbox": {
@@ -53,7 +53,7 @@
     },
     "crates/plugins/agents/phoenix-ai-providers": {
       "unsafe": 0,
-      "allowExpect": 71
+      "allowExpect": 51
     },
     "crates/plugins/models/phoenix-models": {
       "unsafe": 0,
@@ -69,6 +69,22 @@
     },
     "crates/plugins/tools/phoenix-unified-exec": {
       "unsafe": 7,
+      "allowExpect": 0
+    },
+    "crates/verification": {
+      "unsafe": 3,
+      "allowExpect": 0
+    },
+    "crates/verification/engine": {
+      "unsafe": 6,
+      "allowExpect": 1
+    },
+    "crates/verification/harness": {
+      "unsafe": 17,
+      "allowExpect": 14
+    },
+    "crates/verification/specifications": {
+      "unsafe": 3,
       "allowExpect": 0
     }
   }

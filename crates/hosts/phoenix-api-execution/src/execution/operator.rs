@@ -154,7 +154,7 @@ impl std::error::Error for PolicyInstallError {}
 /// desktop control session; the API-side policy must start from that same
 /// value instead of [`SafetyPolicy::default`]. The integrator calls this once
 /// at composition time, before the routes serve. The install seeds the
-/// process-wide policy at [`INITIAL_POLICY_REVISION`], leaves the legacy
+/// process-wide policy at `INITIAL_POLICY_REVISION`, leaves the legacy
 /// [`computer::ControlPolicy`] untouched, and never changes a revision that
 /// has already advanced.
 ///

@@ -5,6 +5,7 @@ pub use agent_eye::*;
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
+#[derive(Debug)]
 pub struct AgentEyePlugin {
     manifest: PluginManifest,
 }
@@ -12,6 +13,7 @@ pub struct AgentEyePlugin {
 impl AgentEyePlugin {
     pub const ID: &'static str = "phoenix.agent_eye";
 
+    #[must_use]
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("tools", "observation"));

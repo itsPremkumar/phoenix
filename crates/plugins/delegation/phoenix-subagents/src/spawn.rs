@@ -119,12 +119,12 @@ impl SpawnRequest {
         }
     }
 
-    pub fn as_preset(mut self, preset: impl Into<String>) -> Self {
+    pub fn with_preset(mut self, preset: impl Into<String>) -> Self {
         self.preset = Some(preset.into());
         self
     }
 
-    pub fn as_role(mut self, role: impl Into<String>) -> Self {
+    pub fn with_role(mut self, role: impl Into<String>) -> Self {
         self.role = Some(role.into());
         self
     }
@@ -193,6 +193,12 @@ impl SpawnRequest {
             }
         }
         Ok(())
+    }
+
+    #[doc(hidden)]
+    pub fn parameters_push(mut self, name: impl Into<String>, value: serde_json::Value) -> Self {
+        self.parameters.insert(name.into(), value);
+        self
     }
 }
 
@@ -428,8 +434,10 @@ mod tests {
 
     #[test]
     fn usage_checks_the_step_budget() {
-        let mut usage = Usage::default();
-        usage.steps = 10;
+        let usage = Usage {
+            steps: 10,
+            ..Usage::default()
+        };
         assert!(usage.within_step_budget(&Budget::with_steps(10)));
         assert!(!usage.within_step_budget(&Budget::with_steps(9)));
         assert!(usage.within_step_budget(&Budget::default()));
@@ -445,13 +453,5 @@ mod tests {
         let json = serde_json::to_value(&image).unwrap();
         assert_eq!(json["kind"], "url");
         assert_eq!(json["media_type"], "image/png");
-    }
-}
-
-impl SpawnRequest {
-    #[doc(hidden)]
-    pub fn parameters_push(mut self, name: impl Into<String>, value: serde_json::Value) -> Self {
-        self.parameters.insert(name.into(), value);
-        self
     }
 }

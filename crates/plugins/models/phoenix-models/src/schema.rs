@@ -184,27 +184,25 @@ fn normalize_node(
                     }
                 }
             }
-            "additionalProperties" => {
-                match value {
-                    Value::Bool(false) => {
-                        report.dropped_strictness += 1;
-                        report
-                            .removed_keywords
-                            .insert("additionalProperties".into());
-                    }
-                    Value::Bool(true) => {
-                        report
-                            .removed_keywords
-                            .insert("additionalProperties".into());
-                    }
-                    other => {
-                        result.insert(
-                            key.clone(),
-                            normalize_node(other, root, provider, report, budget, depth + 1),
-                        );
-                    }
+            "additionalProperties" => match value {
+                Value::Bool(false) => {
+                    report.dropped_strictness += 1;
+                    report
+                        .removed_keywords
+                        .insert("additionalProperties".into());
                 }
-            }
+                Value::Bool(true) => {
+                    report
+                        .removed_keywords
+                        .insert("additionalProperties".into());
+                }
+                other => {
+                    result.insert(
+                        key.clone(),
+                        normalize_node(other, root, provider, report, budget, depth + 1),
+                    );
+                }
+            },
             "required" | "description" | "enum" | "const" | "default" | "minimum" | "maximum"
             | "exclusiveMinimum" | "exclusiveMaximum" | "minLength" | "maxLength" | "pattern"
             | "minItems" | "maxItems" | "uniqueItems" | "format" | "nullable" => {
@@ -317,9 +315,7 @@ fn merge_branches(branches: &[Map<String, Value>]) -> Option<Map<String, Value>>
 fn union_type(branches: &[Map<String, Value>]) -> Option<Value> {
     let mut kind: Option<Value> = None;
     for branch in branches {
-        let Some(candidate) = branch.get("type") else {
-            return None;
-        };
+        let candidate = branch.get("type")?;
         match &kind {
             None => kind = Some(candidate.clone()),
             Some(existing) if existing == candidate => {}

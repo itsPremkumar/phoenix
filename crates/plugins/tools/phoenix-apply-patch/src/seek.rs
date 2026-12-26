@@ -23,32 +23,41 @@ pub(crate) fn seek_sequence(
         }
     }
     for index in search_start..=last_start {
-        if lines.get(index..index + pattern.len()).is_some_and(|window| {
-            window
-                .iter()
-                .zip(pattern)
-                .all(|(line, pat)| line.trim_end() == pat.trim_end())
-        }) {
+        if lines
+            .get(index..index + pattern.len())
+            .is_some_and(|window| {
+                window
+                    .iter()
+                    .zip(pattern)
+                    .all(|(line, pat)| line.trim_end() == pat.trim_end())
+            })
+        {
             return Some(index);
         }
     }
     for index in search_start..=last_start {
-        if lines.get(index..index + pattern.len()).is_some_and(|window| {
-            window
-                .iter()
-                .zip(pattern)
-                .all(|(line, pat)| line.trim() == pat.trim())
-        }) {
+        if lines
+            .get(index..index + pattern.len())
+            .is_some_and(|window| {
+                window
+                    .iter()
+                    .zip(pattern)
+                    .all(|(line, pat)| line.trim() == pat.trim())
+            })
+        {
             return Some(index);
         }
     }
     for index in search_start..=last_start {
-        if lines.get(index..index + pattern.len()).is_some_and(|window| {
-            window
-                .iter()
-                .zip(pattern)
-                .all(|(line, pat)| normalise(line) == normalise(pat))
-        }) {
+        if lines
+            .get(index..index + pattern.len())
+            .is_some_and(|window| {
+                window
+                    .iter()
+                    .zip(pattern)
+                    .all(|(line, pat)| normalise(line) == normalise(pat))
+            })
+        {
             return Some(index);
         }
     }

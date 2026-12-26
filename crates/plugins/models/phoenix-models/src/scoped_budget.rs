@@ -352,7 +352,10 @@ mod tests {
         let request = ChatRequest::new("priced", Vec::new());
         let response = router.complete(&request).await.unwrap();
         assert_eq!(
-            response.usage.expect("the priced provider reported usage").cost_usd(),
+            response
+                .usage
+                .expect("the priced provider reported usage")
+                .cost_usd(),
             Some(0.000005)
         );
         let mut stream = router.stream(request).await.unwrap();

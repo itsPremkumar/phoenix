@@ -323,11 +323,16 @@ async fn evaluate_action(
     Json(body): Json<EvaluateRequest>,
 ) -> Response {
     if body.action.trim().is_empty() {
-        return phoenix_api_kernel::api_error(StatusCode::UNPROCESSABLE_ENTITY, "action must not be empty");
+        return phoenix_api_kernel::api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "action must not be empty",
+        );
     }
     let policies = match read_policies(&state, &owner_of(&principal)).await {
         Ok(policies) => policies,
-        Err(error) => return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
+        Err(error) => {
+            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error)
+        }
     };
     Json(classify(
         &body.action,
@@ -338,7 +343,10 @@ async fn evaluate_action(
     .into_response()
 }
 
-async fn list_policies(State(state): State<AppState>, principal: phoenix_api_kernel::Principal) -> Response {
+async fn list_policies(
+    State(state): State<AppState>,
+    principal: phoenix_api_kernel::Principal,
+) -> Response {
     match read_policies(&state, &owner_of(&principal)).await {
         Ok(policies) => Json(json!({ "policies": policies })).into_response(),
         Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
@@ -384,7 +392,9 @@ async fn add_policy(
     let _guard = POLICY_DOCUMENT_LOCK.lock().await;
     let mut policies = match read_policies(&state, &owner).await {
         Ok(policies) => policies,
-        Err(error) => return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
+        Err(error) => {
+            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error)
+        }
     };
     let policy = PolicyRow {
         policy_id: format!("pol-{}", short_id()),
@@ -411,7 +421,9 @@ async fn remove_policy(
     let _guard = POLICY_DOCUMENT_LOCK.lock().await;
     let mut policies = match read_policies(&state, &owner).await {
         Ok(policies) => policies,
-        Err(error) => return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
+        Err(error) => {
+            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error)
+        }
     };
     let before = policies.len();
     policies.retain(|policy| policy.policy_id != policy_id);
@@ -459,7 +471,9 @@ async fn create_approval(
     let _guard = APPROVAL_DOCUMENT_LOCK.lock().await;
     let mut approvals = match read_approvals(&state, &owner).await {
         Ok(approvals) => approvals,
-        Err(error) => return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
+        Err(error) => {
+            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error)
+        }
     };
     let request = PolicyApprovalRow {
         request_id: format!("ap-{}", short_id()),
@@ -485,7 +499,9 @@ async fn list_approvals(
 ) -> Response {
     let approvals = match read_approvals(&state, &owner_of(&principal)).await {
         Ok(approvals) => approvals,
-        Err(error) => return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
+        Err(error) => {
+            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error)
+        }
     };
     let rows: Vec<PolicyApprovalRow> = match query.status.as_deref() {
         Some(status) if !status.is_empty() => approvals
@@ -523,7 +539,9 @@ async fn decide_approval(
     let _guard = APPROVAL_DOCUMENT_LOCK.lock().await;
     let mut approvals = match read_approvals(&state, &owner).await {
         Ok(approvals) => approvals,
-        Err(error) => return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
+        Err(error) => {
+            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error)
+        }
     };
     let Some(row) = approvals
         .iter_mut()

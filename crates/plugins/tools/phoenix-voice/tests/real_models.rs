@@ -21,10 +21,8 @@ fn speaks_and_understands_its_own_audio() {
     let transcriber =
         SherpaTranscriber::new(models.stt.as_ref().expect("stt files"), 2).expect("stt engine");
 
-    let output = std::env::temp_dir().join(format!(
-        "phoenix-real-speech-{}.wav",
-        std::process::id()
-    ));
+    let output =
+        std::env::temp_dir().join(format!("phoenix-real-speech-{}.wav", std::process::id()));
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
 
     let tts_config = TtsConfig {
@@ -33,11 +31,7 @@ fn speaks_and_understands_its_own_audio() {
         ..TtsConfig::default()
     };
     runtime
-        .block_on(synthesizer.synthesize(
-            "Hello, this is Phoenix speaking.",
-            &output,
-            &tts_config,
-        ))
+        .block_on(synthesizer.synthesize("Hello, this is Phoenix speaking.", &output, &tts_config))
         .expect("synthesize");
     let bytes = std::fs::metadata(&output).expect("written audio").len();
     assert!(

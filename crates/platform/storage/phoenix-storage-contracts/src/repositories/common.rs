@@ -159,9 +159,7 @@ pub fn conflict_retry_decision(
             "retry budget exhausted for {operation}: {error}"
         )));
     }
-    RetryDecision::RetryAfter(std::time::Duration::from_millis(
-        10u64 << attempt.min(6),
-    ))
+    RetryDecision::RetryAfter(std::time::Duration::from_millis(10u64 << attempt.min(6)))
 }
 
 #[cfg(test)]

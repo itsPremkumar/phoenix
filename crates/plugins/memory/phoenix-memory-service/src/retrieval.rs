@@ -97,8 +97,6 @@ impl Reranker for TrustReranker {
 
 pub use phoenix_memory_types::embedder::{embedder_for, HashingEmbedder, NullEmbedder};
 
-
-
 pub fn match_expression(query: &str) -> Option<String> {
     let terms: Vec<String> = query
         .split(|character: char| !character.is_alphanumeric())
@@ -283,7 +281,7 @@ impl HybridRetriever {
                     if candidate.embedding.len() != query_vector.len() {
                         return None;
                     }
-                    let similarity = cosine(&query_vector, &candidate.embedding).max(0.0);
+                    let similarity = cosine(query_vector, &candidate.embedding).max(0.0);
                     Some((candidate.row.id, similarity))
                 })
                 .filter(|(_, similarity)| *similarity > 0.05)

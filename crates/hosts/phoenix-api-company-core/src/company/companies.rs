@@ -393,13 +393,13 @@ async fn load_stored_company(
             format!("Company '{key}' not found."),
         ));
     };
-    if let Some(row_owner) = row.owner_id.as_deref().filter(|value| !value.is_empty()) {
-        if row_owner != owner {
-            return Err(fail(
-                StatusCode::NOT_FOUND,
-                format!("Company '{key}' not found."),
-            ));
-        }
+    if let Some(row_owner) = row.owner_id.as_deref().filter(|value| !value.is_empty())
+        && row_owner != owner
+    {
+        return Err(fail(
+            StatusCode::NOT_FOUND,
+            format!("Company '{key}' not found."),
+        ));
     }
     if let Some(doc) = state
         .company_os()
@@ -537,7 +537,7 @@ async fn existing_bot_profile(state: &AppState, planned: &Planned) -> Result<(),
             false,
         ));
     }
-    match state.store.get_bot_by_name(&handle).await {
+    match state.bots().get_bot_by_name(&handle).await {
         Ok(Some(bot)) if bot.state != "archived" => Ok(()),
         Ok(Some(_)) => Err(hire_outcome(
             &handle,
@@ -625,7 +625,7 @@ async fn hire_into(state: &AppState, doc: &mut CompanyDoc, planned: &Planned) ->
 
     let handle = planned.handle.trim().to_lowercase();
     match existing_bot_profile(state, planned).await {
-        Err(outcome) => return outcome,
+        Err(outcome) => outcome,
         Ok(()) => {
             if doc.employment(&handle).is_some() {
                 return hire_outcome(
@@ -655,27 +655,28 @@ async fn hire_into(state: &AppState, doc: &mut CompanyDoc, planned: &Planned) ->
                     notes: String::new(),
                 });
             }
-            if let Some(unit) = doc.units.iter_mut().find(|unit| unit.unit_id == unit_id) {
-                if unit.lead_agent_handle.is_none() {
-                    unit.lead_agent_handle = Some(handle.clone());
-                }
+            if let Some(unit) = doc.units.iter_mut().find(|unit| unit.unit_id == unit_id)
+                && unit.lead_agent_handle.is_none()
+            {
+                unit.lead_agent_handle = Some(handle.clone());
             }
-            return hire_outcome(
+            hire_outcome(
                 &handle,
                 true,
                 true,
                 "Assigned the existing bot profile.",
                 false,
-            );
+            )
         }
     }
 }
 
 async fn workforce_drift(state: &AppState, doc: &CompanyDoc) -> Result<Value, RouteError> {
+    let bots_repo = state.bots();
     let mut missing_profiles: Vec<String> = Vec::new();
     let mut status_counts = Map::new();
     for employment in &doc.employments {
-        match state.store.get_bot_by_name(&employment.agent_handle).await {
+        match bots_repo.get_bot_by_name(&employment.agent_handle).await {
             Ok(Some(bot)) => {
                 let entry = status_counts
                     .entry(bot.state.clone())
@@ -698,8 +699,7 @@ async fn workforce_drift(state: &AppState, doc: &CompanyDoc) -> Result<Value, Ro
         .iter()
         .map(|employment| employment.agent_handle.trim().to_lowercase())
         .collect();
-    let bots = state
-        .store
+    let bots = bots_repo
         .list_bots(None, None, 500)
         .await
         .map_err(|error| {
@@ -763,7 +763,7 @@ async fn employee_detail(
             format!("'{handle}' is not an employee of this company."),
         ));
     };
-    let profile = match state.store.get_bot_by_name(&employment.agent_handle).await {
+    let profile = match state.bots().get_bot_by_name(&employment.agent_handle).await {
         Ok(bot) => bot.as_ref().map(bot_profile),
         Err(error) => {
             return respond(fail(
@@ -1048,7 +1048,7 @@ fn org_chart(doc: &CompanyDoc) -> Value {
                 "unit_name": unit.map(|unit| unit.name.clone()),
                 "role_title": role.map(|role| role.title.clone()),
                 "clearance": role.map(|role| role.clearance.clone()),
-                "decision_authority": role.map(|role| role.decision_authority.clone()).unwrap_or_else(Vec::new),
+                "decision_authority": role.map(|role| role.decision_authority.clone()).unwrap_or_default(),
             })
         })
         .collect();
@@ -1109,15 +1109,15 @@ async fn pre_tick_gate(state: &AppState, doc: &CompanyDoc) -> Option<(String, St
                 .to_string(),
         ));
     };
-    if let Some(spent) = doc.cost.spent_today_usd {
-        if spent >= ceiling {
-            return Some((
-                "budget_exhausted".to_string(),
-                format!(
-                    "Today's measured spend ${spent:.4} has reached the ${ceiling:.4} daily ceiling."
-                ),
-            ));
-        }
+    if let Some(spent) = doc.cost.spent_today_usd
+        && spent >= ceiling
+    {
+        return Some((
+            "budget_exhausted".to_string(),
+            format!(
+                "Today's measured spend ${spent:.4} has reached the ${ceiling:.4} daily ceiling."
+            ),
+        ));
     }
     let tolerance = doc.loop_policy.no_progress_tolerance.max(1);
     if doc.consecutive_no_progress_ticks >= tolerance {
@@ -1564,10 +1564,10 @@ fn refresh_objectives(doc: &mut CompanyDoc) {
         if !objective.key_results.is_empty()
             && objective.key_results.iter().all(|kr| kr.current.is_some())
         {
-            if let Some(progress) = objective.progress_percent() {
-                if progress < 20.0 {
-                    objective.status = "at_risk".to_string();
-                }
+            if let Some(progress) = objective.progress_percent()
+                && progress < 20.0
+            {
+                objective.status = "at_risk".to_string();
             }
         } else if blocked > 0 && doc.work_items.is_empty() {
             objective.status = "at_risk".to_string();
@@ -2432,10 +2432,14 @@ async fn run_tick(
     let delta = TickDocDelta::between(&tick_base, &doc, tick_outcomes, verified);
     let saved = match state
         .store
-        .mutate_company_doc(&owner, &doc.company_id, |stored| -> phoenix_core::Result<()> {
-            delta.apply_to(stored);
-            Ok(())
-        })
+        .mutate_company_doc(
+            &owner,
+            &doc.company_id,
+            |stored| -> phoenix_core::Result<()> {
+                delta.apply_to(stored);
+                Ok(())
+            },
+        )
         .await
     {
         Ok((document, ())) => document,

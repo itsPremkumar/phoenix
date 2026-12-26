@@ -6,8 +6,12 @@ use super::{
 #[derive(Debug, Clone, PartialEq)]
 pub enum TurnUpdate {
     TurnStarted,
-    SessionInfoChanged { name: Option<String> },
-    ServiceTierChanged { tier: String },
+    SessionInfoChanged {
+        name: Option<String>,
+    },
+    ServiceTierChanged {
+        tier: String,
+    },
     UserMessage(String),
     AssistantMessage {
         message: Value,
@@ -28,7 +32,9 @@ pub enum TurnUpdate {
         result: Value,
         is_error: bool,
     },
-    TurnEnded { error: Option<String> },
+    TurnEnded {
+        error: Option<String>,
+    },
     CustomRow(ChatEntry),
     AutoRetryStart {
         attempt: u32,
@@ -73,7 +79,9 @@ pub enum TurnUpdate {
         transient: bool,
         run_id: Option<String>,
     },
-    BashOutput { chunk: String },
+    BashOutput {
+        chunk: String,
+    },
     BashEnd {
         exit_code: Option<i64>,
         cancelled: bool,

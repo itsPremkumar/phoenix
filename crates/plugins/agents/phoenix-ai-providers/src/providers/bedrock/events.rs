@@ -403,8 +403,14 @@ fn handle_metadata(
         .get("usage")
         .filter(|usage| usage_guard::usage_has_any_field(usage, USAGE_FIELDS))
     {
-        let input = usage.get("inputTokens").and_then(Value::as_u64).unwrap_or(0);
-        let output_tokens = usage.get("outputTokens").and_then(Value::as_u64).unwrap_or(0);
+        let input = usage
+            .get("inputTokens")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let output_tokens = usage
+            .get("outputTokens")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
         let cache_read = usage
             .get("cacheReadInputTokens")
             .and_then(Value::as_u64)
@@ -512,7 +518,10 @@ mod tests {
             &model.id,
         );
         handle_metadata(&json!({"usage": {}}), &model, &mut output, None);
-        assert!(!output.usage.was_reported(), "no known usage field was present");
+        assert!(
+            !output.usage.was_reported(),
+            "no known usage field was present"
+        );
 
         handle_metadata(
             &json!({"usage": {"cacheReadInputTokens": 7}}),

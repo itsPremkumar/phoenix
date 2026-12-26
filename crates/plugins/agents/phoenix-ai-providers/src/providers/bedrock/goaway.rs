@@ -60,8 +60,9 @@ impl GoAwayTracker {
             let consumed = rest.get(..take).unwrap_or_default();
             if self.tracking_goaway && self.goaway_prefix.len() < 8 {
                 let need = 8 - self.goaway_prefix.len();
-                self.goaway_prefix
-                    .extend_from_slice(consumed.get(..consumed.len().min(need)).unwrap_or_default());
+                self.goaway_prefix.extend_from_slice(
+                    consumed.get(..consumed.len().min(need)).unwrap_or_default(),
+                );
                 if self.goaway_prefix.len() == 8 {
                     self.last_goaway_code = self
                         .goaway_prefix

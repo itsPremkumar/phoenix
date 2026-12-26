@@ -1265,7 +1265,8 @@ mod tests {
         let mut delivered = 0;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         while tokio::time::Instant::now() < deadline {
-            let Ok(Some(ev)) = tokio::time::timeout(Duration::from_secs(1), out.recv()).await else {
+            let Ok(Some(ev)) = tokio::time::timeout(Duration::from_secs(1), out.recv()).await
+            else {
                 break;
             };
             delivered += 1;

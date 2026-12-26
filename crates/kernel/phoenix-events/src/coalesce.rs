@@ -11,7 +11,10 @@ pub enum Edge {
 }
 
 impl Edge {
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up")]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "public API; by-value change ripples across the workspace and is tracked as a follow-up"
+    )]
     #[must_use]
     pub fn is_flushable(&self) -> bool {
         matches!(self, Edge::Gate | Edge::Terminal)

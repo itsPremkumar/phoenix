@@ -224,10 +224,9 @@ impl State {
             .get_or_try_init(|| async {
                 // There is no embedded engine: use the configured SurrealDB
                 // service and fail closed when none is configured.
-                let config = substrate_config_from(
-                    storage_backend::config::DatabaseSettings::default(),
-                )
-                .map_err(failed)?;
+                let config =
+                    substrate_config_from(storage_backend::config::DatabaseSettings::default())
+                        .map_err(failed)?;
                 let engine = storage_backend::engine::SurrealEngine::open(&config)
                     .await
                     .map_err(failed)?;

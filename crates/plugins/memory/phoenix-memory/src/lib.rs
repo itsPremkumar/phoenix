@@ -81,9 +81,10 @@ pub use retrieval::{
 };
 pub use sentinel::{RepairReport, Sentinel};
 pub use service::{
-    cosine, render_tree, truncate_utf8, try_row_to_item, Embedder, MemoryContext, MemoryItem,
-    MemoryKind, MemoryRelation, MemoryService, MemorySummary, MemorySummaryWrite, MemoryTreeNode,
-    MemoryWrite, PendingMemoryProposal, SearchHit, TreeLevel, MAX_TREE_DEPTH, MAX_TREE_ITEMS,
+    cosine, render_tree, truncate_utf8, try_row_to_item, Embedder, MemoryAddInput, MemoryContext,
+    MemoryItem, MemoryKind, MemoryRelation, MemoryService, MemorySummary, MemorySummaryWrite,
+    MemoryTreeNode, MemoryWrite, PendingMemoryProposal, SearchHit, StageProposalInput, TreeLevel,
+    MAX_TREE_DEPTH, MAX_TREE_ITEMS,
 };
 pub use summarize::{ExtractiveSummarizer, ModelSummarizer, Summarizer, SummaryService, Turn};
 pub use types::MemoryType;

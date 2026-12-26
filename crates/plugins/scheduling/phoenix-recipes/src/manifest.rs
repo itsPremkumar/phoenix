@@ -220,9 +220,16 @@ impl RetryConfig {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SuccessCheck {
     #[serde(alias = "shell")]
-    Shell { command: String },
-    FileExists { path: String },
-    FileContains { path: String, text: String },
+    Shell {
+        command: String,
+    },
+    FileExists {
+        path: String,
+    },
+    FileContains {
+        path: String,
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1,5 +1,7 @@
 use crate::event_stream::{AssistantMessageEvent, AssistantMessageEventWriter};
-use crate::types::{done_reason, error_reason, AssistantMessage, CacheRetention, Model, StopReason};
+use crate::types::{
+    done_reason, error_reason, AssistantMessage, CacheRetention, Model, StopReason,
+};
 use crate::utils_inner::stream_failure::{
     format_stream_failure_message, record_stream_failure, ProviderError,
 };
@@ -60,7 +62,11 @@ pub(crate) fn finish_assistant_stream(
                 StopReason::Error
             };
             output.error_message = Some(format_stream_failure_message(&error));
-            record_stream_failure((&model.provider, &model.id, &model.api), &mut output, &error);
+            record_stream_failure(
+                (&model.provider, &model.id, &model.api),
+                &mut output,
+                &error,
+            );
             writer.push(AssistantMessageEvent::Error {
                 reason: error_reason(output.stop_reason),
                 error: output.clone(),

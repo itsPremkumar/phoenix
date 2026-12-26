@@ -21,10 +21,10 @@ pub struct InvalidConversation {
 }
 
 impl Conversation {
-/// # Errors
-///
-/// Returns [`InvalidConversation`] when the messages need repair; the error
-/// carries the issue list and the original conversation.
+    /// # Errors
+    ///
+    /// Returns [`InvalidConversation`] when the messages need repair; the error
+    /// carries the issue list and the original conversation.
     pub fn new<I>(messages: I) -> Result<Self, InvalidConversation>
     where
         I: IntoIterator<Item = Message>,
@@ -758,11 +758,7 @@ mod tests {
             let messages = Conversation::new_unvalidated(all_messages.get(..i).unwrap().to_vec());
             if messages.last().unwrap().role == Role::User {
                 let (fixed, issues) = fix_conversation(&messages);
-                assert_eq!(
-                    fixed.len(),
-                    messages.len(),
-                    "Step {i}: Length should match"
-                );
+                assert_eq!(fixed.len(), messages.len(), "Step {i}: Length should match");
                 assert!(
                     issues.is_empty(),
                     "Step {i}: Should have no issues, but found: {issues:?}"
@@ -1161,12 +1157,14 @@ mod tests {
         let projected = conversation.agent_visible_messages();
 
         assert_eq!(projected.len(), 1);
-        assert_eq!(projected.first().unwrap().as_concat_text(), "shared with agent");
+        assert_eq!(
+            projected.first().unwrap().as_concat_text(),
+            "shared with agent"
+        );
     }
 
     #[test]
     fn test_agent_visible_non_visible_message_ordering_with_fixes() {
-
         let mut msg1_user = Message::user().with_text("First user message");
         msg1_user.metadata.agent_visible = true;
 
@@ -1418,10 +1416,8 @@ mod tests {
                     "search_1",
                     Ok(CallToolRequestParams::new("search").with_arguments(object!({}))),
                 ),
-            Message::user().with_tool_response(
-                "search_1",
-                Ok(rmcp::model::CallToolResult::success(vec![])),
-            ),
+            Message::user()
+                .with_tool_response("search_1", Ok(rmcp::model::CallToolResult::success(vec![]))),
             Message::user().with_text("Thanks!"),
         ];
 
@@ -1435,21 +1431,20 @@ mod tests {
             .messages()
             .iter()
             .find(|m| {
-                m.content.iter().any(|c| {
-                    matches!(
-                        c,
-                        MessageContentBlock::ToolResponse(_)
-                    )
-                })
+                m.content
+                    .iter()
+                    .any(|c| matches!(c, MessageContentBlock::ToolResponse(_)))
             })
             .expect("Should have a tool response message");
 
-        if let MessageContentBlock::ToolResponse(resp) =
-            &tool_response_msg.content.first().unwrap()
+        if let MessageContentBlock::ToolResponse(resp) = &tool_response_msg.content.first().unwrap()
         {
             if let Ok(result) = &resp.tool_result {
                 assert!(!result.content.is_empty(), "Content should not be empty");
-                let text = result.content.first().unwrap()
+                let text = result
+                    .content
+                    .first()
+                    .unwrap()
                     .as_text()
                     .expect("Should be text content")
                     .text
@@ -1506,7 +1501,10 @@ mod tests {
         assert_eq!(fixed_messages.get(1).unwrap().as_concat_text(), "Non-vis A");
         assert!(!fixed_messages.get(1).unwrap().metadata.agent_visible);
 
-        assert_eq!(fixed_messages.get(2).unwrap().as_concat_text(), "Assistant 1");
+        assert_eq!(
+            fixed_messages.get(2).unwrap().as_concat_text(),
+            "Assistant 1"
+        );
         assert!(fixed_messages.get(2).unwrap().metadata.agent_visible);
 
         assert_eq!(fixed_messages.get(3).unwrap().as_concat_text(), "Non-vis B");
@@ -1611,7 +1609,9 @@ mod tests {
         );
 
         let fixed_messages = fixed.messages();
-        let thinking_count = fixed_messages.get(1).unwrap()
+        let thinking_count = fixed_messages
+            .get(1)
+            .unwrap()
             .content
             .iter()
             .filter(|c| {
@@ -1724,7 +1724,9 @@ mod tests {
         assert_eq!(total_tool_requests, 2, "both tool calls must be preserved");
 
         assert!(
-            fixed_messages.get(1).unwrap()
+            fixed_messages
+                .get(1)
+                .unwrap()
                 .content
                 .iter()
                 .any(|c| matches!(c, MessageContentBlock::Thinking(_))),
@@ -1775,8 +1777,17 @@ mod tests {
         conv.push(limited);
 
         assert_eq!(conv.messages().len(), 1);
-        assert!(conv.messages().first().unwrap().metadata.output_token_limit_reached);
-        assert_eq!(conv.messages().first().unwrap().metadata.inference, Some(inference));
+        assert!(
+            conv.messages()
+                .first()
+                .unwrap()
+                .metadata
+                .output_token_limit_reached
+        );
+        assert_eq!(
+            conv.messages().first().unwrap().metadata.inference,
+            Some(inference)
+        );
     }
 
     #[test]
@@ -1906,7 +1917,11 @@ mod tests {
 
         let content = &conv.messages().first().unwrap().content;
         assert_eq!(content.len(), 3);
-        match (&content.first().unwrap(), &content.get(1).unwrap(), &content.get(2).unwrap()) {
+        match (
+            &content.first().unwrap(),
+            &content.get(1).unwrap(),
+            &content.get(2).unwrap(),
+        ) {
             (
                 MessageContentBlock::Thinking(a),
                 MessageContentBlock::Thinking(b),

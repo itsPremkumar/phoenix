@@ -31,6 +31,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 uuid = { version = "1", features = ["v4"] }
 
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1"
+
 [[bin]]
 name = "phoenix-tui-replay"
 path = "./src/bin/phoenix-tui-replay.rs"
@@ -39,3 +42,5 @@ path = "./src/bin/phoenix-tui-replay.rs"
 tempfile = "3"
 proptest = "1"
 vt100 = "0.18"
+
+[lints]

@@ -277,15 +277,13 @@ fn drain_turn_events(app: &mut App, events: Option<&mut TuiEventStream>) {
             }
             TuiStreamEvent::ToolCallCompleted { tool, output, .. } => {
                 let detail = output.lines().next().unwrap_or("").to_string();
-                if let Some(row) = app
+                if let Some(Row::Tool { detail: d, .. }) = app
                     .rows
                     .iter_mut()
                     .rev()
                     .find(|row| matches!(row, Row::Tool { name, .. } if *name == tool))
                 {
-                    if let Row::Tool { detail: d, .. } = row {
-                        *d = detail;
-                    }
+                    *d = detail;
                 }
                 if tool == "update_plan" && !output.is_empty() {
                     app.rows.push(Row::Plan(output));
@@ -389,13 +387,6 @@ mod tests {
     }
 
     impl FakeSession {
-        fn with_events(events: Vec<TuiStreamEvent>) -> Self {
-            Self {
-                stream_events: Mutex::new(events.into()),
-                ..Self::default()
-            }
-        }
-
         fn set_run_state(&self, state: TuiRunState) {
             *self.run_state.lock().unwrap() = Some(state);
         }

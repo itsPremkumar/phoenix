@@ -8,21 +8,21 @@ const MAX_EXCEL_COLUMNS: u32 = 16_384;
 const MAX_RANGE_CELLS: u64 = 100_000;
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct WorksheetInfo {
+pub(super) struct WorksheetInfo {
     name: String,
     index: usize,
-    column_count: usize,
-    row_count: usize,
+    column_count: u32,
+    row_count: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct CellValue {
+pub(super) struct CellValue {
     value: String,
     formula: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct RangeData {
+pub(super) struct RangeData {
     start_row: u32,
     end_row: u32,
     start_col: u32,
@@ -30,21 +30,21 @@ pub struct RangeData {
     values: Vec<Vec<CellValue>>,
 }
 
-pub struct XlsxTool {
+pub(super) struct XlsxTool {
     workbook: Workbook,
 }
 
 impl XlsxTool {
-    pub fn new<P: AsRef<Path>>(path: P) -> Result<Self> {
+    pub(super) fn new<P: AsRef<Path>>(path: P) -> Result<Self> {
         let workbook =
             umya_spreadsheet::reader::xlsx::read(path).context("Failed to read Excel file")?;
         Ok(Self { workbook })
     }
 
-    pub fn list_worksheets(&self) -> Result<Vec<WorksheetInfo>> {
+    pub(super) fn list_worksheets(&self) -> Vec<WorksheetInfo> {
         let mut worksheets = Vec::new();
         for (index, worksheet) in self.workbook.sheet_collection().iter().enumerate() {
-            let (column_count, row_count) = self.get_worksheet_dimensions(worksheet)?;
+            let (column_count, row_count) = Self::get_worksheet_dimensions(worksheet);
             worksheets.push(WorksheetInfo {
                 name: worksheet.name().to_string(),
                 index,
@@ -52,23 +52,23 @@ impl XlsxTool {
                 row_count,
             });
         }
-        Ok(worksheets)
+        worksheets
     }
 
-    pub fn get_worksheet_by_name(&self, name: &str) -> Result<&Worksheet> {
+    pub(super) fn get_worksheet_by_name(&self, name: &str) -> Result<&Worksheet> {
         self.workbook
             .sheet_by_name(name)
             .context("Worksheet not found")
     }
 
-    pub fn get_worksheet_by_index(&self, index: usize) -> Result<&Worksheet> {
+    pub(super) fn get_worksheet_by_index(&self, index: usize) -> Result<&Worksheet> {
         self.workbook
             .sheet_collection()
             .get(index)
             .context("Worksheet index out of bounds")
     }
 
-    fn get_worksheet_dimensions(&self, worksheet: &Worksheet) -> Result<(usize, usize)> {
+    fn get_worksheet_dimensions(worksheet: &Worksheet) -> (u32, u32) {
         let mut max_col = 0;
         let mut max_row = 0;
 
@@ -76,16 +76,16 @@ impl XlsxTool {
             for col_num in 1..=worksheet.highest_column() {
                 if let Some(cell) = worksheet.cell((col_num, row_num)) {
                     let coord = cell.coordinate();
-                    max_col = max_col.max(coord.col_num() as usize);
-                    max_row = max_row.max(coord.row_num() as usize);
+                    max_col = max_col.max(coord.col_num());
+                    max_row = max_row.max(coord.row_num());
                 }
             }
         }
 
-        Ok((max_col, max_row))
+        (max_col, max_row)
     }
 
-    pub fn get_column_names(&self, worksheet: &Worksheet) -> Result<Vec<String>> {
+    pub(super) fn get_column_names(worksheet: &Worksheet) -> Vec<String> {
         let mut names = Vec::new();
         for col_num in 1..=worksheet.highest_column() {
             if let Some(cell) = worksheet.cell((col_num, 1)) {
@@ -94,17 +94,19 @@ impl XlsxTool {
                 names.push(String::new());
             }
         }
-        Ok(names)
+        names
     }
 
-    pub fn get_range(&self, worksheet: &Worksheet, range: &str) -> Result<RangeData> {
+    pub(super) fn get_range(worksheet: &Worksheet, range: &str) -> Result<RangeData> {
         let (start_row, start_col, end_row, end_col) = parse_range(range)?;
         let (row_count, column_count) =
             validate_range_bounds(start_row, start_col, end_row, end_col)?;
-        let mut values = Vec::with_capacity(row_count as usize);
+        let row_capacity = usize::try_from(row_count).context("Row count out of range")?;
+        let col_capacity = usize::try_from(column_count).context("Column count out of range")?;
+        let mut values = Vec::with_capacity(row_capacity);
 
         for row_idx in start_row..=end_row {
-            let mut row_values = Vec::with_capacity(column_count as usize);
+            let mut row_values = Vec::with_capacity(col_capacity);
             for col_idx in start_col..=end_col {
                 let cell_value = if let Some(cell) = worksheet.cell((col_idx, row_idx)) {
                     CellValue {
@@ -135,7 +137,7 @@ impl XlsxTool {
         })
     }
 
-    pub fn update_cell(
+    pub(super) fn update_cell(
         &mut self,
         worksheet_name: &str,
         row: u32,
@@ -151,32 +153,31 @@ impl XlsxTool {
         Ok(())
     }
 
-    pub fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
+    pub(super) fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
         umya_spreadsheet::writer::xlsx::write(&self.workbook, path)
             .context("Failed to save Excel file")?;
         Ok(())
     }
 
-    pub fn find_in_worksheet(
-        &self,
+    pub(super) fn find_in_worksheet(
         worksheet: &Worksheet,
         search_text: &str,
         case_sensitive: bool,
-    ) -> Result<Vec<(u32, u32)>> {
+    ) -> Vec<(u32, u32)> {
         let mut matches = Vec::new();
-        let search_text = if !case_sensitive {
-            search_text.to_lowercase()
-        } else {
+        let search_text = if case_sensitive {
             search_text.to_string()
+        } else {
+            search_text.to_lowercase()
         };
 
         for row_num in 1..=worksheet.highest_row() {
             for col_num in 1..=worksheet.highest_column() {
                 if let Some(cell) = worksheet.cell((col_num, row_num)) {
-                    let cell_value = if !case_sensitive {
-                        cell.value().to_lowercase()
-                    } else {
+                    let cell_value = if case_sensitive {
                         cell.value().to_string()
+                    } else {
+                        cell.value().to_lowercase()
                     };
 
                     if cell_value.contains(&search_text) {
@@ -187,10 +188,10 @@ impl XlsxTool {
             }
         }
 
-        Ok(matches)
+        matches
     }
 
-    pub fn get_cell_value(&self, worksheet: &Worksheet, row: u32, col: u32) -> Result<CellValue> {
+    pub(super) fn get_cell_value(worksheet: &Worksheet, row: u32, col: u32) -> Result<CellValue> {
         let cell = worksheet.cell((col, row)).context("Cell not found")?;
 
         Ok(CellValue {
@@ -206,12 +207,12 @@ impl XlsxTool {
 
 fn parse_range(range: &str) -> Result<(u32, u32, u32, u32)> {
     let parts: Vec<&str> = range.split(':').collect();
-    if parts.len() != 2 {
+    let [start_ref, end_ref] = parts.as_slice() else {
         anyhow::bail!("Invalid range format. Expected format: 'A1:B10'");
-    }
+    };
 
-    let start = parse_cell_reference(parts[0])?;
-    let end = parse_cell_reference(parts[1])?;
+    let start = parse_cell_reference(start_ref)?;
+    let end = parse_cell_reference(end_ref)?;
 
     Ok((start.0, start.1, end.0, end.1))
 }
@@ -285,7 +286,7 @@ fn column_letter_to_number(column: &str) -> Result<u32> {
         if !c.is_ascii_alphabetic() {
             anyhow::bail!("Invalid column letter");
         }
-        let digit = c.to_ascii_uppercase() as u32 - 'A' as u32 + 1;
+        let digit = u32::from(c.to_ascii_uppercase()) - u32::from('A') + 1;
         result = result
             .checked_mul(26)
             .and_then(|value| value.checked_add(digit))
@@ -307,7 +308,7 @@ mod tests {
     #[test]
     fn test_open_xlsx() -> Result<()> {
         let xlsx = XlsxTool::new(get_test_file())?;
-        let worksheets = xlsx.list_worksheets()?;
+        let worksheets = xlsx.list_worksheets();
         assert!(!worksheets.is_empty());
         Ok(())
     }
@@ -316,9 +317,9 @@ mod tests {
     fn test_get_column_names() -> Result<()> {
         let xlsx = XlsxTool::new(get_test_file())?;
         let worksheet = xlsx.get_worksheet_by_index(0)?;
-        let columns = xlsx.get_column_names(worksheet)?;
-        assert!(!columns.is_empty());
-        println!("Columns: {:?}", columns);
+        let columns = XlsxTool::get_column_names(worksheet);
+        assert_ne!(columns, Vec::<String>::new());
+        println!("Columns: {columns:?}");
         Ok(())
     }
 
@@ -326,9 +327,9 @@ mod tests {
     fn test_get_range() -> Result<()> {
         let xlsx = XlsxTool::new(get_test_file())?;
         let worksheet = xlsx.get_worksheet_by_index(0)?;
-        let range = xlsx.get_range(worksheet, "A1:C5")?;
+        let range = XlsxTool::get_range(worksheet, "A1:C5")?;
         assert_eq!(range.values.len(), 5);
-        println!("Range data: {:?}", range);
+        println!("Range data: {range:?}");
         Ok(())
     }
 
@@ -344,7 +345,7 @@ mod tests {
     fn test_get_range_rejects_oversized_area_before_materialization() -> Result<()> {
         let xlsx = XlsxTool::new(get_test_file())?;
         let worksheet = xlsx.get_worksheet_by_index(0)?;
-        assert!(xlsx.get_range(worksheet, "A1:A100001").is_err());
+        assert!(XlsxTool::get_range(worksheet, "A1:A100001").is_err());
         Ok(())
     }
 
@@ -369,9 +370,9 @@ mod tests {
     fn test_find_in_worksheet() -> Result<()> {
         let xlsx = XlsxTool::new(get_test_file())?;
         let worksheet = xlsx.get_worksheet_by_index(0)?;
-        let matches = xlsx.find_in_worksheet(worksheet, "Government", false)?;
-        assert!(!matches.is_empty());
-        println!("Found matches at: {:?}", matches);
+        let matches = XlsxTool::find_in_worksheet(worksheet, "Government", false);
+        assert_ne!(matches, Vec::<(u32, u32)>::new());
+        println!("Found matches at: {matches:?}");
         Ok(())
     }
 
@@ -380,27 +381,24 @@ mod tests {
         let xlsx = XlsxTool::new(get_test_file())?;
         let worksheet = xlsx.get_worksheet_by_index(0)?;
 
-        let header_cell = xlsx.get_cell_value(worksheet, 1, 1)?;
+        let header_cell = XlsxTool::get_cell_value(worksheet, 1, 1)?;
         assert_eq!(header_cell.value, "Segment");
         assert!(header_cell.formula.is_none());
 
-        let data_cell = xlsx.get_cell_value(worksheet, 2, 2)?;
+        let data_cell = XlsxTool::get_cell_value(worksheet, 2, 2)?;
         assert_eq!(data_cell.value, "Canada");
         assert!(data_cell.formula.is_none());
 
-        let b1_cell = xlsx.get_cell_value(worksheet, 1, 2)?;
+        let b1_cell = XlsxTool::get_cell_value(worksheet, 1, 2)?;
         assert_eq!(b1_cell.value, "Country");
         assert!(b1_cell.formula.is_none());
 
-        let a2_cell = xlsx.get_cell_value(worksheet, 2, 1)?;
+        let a2_cell = XlsxTool::get_cell_value(worksheet, 2, 1)?;
         assert_eq!(a2_cell.value, "Government");
         assert!(a2_cell.formula.is_none());
 
-        println!(
-            "Header cell: {:#?}\nData cell: {:#?}",
-            header_cell, data_cell
-        );
-        println!("B1: {:#?}\nA2: {:#?}", b1_cell, a2_cell);
+        println!("Header cell: {header_cell:#?}\nData cell: {data_cell:#?}");
+        println!("B1: {b1_cell:#?}\nA2: {a2_cell:#?}");
         Ok(())
     }
 
@@ -409,19 +407,19 @@ mod tests {
         let xlsx = XlsxTool::new(get_test_file())?;
         let worksheet = xlsx.get_worksheet_by_index(0)?;
 
-        let a1 = xlsx.get_cell_value(worksheet, 1, 1)?;
+        let a1 = XlsxTool::get_cell_value(worksheet, 1, 1)?;
         println!("A1 (1,1): {}", a1.value);
         assert_eq!(a1.value, "Segment");
 
-        let a2 = xlsx.get_cell_value(worksheet, 2, 1)?;
+        let a2 = XlsxTool::get_cell_value(worksheet, 2, 1)?;
         println!("A2 (2,1): {}", a2.value);
         assert_eq!(a2.value, "Government");
 
-        let b1 = xlsx.get_cell_value(worksheet, 1, 2)?;
+        let b1 = XlsxTool::get_cell_value(worksheet, 1, 2)?;
         println!("B1 (1,2): {}", b1.value);
         assert_eq!(b1.value, "Country");
 
-        let b2 = xlsx.get_cell_value(worksheet, 2, 2)?;
+        let b2 = XlsxTool::get_cell_value(worksheet, 2, 2)?;
         println!("B2 (2,2): {}", b2.value);
         assert_eq!(b2.value, "Canada");
 
@@ -440,16 +438,16 @@ mod tests {
         let xlsx = XlsxTool::new(get_test_file())?;
         let worksheet = xlsx.get_worksheet_by_index(0)?;
 
-        let a2_value = xlsx.get_cell_value(worksheet, 2, 1)?;
+        let a2_value = XlsxTool::get_cell_value(worksheet, 2, 1)?;
         assert_eq!(
             a2_value.value, "Government",
             "A2 should contain 'Government'"
         );
 
-        let b1_value = xlsx.get_cell_value(worksheet, 1, 2)?;
+        let b1_value = XlsxTool::get_cell_value(worksheet, 1, 2)?;
         assert_eq!(b1_value.value, "Country", "B1 should contain 'Country'");
 
-        let range = xlsx.get_range(worksheet, "A1:B2")?;
+        let range = XlsxTool::get_range(worksheet, "A1:B2")?;
         assert_eq!(
             range.values[0][0].value, "Segment",
             "A1 should be 'Segment'"

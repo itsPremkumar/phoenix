@@ -124,13 +124,10 @@ pub async fn run(
             } else {
                 canonical_root.join(cwd)
             };
-            let resolved = std::fs::canonicalize(&candidate).map_err(|_| {
-                format!("`cwd` is not a directory inside the workspace: {cwd}")
-            })?;
+            let resolved = std::fs::canonicalize(&candidate)
+                .map_err(|_| format!("`cwd` is not a directory inside the workspace: {cwd}"))?;
             if !resolved.starts_with(&canonical_root) {
-                return Err(format!(
-                    "`cwd` escapes the workspace: {cwd}"
-                ));
+                return Err(format!("`cwd` escapes the workspace: {cwd}"));
             }
             resolved
         }
@@ -407,8 +404,10 @@ mod tests {
             return;
         }
         let root = temporary_root();
-        let mut config = KernelConfig::default();
-        config.max_output_bytes = 64;
+        let config = KernelConfig {
+            max_output_bytes: 64,
+            ..KernelConfig::default()
+        };
         let run = run(
             root.path(),
             &config,

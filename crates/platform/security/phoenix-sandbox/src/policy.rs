@@ -503,11 +503,8 @@ mod tests {
         assert!(!policy.allows_shell("cargo.cmd"));
         assert!(!policy.allows_shell("cargo.bat"));
         assert!(!policy.allows_shell("cargo.ps1"));
-        let nested = std::path::Path::new("tools").join(if cfg!(windows) {
-            "cargo.exe"
-        } else {
-            "cargo"
-        });
+        let nested =
+            std::path::Path::new("tools").join(if cfg!(windows) { "cargo.exe" } else { "cargo" });
         assert!(policy.allows_shell(&nested.to_string_lossy()));
         assert!(!policy.allows_shell("git"));
 

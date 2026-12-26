@@ -145,14 +145,14 @@ async fn inbound_bearers_are_hashed_owner_scoped_rotatable_and_revoked() {
         .await
         .unwrap();
     assert_eq!(
-        owner_a.peer_for_inbound_token(first).await.unwrap().as_deref(),
+        owner_a
+            .peer_for_inbound_token(first)
+            .await
+            .unwrap()
+            .as_deref(),
         Some("remote-peer")
     );
-    let pairing = owner_a
-        .peer_pairing("remote-peer")
-        .await
-        .unwrap()
-        .unwrap();
+    let pairing = owner_a.peer_pairing("remote-peer").await.unwrap().unwrap();
     let pairing_json = serde_json::to_value(pairing).unwrap();
     assert!(pairing_json.get("inbound_token_hash").is_none());
     assert!(pairing_json.get("token").is_none());
@@ -165,7 +165,11 @@ async fn inbound_bearers_are_hashed_owner_scoped_rotatable_and_revoked() {
         .unwrap();
     assert_eq!(owner_a.peer_for_inbound_token(first).await.unwrap(), None);
     assert_eq!(
-        owner_a.peer_for_inbound_token(rotated).await.unwrap().as_deref(),
+        owner_a
+            .peer_for_inbound_token(rotated)
+            .await
+            .unwrap()
+            .as_deref(),
         Some("remote-peer")
     );
 

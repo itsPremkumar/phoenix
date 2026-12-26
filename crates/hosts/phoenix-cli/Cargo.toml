@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-cli"
+publish = false
 description = "Phoenix command line interface"
 version.workspace = true
 edition.workspace = true
@@ -153,3 +154,5 @@ surrealdb.workspace = true
 # The terminal interface's suspend/resume cycle stops the process group through
 # the audited SIGTSTP wrapper in phoenix-agent-types.
 phoenix-agent-types.workspace = true
+
+[lints]

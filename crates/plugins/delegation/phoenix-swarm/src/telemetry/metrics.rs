@@ -93,7 +93,7 @@ impl Telemetry {
         let mut active_claims = 0u64;
         let mut queue_depth = 0u64;
         let mut oldest_expired: Option<String> = None;
-        for (_, (st, ts)) in states.iter() {
+        for (st, ts) in states.values() {
             match st {
                 LeaseState::Claimed | LeaseState::Held => active_claims += 1,
                 LeaseState::Expired => {

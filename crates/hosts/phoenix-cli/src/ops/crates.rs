@@ -123,8 +123,8 @@ pub fn run(options: Options) -> Result<()> {
     }
 
     println!(
-        "{:<40} {:<9} {:<10} {:<28} {}",
-        "CRATE", "ROLE", "STATUS", "CONCERN", "OWNER"
+        "{:<40} {:<9} {:<10} {:<28} OWNER",
+        "CRATE", "ROLE", "STATUS", "CONCERN"
     );
     for entry in &crates {
         let owner = if entry.owner == entry.name {

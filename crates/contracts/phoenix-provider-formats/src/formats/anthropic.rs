@@ -285,26 +285,24 @@ fn format_messages_with_options(
                         }));
                     }
                 }
-                MessageContentBlock::ToolRequest(tool_request) => {
-                    match &tool_request.tool_call {
-                        Ok(tool_call) => {
-                            content.push(json!({
-                                TYPE_FIELD: TOOL_USE_TYPE,
-                                ID_FIELD: tool_request.id,
-                                NAME_FIELD: tool_call.name,
-                                INPUT_FIELD: args_to_input_value(tool_call.arguments.clone())
-                            }));
-                        }
-                        Err(_tool_error) => {
-                            content.push(json!({
-                                TYPE_FIELD: TOOL_USE_TYPE,
-                                ID_FIELD: tool_request.id,
-                                NAME_FIELD: "unparseable_tool_call",
-                                INPUT_FIELD: json!({})
-                            }));
-                        }
+                MessageContentBlock::ToolRequest(tool_request) => match &tool_request.tool_call {
+                    Ok(tool_call) => {
+                        content.push(json!({
+                            TYPE_FIELD: TOOL_USE_TYPE,
+                            ID_FIELD: tool_request.id,
+                            NAME_FIELD: tool_call.name,
+                            INPUT_FIELD: args_to_input_value(tool_call.arguments.clone())
+                        }));
                     }
-                }
+                    Err(_tool_error) => {
+                        content.push(json!({
+                            TYPE_FIELD: TOOL_USE_TYPE,
+                            ID_FIELD: tool_request.id,
+                            NAME_FIELD: "unparseable_tool_call",
+                            INPUT_FIELD: json!({})
+                        }));
+                    }
+                },
                 MessageContentBlock::ToolResponse(tool_response) => {
                     match &tool_response.tool_result {
                         Ok(result) => {
@@ -408,12 +406,9 @@ fn format_messages_with_options(
                         }
                     }
                 }
-                MessageContentBlock::ToolConfirmationRequest(_tool_confirmation_request) => {
-                }
-                MessageContentBlock::ActionRequired(_action_required) => {
-                }
-                MessageContentBlock::SystemNotification(_) | MessageContentBlock::Error(_) => {
-                }
+                MessageContentBlock::ToolConfirmationRequest(_tool_confirmation_request) => {}
+                MessageContentBlock::ActionRequired(_action_required) => {}
+                MessageContentBlock::SystemNotification(_) | MessageContentBlock::Error(_) => {}
                 MessageContentBlock::Thinking(thinking) => {
                     if replay_thinking {
                         if !thinking.signature.is_empty() {

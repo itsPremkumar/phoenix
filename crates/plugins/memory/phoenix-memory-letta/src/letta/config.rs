@@ -16,7 +16,9 @@ pub struct SurrealConfig {
 
 impl SurrealConfig {
     pub fn validate(&self) -> LettaResult<()> {
-        self.endpoint.validate_client().map_err(LettaError::Config)?;
+        self.endpoint
+            .validate_client()
+            .map_err(LettaError::Config)?;
         if self.namespace.trim().is_empty() {
             return Err(LettaError::Config(
                 "the datastore namespace may not be empty".to_string(),

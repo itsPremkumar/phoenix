@@ -57,7 +57,10 @@ async fn list_selections(State(_state): State<AppState>, Path(_run_id): Path<Str
     unimplemented_response("listing harness selections")
 }
 
-async fn list_lessons(State(_state): State<AppState>, Query(_query): Query<LessonQuery>) -> Response {
+async fn list_lessons(
+    State(_state): State<AppState>,
+    Query(_query): Query<LessonQuery>,
+) -> Response {
     unimplemented_response("listing harness lessons")
 }
 

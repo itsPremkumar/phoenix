@@ -2,8 +2,7 @@ use super::patterns::Pattern;
 use super::IncidentLogEntry;
 use std::sync::LazyLock;
 
-static DAEMON_LINE: LazyLock<Pattern> =
-    LazyLock::new(|| Pattern::new(r"^\[([^\]]+)\]\s*(.*)$"));
+static DAEMON_LINE: LazyLock<Pattern> = LazyLock::new(|| Pattern::new(r"^\[([^\]]+)\]\s*(.*)$"));
 
 pub fn timestamp_to_ms(ts: &str) -> Option<i64> {
     let ts = ts.trim();

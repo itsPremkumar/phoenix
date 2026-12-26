@@ -340,14 +340,18 @@ mod tests {
             let ancient = record_created_days_ago("ancient_unread", 120, 0.0);
             state.records.push(ancient.clone());
             state.stale_rows = vec![ancient];
-            state.fail_reinforcement.insert("ancient_unread".to_string());
+            state
+                .fail_reinforcement
+                .insert("ancient_unread".to_string());
         }
         let substrate: Substrate = mock.clone();
         let policy = ForgettingPolicy {
             min_keep: 0,
             ..ForgettingPolicy::default()
         };
-        let report = run_forgetting(&substrate, "owner-a", &policy).await.unwrap();
+        let report = run_forgetting(&substrate, "owner-a", &policy)
+            .await
+            .unwrap();
 
         assert_eq!(
             report.forgotten, 0,

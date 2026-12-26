@@ -14,13 +14,19 @@ fn ensure_peer_credential_key() {
     static SET_KEY: Once = Once::new();
     SET_KEY.call_once(|| {
         // Fixed test-only material: never use this key outside ephemeral test stores.
-        std::env::set_var("PHOENIX_CREDENTIAL_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+        std::env::set_var(
+            "PHOENIX_CREDENTIAL_KEY",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        );
     });
 }
 
 #[tokio::test]
 async fn peer_routes_use_surreal_repository_and_isolate_owners() {
-    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+        .await
+        .unwrap()
+        .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let mut config = Config::default();
     config.database.engine = phoenix_config::DatabaseEngine::Surreal;
     let models = ModelRouter::new(
@@ -128,7 +134,10 @@ async fn peer_network_roster_returns_the_frontend_card_contract_from_surrealdb()
         .await
         .unwrap();
     let app = phoenix_api::router_with_extras(
-        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+            .await
+            .unwrap()
+            .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
         config,
         models,
         tools,
@@ -149,16 +158,18 @@ async fn peer_network_roster_returns_the_frontend_card_contract_from_surrealdb()
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    let body: Value = serde_json::from_slice(
-        &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
-    )
-    .unwrap();
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
     let peer = &body["peers"][0];
     assert_eq!(body["count"], 1);
     assert_eq!(peer["agent_id"], "alpha-discovered");
     assert_eq!(peer["name"], "Alpha Discovered");
     assert_eq!(peer["url"], "http://192.168.1.22:8080");
-    assert_eq!(peer["websocket_url"], "ws://192.168.1.22:8080/api/peer-network/ws");
+    assert_eq!(
+        peer["websocket_url"],
+        "ws://192.168.1.22:8080/api/peer-network/ws"
+    );
     assert_eq!(peer["trust"], "discovered");
     assert!(peer["capabilities"].is_array());
     assert!(peer["card"].is_object());
@@ -167,7 +178,10 @@ async fn peer_network_roster_returns_the_frontend_card_contract_from_surrealdb()
 #[tokio::test]
 async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
     ensure_peer_credential_key();
-    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+        .await
+        .unwrap()
+        .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let mut config = Config::default();
     config.database.engine = phoenix_config::DatabaseEngine::Surreal;
     config.peer_network.enabled = true;
@@ -230,7 +244,9 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
         .unwrap();
     assert_eq!(card_response.status(), StatusCode::OK);
     let card: Value = serde_json::from_slice(
-        &to_bytes(card_response.into_body(), 1024 * 1024).await.unwrap(),
+        &to_bytes(card_response.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(card["protocol"], "alpha-a2a");
@@ -253,7 +269,9 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
         .unwrap();
     assert_eq!(status_response.status(), StatusCode::OK);
     let status: Value = serde_json::from_slice(
-        &to_bytes(status_response.into_body(), 1024 * 1024).await.unwrap(),
+        &to_bytes(status_response.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(status["identity"]["agent_id"], card["agent_id"]);
@@ -289,9 +307,12 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
         .await
         .unwrap();
     assert_eq!(remote_pair.status(), StatusCode::OK);
-    let pair_body: Value =
-        serde_json::from_slice(&to_bytes(remote_pair.into_body(), 1024 * 1024).await.unwrap())
-            .unwrap();
+    let pair_body: Value = serde_json::from_slice(
+        &to_bytes(remote_pair.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(pair_body["accepted"], true);
     assert_eq!(
         peer_repository
@@ -407,7 +428,10 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
         1
     );
 
-    peer_repository.revoke_peer_pairing("remote-a").await.unwrap();
+    peer_repository
+        .revoke_peer_pairing("remote-a")
+        .await
+        .unwrap();
     let revoked = app
         .clone()
         .oneshot(
@@ -431,8 +455,7 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
         .unwrap();
     assert_eq!(rotated.status(), StatusCode::OK);
     let result: Value =
-        serde_json::from_slice(&to_bytes(rotated.into_body(), 1024 * 1024).await.unwrap())
-            .unwrap();
+        serde_json::from_slice(&to_bytes(rotated.into_body(), 1024 * 1024).await.unwrap()).unwrap();
     assert_eq!(result["status"], "rotated");
     assert!(result["pairing_code"].as_str().unwrap().len() >= 16);
 }
@@ -459,7 +482,10 @@ async fn outbound_pair_completes_alpha_handshake_between_surreal_installations()
     ));
     config_a.server.public_url = Some("http://127.0.0.1:8181".into());
     let app_a = phoenix_api::router_with_extras(
-        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+            .await
+            .unwrap()
+            .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
         config_a,
         models_a,
         tools_a,
@@ -507,7 +533,10 @@ async fn outbound_pair_completes_alpha_handshake_between_surreal_installations()
     let local_b_agent_id = local_b.agent_id.unwrap();
     config_b.server.public_url = Some(format!("http://{address}"));
     let app_b = phoenix_api::router_with_extras(
-        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+            .await
+            .unwrap()
+            .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
         config_b,
         models_b,
         tools_b,
@@ -556,23 +585,38 @@ async fn outbound_pair_completes_alpha_handshake_between_surreal_installations()
         .unwrap();
     assert_eq!(peer_a.state, "paired");
     assert_eq!(
-        peers_a.peer_conversation_owner(&local_b_agent_id).await.unwrap(),
+        peers_a
+            .peer_conversation_owner(&local_b_agent_id)
+            .await
+            .unwrap(),
         Some("local-user".into())
     );
     assert_eq!(
-        peers_b.peer_for_inbound_token(&invite_b.code).await.unwrap(),
+        peers_b
+            .peer_for_inbound_token(&invite_b.code)
+            .await
+            .unwrap(),
         Some(local_a_agent_id.clone())
     );
     assert_eq!(
-        peers_b.peer_outbound_token(&local_a_agent_id).await.unwrap(),
+        peers_b
+            .peer_outbound_token(&local_a_agent_id)
+            .await
+            .unwrap(),
         Some(invite_b.code.clone())
     );
     assert_eq!(
-        peers_a.peer_outbound_token(&local_b_agent_id).await.unwrap(),
+        peers_a
+            .peer_outbound_token(&local_b_agent_id)
+            .await
+            .unwrap(),
         Some(invite_b.code.clone())
     );
     assert_eq!(
-        peers_a.peer_for_inbound_token(&invite_b.code).await.unwrap(),
+        peers_a
+            .peer_for_inbound_token(&invite_b.code)
+            .await
+            .unwrap(),
         Some(local_b_agent_id.clone())
     );
 
@@ -667,9 +711,14 @@ async fn connection_invites_match_frontend_contract_and_persist_monotonic_epochs
         repositories.core.clone(),
         phoenix_storage_surrealdb::peers::NETWORK_OWNER,
     ));
-    let ledger = repositories.capability_ledger.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
+    let ledger = repositories
+        .capability_ledger
+        .scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
     let app = phoenix_api::router_with_extras(
-        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+            .await
+            .unwrap()
+            .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
         config,
         models,
         tools,
@@ -681,12 +730,18 @@ async fn connection_invites_match_frontend_contract_and_persist_monotonic_epochs
         },
     );
 
-    let full = app.clone().oneshot(
-        Request::get("/api/peer-network/invite?include_secret=true&ttl_seconds=300")
-            .body(Body::empty()).unwrap(),
-    ).await.unwrap();
+    let full = app
+        .clone()
+        .oneshot(
+            Request::get("/api/peer-network/invite?include_secret=true&ttl_seconds=300")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(full.status(), StatusCode::OK);
-    let full: Value = serde_json::from_slice(&to_bytes(full.into_body(), 16 * 1024).await.unwrap()).unwrap();
+    let full: Value =
+        serde_json::from_slice(&to_bytes(full.into_body(), 16 * 1024).await.unwrap()).unwrap();
     let uri = full["invite"].as_str().unwrap();
     assert!(uri.starts_with("alpha://connect?v=1&"));
     assert!(uri.contains("&ep=1&k="));
@@ -695,24 +750,38 @@ async fn connection_invites_match_frontend_contract_and_persist_monotonic_epochs
     assert_eq!(full["summary"]["has_pairing_code"], true);
     assert!(full.get("pairing_code").is_none());
 
-    let public = app.clone().oneshot(
-        Request::get("/api/peer-network/invite?include_secret=false&ttl_seconds=300")
-            .body(Body::empty()).unwrap(),
-    ).await.unwrap();
+    let public = app
+        .clone()
+        .oneshot(
+            Request::get("/api/peer-network/invite?include_secret=false&ttl_seconds=300")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(public.status(), StatusCode::OK);
-    let public: Value = serde_json::from_slice(&to_bytes(public.into_body(), 16 * 1024).await.unwrap()).unwrap();
+    let public: Value =
+        serde_json::from_slice(&to_bytes(public.into_body(), 16 * 1024).await.unwrap()).unwrap();
     let public_uri = public["invite"].as_str().unwrap();
     assert!(!public_uri.contains("&ep="));
     assert!(!public_uri.contains("&k="));
     assert_eq!(public["epoch"], Value::Null);
     assert_eq!(public["summary"]["has_pairing_code"], false);
 
-    let next = app.oneshot(
-        Request::get("/api/peer-network/invite?ttl_seconds=0")
-            .body(Body::empty()).unwrap(),
-    ).await.unwrap();
+    let next = app
+        .oneshot(
+            Request::get("/api/peer-network/invite?ttl_seconds=0")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(next.status(), StatusCode::BAD_REQUEST);
-    let state = ledger.get("peer_invite_state", "issuer").await.unwrap().unwrap();
+    let state = ledger
+        .get("peer_invite_state", "issuer")
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(state.body["minted_epoch"], 1);
     assert_eq!(state.body["consumed_epoch"], 0);
 }
@@ -731,13 +800,18 @@ async fn alpha_invite_redeem_pairs_two_surreal_installations_and_refuses_replay(
         None,
     );
     let tools_a = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories_a = SurrealRepositories::open_isolated("bootstrap").await.unwrap();
+    let repositories_a = SurrealRepositories::open_isolated("bootstrap")
+        .await
+        .unwrap();
     let peers_a = Arc::new(SurrealPeerRepository::new(
         repositories_a.core.clone(),
         phoenix_storage_surrealdb::peers::NETWORK_OWNER,
     ));
     let app_a = phoenix_api::router_with_extras(
-        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+            .await
+            .unwrap()
+            .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
         config_a,
         models_a,
         tools_a,
@@ -759,7 +833,9 @@ async fn alpha_invite_redeem_pairs_two_surreal_installations_and_refuses_replay(
         None,
     );
     let tools_b = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories_b = SurrealRepositories::open_isolated("bootstrap").await.unwrap();
+    let repositories_b = SurrealRepositories::open_isolated("bootstrap")
+        .await
+        .unwrap();
     let peers_b = Arc::new(SurrealPeerRepository::new(
         repositories_b.core.clone(),
         phoenix_storage_surrealdb::peers::NETWORK_OWNER,
@@ -768,7 +844,10 @@ async fn alpha_invite_redeem_pairs_two_surreal_installations_and_refuses_replay(
     let address = listener.local_addr().unwrap();
     config_b.server.public_url = Some(format!("http://{address}"));
     let app_b = phoenix_api::router_with_extras(
-        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+        phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+            .await
+            .unwrap()
+            .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
         config_b,
         models_b,
         tools_b,
@@ -779,42 +858,61 @@ async fn alpha_invite_redeem_pairs_two_surreal_installations_and_refuses_replay(
             ..Default::default()
         },
     );
-    let invite_response = app_b.clone().oneshot(
-        Request::get("/api/peer-network/invite?include_secret=true&ttl_seconds=300")
-            .body(Body::empty()).unwrap(),
-    ).await.unwrap();
+    let invite_response = app_b
+        .clone()
+        .oneshot(
+            Request::get("/api/peer-network/invite?include_secret=true&ttl_seconds=300")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(invite_response.status(), StatusCode::OK);
     let invite_response: Value = serde_json::from_slice(
-        &to_bytes(invite_response.into_body(), 16 * 1024).await.unwrap(),
-    ).unwrap();
+        &to_bytes(invite_response.into_body(), 16 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
     let invite = invite_response["invite"].as_str().unwrap().to_owned();
     let server = tokio::spawn(async move { axum::serve(listener, app_b).await.unwrap() });
 
-    let redeemed = app_a.clone().oneshot(
-        Request::post("/api/peer-network/invite/redeem")
-            .header("content-type", "application/json")
-            .body(Body::from(json!({"invite": invite}).to_string())).unwrap(),
-    ).await.unwrap();
+    let redeemed = app_a
+        .clone()
+        .oneshot(
+            Request::post("/api/peer-network/invite/redeem")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"invite": invite}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(redeemed.status(), StatusCode::OK);
-    let redeemed: Value = serde_json::from_slice(
-        &to_bytes(redeemed.into_body(), 64 * 1024).await.unwrap(),
-    ).unwrap();
+    let redeemed: Value =
+        serde_json::from_slice(&to_bytes(redeemed.into_body(), 64 * 1024).await.unwrap()).unwrap();
     assert_eq!(redeemed["epoch"], 1);
     assert_eq!(redeemed["peer"]["protocol"], "alpha-a2a");
 
-    let replay = app_a.oneshot(
-        Request::post("/api/peer-network/invite/redeem")
-            .header("content-type", "application/json")
-            .body(Body::from(json!({"invite": invite}).to_string())).unwrap(),
-    ).await.unwrap();
+    let replay = app_a
+        .oneshot(
+            Request::post("/api/peer-network/invite/redeem")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"invite": invite}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(replay.status(), StatusCode::CONFLICT);
-    let replay: Value = serde_json::from_slice(
-        &to_bytes(replay.into_body(), 16 * 1024).await.unwrap(),
-    ).unwrap();
+    let replay: Value =
+        serde_json::from_slice(&to_bytes(replay.into_body(), 16 * 1024).await.unwrap()).unwrap();
     assert!(replay["error"].as_str().unwrap().contains("already used"));
-    let epoch_state = repositories_b.capability_ledger
+    let epoch_state = repositories_b
+        .capability_ledger
         .scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER)
-        .get("peer_invite_state", "issuer").await.unwrap().unwrap();
+        .get("peer_invite_state", "issuer")
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(epoch_state.body["consumed_epoch"], 1);
     server.abort();
 }

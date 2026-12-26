@@ -10,4 +10,8 @@ publish = false
 [dependencies]
 fancy-regex = "0.21"
 regex.workspace = true
+
+[dev-dependencies]
 serde_json.workspace = true
+
+[lints]

@@ -298,7 +298,7 @@ pub enum AutomationsSubcommand {
         #[arg(long)]
         json: bool,
     },
-    Add(AutomationAddArgs),
+    Add(Box<AutomationAddArgs>),
     Show {
         id: String,
         #[arg(long)]

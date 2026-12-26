@@ -745,9 +745,11 @@ mod tests {
 
     #[test]
     fn phoenix_settings_reject_ambiguous_path_and_endpoint() {
-        let mut database = DatabaseSettings::default();
-        database.path = Some("local.surrealdb".to_string());
-        database.endpoint = Some("ws://localhost:9501".to_string());
+        let database = DatabaseSettings {
+            path: Some("local.surrealdb".to_string()),
+            endpoint: Some("ws://localhost:9501".to_string()),
+            ..DatabaseSettings::default()
+        };
 
         assert!(SurrealConfig::from_settings(&database).is_err());
     }
@@ -759,8 +761,10 @@ mod tests {
         let _guard = ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut settings = DatabaseSettings::default();
-        settings.username = Some("user".into());
+        let mut settings = DatabaseSettings {
+            username: Some("user".into()),
+            ..DatabaseSettings::default()
+        };
         assert!(SurrealConfig::from_settings(&settings).is_err());
         settings.password = Some("private-test-value".into());
         assert!(!format!("{settings:?}").contains("private-test-value"));

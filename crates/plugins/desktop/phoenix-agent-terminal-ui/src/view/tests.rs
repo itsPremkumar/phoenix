@@ -187,7 +187,7 @@ fn autocomplete_panel_opens_with_the_top_border_rule() {
     let rule_style = v
         .theme
         .fg_style(ThemeColor::BorderMuted)
-        .patch(v.theme.bg_style(ThemeBg::ToolPanelBg));
+        .patch(v.theme.bg_style(ThemeBg::ToolPanel));
     assert!(
         rule.iter().all(|span| span.style == rule_style),
         "the rule draws in the muted border color on the popup background: {rule:?}"
@@ -219,7 +219,7 @@ fn autocomplete_selected_row_washes_the_full_panel_width() {
     let unselected = frame
         .get(marker_row + 1)
         .expect("an unselected menu row follows");
-    let panel_bg = v.theme.bg_style(ThemeBg::ToolPanelBg).bg;
+    let panel_bg = v.theme.bg_style(ThemeBg::ToolPanel).bg;
     assert!(
         unselected.iter().all(|span| span.style.bg == panel_bg),
         "an unselected menu row keeps the popup background: {unselected:?}"

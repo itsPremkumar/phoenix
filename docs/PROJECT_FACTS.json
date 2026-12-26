@@ -8,14 +8,14 @@
   "database": {
     "engine": "SurrealDB",
     "deployment": "external server only; no embedded storage engine",
-    "client_pin": "=4.1.0",
+    "client_pin": "=4.1.5",
     "default_endpoint": "ws://127.0.0.1:8000",
     "namespace": "phoenix",
     "database": "phoenix",
     "schema": {
-      "migration_files": 48,
-      "latest_migration_version": 118,
-      "unique_table_names": 292,
+      "migration_files": 57,
+      "latest_migration_version": 127,
+      "unique_table_names": 302,
       "hnsw_indexes": 9,
       "diskann_indexes": 5,
       "fulltext_indexes": 26,
@@ -26,27 +26,27 @@
     "rust": "1.100.1",
     "node": "26.15.1",
     "bun": "1.5.0",
-    "surrealdb": "4.1.0",
+    "surrealdb": "4.1.5",
     "authority": "config/versions.json"
   },
   "workspace": {
-    "crate_manifests_under_crates": 169,
-    "phoenix_crates": 167,
+    "crate_manifests_under_crates": 182,
+    "phoenix_crates": 180,
     "vendored_crates": 2,
-    "explicit_members": 151,
+    "explicit_members": 160,
     "effective_members": 168,
     "kernel_crates": 7,
-    "contracts_crates": 10,
-    "platform_crates": 39,
-    "storage_crates": 21,
+    "contracts_crates": 11,
+    "platform_crates": 40,
+    "storage_crates": 22,
     "host_crates": 23,
-    "plugin_crates": 88
+    "plugin_crates": 93
   },
   "plugins": {
-    "definitions": 86,
-    "registered": 19,
-    "reachable": 36,
-    "library_only": 47,
+    "definitions": 90,
+    "registered": 23,
+    "reachable": 41,
+    "library_only": 46,
     "unreachable": 0,
     "unresolved_registration_sites": 12,
     "source": "qa/plugin-format-ledger.json, qa/plugin-reachability.json"
@@ -60,8 +60,8 @@
     "source": "config/models.toml, config/providers.toml"
   },
   "endpoints": {
-    "manifest_endpoint_count": 1611,
-    "api_unique_host_paths": 1361,
+    "manifest_endpoint_count": 1618,
+    "api_unique_host_paths": 1355,
     "source": "qa/endpoint-manifest.json, crates/hosts route registrations"
   },
   "frontend": {
@@ -97,7 +97,7 @@
   "release_gates_open": 7,
   "status_source": "docs/STATUS.md",
   "last_verified_commit": "daa237501f6c94e1d8637856b45e6bf735ee7dfc",
-  "generated_at": "2026-12-19",
+  "generated_at": "2026-12-26",
   "count_semantics": {
     "crate_manifests_under_crates": "Every Cargo.toml found under crates/, including vendored Swiftide crates and the excluded phoenix-workflow crate.",
     "phoenix_crates": "crate_manifests_under_crates minus the 2 vendored Swiftide crates.",

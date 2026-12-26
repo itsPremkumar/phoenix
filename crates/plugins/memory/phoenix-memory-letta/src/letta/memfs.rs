@@ -704,8 +704,10 @@ mod tests {
 
     #[test]
     fn a_file_over_its_limit_is_refused() {
-        let mut constraints = MemoryConstraints::default();
-        constraints.max_file_characters = Some(10);
+        let constraints = MemoryConstraints {
+            max_file_characters: Some(10),
+            ..Default::default()
+        };
         let files = vec![
             MemoryFile::new(INDEX_FILE, "# Memory\n"),
             MemoryFile::new("persona.md", "0123456789012345678901234567890"),
@@ -717,8 +719,10 @@ mod tests {
 
     #[test]
     fn a_read_only_file_may_not_change() {
-        let mut constraints = MemoryConstraints::default();
-        constraints.read_only_files = vec!["persona.md".to_string()];
+        let constraints = MemoryConstraints {
+            read_only_files: vec!["persona.md".to_string()],
+            ..Default::default()
+        };
         let accepted = vec![
             MemoryFile::new(INDEX_FILE, "# Memory\n"),
             MemoryFile::new("persona.md", "original"),
@@ -740,8 +744,10 @@ mod tests {
 
     #[test]
     fn a_read_only_file_may_not_be_removed() {
-        let mut constraints = MemoryConstraints::default();
-        constraints.read_only_files = vec!["persona.md".to_string()];
+        let constraints = MemoryConstraints {
+            read_only_files: vec!["persona.md".to_string()],
+            ..Default::default()
+        };
         let accepted = vec![
             MemoryFile::new(INDEX_FILE, "# Memory\n"),
             MemoryFile::new("persona.md", "original"),

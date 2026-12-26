@@ -747,30 +747,26 @@ impl WorkSource for GitHubSource {
                         continue;
                     };
                     match subject_type {
-                        "PullRequest" => {
-                            if self.cfg.observe_pulls || self.cfg.observe_comments {
-                                self.observe_pull(
-                                    number,
-                                    since.as_deref(),
-                                    &mut triggers,
-                                    &mut seen,
-                                    &mut error,
-                                    &mut pulls_seen,
-                                )
-                                .await;
-                            }
+                        "PullRequest" if self.cfg.observe_pulls || self.cfg.observe_comments => {
+                            self.observe_pull(
+                                number,
+                                since.as_deref(),
+                                &mut triggers,
+                                &mut seen,
+                                &mut error,
+                                &mut pulls_seen,
+                            )
+                            .await;
                         }
-                        "Issue" => {
-                            if self.cfg.observe_issues || self.cfg.observe_comments {
-                                self.observe_issue(
-                                    number,
-                                    since.as_deref(),
-                                    &mut triggers,
-                                    &mut seen,
-                                    &mut error,
-                                )
-                                .await;
-                            }
+                        "Issue" if self.cfg.observe_issues || self.cfg.observe_comments => {
+                            self.observe_issue(
+                                number,
+                                since.as_deref(),
+                                &mut triggers,
+                                &mut seen,
+                                &mut error,
+                            )
+                            .await;
                         }
                         _ => {}
                     }
@@ -1025,8 +1021,10 @@ mod tests {
 
     #[tokio::test]
     async fn notification_comment_trigger_is_deterministic_and_addresses() {
-        let mut transport = FakeTransport::default();
-        transport.notifications = Ok(vec![notification(7, "Issue", "2026-01-02T03:04:05Z")]);
+        let mut transport = FakeTransport {
+            notifications: Ok(vec![notification(7, "Issue", "2026-01-02T03:04:05Z")]),
+            ..FakeTransport::default()
+        };
         transport
             .issues
             .insert(7, issue(7, "prem", "please look", "2026-01-02T03:04:00Z"));
@@ -1075,8 +1073,10 @@ mod tests {
 
     #[tokio::test]
     async fn issue_trigger_fires_when_the_issue_itself_changed() {
-        let mut transport = FakeTransport::default();
-        transport.notifications = Ok(vec![notification(7, "Issue", "2026-01-02T09:00:00Z")]);
+        let mut transport = FakeTransport {
+            notifications: Ok(vec![notification(7, "Issue", "2026-01-02T09:00:00Z")]),
+            ..FakeTransport::default()
+        };
         transport.issues.insert(
             7,
             issue(7, "prem", "@agentbot renamed", "2026-01-02T09:00:00Z"),
@@ -1103,8 +1103,10 @@ mod tests {
 
     #[tokio::test]
     async fn bot_comment_is_machine_authored() {
-        let mut transport = FakeTransport::default();
-        transport.notifications = Ok(vec![notification(7, "Issue", "2026-01-02T03:04:05Z")]);
+        let mut transport = FakeTransport {
+            notifications: Ok(vec![notification(7, "Issue", "2026-01-02T03:04:05Z")]),
+            ..FakeTransport::default()
+        };
         transport
             .issues
             .insert(7, issue(7, "prem", "body", "2026-01-02T03:00:00Z"));
@@ -1150,9 +1152,10 @@ mod tests {
 
     #[tokio::test]
     async fn pr_trigger_carries_close_outcome_and_state_facts() {
-        let mut merged_transport = FakeTransport::default();
-        merged_transport.notifications =
-            Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]);
+        let mut merged_transport = FakeTransport {
+            notifications: Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]),
+            ..FakeTransport::default()
+        };
         merged_transport.pulls.insert(
             9,
             pull(9, "prem", "closed", true, "sha-a", "2026-01-02T03:04:00Z"),
@@ -1184,9 +1187,10 @@ mod tests {
             "first CI observation establishes the baseline silently"
         );
 
-        let mut closed_transport = FakeTransport::default();
-        closed_transport.notifications =
-            Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]);
+        let mut closed_transport = FakeTransport {
+            notifications: Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]),
+            ..FakeTransport::default()
+        };
         closed_transport.pulls.insert(
             9,
             pull(9, "prem", "closed", false, "sha-a", "2026-01-02T03:04:00Z"),
@@ -1203,9 +1207,10 @@ mod tests {
         assert_eq!(pull_trigger.meta["state"], "closed");
         assert_eq!(pull_trigger.meta["close_outcome"], "closed");
 
-        let mut agent_transport = FakeTransport::default();
-        agent_transport.notifications =
-            Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]);
+        let mut agent_transport = FakeTransport {
+            notifications: Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]),
+            ..FakeTransport::default()
+        };
         agent_transport.pulls.insert(
             9,
             pull(9, AGENT, "open", false, "sha-a", "2026-01-02T03:04:00Z"),
@@ -1226,9 +1231,10 @@ mod tests {
     #[tokio::test]
     async fn ci_changed_emits_exactly_one_trigger() {
         let round_transport = |checks: Vec<Value>| {
-            let mut transport = FakeTransport::default();
-            transport.notifications =
-                Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]);
+            let mut transport = FakeTransport {
+                notifications: Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]),
+                ..FakeTransport::default()
+            };
             transport.pulls.insert(
                 9,
                 pull(9, "prem", "open", false, "sha-a", "2026-01-02T03:04:00Z"),
@@ -1277,8 +1283,10 @@ mod tests {
 
     #[tokio::test]
     async fn ci_unchanged_emits_none() {
-        let mut transport = FakeTransport::default();
-        transport.notifications = Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]);
+        let mut transport = FakeTransport {
+            notifications: Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]),
+            ..FakeTransport::default()
+        };
         transport.pulls.insert(
             9,
             pull(9, "prem", "open", false, "sha-a", "2026-01-02T03:04:00Z"),
@@ -1311,9 +1319,10 @@ mod tests {
     #[tokio::test]
     async fn ci_recovery_is_flagged_once_when_all_pass() {
         let round_transport = |checks: Vec<Value>| {
-            let mut transport = FakeTransport::default();
-            transport.notifications =
-                Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]);
+            let mut transport = FakeTransport {
+                notifications: Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]),
+                ..FakeTransport::default()
+            };
             transport.pulls.insert(
                 9,
                 pull(9, "prem", "open", false, "sha-a", "2026-01-02T03:04:00Z"),
@@ -1345,8 +1354,10 @@ mod tests {
     #[tokio::test]
     async fn duplicate_notifications_dedupe_within_round() {
         let notification = notification(7, "Issue", "2026-01-02T03:04:05Z");
-        let mut transport = FakeTransport::default();
-        transport.notifications = Ok(vec![notification.clone(), notification]);
+        let mut transport = FakeTransport {
+            notifications: Ok(vec![notification.clone(), notification]),
+            ..FakeTransport::default()
+        };
         transport
             .issues
             .insert(7, issue(7, "prem", "body", "2026-01-02T03:00:00Z"));
@@ -1363,8 +1374,10 @@ mod tests {
 
     #[tokio::test]
     async fn poll_error_keeps_cursor_and_collects_first_error() {
-        let mut transport = FakeTransport::default();
-        transport.notifications = Err("rate limited".to_string());
+        let transport = FakeTransport {
+            notifications: Err("rate limited".to_string()),
+            ..FakeTransport::default()
+        };
         let source = source(transport);
 
         let result = source.poll(&PollCtx { cursor: None }).await;
@@ -1378,8 +1391,10 @@ mod tests {
 
     #[tokio::test]
     async fn failed_step_runs_the_other_steps_and_records_the_first_error() {
-        let mut transport = FakeTransport::default();
-        transport.notifications = Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]);
+        let mut transport = FakeTransport {
+            notifications: Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]),
+            ..FakeTransport::default()
+        };
         transport.pulls.insert(
             9,
             pull(9, "prem", "open", false, "sha-a", "2026-01-02T03:04:00Z"),
@@ -1405,9 +1420,10 @@ mod tests {
     #[tokio::test]
     async fn cursor_round_trips_through_json() {
         let round_transport = |checks: Vec<Value>| {
-            let mut transport = FakeTransport::default();
-            transport.notifications =
-                Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]);
+            let mut transport = FakeTransport {
+                notifications: Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]),
+                ..FakeTransport::default()
+            };
             transport.pulls.insert(
                 9,
                 pull(9, "prem", "open", false, "sha-a", "2026-01-02T03:04:00Z"),
@@ -1508,8 +1524,10 @@ mod tests {
         assert_eq!(scope.row, "ci");
         assert!(scope.observes_all);
 
-        let mut partial = FakeTransport::default();
-        partial.hint = Some(30);
+        let partial = FakeTransport {
+            hint: Some(30),
+            ..FakeTransport::default()
+        };
         let source = GitHubSource::new(
             REPO,
             AGENT,

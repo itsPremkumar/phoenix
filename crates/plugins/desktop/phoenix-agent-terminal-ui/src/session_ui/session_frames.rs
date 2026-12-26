@@ -131,11 +131,8 @@ mod tests {
 
     #[test]
     fn a_complete_stream_assembles_into_attach_shaped_data() {
-        let mut stream = SnapshotStream::begin(
-            "s1".to_string(),
-            "snap-1".to_string(),
-            &begin_frame(),
-        );
+        let mut stream =
+            SnapshotStream::begin("s1".to_string(), "snap-1".to_string(), &begin_frame());
         stream
             .chunk(
                 "s1",
@@ -192,7 +189,9 @@ mod tests {
     fn a_truncated_stream_never_finishes_as_complete() {
         let mut stream =
             SnapshotStream::begin("s1".to_string(), "snap-1".to_string(), &begin_frame());
-        stream.chunk("s1", "snap-1", 0, &[json!({ "role": "user" })]).unwrap();
+        stream
+            .chunk("s1", "snap-1", 0, &[json!({ "role": "user" })])
+            .unwrap();
         let error = stream
             .finish("s1", "snap-1", 2, 9, None)
             .expect_err("one of two chunks is not a complete snapshot");

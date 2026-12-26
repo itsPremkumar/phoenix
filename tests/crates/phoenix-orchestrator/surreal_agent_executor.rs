@@ -80,19 +80,21 @@ fn response(content: &str) -> ChatResponse {
 }
 
 fn config() -> Config {
-    let mut config = Config::default();
-    config.default_model = Some("surreal-executor-model".into());
-    config.providers.push(phoenix_config::ProviderConfig {
-        id: "mock".into(),
-        kind: ProviderKind::OpenAiCompatible,
+    let mut config = Config {
+        default_model: Some("surreal-executor-model".into()),
+        providers: vec![phoenix_config::ProviderConfig {
+            id: "mock".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        }],
+        models: vec![phoenix_config::ModelConfig {
+            id: "surreal-executor-model".into(),
+            provider: "mock".into(),
+            model: "mock-model".into(),
+            ..Default::default()
+        }],
         ..Default::default()
-    });
-    config.models.push(phoenix_config::ModelConfig {
-        id: "surreal-executor-model".into(),
-        provider: "mock".into(),
-        model: "mock-model".into(),
-        ..Default::default()
-    });
+    };
     config.learning.background_review_enabled = false;
     config
 }

@@ -245,7 +245,7 @@ test("all 8 workshop routes are registered and composed by the Rust API", () => 
     // The evolution family is mounted with the auth layer applied to the mount
     // itself, so the contribution is the router and the layer is asserted
     // separately instead of being glued into the mount expression.
-    { file: "lib.rs", operation: "router_with_extras", contribution: "routes::evolution::router(app_state.clone())", family: "evolution" },
+    { file: "lib.rs", operation: "router_with_extras_and_frontend_dir", contribution: "routes::evolution::router(app_state.clone())", family: "evolution" },
     parityMount("tail::router()"),
   ] });
   assertHostFamilyWired({ family: "evolution", contribution: "routes::evolution::router(app_state.clone())" });

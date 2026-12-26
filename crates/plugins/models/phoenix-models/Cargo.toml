@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-models"
+publish = false
 description = "Provider-independent LLM abstraction, adapters, routing and usage accounting, plus the live model catalog and the provider adapter suite (the former phoenix-model-catalog and phoenix-providers crates)"
 version.workspace = true
 edition.workspace = true
@@ -42,7 +43,6 @@ bytes.workspace = true
 chrono.workspace = true
 futures = "0.3"
 futures-util.workspace = true
-include_dir = "0.7"
 parking_lot.workspace = true
 rand.workspace = true
 reqwest = { workspace = true, features = ["json", "stream", "multipart", "query"] }
@@ -81,3 +81,5 @@ required-features = ["rustls-tls"]
 [[example]]
 name = "openai_live"
 required-features = ["live-websocket", "rustls-tls"]
+
+[lints]

@@ -21,24 +21,22 @@ impl AgentView {
         while idx > 0 {
             idx -= 1;
             match &self.chat[idx] {
-                ChatEntry::Assistant(message) => {
-                    match self.assistant_spacing_content(message) {
-                        SpacingContent::Hidden => {}
-                        SpacingContent::ToolOnly => {
-                            tool_separator = true;
-                        }
-                        SpacingContent::Visible => {
-                            let preceded_by_tool =
-                                idx > 0 && Self::is_compact_neighbor(&self.chat[idx - 1]);
-                            if tool_separator
-                                || message.has_trailing_space(self.detail, preceded_by_tool)
-                            {
-                                return false;
-                            }
-                            return true;
-                        }
+                ChatEntry::Assistant(message) => match self.assistant_spacing_content(message) {
+                    SpacingContent::Hidden => {}
+                    SpacingContent::ToolOnly => {
+                        tool_separator = true;
                     }
-                }
+                    SpacingContent::Visible => {
+                        let preceded_by_tool =
+                            idx > 0 && Self::is_compact_neighbor(&self.chat[idx - 1]);
+                        if tool_separator
+                            || message.has_trailing_space(self.detail, preceded_by_tool)
+                        {
+                            return false;
+                        }
+                        return true;
+                    }
+                },
                 preceding => {
                     if tool_separator && !Self::is_compact_neighbor(preceding) {
                         return false;

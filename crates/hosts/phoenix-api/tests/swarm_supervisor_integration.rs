@@ -15,7 +15,7 @@ use phoenix_storage_surrealdb::{value, SurrealRepositories, TaskRow, LOCAL_OWNER
 use serde_json::{json, Value};
 
 mod support {
-    include!("support/request_simple.rs");
+    include!("support/request_simple_with_principal.rs");
     include!("support/json.rs");
 }
 
@@ -305,7 +305,11 @@ async fn a_blocked_task_settles_its_swarm() {
         .to_owned();
 
     let started = request(&app, "POST", &format!("/api/swarms/{swarm_id}/start"), None).await;
-    assert_eq!(started.status(), StatusCode::OK, "starting the seeded swarm");
+    assert_eq!(
+        started.status(),
+        StatusCode::OK,
+        "starting the seeded swarm"
+    );
 
     let tasks = request(&app, "GET", &format!("/api/swarms/{swarm_id}/tasks"), None).await;
     assert_eq!(tasks.status(), StatusCode::OK, "listing the swarm tasks");
@@ -313,11 +317,7 @@ async fn a_blocked_task_settles_its_swarm() {
     let task_rows = tasks["data"]
         .as_array()
         .expect("the task list carries a data array");
-    assert_eq!(
-        task_rows.len(),
-        1,
-        "the seeded swarm has exactly one task"
-    );
+    assert_eq!(task_rows.len(), 1, "the seeded swarm has exactly one task");
     let task_id = task_rows[0]["id"]
         .as_str()
         .expect("the task row carries its id")
@@ -493,7 +493,11 @@ async fn budget_exhaustion_cancels_remaining_tasks_through_the_worker_path() {
         .to_string();
 
     let started = request(&app, "POST", &format!("/api/swarms/{swarm_id}/start"), None).await;
-    assert_eq!(started.status(), StatusCode::OK, "starting the budgeted swarm");
+    assert_eq!(
+        started.status(),
+        StatusCode::OK,
+        "starting the budgeted swarm"
+    );
 
     let listed = request(&app, "GET", &format!("/api/swarms/{swarm_id}/tasks"), None).await;
     assert_eq!(listed.status(), StatusCode::OK, "listing the swarm tasks");
@@ -504,7 +508,11 @@ async fn budget_exhaustion_cancels_remaining_tasks_through_the_worker_path() {
         .iter()
         .filter_map(|row| row["id"].as_str().map(str::to_owned))
         .collect::<Vec<_>>();
-    assert_eq!(task_ids.len(), 2, "the seeded swarm has two tasks: {listed}");
+    assert_eq!(
+        task_ids.len(),
+        2,
+        "the seeded swarm has two tasks: {listed}"
+    );
 
     // One failed task already exhausts the configured budget. It is seeded
     // through the store because a worker-owned `failed` state is refused on
@@ -551,9 +559,16 @@ async fn budget_exhaustion_cancels_remaining_tasks_through_the_worker_path() {
     );
 
     let after = request(&app, "GET", &format!("/api/swarms/{swarm_id}/tasks"), None).await;
-    assert_eq!(after.status(), StatusCode::OK, "listing the tasks after the tick");
+    assert_eq!(
+        after.status(),
+        StatusCode::OK,
+        "listing the tasks after the tick"
+    );
     let after = json(after).await;
-    for row in after["data"].as_array().expect("the task list carries a data array") {
+    for row in after["data"]
+        .as_array()
+        .expect("the task list carries a data array")
+    {
         let id = row["id"].as_str().unwrap_or_default();
         if task_ids.iter().any(|task_id| task_id == id) {
             assert_eq!(
@@ -646,7 +661,11 @@ async fn a_straggler_is_requeued_through_the_lease_fenced_worker_path() {
     );
 
     let tasks = request(&app, "GET", &format!("/api/swarms/{swarm_id}/tasks"), None).await;
-    assert_eq!(tasks.status(), StatusCode::OK, "listing the tasks after the tick");
+    assert_eq!(
+        tasks.status(),
+        StatusCode::OK,
+        "listing the tasks after the tick"
+    );
     let tasks = json(tasks).await;
     let row = tasks["data"]
         .as_array()
@@ -700,7 +719,12 @@ async fn a_finished_swarm_records_a_checkpoint_against_a_real_task() {
         .expect("the claimed task id is canonical");
     repositories
         .tasks
-        .complete_task_claim(task_id, worker, "the finished result", &json!({"check": "ok"}))
+        .complete_task_claim(
+            task_id,
+            worker,
+            "the finished result",
+            &json!({"check": "ok"}),
+        )
         .await
         .expect("completing the claimed task");
 
@@ -729,9 +753,10 @@ async fn a_finished_swarm_records_a_checkpoint_against_a_real_task() {
     let events = json(events).await;
     let events = events.as_array().expect("the event journal is an array");
     assert!(
-        events.iter().any(
-            |event| event["kind"] == json!("task.checkpoint") && event["task_id"] == json!(task_id)
-        ),
+        events
+            .iter()
+            .any(|event| event["kind"] == json!("task.checkpoint")
+                && event["task_id"] == json!(task_id)),
         "the finished checkpoint is journalled against the real task {task_id}: {events:?}"
     );
 
@@ -755,7 +780,11 @@ async fn the_supervision_sweep_discloses_its_page_cap() {
     assert_eq!(started.status(), StatusCode::OK, "starting the swarm");
 
     let sweep = request(&app, "POST", "/api/swarms/supervise", None).await;
-    assert_eq!(sweep.status(), StatusCode::OK, "the supervision sweep answers");
+    assert_eq!(
+        sweep.status(),
+        StatusCode::OK,
+        "the supervision sweep answers"
+    );
     let sweep = json(sweep).await;
     assert_eq!(sweep["swept"], json!(1), "one running swarm was swept");
     assert_eq!(

@@ -381,4 +381,3 @@ impl Provider for OpenAICompletionsProvider {
         stream_simple_openai_completions(model, context, options)
     }
 }
-

@@ -144,13 +144,7 @@ mod tests {
     use super::*;
 
     fn matcher(patterns: &[&str]) -> HostMatcher {
-        HostMatcher::new(
-            &patterns
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>(),
-        )
-        .unwrap()
+        HostMatcher::new(&patterns.iter().map(ToString::to_string).collect::<Vec<_>>()).unwrap()
     }
 
     #[test]

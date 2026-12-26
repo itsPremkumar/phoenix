@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-filesystem"
+publish = false
 description = "Dedicated filesystem tools plugin for Phoenix"
 version.workspace = true
 edition.workspace = true
@@ -22,7 +23,6 @@ url.workspace = true
 uuid.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-walkdir.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

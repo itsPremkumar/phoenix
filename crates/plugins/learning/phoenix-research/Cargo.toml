@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-research"
+publish = false
 description = "The deep research pipeline: staged search, a citation contract and honest synthesis"
 version.workspace = true
 edition.workspace = true
@@ -21,3 +22,5 @@ tracing.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]

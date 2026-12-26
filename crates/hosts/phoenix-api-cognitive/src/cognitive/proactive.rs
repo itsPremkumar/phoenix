@@ -98,7 +98,7 @@ async fn outcomes(
     };
     match repository.outcomes(&owner_id, &id, 100).await {
         Ok(rows) => Json(json!({"data": rows})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -128,7 +128,7 @@ async fn record_outcome(
     let candidate = match repository.get(&owner_id, &id).await {
         Ok(Some(candidate)) => candidate,
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "proactive candidate not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     let input = phoenix_storage_surrealdb::ProactiveOutcomeInput {
         kind: request.kind,
@@ -141,7 +141,7 @@ async fn record_outcome(
     {
         Ok(Some(outcome)) => Json(json!({"outcome": outcome})).into_response(),
         Ok(None) => unavailable(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -167,7 +167,7 @@ async fn list_signals(
         .await
     {
         Ok(rows) => Json(json!({"data": rows})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -196,7 +196,7 @@ async fn retry_signal(
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR
             };
-            api_error(status, &error.to_string())
+            api_error(status, error.to_string())
         }
     }
 }
@@ -216,11 +216,11 @@ async fn signal_events(
     match repository.get_signal(&owner_id, &id).await {
         Ok(Some(_)) => {}
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "proactive signal not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
     match repository.signal_events(&owner_id, &id, 100).await {
         Ok(events) => Json(json!({"data": events})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -308,13 +308,13 @@ async fn plan_digest(
             }
         },
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     match repository.current_plan_digest(&owner_id, &candidate_id, &body.goal_id).await {
         Ok(plan_digest) => Json(json!({"candidate_id": candidate_id, "goal_id": body.goal_id, "plan_digest": plan_digest, "budget": budget, "approval_required": true})).into_response(),
         Err(error) => {
             let status = if matches!(error, phoenix_core::PhoenixError::Invalid(_)) { StatusCode::CONFLICT } else if matches!(error, phoenix_core::PhoenixError::NotFound { .. }) { StatusCode::NOT_FOUND } else { StatusCode::INTERNAL_SERVER_ERROR };
-            api_error(status, &error.to_string())
+            api_error(status, error.to_string())
         }
     }
 }
@@ -351,7 +351,7 @@ async fn approve_plan(
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR
             };
-            api_error(status, &error.to_string())
+            api_error(status, error.to_string())
         }
     }
 }
@@ -391,7 +391,7 @@ async fn activate_approved_plan(
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR
             };
-            api_error(status, &error.to_string())
+            api_error(status, error.to_string())
         }
     }
 }
@@ -415,14 +415,14 @@ async fn goal_events(
     match tasks.scoped_to(&owner_id).get_goal(goal_id).await {
         Ok(Some(_)) => {}
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
     let Some(repository) = state.proactive_candidate_repository.as_ref() else {
         return unavailable();
     };
     match repository.goal_events(&owner_id, &raw_id, 200).await {
         Ok(events) => Json(json!({"data": events})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -439,7 +439,7 @@ async fn metrics(
     };
     match repository.metrics(&owner_id).await {
         Ok(metrics) => Json(json!({"metrics": metrics})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -456,7 +456,7 @@ async fn notification_preferences(
     };
     match repository.notification_preferences(&owner_id).await {
         Ok(preferences) => Json(json!({"preferences": preferences})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -489,7 +489,7 @@ async fn set_notification_preferences(
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR
             };
-            api_error(status, &error.to_string())
+            api_error(status, error.to_string())
         }
     }
 }
@@ -507,7 +507,7 @@ async fn notification_receipts(
     };
     match repository.list_notification_receipts(&owner_id, 100).await {
         Ok(receipts) => Json(json!({"data": receipts})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -545,12 +545,14 @@ async fn owner(
     state: &AppState,
     principal: &phoenix_security::identity::Principal,
 ) -> Result<String, Response> {
-    phoenix_api_kernel::resolve_owner(state, principal).await.ok_or_else(|| {
-        api_error(
-            StatusCode::FORBIDDEN,
-            "a user owner is required for the proactive inbox",
-        )
-    })
+    phoenix_api_kernel::resolve_owner(state, principal)
+        .await
+        .ok_or_else(|| {
+            api_error(
+                StatusCode::FORBIDDEN,
+                "a user owner is required for the proactive inbox",
+            )
+        })
 }
 
 async fn list(
@@ -583,7 +585,7 @@ async fn list(
     {
         Ok(rows) => Json(json!({"data": rows.iter().map(candidate_json).collect::<Vec<_>>() }))
             .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -636,7 +638,7 @@ async fn create(
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR
             };
-            api_error(status, &error.to_string())
+            api_error(status, error.to_string())
         }
     }
 }
@@ -688,7 +690,7 @@ async fn enqueue_signal(
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR
             };
-            api_error(status, &error.to_string())
+            api_error(status, error.to_string())
         }
     }
 }
@@ -708,7 +710,7 @@ async fn show(
     match repository.get(&owner_id, &id).await {
         Ok(Some(candidate)) => Json(candidate_json(&candidate)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "proactive candidate not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -727,11 +729,11 @@ async fn events(
     match repository.get(&owner_id, &id).await {
         Ok(Some(_)) => {}
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "proactive candidate not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
     match repository.events(&owner_id, &id, 100).await {
         Ok(rows) => Json(json!({"data": rows})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -754,7 +756,7 @@ async fn ensure_draft_goal(
                 "proactive candidate not found",
             ));
         }
-        Err(error) => return Err(api_error(StatusCode::CONFLICT, &error.to_string())),
+        Err(error) => return Err(api_error(StatusCode::CONFLICT, error.to_string())),
     };
     let (candidate, goal_id, created) = reserved;
     let goal_key = match goal_id.parse::<GoalId>() {
@@ -762,7 +764,7 @@ async fn ensure_draft_goal(
         Err(error) => {
             return Err(api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &format!("proactive goal reservation returned an invalid goal id: {error}"),
+                format!("proactive goal reservation returned an invalid goal id: {error}"),
             ));
         }
     };
@@ -772,7 +774,7 @@ async fn ensure_draft_goal(
         Err(error) => {
             return Err(api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &error.to_string(),
+                error.to_string(),
             ));
         }
     }
@@ -802,7 +804,7 @@ async fn ensure_draft_goal(
         Err(error) => {
             return Err(api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &format!("could not serialize proactive execution budget: {error}"),
+                format!("could not serialize proactive execution budget: {error}"),
             ))
         }
     };
@@ -821,7 +823,7 @@ async fn ensure_draft_goal(
     if let Err(error) = tasks.scoped_to(owner_id).insert_goal(&goal).await {
         return Err(api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &error.to_string(),
+            error.to_string(),
         ));
     }
     Ok((goal, created))
@@ -922,7 +924,7 @@ async fn decide(
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR
             };
-            api_error(status, &error.to_string())
+            api_error(status, error.to_string())
         }
     }
 }

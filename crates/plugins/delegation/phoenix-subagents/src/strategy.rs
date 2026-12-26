@@ -233,7 +233,7 @@ impl DelegationStrategy for BatchStrategy {
                 request.owner = ctx.request.owner.clone();
                 request.toolsets = ctx.request.toolsets.clone();
                 if let Some(preset) = task.get("preset").and_then(Value::as_str) {
-                    request = request.as_preset(preset);
+                    request = request.with_preset(preset);
                 }
                 request
             })
@@ -247,7 +247,7 @@ impl DelegationStrategy for BatchStrategy {
                 semaphore: semaphore.clone(),
             };
             let parent = ChildContext {
-                run_id: ctx.run_id.clone(),
+                run_id: ctx.run_id,
                 request: ctx.request.clone(),
                 spec: ctx.spec.clone(),
                 budget: ctx.budget.clone(),
@@ -395,7 +395,7 @@ mod tests {
             request.parameters.insert(key.into(), value);
         }
         ChildContext {
-            run_id: run_id.clone(),
+            run_id,
             request,
             spec: ResolvedSpec {
                 preset_id: None,

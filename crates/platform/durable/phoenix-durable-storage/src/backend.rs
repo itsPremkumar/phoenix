@@ -123,7 +123,9 @@ impl SurrealStorage {
         };
         let db: Db = phoenix_surreal_engine::SurrealEngine::connect_client(&config)
             .await
-            .map_err(|error| StorageError::Backend(format!("cannot open the datastore: {error}")))?;
+            .map_err(|error| {
+                StorageError::Backend(format!("cannot open the datastore: {error}"))
+            })?;
         apply_schema(&db).await?;
         Ok(Self {
             db: Arc::new(db),
@@ -206,7 +208,7 @@ async fn apply_schema(db: &Db) -> Result<(), StorageError> {
         DEFINE INDEX IF NOT EXISTS task_due ON TABLE durable_task COLUMNS status, run_at;
         DEFINE INDEX IF NOT EXISTS entry_conv ON TABLE durable_entry COLUMNS conversation_id, seq, idx;
     "#;
-    let mut response = db.query(statements).await.map_err(query_err)?;
+    let response = db.query(statements).await.map_err(query_err)?;
     response.check().map_err(query_err)?;
     let mut response = db
         .query("SELECT seq FROM durable_meta:global;")
@@ -216,7 +218,7 @@ async fn apply_schema(db: &Db) -> Result<(), StorageError> {
         .map_err(query_err)?;
     let rows: Vec<SeqBlob> = response.take(0).map_err(query_err)?;
     if rows.is_empty() {
-        let mut response = db
+        let response = db
             .query("UPSERT durable_meta:global SET seq = 0;")
             .await
             .map_err(query_err)?;
@@ -234,7 +236,7 @@ macro_rules! tx_query {
 async fn tx_commit_batch(db: &Db, batch: &CommitBatch) -> Result<Seq, StorageError> {
     let batch_json =
         serde_json::to_string(batch).map_err(|e| StorageError::Backend(e.to_string()))?;
-    let mut tx = db
+    let tx = db
         .clone()
         .begin()
         .await
@@ -645,7 +647,7 @@ impl StorageBackend for SurrealStorage {
 
     async fn release_ownership(&self, owner: &str, _ctx: &Ctx) -> Result<(), StorageError> {
         self.check_writable()?;
-        let mut response = self
+        let response = self
             .db
             .query("DELETE durable_meta:lease WHERE owner = $owner RETURN BEFORE;")
             .bind(("owner", owner.to_string()))
@@ -672,7 +674,9 @@ mod tests {
     use std::sync::Arc;
 
     fn parse_remote_endpoint(raw: &str) -> Result<SurrealEndpoint, String> {
-        let endpoint = SurrealEndpoint::Remote { url: raw.to_string() };
+        let endpoint = SurrealEndpoint::Remote {
+            url: raw.to_string(),
+        };
         endpoint.validate_client()?;
         Ok(endpoint)
     }

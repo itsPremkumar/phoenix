@@ -62,12 +62,9 @@ pub fn format_messages(messages: &[Message]) -> Vec<Value> {
                 }
                 MessageContentBlock::ToolConfirmationRequest(_) => {}
                 MessageContentBlock::ActionRequired(_) => {}
-                MessageContentBlock::SystemNotification(_) | MessageContentBlock::Error(_) => {
-                }
-                MessageContentBlock::Thinking(_thinking) => {
-                }
-                MessageContentBlock::RedactedThinking(_redacted) => {
-                }
+                MessageContentBlock::SystemNotification(_) | MessageContentBlock::Error(_) => {}
+                MessageContentBlock::Thinking(_thinking) => {}
+                MessageContentBlock::RedactedThinking(_redacted) => {}
                 MessageContentBlock::Image(_) => continue,
                 MessageContentBlock::Document(document) => {
                     if !text_content.is_empty() {
@@ -264,8 +261,7 @@ pub fn response_to_message(response: &Value) -> Result<Message> {
                     .ok_or_else(|| anyhow!("Missing redacted_thinking data"))?;
                 message = message.with_redacted_thinking(data);
             }
-            _ => {
-            }
+            _ => {}
         }
     }
 

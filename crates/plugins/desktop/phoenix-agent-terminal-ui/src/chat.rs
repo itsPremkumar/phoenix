@@ -67,9 +67,16 @@ pub enum StatusKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChatEntry {
-    Status { text: String, kind: StatusKind },
-    User { text: String },
-    SlashCommand { text: String },
+    Status {
+        text: String,
+        kind: StatusKind,
+    },
+    User {
+        text: String,
+    },
+    SlashCommand {
+        text: String,
+    },
     CompactionSummary {
         summary: String,
         tokens_before: u64,
@@ -86,10 +93,10 @@ pub enum ChatEntry {
     CustomPanel(Box<crate::custom_message::CustomPanelRow>),
 }
 
-pub use crate::tool_card::{render_tool_card, ToolCallCard, ToolResultView};
 pub use crate::compaction_row::{
     render_compaction_loader, render_compaction_summary, CompactionReason, CompactionState,
 };
+pub use crate::tool_card::{render_tool_card, ToolCallCard, ToolResultView};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AssistantMessage {
@@ -255,7 +262,7 @@ pub(crate) fn render_user_block_with_style(
     md: &crate::markdown::MarkdownStyle,
     width: usize,
 ) -> Vec<Line> {
-    let bg = theme.bg_style(ThemeBg::UserMessageBg);
+    let bg = theme.bg_style(ThemeBg::UserMessage);
     let content_width = width.saturating_sub(4).max(1);
     let body = theme.fg_style(ThemeColor::UserMessageText);
     let mask = geometry::user_mask(text);

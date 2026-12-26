@@ -148,9 +148,9 @@ mod tests {
                 Err::<(), PhoenixError>(PhoenixError::provider("p", "boom"))
             }
         };
-        let _ = cb.call(|| fail()).await;
-        let _ = cb.call(|| fail()).await;
-        let r = cb.call(|| fail()).await;
+        let _ = cb.call(&fail).await;
+        let _ = cb.call(&fail).await;
+        let r = cb.call(fail).await;
         assert!(r.is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         tokio::time::sleep(Duration::from_millis(15)).await;

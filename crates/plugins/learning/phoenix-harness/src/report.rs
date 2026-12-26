@@ -766,14 +766,8 @@ fn resume(
             .and_then(serde_json::Value::as_array)
             .cloned()
             .unwrap_or_default(),
-        modes: cached_modes
-            .into_iter()
-            .map(|(name, value)| (name, value))
-            .collect(),
-        selections: cached_selections
-            .into_iter()
-            .map(|(name, value)| (name, value))
-            .collect(),
+        modes: cached_modes.into_iter().collect(),
+        selections: cached_selections.into_iter().collect(),
         errors: cached
             .get("errors")
             .and_then(serde_json::Value::as_array)

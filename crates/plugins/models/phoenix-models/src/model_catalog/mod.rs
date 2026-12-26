@@ -3,8 +3,8 @@ pub mod cache;
 pub mod compat;
 pub mod fetch;
 pub mod offline;
-pub mod pinning;
 pub mod phoenix_inference;
+pub mod pinning;
 pub mod schema;
 pub mod transports;
 

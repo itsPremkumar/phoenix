@@ -87,7 +87,10 @@ mod tests {
             ResolvedBotModel::resolve(None, None, None, Some("custom")).source,
             "custom_agent"
         );
-        assert_eq!(ResolvedBotModel::resolve(None, None, None, None).source, "default");
+        assert_eq!(
+            ResolvedBotModel::resolve(None, None, None, None).source,
+            "default"
+        );
     }
 
     #[test]

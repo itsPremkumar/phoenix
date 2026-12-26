@@ -37,18 +37,13 @@ pub enum AdmissionStrength {
     NotAdmitted,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AcceptMode {
     Off,
+    #[default]
     Observe,
     Auto,
-}
-
-impl Default for AcceptMode {
-    fn default() -> Self {
-        Self::Observe
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

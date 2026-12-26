@@ -246,7 +246,7 @@ async fn describe(
         Some(registry) => Json(registry.to_json()).into_response(),
         None => phoenix_api_kernel::api_error(
             StatusCode::NOT_FOUND,
-            &format!("no registry named `{}`", name.trim()),
+            format!("no registry named `{}`", name.trim()),
         ),
     }
 }

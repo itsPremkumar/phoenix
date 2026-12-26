@@ -11,7 +11,10 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn run_messages_read_from_the_owner_scoped_surreal_repositories() {
-    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+        .await
+        .unwrap()
+        .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),

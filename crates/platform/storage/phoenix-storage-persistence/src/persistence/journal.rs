@@ -68,13 +68,10 @@ impl ExecutionJournal {
     }
 
     fn with_owner(engine: Option<SurrealEngine>, owner_id: impl Into<String>) -> Self {
-        let durable = DurableProjection::new(
-            engine,
-            owner_id,
-            |owner_id: &str, entry: &JournalEntry| {
+        let durable =
+            DurableProjection::new(engine, owner_id, |owner_id: &str, entry: &JournalEntry| {
                 format!("{}::{}::{}", owner_id, entry.run_id, entry.sequence_number)
-            },
-        );
+            });
         Self {
             durable,
             entries: Arc::new(Mutex::new(Vec::new())),
@@ -113,8 +110,9 @@ impl ExecutionJournal {
         let mut entries = Vec::with_capacity(rows.len());
         for row in rows {
             entries.push(
-                serde_json::from_str::<JournalEntry>(&row.payload)
-                    .map_err(|error| format!("cannot decode journal entry {}: {error}", row.record_id))?,
+                serde_json::from_str::<JournalEntry>(&row.payload).map_err(|error| {
+                    format!("cannot decode journal entry {}: {error}", row.record_id)
+                })?,
             );
         }
         let count = entries.len();
@@ -282,14 +280,24 @@ mod tests {
         journal.fail_persist = true;
 
         assert!(journal
-            .try_append("run-failed", "task-1", "started", serde_json::json!({"n": 1}))
+            .try_append(
+                "run-failed",
+                "task-1",
+                "started",
+                serde_json::json!({"n": 1})
+            )
             .await
             .is_err());
 
         // `append` keeps its historical return type but must not project the
         // failed entry into the list served by `read_run`.
         let _not_durable = journal
-            .append("run-failed", "task-1", "retried", serde_json::json!({"n": 2}))
+            .append(
+                "run-failed",
+                "task-1",
+                "retried",
+                serde_json::json!({"n": 2}),
+            )
             .await;
         assert!(
             journal.read_run("run-failed").await.is_empty(),
@@ -298,7 +306,12 @@ mod tests {
 
         journal.fail_persist = false;
         journal
-            .try_append("run-failed", "task-1", "recovered", serde_json::json!({"n": 3}))
+            .try_append(
+                "run-failed",
+                "task-1",
+                "recovered",
+                serde_json::json!({"n": 3}),
+            )
             .await
             .expect("persist succeeds once the failure is cleared");
         let entries = journal.read_run("run-failed").await;
@@ -323,8 +336,14 @@ mod tests {
             timestamp: Utc::now(),
         };
         let owner = journal.durable.owner_id();
-        assert_eq!(journal.durable.derive_key(&entry), format!("{owner}::run-1::3"));
+        assert_eq!(
+            journal.durable.derive_key(&entry),
+            format!("{owner}::run-1::3")
+        );
         entry.run_id = "run-2".into();
-        assert_eq!(journal.durable.derive_key(&entry), format!("{owner}::run-2::3"));
+        assert_eq!(
+            journal.durable.derive_key(&entry),
+            format!("{owner}::run-2::3")
+        );
     }
 }

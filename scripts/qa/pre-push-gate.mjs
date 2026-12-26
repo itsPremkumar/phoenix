@@ -177,6 +177,37 @@ function isRustRelevant(file) {
     || file.startsWith("crates/") && file.endsWith("Cargo.toml");
 }
 
+const RUST_WORKTREE_PATHS = [
+  "crates/",
+  "tests/",
+  "apps/",
+  "Cargo.toml",
+  "Cargo.lock",
+  "rust-toolchain.toml",
+  "rustfmt.toml",
+  "clippy.toml",
+  "config/",
+  ".cargo/",
+  "powershell/tests/",
+  "powershell/shared/",
+];
+
+/**
+ * Reuse the main checkout when it already matches the exact pushed commit with
+ * zero tracked or untracked changes across Rust, Cargo, config, and test runner
+ * paths. Otherwise materialize a deterministic detached worktree under the
+ * serialized Cargo target slot so uncommitted edits cannot leak into the gate.
+ */
+export function canReuseCheckout(head, { root = ROOT } = {}) {
+  const currentHead = String(git(["rev-parse", "HEAD"], { root, allowFailure: true })).trim();
+  if (!currentHead || currentHead !== head) return false;
+  const dirty = git(
+    ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ...RUST_WORKTREE_PATHS],
+    { root, binary: true },
+  );
+  return dirty.length === 0;
+}
+
 function isWorkspaceWide(file) {
   return file === "Cargo.toml"
     || file === "Cargo.lock"
@@ -229,8 +260,85 @@ function powerShellProgram() {
   return process.platform === "win32" ? "powershell.exe" : "pwsh";
 }
 
+export function cargoProcessProblem(pids) {
+  const active = [...new Set(pids.map(String).filter((pid) => /^\d+$/.test(pid)))].sort(
+    (left, right) => Number(left) - Number(right),
+  );
+  if (active.length === 0) return null;
+  return `Cargo is already active in process(es) ${active.join(", ")}. Wait for them to finish before retrying this gate.`;
+}
+
+export function activeCargoPids() {
+  let output;
+  if (process.platform === "win32") {
+    const command = "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(cargo|cargo-nextest)(\\.exe)?$' } | ForEach-Object { $_.ProcessId }";
+    output = execFileSync(powerShellProgram(), ["-NoProfile", "-NonInteractive", "-Command", command], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    return String(output).split(/\r?\n/).map((pid) => pid.trim()).filter((pid) => /^\d+$/.test(pid));
+  }
+
+  output = execFileSync("ps", ["-eo", "pid=,comm="], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  const pids = [];
+  for (const line of String(output).split(/\r?\n/)) {
+    const match = line.trim().match(/^(\d+)\s+(.+)$/);
+    if (match && /(?:^|[/\\])cargo(?:-nextest)?(?:\.exe)?$/i.test(match[2])) pids.push(match[1]);
+  }
+  return pids;
+}
+
 function commandLabel(step) {
   return [step.program, ...step.args].join(" ");
+}
+
+export function formatElapsed(ms) {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+const PROGRESS_LINE_PATTERN = /^(?:\s*(?:Checking|Compiling|Documenting|Fresh|Finished|Running|Doc-tests|Blocking|Downloading|Updating|Packaging|Generated|test result:|failures:|error(?:\[|:)|warning(?:\[|:))|.*\bFAILED\b|.*Test store endpoint:|.*SurrealDB\b)/;
+
+export function shouldStreamProgressLine(line) {
+  return PROGRESS_LINE_PATTERN.test(line);
+}
+
+/**
+ * Windows MSVC builds link against the dynamic CRT (`/MD`), so `sherpa-onnx-sys`
+ * must use the pinned MD archive returned by `powershell/speech/Get-SherpaNativeLib.ps1`
+ * instead of falling back to its default `/MT` archive.
+ */
+export function resolveSherpaLibDir({ root = ROOT, platform = process.platform, env = process.env } = {}) {
+  if (env.SHERPA_ONNX_LIB_DIR && env.SHERPA_ONNX_LIB_DIR.trim()) {
+    return env.SHERPA_ONNX_LIB_DIR.trim();
+  }
+  if (platform !== "win32") return null;
+  const script = join(root, "powershell", "speech", "Get-SherpaNativeLib.ps1");
+  if (!existsSync(script)) return null;
+  const output = execFileSync(
+    powerShellProgram(),
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script],
+    { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 1024 * 1024 },
+  );
+  const lines = String(output).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return lines.at(-1) ?? null;
+}
+
+/** Classifies a completed gate step; only reports zero-test discovery when the command itself exited cleanly. */
+export function classifyStepOutcome(step, result) {
+  const total = result.test_totals;
+  const acceptedStatus = result.status === "passed" || result.status === "passed_with_skips";
+  const noTests = acceptedStatus && step.kind === "test" && (!total || total.passed + total.failed === 0);
+  if (!acceptedStatus) return { ok: false, noTests: false, status: result.status };
+  if (noTests) return { ok: false, noTests: true, status: "no-tests-discovered" };
+  return { ok: true, noTests: false, status: result.status };
 }
 
 function targetDirectory() {
@@ -313,10 +421,33 @@ export function buildSteps(plan, root) {
     cwd: root,
     kind: "check",
   });
+  steps.push({
+    id: "rust-workspace-clippy",
+    program: "cargo",
+    args: ["clippy", "--workspace", "--all-targets", "--locked", "-j", "1", "--", "-D", "warnings"],
+    cwd: root,
+    kind: "check",
+  });
+  steps.push({
+    id: "rust-workspace-docs",
+    program: "cargo",
+    args: ["doc", "--workspace", "--no-deps", "--locked", "-j", "1"],
+    cwd: root,
+    kind: "check",
+    environment: { RUSTDOCFLAGS: "-D warnings" },
+  });
+  steps.push({
+    id: "rust-cli-no-default-features",
+    program: "cargo",
+    args: ["check", "-p", "phoenix-cli", "--no-default-features", "--locked", "-j", "1"],
+    cwd: root,
+    kind: "check",
+  });
   if (plan.workspaceWide) {
     steps.push(testCommand(root, null, true));
+  } else {
+    for (const item of plan.packages) steps.push(testCommand(root, item, false));
   }
-  for (const item of plan.packages) steps.push(testCommand(root, item, false));
   return steps;
 }
 
@@ -340,63 +471,119 @@ async function runGate({ refsInput, remoteName }) {
       continue;
     }
 
-    const worktree = join(tmpdir(), `phoenix-pre-push-${randomUUID()}`);
-    git(["worktree", "add", "--detach", worktree, candidate.head]);
+    const target = targetDirectory();
+    mkdirSync(target, { recursive: true });
+    const waitSeconds = Number(process.env.PHOENIX_PRE_PUSH_SLOT_WAIT_SECONDS ?? 60);
+    if (!Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 3600) {
+      throw new Error("PHOENIX_PRE_PUSH_SLOT_WAIT_SECONDS must be an integer from 0 to 3600");
+    }
+    const timeoutSeconds = Number(process.env.PHOENIX_PRE_PUSH_TIMEOUT_SECONDS ?? 3600);
+    if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 7200) {
+      throw new Error("PHOENIX_PRE_PUSH_TIMEOUT_SECONDS must be an integer from 1 to 7200");
+    }
+    const unlockCargo = await acquireDirectoryLock(join(target, ".cargo-slot"), waitSeconds);
+    let unlockDb = null;
+    const reuseCheckout = canReuseCheckout(candidate.head);
+    // Use the clean checkout directly when it matches candidate.head verbatim
+    // so Cargo fingerprints stay warm; otherwise use a deterministic space-free
+    // detached worktree under the serialized Cargo slot.
+    const worktree = reuseCheckout ? ROOT : join(target, "pre-push-wt");
     try {
-      const target = targetDirectory();
-      mkdirSync(target, { recursive: true });
-      const waitSeconds = Number(process.env.PHOENIX_PRE_PUSH_SLOT_WAIT_SECONDS ?? 60);
-      if (!Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 3600) {
-        throw new Error("PHOENIX_PRE_PUSH_SLOT_WAIT_SECONDS must be an integer from 0 to 3600");
+      if (!reuseCheckout) {
+        if (existsSync(worktree)) {
+          git(["worktree", "remove", "--force", worktree], { allowFailure: true });
+          rmSync(worktree, { recursive: true, force: true });
+        }
+        git(["worktree", "prune"], { allowFailure: true });
+        git(["worktree", "add", "--detach", worktree, candidate.head]);
       }
-      const timeoutSeconds = Number(process.env.PHOENIX_PRE_PUSH_TIMEOUT_SECONDS ?? 3600);
-      if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 7200) {
-        throw new Error("PHOENIX_PRE_PUSH_TIMEOUT_SECONDS must be an integer from 1 to 7200");
-      }
-      const unlockCargo = await acquireDirectoryLock(join(target, ".cargo-slot"), waitSeconds);
-      let unlockDb = null;
       try {
         const steps = buildSteps(plan, worktree);
-        console.log(`[pre-push] ${candidate.head.slice(0, 12)}: ${plan.reason}; ${plan.workspaceWide ? "workspace tests" : `tests for ${plan.packages.map((item) => item.name).join(", ")}`}.`);
+        const fmtCount = steps.filter((step) => step.id.startsWith("rustfmt-")).length;
+        const majorSteps = steps.filter((step) => !step.id.startsWith("rustfmt-"));
+        console.log(`[pre-push] ${candidate.head.slice(0, 12)}: ${plan.reason}; ${fmtCount} rustfmt file(s) + ${majorSteps.length} build/test stage(s) (${plan.workspaceWide ? "workspace tests" : `tests for ${plan.packages.map((item) => item.name).join(", ")}`})${reuseCheckout ? " [reusing clean checkout]" : ""}.`);
         const logDirectory = join(tmpdir(), `phoenix-pre-push-logs-${randomUUID()}`);
         mkdirSync(logDirectory, { recursive: true });
+        console.log(`[pre-push] Live step logs directory: ${logDirectory}`);
+        const sherpaLibDir = resolveSherpaLibDir({ root: worktree });
         const environment = {
           ...process.env,
           CARGO_TARGET_DIR: target,
           CARGO_BUILD_JOBS: "1",
           CARGO_BUILD_WARNINGS: "deny",
+          ...(sherpaLibDir ? { SHERPA_ONNX_LIB_DIR: sherpaLibDir } : {}),
         };
+        if (sherpaLibDir) console.log(`[pre-push] Using Windows MD sherpa-onnx native library: ${sherpaLibDir}`);
+        let fmtDone = 0;
+        let majorIndex = 0;
+        const heartbeatMs = Number(process.env.PHOENIX_PRE_PUSH_HEARTBEAT_SECONDS ?? 30) * 1000;
         for (const step of steps) {
+          const isRustfmt = step.id.startsWith("rustfmt-");
+          if (step.program === "cargo" || step.kind === "test") {
+            const problem = cargoProcessProblem(activeCargoPids());
+            if (problem) {
+              exitCode = 1;
+              console.error(`[pre-push] ${problem}`);
+              break;
+            }
+          }
           if (step.kind === "test" && !unlockDb) unlockDb = await acquireDirectoryLock(join(target, ".db-slot"), waitSeconds);
-          console.log(`[pre-push] Running ${commandLabel(step)}`);
+          if (!isRustfmt) {
+            majorIndex += 1;
+            console.log(`[pre-push] [${majorIndex}/${majorSteps.length}] Starting ${step.id}: ${commandLabel(step)}`);
+          } else if (fmtDone === 0) {
+            console.log(`[pre-push] [rustfmt] Checking formatting across ${fmtCount} changed Rust file(s)...`);
+          }
           const result = await runStep(step, logDirectory, {
             timeoutSeconds,
-            environment,
+            environment: { ...environment, ...step.environment },
+            heartbeatMs,
+            onProgress: isRustfmt
+              ? null
+              : (event) => {
+                const elapsed = formatElapsed(event.elapsedMs);
+                if (event.type === "line") {
+                  if (shouldStreamProgressLine(event.line)) {
+                    console.log(`[pre-push] [${step.id} +${elapsed}] ${event.line.trim()}`);
+                  }
+                } else if (event.type === "heartbeat") {
+                  const last = event.lastLine ? `last: ${event.lastLine.slice(0, 120)}` : "starting...";
+                  console.log(`[pre-push] [${step.id} +${elapsed}] still running (${last}; stdout=${event.stdoutBytes}B stderr=${event.stderrBytes}B)`);
+                }
+              },
           });
           const total = result.test_totals;
-          const noTests = step.kind === "test" && (!total || total.passed + total.failed === 0);
-          const acceptedStatus = result.status === "passed" || result.status === "passed_with_skips";
-          if (!acceptedStatus || noTests) {
+          const outcome = classifyStepOutcome(step, result);
+          if (!outcome.ok) {
             exitCode = 1;
-            console.error(`[pre-push] ${step.id} failed: status=${noTests ? "no-tests-discovered" : result.status}, exit=${result.exit_code ?? "none"}.`);
+            console.error(`[pre-push] ${step.id} failed after ${formatElapsed(result.duration_ms)}: status=${outcome.status}, exit=${result.exit_code ?? "none"}.`);
             console.error(`[pre-push] Logs: ${result.stdout_log} and ${result.stderr_log}`);
-            if (noTests) console.error("[pre-push] A targeted test command ran zero tests; add or select a real regression test before pushing.");
+            if (outcome.noTests) console.error("[pre-push] A targeted test command ran zero tests; add or select a real regression test before pushing.");
             break;
           }
-          const count = total ? ` (${total.passed} passed, ${total.failed} failed, ${total.skipped} skipped)` : "";
-          console.log(`[pre-push] ${step.id} passed${count}.`);
+          if (isRustfmt) {
+            fmtDone += 1;
+            if (fmtDone === fmtCount || fmtDone % 100 === 0) {
+              console.log(`[pre-push] [rustfmt] ${fmtDone}/${fmtCount} file(s) passed.`);
+            }
+          } else {
+            const count = total ? ` (${total.passed} passed, ${total.failed} failed, ${total.skipped} skipped)` : "";
+            console.log(`[pre-push] [${majorIndex}/${majorSteps.length}] ${step.id} passed in ${formatElapsed(result.duration_ms)}${count}.`);
+          }
         }
         if (exitCode === 0) rmSync(logDirectory, { recursive: true, force: true });
       } finally {
-        try { unlockDb?.(); } finally { unlockCargo(); }
+        if (!reuseCheckout) {
+          try {
+            git(["worktree", "remove", worktree]);
+          } catch (error) {
+            console.error(`[pre-push] Could not remove temporary worktree ${worktree}: ${error.message}`);
+            exitCode = 1;
+          }
+        }
       }
     } finally {
-      try {
-        git(["worktree", "remove", worktree]);
-      } catch (error) {
-        console.error(`[pre-push] Could not remove temporary worktree ${worktree}: ${error.message}`);
-        exitCode = 1;
-      }
+      try { unlockDb?.(); } finally { unlockCargo(); }
     }
     if (exitCode !== 0) break;
   }

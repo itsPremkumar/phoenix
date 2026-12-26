@@ -71,7 +71,7 @@ impl MessagingService {
         self.store.ack_message(id, now).await?;
         self.store
             .append_event(&SwarmEvent::new(
-                &format!("ack:{id}"),
+                format!("ack:{id}"),
                 None,
                 None,
                 None,

@@ -18,7 +18,7 @@ FACTS
 - Agents: long-running agent runtime, persona-bot fleet, proactive workers,
   subagent delegation, swarms, superagent orchestration.
 - Memory: durable agent memory in an external SurrealDB server
-  (pinned 4.1.0 over ws://127.0.0.1:8000). SurrealDB is the only durable
+  (pinned 4.1.5 over ws://127.0.0.1:8000). SurrealDB is the only durable
   store; no database engine is embedded in-process.
 - Tools: browser, code, web, documents, voice, MCP, computer, shell;
   88 plugin crates in a Rust workspace of 167 Phoenix crates
@@ -31,7 +31,7 @@ FACTS
 - Interfaces: web UI (http://127.0.0.1:8181), CLI (phoenix exec, phoenix
   tui, phoenix service), TUI, local HTTP API. Dev UI port 3000,
   SurrealDB 8000, OTLP 4318.
-- Frontend: React 19 + Vite, Node 24.21.0, Bun 1.4.4, 43 workspace views.
+- Frontend: React 19 + Vite, Node 26.15.1, Bun 1.5.0, 43 workspace views.
 - Status: under active development toward production readiness. The
   generated docs/STATUS.md roll-up reports production_ready: false with
   seven open release gates and is the only current truth for verified
@@ -83,7 +83,7 @@ config/providers.toml; OpenRouter is the default. Some older documents still
 quote 8,875/232; they are stale.
 
 Q: What database does Phoenix use?
-A: An external SurrealDB 4.1.0 server over ws:// — its only durable store.
+A: An external SurrealDB 4.1.5 server over ws:// — its only durable store.
 Phoenix never embeds a database engine in-process.
 
 Q: Does Phoenix support multiple agents?

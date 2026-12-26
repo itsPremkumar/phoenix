@@ -31,7 +31,10 @@ async fn a_tenant_cannot_read_or_write_another_owners_room() {
         "bob must not resolve alice's room by name"
     );
     assert!(
-        bob.list_room_messages(&room, 10).await.expect("list").is_empty(),
+        bob.list_room_messages(&room, 10)
+            .await
+            .expect("list")
+            .is_empty(),
         "bob must not read alice's room messages"
     );
     assert_eq!(

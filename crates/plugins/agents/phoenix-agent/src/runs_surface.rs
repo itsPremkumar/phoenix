@@ -1298,6 +1298,13 @@ mod tests {
             unexpected_repository_call()
         }
 
+        async fn list_thread_branches(
+            &self,
+            _: phoenix_core::ThreadId,
+        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::ThreadBranchRow>> {
+            unexpected_repository_call()
+        }
+
         async fn insert_thread_artifact(
             &self,
             _: &phoenix_storage_surrealdb::ThreadArtifactRow,
@@ -1957,8 +1964,10 @@ mod tests {
         );
         let mut set = PluginSet::new();
         set.register(Arc::new(plugin)).unwrap();
-        let mut activation = PluginActivation::default();
-        activation.enabled = false;
+        let mut activation = PluginActivation {
+            enabled: false,
+            ..Default::default()
+        };
         activation.grants.insert("routes.register".into());
         set.configure(RunsSurfacePlugin::ID, activation).unwrap();
         let mut host = PluginHost::new();

@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-durable-core"
+publish = false
 description = "Phoenix Durable core: a crash-safe agent harness (conversations, tasks, commits) ported from Pi Durable"
 version.workspace = true
 edition.workspace = true

@@ -534,23 +534,24 @@ mod tests {
                 "summary",
                 T1,
             );
-            let mut recent = Vec::new();
-            recent.push(state.insert(
-                "r1",
-                "oldest event",
-                Some("t"),
-                "experiential",
-                "knowledge",
-                T1,
-            ));
-            recent.push(state.insert(
-                "r2",
-                "newest event",
-                Some("t"),
-                "experiential",
-                "knowledge",
-                T2,
-            ));
+            let recent = vec![
+                state.insert(
+                    "r1",
+                    "oldest event",
+                    Some("t"),
+                    "experiential",
+                    "knowledge",
+                    T1,
+                ),
+                state.insert(
+                    "r2",
+                    "newest event",
+                    Some("t"),
+                    "experiential",
+                    "knowledge",
+                    T2,
+                ),
+            ];
             let _ = summary;
             let text = rebuild_summary_text("week", state.find("sum").unwrap(), &recent);
             assert!(text.starts_with("week summary (rebuilt):"));

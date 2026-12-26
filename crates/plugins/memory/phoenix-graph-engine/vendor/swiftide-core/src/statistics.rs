@@ -1,8 +1,8 @@
 use std::{
     collections::HashMap,
     sync::{
-        Mutex, MutexGuard,
         atomic::{AtomicU64, Ordering},
+        Mutex, MutexGuard,
     },
     time::{Duration, Instant},
 };

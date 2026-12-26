@@ -3,7 +3,14 @@
     "phoenix-agent-terminal-ui",
     "phoenix-arch-tests",
     "phoenix-cli",
+    "phoenix-context-management",
     "phoenix-events",
-    "phoenix-workflow"
+    "phoenix-file-search",
+    "phoenix-outbound-proxy",
+    "phoenix-pipeline",
+    "phoenix-python",
+    "phoenix-sanitization",
+    "phoenix-sdk-types",
+    "phoenix-verification"
   ]
 }

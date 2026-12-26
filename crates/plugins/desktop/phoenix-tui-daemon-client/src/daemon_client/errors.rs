@@ -3,6 +3,9 @@ use phoenix_agent_types::daemon::{
     DaemonCommand, DaemonErrorInfo, DaemonResponse, KERNEL_NOT_RUNNING_MESSAGE,
 };
 use serde_json::Value;
+
+pub const DAEMON_CONNECTION_CLOSED_PREFIX: &str = "Connection to the Phoenix daemon closed";
+
 pub(super) enum DirectRequestError {
     NotSent,
     Wait(anyhow::Error),
@@ -65,7 +68,7 @@ pub fn is_daemon_unreachable(error: &anyhow::Error) -> bool {
         || error.chain().any(|cause| {
             let cause = cause.to_string().to_lowercase();
             cause.contains("daemon connection")
-                || cause.contains("phoenix agent daemon closed")
+                || cause.contains("phoenix daemon closed")
                 || cause.contains("direct session connection closed")
                 || cause.contains("the session connection closed")
         })
@@ -113,4 +116,22 @@ pub(super) fn command_type_debug(command: &DaemonCommand) -> String {
         .and_then(|value| value.get("type").cloned())
         .and_then(|value| value.as_str().map(str::to_string))
         .unwrap_or_else(|| "command".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_daemon_unreachable, DAEMON_CONNECTION_CLOSED_PREFIX};
+
+    #[test]
+    fn recognizes_closed_phoenix_daemon_connection_as_unreachable() {
+        let message = format!("{DAEMON_CONNECTION_CLOSED_PREFIX}. Socket: fixture.");
+        assert_eq!(
+            message,
+            "Connection to the Phoenix daemon closed. Socket: fixture."
+        );
+        assert!(is_daemon_unreachable(&anyhow::anyhow!(message)));
+        assert!(!is_daemon_unreachable(&anyhow::anyhow!(
+            "permission denied"
+        )));
+    }
 }

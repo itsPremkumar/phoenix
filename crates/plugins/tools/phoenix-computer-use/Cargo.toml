@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-computer-use"
+publish = false
 description = "Computer-use plugin: typed, bounded observe/act over the external computer-use desktop driver"
 version.workspace = true
 edition.workspace = true

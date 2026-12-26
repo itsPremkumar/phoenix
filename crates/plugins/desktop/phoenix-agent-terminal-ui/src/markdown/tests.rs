@@ -293,7 +293,7 @@ fn legacy_wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::Wrap
         for span in spans {
             out.push(&span.content, span.style);
         }
-        out.finish_row( false);
+        out.finish_row(false);
         return;
     }
     let joined_width: usize = spans.iter().map(|s| str_width(&s.content)).sum();
@@ -301,7 +301,7 @@ fn legacy_wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::Wrap
         for span in spans {
             out.push(&span.content, span.style);
         }
-        out.finish_row( false);
+        out.finish_row(false);
         return;
     }
     let mut tokens: Vec<(String, Style)> = Vec::new();
@@ -331,7 +331,7 @@ fn legacy_wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::Wrap
         let (text, style) = &tokens[i];
         let w = str_width(text);
         if col + w > width && out.has_content {
-            out.finish_row( true);
+            out.finish_row(true);
             col = 0;
             if text.trim().is_empty() {
                 i += 1;
@@ -363,7 +363,7 @@ fn legacy_wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::Wrap
                 break;
             }
             out.push(&take, style);
-            out.finish_row( false);
+            out.finish_row(false);
             col = 0;
             rest = rest[taken..].to_string();
         }
@@ -371,7 +371,7 @@ fn legacy_wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::Wrap
         out.push(&rest, style);
         i += 1;
     }
-    out.finish_row( false);
+    out.finish_row(false);
 }
 
 fn legacy_wrap_spans(spans: &[Span], width: usize, out: &mut Vec<Line>) {

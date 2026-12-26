@@ -395,7 +395,7 @@ impl Substrate for OpenCodeSubstrate {
         let env = self.run_env(&current_env(), &workspace, &[]);
 
         let output = super::run_with_deadline(
-            &mut Command::new(&argv[0])
+            Command::new(&argv[0])
                 .args(&argv[1..])
                 .current_dir(&workspace)
                 .envs(&env)

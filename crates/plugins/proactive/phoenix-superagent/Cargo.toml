@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-superagent"
+publish = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -41,3 +42,5 @@ uuid.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 
+
+[lints]

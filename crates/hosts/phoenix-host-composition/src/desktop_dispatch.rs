@@ -209,7 +209,7 @@ pub fn install_mcp_control(
     composed: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if !composed {
-        locator.clear();
+        drop(locator.clear());
         return Ok(());
     }
     let control = plugin_host.service::<ControlService>(CONTROL_SERVICE)?;

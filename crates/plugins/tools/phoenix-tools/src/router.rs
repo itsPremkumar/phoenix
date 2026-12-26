@@ -69,11 +69,8 @@ pub fn visible_tools_json(registry: &ToolRegistry) -> Value {
 pub fn toolsets_json(registry: &ToolRegistry) -> Value {
     // The catalogue is the source of truth: a toolset may only advertise the
     // tools this composition actually registered and can call.
-    let registered: std::collections::BTreeSet<String> = registry
-        .specs()
-        .into_iter()
-        .map(|spec| spec.name)
-        .collect();
+    let registered: std::collections::BTreeSet<String> =
+        registry.specs().into_iter().map(|spec| spec.name).collect();
     let entries = registry.toolsets().availability(&registered);
     let active = entries
         .iter()

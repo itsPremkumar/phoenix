@@ -157,10 +157,8 @@ fn parse_xml_feed(text: &str) -> Result<Feed, String> {
                                 feed.description = value.trim().to_string();
                             }
                         }
-                        "link" => {
-                            if feed.link.is_empty() {
-                                feed.link = value.trim().to_string();
-                            }
+                        "link" if feed.link.is_empty() => {
+                            feed.link = value.trim().to_string();
                         }
                         _ => {}
                     }
@@ -257,10 +255,8 @@ fn apply_text(entry: &mut FeedEntry, name: &str, value: &str) {
                 entry.published = value.to_string();
             }
         }
-        "guid" | "id" => {
-            if entry.identifier.is_empty() {
-                entry.identifier = value.to_string();
-            }
+        "guid" | "id" if entry.identifier.is_empty() => {
+            entry.identifier = value.to_string();
         }
         _ => {}
     }

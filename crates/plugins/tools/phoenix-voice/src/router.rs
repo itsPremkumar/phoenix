@@ -181,7 +181,10 @@ async fn transcribe_handler(
     tokio::fs::write(&path, &bytes)
         .await
         .map_err(|error| VoiceApiError::Internal(error.to_string()))?;
-    let outcome = speech.transcriber.transcribe(&path, &speech.stt_config).await;
+    let outcome = speech
+        .transcriber
+        .transcribe(&path, &speech.stt_config)
+        .await;
     if let Err(error) = tokio::fs::remove_file(&path).await {
         tracing::debug!(%error, "could not remove the temporary speech file");
     }

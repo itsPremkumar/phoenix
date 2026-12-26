@@ -3,7 +3,7 @@ use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_core::RunId;
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage_surrealdb::{OperationsRepository};
+use phoenix_storage_surrealdb::OperationsRepository;
 use phoenix_storage_surrealdb::{SurrealEngine, SurrealOperationsRepository};
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
@@ -33,7 +33,10 @@ fn ensure_credential_key() {
 #[tokio::test]
 async fn operator_apis_use_the_injected_surreal_repository() {
     ensure_credential_key();
-    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+        .await
+        .unwrap()
+        .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),

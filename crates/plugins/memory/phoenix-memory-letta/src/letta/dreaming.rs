@@ -153,6 +153,20 @@ pub struct DreamRun {
     pub finished_at: Option<String>,
 }
 
+/// Input payload for creating a persisted dream proposal with optional review evidence.
+#[derive(Debug, Clone, Copy)]
+pub struct DreamProposalInput<'a> {
+    pub owner_id: &'a str,
+    pub scope: &'a str,
+    pub run_id: &'a str,
+    pub kind: &'a str,
+    pub label: &'a str,
+    pub value: &'a str,
+    pub reason: &'a str,
+    pub evidence: &'a str,
+    pub reviewed: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DreamProposal {
     pub proposal_id: String,
@@ -344,22 +358,35 @@ impl DreamStore {
         value: &str,
         reason: &str,
     ) -> LettaResult<DreamProposal> {
-        self.propose_with_evidence(owner_id, scope, run_id, kind, label, value, reason, "", false)
-            .await
+        self.propose_with_evidence(DreamProposalInput {
+            owner_id,
+            scope,
+            run_id,
+            kind,
+            label,
+            value,
+            reason,
+            evidence: "",
+            reviewed: false,
+        })
+        .await
     }
 
     pub async fn propose_with_evidence(
         &self,
-        owner_id: &str,
-        scope: &str,
-        run_id: &str,
-        kind: &str,
-        label: &str,
-        value: &str,
-        reason: &str,
-        evidence: &str,
-        reviewed: bool,
+        draft: DreamProposalInput<'_>,
     ) -> LettaResult<DreamProposal> {
+        let DreamProposalInput {
+            owner_id,
+            scope,
+            run_id,
+            kind,
+            label,
+            value,
+            reason,
+            evidence,
+            reviewed,
+        } = draft;
         let proposal_id = uuid::Uuid::new_v4().to_string();
         let now = crate::letta::time::now();
         let proposal = DreamProposal {
@@ -436,11 +463,17 @@ impl DreamStore {
         proposal_id: &str,
     ) -> LettaResult<String> {
         let key = crate::letta::blocks::block_key(owner_id, scope, proposal_id);
-        let Some(row) = self.store.engine().select_one(DREAM_PROPOSAL_TABLE, &key).await? else {
+        let Some(row) = self
+            .store
+            .engine()
+            .select_one(DREAM_PROPOSAL_TABLE, &key)
+            .await?
+        else {
             return Err(LettaError::not_found("dream proposal", proposal_id));
         };
-        let proposal: DreamProposal = serde_json::from_value(row)
-            .map_err(|error| LettaError::Storage(format!("cannot read the dream proposal: {error}")))?;
+        let proposal: DreamProposal = serde_json::from_value(row).map_err(|error| {
+            LettaError::Storage(format!("cannot read the dream proposal: {error}"))
+        })?;
         if proposal.state == ProposalState::Rejected.as_str() {
             return Err(LettaError::Invalid(format!(
                 "proposal {proposal_id} was rejected and cannot be applied"
@@ -451,13 +484,25 @@ impl DreamStore {
                 LettaError::Invalid(format!("proposal {proposal_id} is already applied"))
             });
         }
-        let Some(block) = self.store.blocks().get(owner_id, scope, &proposal.label).await? else {
-            return Err(LettaError::not_found("memory block", proposal.label.clone()));
+        let Some(block) = self
+            .store
+            .blocks()
+            .get(owner_id, scope, &proposal.label)
+            .await?
+        else {
+            return Err(LettaError::not_found(
+                "memory block",
+                proposal.label.clone(),
+            ));
         };
         let merged = merge_lesson(&block.value, &proposal.value);
         let reason = format!(
             "dream proposal {proposal_id}: {}",
-            if proposal.reason.is_empty() { "no reason given" } else { &proposal.reason }
+            if proposal.reason.is_empty() {
+                "no reason given"
+            } else {
+                &proposal.reason
+            }
         );
         let edit = self
             .store
@@ -493,7 +538,9 @@ impl DreamStore {
     ) -> LettaResult<()> {
         let value = value.trim();
         if value.is_empty() {
-            return Err(LettaError::Invalid("a revised value is required".to_string()));
+            return Err(LettaError::Invalid(
+                "a revised value is required".to_string(),
+            ));
         }
         let key = crate::letta::blocks::block_key(owner_id, scope, proposal_id);
         self.store
@@ -550,7 +597,12 @@ impl DreamStore {
 
     pub async fn counter(&self, owner_id: &str, scope: &str) -> LettaResult<DreamCounter> {
         let key = crate::letta::blocks::block_key(owner_id, scope, "counter");
-        let Some(row) = self.store.engine().select_one(DREAM_STATE_TABLE, &key).await? else {
+        let Some(row) = self
+            .store
+            .engine()
+            .select_one(DREAM_STATE_TABLE, &key)
+            .await?
+        else {
             return Ok(DreamCounter::default());
         };
         let steps = row
@@ -579,18 +631,22 @@ mod tests {
 
     #[test]
     fn a_dream_is_not_due_while_it_is_off() {
-        let mut settings = DreamSettings::default();
-        settings.enabled = false;
+        let settings = DreamSettings {
+            enabled: false,
+            ..Default::default()
+        };
         let counter = DreamCounter { steps: 1_000 };
         assert!(!counter.is_due(&settings, false));
     }
 
     #[test]
     fn a_dream_is_due_after_the_step_interval() {
-        let mut settings = DreamSettings::default();
-        settings.enabled = true;
-        settings.trigger = DreamTrigger::Steps;
-        settings.interval_steps = 3;
+        let settings = DreamSettings {
+            enabled: true,
+            trigger: DreamTrigger::Steps,
+            interval_steps: 3,
+            ..Default::default()
+        };
         let mut counter = DreamCounter::default();
         assert!(!counter.is_due(&settings, false));
         counter.record_step();
@@ -602,9 +658,11 @@ mod tests {
 
     #[test]
     fn a_compaction_triggers_a_dream_when_it_is_asked_for() {
-        let mut settings = DreamSettings::default();
-        settings.enabled = true;
-        settings.on_compaction = true;
+        let mut settings = DreamSettings {
+            enabled: true,
+            on_compaction: true,
+            ..Default::default()
+        };
         let counter = DreamCounter::default();
         assert!(counter.is_due(&settings, true));
 

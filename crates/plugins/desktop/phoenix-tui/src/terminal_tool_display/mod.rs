@@ -100,8 +100,12 @@ fn strip_wrappers(mut line: &str) -> (&str, u8) {
         if let Some(rest) = line.strip_prefix('[')
             && let Some((tag, tail)) = rest.split_once(']')
             && !tag.is_empty()
-            && tag.chars().all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c))
-            && !tag.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            && tag
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c))
+            && !tag
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
         {
             line = tail;
             continue;
@@ -254,15 +258,14 @@ pub fn parse_tool_failure(content: &str) -> Option<ToolFailureSummary> {
                 .split_once("panicked at ")
                 .and_then(|(_, location)| location.strip_suffix(':').map(str::to_string));
             score = 60;
-        } else if let Some(location) = panic_location.take() {
-            if !lower.starts_with("note:")
-                && !lower.starts_with("stack backtrace:")
-                && !lower.starts_with("backtrace:")
-                && !line.starts_with(|c: char| c.is_ascii_digit())
-            {
-                panic_reason = Some(format!("{location}: {line}"));
-                score = 85;
-            }
+        } else if let Some(location) = panic_location.take()
+            && !lower.starts_with("note:")
+            && !lower.starts_with("stack backtrace:")
+            && !lower.starts_with("backtrace:")
+            && !line.starts_with(|c: char| c.is_ascii_digit())
+        {
+            panic_reason = Some(format!("{location}: {line}"));
+            score = 85;
         }
         if let Some((kind, _)) = line.split_once(':')
             && (kind.ends_with("Error") || kind.ends_with("Exception"))

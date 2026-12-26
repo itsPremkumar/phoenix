@@ -383,9 +383,8 @@ async fn run_websocket_attempt(
     );
     let full_body = body;
     let continuation = if use_cached_context && connection.cached {
-        session_id.and_then(|session_id| {
-            take_continuation_for(session_id, connection.connection_id)
-        })
+        session_id
+            .and_then(|session_id| take_continuation_for(session_id, connection.connection_id))
     } else {
         None
     };

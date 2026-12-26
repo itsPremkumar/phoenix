@@ -32,13 +32,12 @@ fn is_hashed_asset(path: &str) -> bool {
         return false;
     };
     let stem = name.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(name);
-    stem.split(['.', '-', '_'])
-        .any(|part| {
-            part.len() >= 8
-                && part
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        })
+    stem.split(['.', '-', '_']).any(|part| {
+        part.len() >= 8
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    })
 }
 
 /// The static shell (HTML, JS, CSS) is intentionally unauthenticated: it holds
@@ -115,24 +114,20 @@ pub(crate) fn attach_missing<S: Clone + Send + Sync + 'static>(
         let body = body.clone();
         async move {
             let path = request.uri().path();
-            let mut response = if path == "/api" || path.starts_with("/api/") {
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "{\"error\":\"frontend build missing\"}",
-                )
-                    .into_response()
-            } else {
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-                    body,
-                )
-                    .into_response()
-            };
-            response.headers_mut().insert(
-                header::CACHE_CONTROL,
-                "no-store".parse().unwrap(),
-            );
+            if path == "/api" || path.starts_with("/api/") || path.starts_with("/.well-known/") {
+                return Ok::<Response, std::convert::Infallible>(
+                    StatusCode::NOT_FOUND.into_response(),
+                );
+            }
+            let mut response = (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                body,
+            )
+                .into_response();
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
             Ok::<Response, std::convert::Infallible>(response)
         }
     }))
@@ -271,7 +266,11 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(response.status(), StatusCode::OK, "{path}");
-            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache", "{path}");
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "no-cache",
+                "{path}"
+            );
         }
     }
 
@@ -324,10 +323,9 @@ mod tests {
                 .unwrap();
             assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
             assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-            let body = String::from_utf8_lossy(
-                &to_bytes(response.into_body(), 8192).await.unwrap(),
-            )
-            .into_owned();
+            let body =
+                String::from_utf8_lossy(&to_bytes(response.into_body(), 8192).await.unwrap())
+                    .into_owned();
             assert!(body.contains("Phoenix UI build missing"), "{path}: {body}");
             assert!(body.contains("bun run build"), "{path}: {body}");
             assert!(body.contains(&directory.path().to_string_lossy().into_owned()));
@@ -343,11 +341,14 @@ mod tests {
             to_bytes(response.into_body(), 4096).await.unwrap(),
             "native-api"
         );
-        let response = app
-            .oneshot(Request::get("/api/missing").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        for path in ["/api/missing", "/api", "/.well-known/missing"] {
+            let response = app
+                .clone()
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        }
     }
 
     #[test]

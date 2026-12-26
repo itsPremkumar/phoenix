@@ -232,12 +232,8 @@ pub trait ProactiveCandidateRepository: Send + Sync {
     /// addressed by its dedup key, recording the reason, the previous status
     /// and an audit event. A decided candidate (accepted, dismissed,
     /// completed) is never silently expired. Returns whether a row changed.
-    async fn expire_candidate(
-        &self,
-        owner_id: &str,
-        dedup_key: &str,
-        reason: &str,
-    ) -> Result<bool>;
+    async fn expire_candidate(&self, owner_id: &str, dedup_key: &str, reason: &str)
+        -> Result<bool>;
     async fn reserve_goal(
         &self,
         owner_id: &str,

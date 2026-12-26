@@ -18,26 +18,48 @@ pub enum SubagentEvent {
         run_id: String,
         route: serde_json::Value,
     },
-    Authorized { run_id: String },
-    Started { run_id: String },
-    Progress { run_id: String, note: String },
-    Verifying { run_id: String },
+    Authorized {
+        run_id: String,
+    },
+    Started {
+        run_id: String,
+    },
+    Progress {
+        run_id: String,
+        note: String,
+    },
+    Verifying {
+        run_id: String,
+    },
     Verified {
         run_id: String,
         approved: bool,
         score: f64,
         reasons: Vec<String>,
     },
-    Completed { run_id: String, summary: String },
+    Completed {
+        run_id: String,
+        summary: String,
+    },
     Failed {
         run_id: String,
         error: String,
         class: String,
     },
-    Cancelled { run_id: String, by: String },
-    Resumed { run_id: String },
-    Paused { run_id: String, reason: String },
-    Closed { run_id: String },
+    Cancelled {
+        run_id: String,
+        by: String,
+    },
+    Resumed {
+        run_id: String,
+    },
+    Paused {
+        run_id: String,
+        reason: String,
+    },
+    Closed {
+        run_id: String,
+    },
 }
 
 impl SubagentEvent {

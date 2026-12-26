@@ -179,12 +179,43 @@ query. Only 20 reviewed tables keep an owner predicate; the rest are
 
 ## Testing
 
+### Static SurrealQL checks
+
+The blocking offline check is `powershell/qa/gates/check-surrealql.ps1`. It
+checks the pinned official SurrealDB CLI version, validates checked-in
+`.surql` files with `surreal validate`, and enforces the formatter ratchet. The
+validator does not connect to a database. Phoenix migration files can contain
+Phoenix statement markers, so the gate keeps a narrow parser allowlist for
+cases where the standalone parser sees a whole file while Phoenix sends
+separate statements.
+
+The official SurrealQL LSP can run `surreal lsp check` with a workspace and
+emit schema diagnostics. LSP 0.6.4 tested against Phoenix's pinned SurrealDB
+4.1.0 code emitted 5 parser errors and 99 warnings across the existing
+migration corpus, including version-compatibility findings. Keep it advisory
+until its parser and schema model match Phoenix's migration format and server
+version.
+
+The installed official SurrealKit 1.0.0-rc.3 component does not provide the
+historical `surrealkit check` command. `surreal kit compile` rejects the old
+`[analyze]` configuration and then encounters Phoenix's marker-separated
+migration statements. SurrealKit's declarative test flow also applies its own
+schema synchronization, so it cannot be added as a blocking test without
+creating a second schema authority. The checked-in `surrealkit.toml` is a
+research-only schema map. Do not run `sync`, `rollout`, or `test` against
+Phoenix's migration corpus.
+
 DB-backed tests require `PHOENIX_TEST_SURREAL_ENDPOINT` and fail hard when
 unset; they are driven by `powershell/tests/Run-IsolatedDbTests.ps1`, which
 starts a second SurrealDB on `127.0.0.1:18000` with scratch data and removes
 age-bounded `test_*` databases. `phoenix-storage-surrealdb` declares 63 test
 targets; many additional test files under `tests/` are not registered and
 never run.
+
+Official tool references: [SurrealDB CLI `validate`](https://surrealdb.com/docs/reference/cli/surrealdb-cli/commands/validate),
+[SurrealQL editor and LSP support](https://surrealdb.com/docs/integrate/integrations/editors),
+[SurrealKit schema tests](https://surrealdb.com/docs/manage/schema-migration/testing),
+and [SurrealKit sync behavior](https://surrealdb.com/docs/manage/schema-migration/sync).
 
 ## Current limitations and doc-vs-code mismatches
 

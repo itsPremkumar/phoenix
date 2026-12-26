@@ -1141,7 +1141,7 @@ vacuum_interval_seconds = 3600
 # enabled = true
 # The SurrealDB executable. Empty resolves the pinned component from
 # config/versions.json.
-# program = "C:/Users/you/.surrealdb/components/db/4.1.0/surreal-db.exe"
+# program = "C:/Users/you/.surrealdb/components/db/4.1.5/surreal-db.exe"
 # The data directory the server opens. With the managed default it must
 # already exist; an explicit enabled = true may name a new directory.
 # path = "C:/Users/you/AppData/Roaming/phoenix/surreal-data"

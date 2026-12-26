@@ -1,5 +1,7 @@
 use phoenix_core::{RunId, RunState, ThreadId};
-use phoenix_storage_surrealdb::{ConversationRepository, RunRepository, UsageRecord, UsageRepository};
+use phoenix_storage_surrealdb::{
+    ConversationRepository, RunRepository, UsageRecord, UsageRepository,
+};
 use phoenix_storage_surrealdb::{
     SurrealConversationRepository, SurrealCoreStore, SurrealEngine, SurrealRunRepository,
     SurrealUsageRepository,

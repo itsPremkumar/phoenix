@@ -359,8 +359,10 @@ mod tests {
         store: Store,
         provider: Arc<P>,
     ) -> TuiRuntimeAdapter {
-        let mut config = Config::default();
-        config.default_model = Some("mock-model-id".into());
+        let mut config = Config {
+            default_model: Some("mock-model-id".into()),
+            ..Config::default()
+        };
         config.providers.push(phoenix_config::ProviderConfig {
             id: "mock".into(),
             kind: phoenix_core::ProviderKind::OpenAiCompatible,

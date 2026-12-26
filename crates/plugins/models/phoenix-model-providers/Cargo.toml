@@ -19,10 +19,7 @@ phoenix-config.workspace = true
 phoenix-core.workspace = true
 phoenix-security.workspace = true
 phoenix-provider-types.workspace = true
-phoenix-utils.workspace = true
-phoenix-observability.workspace = true
 phoenix-storage-surrealdb.workspace = true
-phoenix-agent-types.workspace = true
 phoenix-plugin-sdk.workspace = true
 phoenix-speech.workspace = true
 axum.workspace = true
@@ -44,7 +41,6 @@ tracing.workspace = true
 urlencoding = "2"
 url.workspace = true
 uuid.workspace = true
-include_dir = "0.7"
 rmcp = { version = "3", features = ["server", "macros"] }
 reqwest = { workspace = true, features = ["json", "stream", "multipart"] }
 # 0.6 is the reqwest 0.13 line: the live transport builds its client with
@@ -57,3 +53,5 @@ test-case = "3"
 env-lock = "1"
 wiremock = "0.6"
 flate2 = "1.1.9"
+
+[lints]

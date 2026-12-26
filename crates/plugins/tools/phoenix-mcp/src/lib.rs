@@ -659,9 +659,7 @@ async fn await_response(
     let outcome = match tokio::time::timeout(timeout, rx).await {
         Ok(Ok(result)) => result,
         Ok(Err(_)) => Err(McpError::Protocol("response channel closed".into())),
-        Err(_) => Err(McpError::Protocol(format!(
-            "the `{method}` call timed out"
-        ))),
+        Err(_) => Err(McpError::Protocol(format!("the `{method}` call timed out"))),
     };
     pending.finish().await;
     outcome

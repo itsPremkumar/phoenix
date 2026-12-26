@@ -37,7 +37,7 @@
 //! Re-baselining is never silent. It requires the explicit opt-in
 //! `PHOENIX_MIGRATION_REBASELINE=1` and is only offered when an applied row's
 //! checksum is the exact SHA-256 of the known pre-token file bytes (listed in
-//! [`LEGACY_TOKEN_CHECKSUMS`]). Migration [`REBASELINE_MIGRATION_VERSION`]
+//! `LEGACY_TOKEN_CHECKSUMS`). Migration [`REBASELINE_MIGRATION_VERSION`]
 //! then performs a narrow `UPDATE schema_version SET checksum = ...` guarded
 //! by both the old checksum and the migration name: no data row is touched,
 //! so table row counts are unchanged by construction. Any other checksum,
@@ -266,13 +266,34 @@ pub fn data_backfill_group(
 /// the re-baseline path refuses any other recorded value. These are audit
 /// pins, not install-specific values: they describe the released DDL bytes.
 const LEGACY_TOKEN_CHECKSUMS: &[(u32, &str)] = &[
-    (1, "803fb0ca995971069b3da1b8eaecead99e776603b12fa89465bd463c9b53fb75"),
-    (2, "ebb715a92208fdf55d88a1c3bdb3e1315a38e4c887fc75e13f1176cfb455dc3d"),
-    (3, "ad03be35b87b851c30c40aa253d71055604ebcc1e4b46d8a9f444887513b8bcf"),
-    (4, "c04f65d1f51801aebe242e3630cde8a99bf70a5472b20edbe21f1641c6e3d721"),
-    (14, "7eecf54aac8da93f66cdab505eb2990e97a8e8dc003c34c7641ff100dee5e5d7"),
-    (20, "d242d844919f5954909a619d17bb1bdf49cda733d9e23f2d7224cb795571fec0"),
-    (22, "4ce1cbfa86e275c30fd2b9646b08119b7cc8c93d6bb138dd9061bfb537bf470e"),
+    (
+        1,
+        "803fb0ca995971069b3da1b8eaecead99e776603b12fa89465bd463c9b53fb75",
+    ),
+    (
+        2,
+        "ebb715a92208fdf55d88a1c3bdb3e1315a38e4c887fc75e13f1176cfb455dc3d",
+    ),
+    (
+        3,
+        "ad03be35b87b851c30c40aa253d71055604ebcc1e4b46d8a9f444887513b8bcf",
+    ),
+    (
+        4,
+        "c04f65d1f51801aebe242e3630cde8a99bf70a5472b20edbe21f1641c6e3d721",
+    ),
+    (
+        14,
+        "7eecf54aac8da93f66cdab505eb2990e97a8e8dc003c34c7641ff100dee5e5d7",
+    ),
+    (
+        20,
+        "d242d844919f5954909a619d17bb1bdf49cda733d9e23f2d7224cb795571fec0",
+    ),
+    (
+        22,
+        "4ce1cbfa86e275c30fd2b9646b08119b7cc8c93d6bb138dd9061bfb537bf470e",
+    ),
 ];
 const LEGACY_AUDIT_DDL_CHECKSUM: &str =
     "b74ee081faad524b2e391211add6ccad12595ddceeaeae6c9277906f4ec2125f";
@@ -424,57 +445,313 @@ const SUBSTRATE_MIGRATION: MigrationFile = MigrationFile {
 
 /// Base schema files, in `crate::schema::all_statements()` order.
 const MIGRATION_FILES: &[MigrationFile] = &[
-    MigrationFile { version: 1, name: "0001_base", content: include_str!("../migrations/0001_base.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 2, name: "0002_cognition", content: include_str!("../migrations/0002_cognition.surql"), kind: MigrationKind::Base },
+    MigrationFile {
+        version: 1,
+        name: "0001_base",
+        content: include_str!("../migrations/0001_base.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 2,
+        name: "0002_cognition",
+        content: include_str!("../migrations/0002_cognition.surql"),
+        kind: MigrationKind::Base,
+    },
     SUBSTRATE_MIGRATION,
-    MigrationFile { version: 4, name: "0004_core", content: include_str!("../migrations/0004_core.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 5, name: "0005_mod", content: include_str!("../migrations/0005_mod.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 6, name: "0006_company_os", content: include_str!("../migrations/0006_company_os.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 7, name: "0007_skill", content: include_str!("../migrations/0007_skill.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 8, name: "0008_evolution", content: include_str!("../migrations/0008_evolution.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 9, name: "0009_capability", content: include_str!("../migrations/0009_capability.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 10, name: "0010_workflow", content: include_str!("../migrations/0010_workflow.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 11, name: "0011_assistant", content: include_str!("../migrations/0011_assistant.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 12, name: "0012_learning", content: include_str!("../migrations/0012_learning.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 13, name: "0013_group_graph", content: include_str!("../migrations/0013_group_graph.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 14, name: "0014_graph", content: include_str!("../migrations/0014_graph.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 15, name: "0015_project_domain", content: include_str!("../migrations/0015_project_domain.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 16, name: "0016_artifact", content: include_str!("../migrations/0016_artifact.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 17, name: "0017_event", content: include_str!("../migrations/0017_event.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 18, name: "0018_proactive", content: include_str!("../migrations/0018_proactive.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 19, name: "0019_execution", content: include_str!("../migrations/0019_execution.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 20, name: "0020_surrealdb4_agentic", content: include_str!("../migrations/0020_surrealdb4_agentic.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 21, name: "0021_unification", content: include_str!("../migrations/0021_unification.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 22, name: "0022_delegation", content: include_str!("../migrations/0022_delegation.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 23, name: "0023_facade_operations", content: include_str!("../migrations/0023_facade_operations.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 24, name: "0024_durability", content: include_str!("../migrations/0024_durability.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 100, name: "0100_usage_cost_micros_optional", content: include_str!("../migrations/0100_usage_cost_micros_optional.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 101, name: "0101_task_legacy_defaults", content: include_str!("../migrations/0101_task_legacy_defaults.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 102, name: "0102_bot_settings", content: include_str!("../migrations/0102_bot_settings.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 103, name: "0103_runtime_config", content: include_str!("../migrations/0103_runtime_config.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 104, name: "0104_index_optimization", content: include_str!("../migrations/0104_index_optimization.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 105, name: "0105_agent_workspace", content: include_str!("../migrations/0105_agent_workspace.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 106, name: "0106_scheduled_job_keyset_index", content: include_str!("../migrations/0106_scheduled_job_keyset_index.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 107, name: "0107_index_cleanup", content: include_str!("../migrations/0107_index_cleanup.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 108, name: "0108_index_gap_fill", content: include_str!("../migrations/0108_index_gap_fill.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 109, name: "0109_permissions_hardening", content: include_str!("../migrations/0109_permissions_hardening.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 110, name: "0110_schema_typing", content: include_str!("../migrations/0110_schema_typing.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 111, name: "0111_search_text_defaults", content: include_str!("../migrations/0111_search_text_defaults.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 112, name: "0112_memory_fact_schemafull", content: include_str!("../migrations/0112_memory_fact_schemafull.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 113, name: "0113_memory_item_defaults", content: include_str!("../migrations/0113_memory_item_defaults.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 114, name: "0114_subagent_tables", content: include_str!("../migrations/0114_subagent_tables.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 115, name: "0115_swarm_tables", content: include_str!("../migrations/0115_swarm_tables.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 116, name: "0116_evolution_decision_audit", content: include_str!("../migrations/0116_evolution_decision_audit.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 117, name: "0117_reapply_deferred_schema_ddl", content: include_str!("../migrations/0117_reapply_deferred_schema_ddl.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 118, name: "0118_plan_revision_unique", content: include_str!("../migrations/0118_plan_revision_unique.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 119, name: "0119_desktop_embodiment", content: include_str!("../migrations/0119_desktop_embodiment.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 120, name: "0120_desktop_record_privacy_backfill", content: include_str!("../migrations/0120_desktop_record_privacy_backfill.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 121, name: "0121_remove_unused_computed_fields", content: include_str!("../migrations/0121_remove_unused_computed_fields.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 122, name: "0122_subagent_batch_cancelled_counter", content: include_str!("../migrations/0122_subagent_batch_cancelled_counter.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 123, name: "0123_run_lease", content: include_str!("../migrations/0123_run_lease.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 124, name: "0124_proactive_project_scope", content: include_str!("../migrations/0124_proactive_project_scope.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 125, name: "0125_proactive_dispatch_marker", content: include_str!("../migrations/0125_proactive_dispatch_marker.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 126, name: "0126_bot_learning", content: include_str!("../migrations/0126_bot_learning.surql"), kind: MigrationKind::Base },
+    MigrationFile {
+        version: 4,
+        name: "0004_core",
+        content: include_str!("../migrations/0004_core.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 5,
+        name: "0005_mod",
+        content: include_str!("../migrations/0005_mod.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 6,
+        name: "0006_company_os",
+        content: include_str!("../migrations/0006_company_os.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 7,
+        name: "0007_skill",
+        content: include_str!("../migrations/0007_skill.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 8,
+        name: "0008_evolution",
+        content: include_str!("../migrations/0008_evolution.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 9,
+        name: "0009_capability",
+        content: include_str!("../migrations/0009_capability.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 10,
+        name: "0010_workflow",
+        content: include_str!("../migrations/0010_workflow.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 11,
+        name: "0011_assistant",
+        content: include_str!("../migrations/0011_assistant.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 12,
+        name: "0012_learning",
+        content: include_str!("../migrations/0012_learning.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 13,
+        name: "0013_group_graph",
+        content: include_str!("../migrations/0013_group_graph.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 14,
+        name: "0014_graph",
+        content: include_str!("../migrations/0014_graph.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 15,
+        name: "0015_project_domain",
+        content: include_str!("../migrations/0015_project_domain.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 16,
+        name: "0016_artifact",
+        content: include_str!("../migrations/0016_artifact.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 17,
+        name: "0017_event",
+        content: include_str!("../migrations/0017_event.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 18,
+        name: "0018_proactive",
+        content: include_str!("../migrations/0018_proactive.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 19,
+        name: "0019_execution",
+        content: include_str!("../migrations/0019_execution.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 20,
+        name: "0020_surrealdb4_agentic",
+        content: include_str!("../migrations/0020_surrealdb4_agentic.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 21,
+        name: "0021_unification",
+        content: include_str!("../migrations/0021_unification.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 22,
+        name: "0022_delegation",
+        content: include_str!("../migrations/0022_delegation.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 23,
+        name: "0023_facade_operations",
+        content: include_str!("../migrations/0023_facade_operations.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 24,
+        name: "0024_durability",
+        content: include_str!("../migrations/0024_durability.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 100,
+        name: "0100_usage_cost_micros_optional",
+        content: include_str!("../migrations/0100_usage_cost_micros_optional.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 101,
+        name: "0101_task_legacy_defaults",
+        content: include_str!("../migrations/0101_task_legacy_defaults.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 102,
+        name: "0102_bot_settings",
+        content: include_str!("../migrations/0102_bot_settings.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 103,
+        name: "0103_runtime_config",
+        content: include_str!("../migrations/0103_runtime_config.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 104,
+        name: "0104_index_optimization",
+        content: include_str!("../migrations/0104_index_optimization.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 105,
+        name: "0105_agent_workspace",
+        content: include_str!("../migrations/0105_agent_workspace.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 106,
+        name: "0106_scheduled_job_keyset_index",
+        content: include_str!("../migrations/0106_scheduled_job_keyset_index.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 107,
+        name: "0107_index_cleanup",
+        content: include_str!("../migrations/0107_index_cleanup.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 108,
+        name: "0108_index_gap_fill",
+        content: include_str!("../migrations/0108_index_gap_fill.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 109,
+        name: "0109_permissions_hardening",
+        content: include_str!("../migrations/0109_permissions_hardening.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 110,
+        name: "0110_schema_typing",
+        content: include_str!("../migrations/0110_schema_typing.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 111,
+        name: "0111_search_text_defaults",
+        content: include_str!("../migrations/0111_search_text_defaults.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 112,
+        name: "0112_memory_fact_schemafull",
+        content: include_str!("../migrations/0112_memory_fact_schemafull.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 113,
+        name: "0113_memory_item_defaults",
+        content: include_str!("../migrations/0113_memory_item_defaults.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 114,
+        name: "0114_subagent_tables",
+        content: include_str!("../migrations/0114_subagent_tables.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 115,
+        name: "0115_swarm_tables",
+        content: include_str!("../migrations/0115_swarm_tables.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 116,
+        name: "0116_evolution_decision_audit",
+        content: include_str!("../migrations/0116_evolution_decision_audit.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 117,
+        name: "0117_reapply_deferred_schema_ddl",
+        content: include_str!("../migrations/0117_reapply_deferred_schema_ddl.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 118,
+        name: "0118_plan_revision_unique",
+        content: include_str!("../migrations/0118_plan_revision_unique.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 119,
+        name: "0119_desktop_embodiment",
+        content: include_str!("../migrations/0119_desktop_embodiment.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 120,
+        name: "0120_desktop_record_privacy_backfill",
+        content: include_str!("../migrations/0120_desktop_record_privacy_backfill.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 121,
+        name: "0121_remove_unused_computed_fields",
+        content: include_str!("../migrations/0121_remove_unused_computed_fields.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 122,
+        name: "0122_subagent_batch_cancelled_counter",
+        content: include_str!("../migrations/0122_subagent_batch_cancelled_counter.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 123,
+        name: "0123_run_lease",
+        content: include_str!("../migrations/0123_run_lease.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 124,
+        name: "0124_proactive_project_scope",
+        content: include_str!("../migrations/0124_proactive_project_scope.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 125,
+        name: "0125_proactive_dispatch_marker",
+        content: include_str!("../migrations/0125_proactive_dispatch_marker.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 126,
+        name: "0126_bot_learning",
+        content: include_str!("../migrations/0126_bot_learning.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 127,
+        name: "0127_provider_key",
+        content: include_str!("../migrations/0127_provider_key.surql"),
+        kind: MigrationKind::Base,
+    },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -654,10 +931,30 @@ pub fn migrations(owners: OwnerConfig<'_>) -> Vec<Migration> {
 /// them embedded here still makes their raw bytes compile-time visible and
 /// their checksums pin-able.
 const CONSOLIDATION_MIGRATION_FILES: &[MigrationFile] = &[
-    MigrationFile { version: 26, name: "0026_project_unification", content: include_str!("../migrations/0026_project_unification.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 27, name: "0027_audit_unification", content: include_str!("../migrations/0027_audit_unification.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 28, name: "0028_proactive_cursor_unification", content: include_str!("../migrations/0028_proactive_cursor_unification.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 29, name: "0029_canonical_dto_fields", content: include_str!("../migrations/0029_canonical_dto_fields.surql"), kind: MigrationKind::Base },
+    MigrationFile {
+        version: 26,
+        name: "0026_project_unification",
+        content: include_str!("../migrations/0026_project_unification.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 27,
+        name: "0027_audit_unification",
+        content: include_str!("../migrations/0027_audit_unification.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 28,
+        name: "0028_proactive_cursor_unification",
+        content: include_str!("../migrations/0028_proactive_cursor_unification.surql"),
+        kind: MigrationKind::Base,
+    },
+    MigrationFile {
+        version: 29,
+        name: "0029_canonical_dto_fields",
+        content: include_str!("../migrations/0029_canonical_dto_fields.surql"),
+        kind: MigrationKind::Base,
+    },
 ];
 
 /// SHA-256 pins of the staged files as reviewed in W2 phase 0/1. Boot drift
@@ -665,10 +962,22 @@ const CONSOLIDATION_MIGRATION_FILES: &[MigrationFile] = &[
 /// review and read-only tests notice an edit to a staged file immediately.
 #[cfg(test)]
 const CONSOLIDATION_CHECKSUM_PINS: &[(u32, &str)] = &[
-    (26, "ebb7b515362be9f222729faf7fca36f675d80b5ba0b4d4a39bfc35cad4ecfc49"),
-    (27, "d843c2f39c23829a3e76369bbb9ce10501b6ea0611de3fd642771e12907bf814"),
-    (28, "4fc1e02915a9658fa8539249103389c16228ad81ea08c9f3d29debda260f9bbe"),
-    (29, "773ab791ecd14acd1083986aacc443e8a6289fee76b18807fb96dcbcf91e70de"),
+    (
+        26,
+        "ebb7b515362be9f222729faf7fca36f675d80b5ba0b4d4a39bfc35cad4ecfc49",
+    ),
+    (
+        27,
+        "d843c2f39c23829a3e76369bbb9ce10501b6ea0611de3fd642771e12907bf814",
+    ),
+    (
+        28,
+        "4fc1e02915a9658fa8539249103389c16228ad81ea08c9f3d29debda260f9bbe",
+    ),
+    (
+        29,
+        "773ab791ecd14acd1083986aacc443e8a6289fee76b18807fb96dcbcf91e70de",
+    ),
 ];
 
 /// Build the staged migrations with the same checksum and owner-substitution
@@ -835,7 +1144,9 @@ pub fn verify_applied_migrations_with_policy(
 ) -> Result<(), MigrationDrift> {
     let available = rebaseline_available(applied, embedded);
     for row in applied {
-        let Some(migration) = embedded.iter().find(|migration| migration.version == row.version)
+        let Some(migration) = embedded
+            .iter()
+            .find(|migration| migration.version == row.version)
         else {
             return Err(MigrationDrift::UnknownVersion(row.version));
         };
@@ -919,7 +1230,9 @@ pub fn rebaseline_plan(
                 return None;
             }
             let legacy = migration.legacy_checksum.as_ref()?;
-            let row = applied.iter().find(|row| row.version == migration.version)?;
+            let row = applied
+                .iter()
+                .find(|row| row.version == migration.version)?;
             if row.name == migration.name
                 && row.checksum.eq_ignore_ascii_case(legacy)
                 && !row.checksum.eq_ignore_ascii_case(&migration.checksum)
@@ -1021,7 +1334,13 @@ const SHA256_K: [u32; 64] = [
 
 fn sha256(data: &[u8]) -> [u8; 32] {
     let mut state = [
-        0x6a09e667u32, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x6a09e667u32,
+        0xbb67ae85,
+        0x3c6ef372,
+        0xa54ff53a,
+        0x510e527f,
+        0x9b05688c,
+        0x1f83d9ab,
         0x5be0cd19,
     ];
 
@@ -1143,7 +1462,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 263);
+        assert_eq!(migration_statements().len(), 264);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1322,7 +1641,9 @@ mod tests {
             "DEFINE FIELD IF NOT EXISTS payload ON TABLE memory_blackboard",
         ] {
             assert!(
-                substrate.iter().any(|statement| statement.contains(definition)),
+                substrate
+                    .iter()
+                    .any(|statement| statement.contains(definition)),
                 "substrate groups are missing `{definition}`"
             );
         }
@@ -1356,7 +1677,7 @@ mod tests {
             (1..=REBASELINE_MIGRATION_VERSION)
                 .chain([
                     99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114,
-                    115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126
+                    115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127
                 ])
                 .collect::<Vec<_>>()
         );
@@ -1365,7 +1686,10 @@ mod tests {
             assert_eq!(left.statements, right.statements);
         }
         assert_eq!(migration_statements(), migration_statements());
-        assert_eq!(server_permissions_statements(), server_permissions_statements());
+        assert_eq!(
+            server_permissions_statements(),
+            server_permissions_statements()
+        );
     }
 
     /// 0117 reissues the schema DDL of the three mixed groups that a normal
@@ -1406,19 +1730,25 @@ mod tests {
             .expect("0117 is embedded");
         assert_eq!(reapply.version, 117);
         assert_eq!(reapply.kind, MigrationKind::Base);
-        assert_eq!(reapply.statements.len(), 3, "one group per reissued source group");
-        assert_eq!(latest_base_migration_version(), 126);
+        assert_eq!(
+            reapply.statements.len(),
+            3,
+            "one group per reissued source group"
+        );
+        assert_eq!(latest_base_migration_version(), 127);
         assert_eq!(
             versions.last().copied(),
-            Some(126),
-            "0126 is the highest boot migration; 0117 stays embedded"
+            Some(127),
+            "0127 is the highest boot migration; 0117 stays embedded"
         );
         assert!(
             versions.contains(&99),
             "the server-permissions file stays in the boot set"
         );
         // No deferred data group may start pointing at 0117.
-        assert!(DATA_BACKFILL_GROUPS.iter().all(|(version, _)| *version != 117));
+        assert!(DATA_BACKFILL_GROUPS
+            .iter()
+            .all(|(version, _)| *version != 117));
 
         let mut ddl_statements = Vec::new();
         for statement in &reapply.statements {
@@ -1426,7 +1756,9 @@ mod tests {
                 let ddl: String = fragment
                     .lines()
                     .map(str::trim)
-                    .filter(|line| !line.is_empty() && !line.starts_with("--") && !line.starts_with("//"))
+                    .filter(|line| {
+                        !line.is_empty() && !line.starts_with("--") && !line.starts_with("//")
+                    })
                     .collect::<Vec<_>>()
                     .join("\n");
                 if ddl.is_empty() {
@@ -1485,7 +1817,9 @@ mod tests {
             "history_seq",
         ] {
             assert!(
-                statements.contains(&format!("DEFINE FIELD IF NOT EXISTS {field} ON TABLE thread ")),
+                statements.contains(&format!(
+                    "DEFINE FIELD IF NOT EXISTS {field} ON TABLE thread "
+                )),
                 "0117 is missing thread field {field}"
             );
         }
@@ -1503,7 +1837,9 @@ mod tests {
             "completed_at",
         ] {
             assert!(
-                statements.contains(&format!("DEFINE FIELD IF NOT EXISTS {field} ON TABLE mcp_task ")),
+                statements.contains(&format!(
+                    "DEFINE FIELD IF NOT EXISTS {field} ON TABLE mcp_task "
+                )),
                 "0117 is missing mcp_task field {field}"
             );
         }
@@ -1514,7 +1850,9 @@ mod tests {
             "mcp_task_notification_due",
         ] {
             assert!(
-                statements.contains(&format!("DEFINE INDEX IF NOT EXISTS {index} ON TABLE mcp_task ")),
+                statements.contains(&format!(
+                    "DEFINE INDEX IF NOT EXISTS {index} ON TABLE mcp_task "
+                )),
                 "0117 is missing mcp_task index {index}"
             );
         }
@@ -1547,10 +1885,17 @@ mod tests {
         assert_eq!(
             latest_base_migration_version(),
             REBASELINE_MIGRATION_VERSION.max(
-                MIGRATION_FILES.iter().map(|file| file.version).max().unwrap()
+                MIGRATION_FILES
+                    .iter()
+                    .map(|file| file.version)
+                    .max()
+                    .unwrap()
             )
         );
-        assert_eq!(crate::schema::SCHEMA_REVISION, latest_base_migration_version());
+        assert_eq!(
+            crate::schema::SCHEMA_REVISION,
+            latest_base_migration_version()
+        );
     }
 
     #[test]
@@ -1572,8 +1917,9 @@ mod tests {
             "DEFINE INDEX IF NOT EXISTS plan_revision_goal_unique ON TABLE plan_revision \
              FIELDS owner_id, goal_id, revision_no UNIQUE;"
         ));
-        assert!(statement
-            .contains("DEFINE TABLE IF NOT EXISTS plan_revision_guard SCHEMAFULL PERMISSIONS NONE;"));
+        assert!(statement.contains(
+            "DEFINE TABLE IF NOT EXISTS plan_revision_guard SCHEMAFULL PERMISSIONS NONE;"
+        ));
         assert!(statement.contains(
             "DEFINE FIELD IF NOT EXISTS record_id ON TABLE plan_revision_guard TYPE string;"
         ));
@@ -1694,7 +2040,8 @@ mod tests {
         let statements = migration.statements.join("\n");
         assert!(statements.contains("UPDATE desktop_action SET"));
         assert!(statements.contains("redacted: true"));
-        assert!(statements.contains("UPDATE desktop_approval SET summary = 'redacted by migration 0119'"));
+        assert!(statements
+            .contains("UPDATE desktop_approval SET summary = 'redacted by migration 0119'"));
         assert!(statements.contains("UPDATE desktop_observation SET window = NONE"));
         for table in ["desktop_action", "desktop_approval", "desktop_observation"] {
             assert!(
@@ -1765,7 +2112,10 @@ mod tests {
             .expect("0107 index cleanup migration is embedded");
         assert_eq!(cleanup.name, "0107_index_cleanup");
         assert_eq!(cleanup.checksum.len(), 64);
-        assert!(cleanup.checksum.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert!(cleanup
+            .checksum
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit()));
         let statements = cleanup.statements.join("\n");
         for index in [
             "run_event_run",
@@ -1797,7 +2147,10 @@ mod tests {
             .expect("0108 index gap fill migration is embedded");
         assert_eq!(gap_fill.name, "0108_index_gap_fill");
         assert_eq!(gap_fill.checksum.len(), 64);
-        assert!(gap_fill.checksum.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert!(gap_fill
+            .checksum
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit()));
         for statement in &gap_fill.statements {
             assert!(
                 statement.contains("DEFINE INDEX IF NOT EXISTS")
@@ -1876,7 +2229,10 @@ mod tests {
         for migration in &first {
             assert!(versions.insert(migration.version));
             assert_eq!(migration.checksum.len(), 64);
-            assert!(migration.checksum.bytes().all(|byte| byte.is_ascii_hexdigit()));
+            assert!(migration
+                .checksum
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit()));
             assert!(!migration.statements.is_empty());
         }
         for (left, right) in first.iter().zip(second.iter()) {
@@ -1941,7 +2297,11 @@ mod tests {
                 .skip(1)
                 .map(str::to_string)
                 .collect();
-            assert_eq!(migration.statements, expected, "version {}", migration.version);
+            assert_eq!(
+                migration.statements, expected,
+                "version {}",
+                migration.version
+            );
         }
     }
 
@@ -2062,7 +2422,10 @@ mod tests {
             .find(|migration| migration.version == REBASELINE_MIGRATION_VERSION)
             .expect("generated re-baseline migration exists");
         assert_eq!(rebaseline.statements.len(), LEGACY_TOKEN_CHECKSUMS.len());
-        assert_eq!(rebaseline.checksum, "2cdbe727878e6451823bfd7cd288f6b98d7c991d7d451e9ccd5433063445c8b0");
+        assert_eq!(
+            rebaseline.checksum,
+            "2cdbe727878e6451823bfd7cd288f6b98d7c991d7d451e9ccd5433063445c8b0"
+        );
         for statement in &rebaseline.statements {
             assert!(statement.starts_with("-- audited owner-token checksum re-baseline"));
             assert!(statement.contains("UPDATE schema_version SET checksum = "));
@@ -2072,7 +2435,10 @@ mod tests {
             assert!(!statement.contains("DELETE"));
             assert!(!statement.contains("REMOVE"));
         }
-        assert_eq!(crate::schema::SCHEMA_REVISION, latest_base_migration_version());
+        assert_eq!(
+            crate::schema::SCHEMA_REVISION,
+            latest_base_migration_version()
+        );
     }
 
     #[test]
@@ -2083,7 +2449,10 @@ mod tests {
             .find(|migration| migration.version == 21)
             .expect("unification migration exists");
         assert_eq!(audit.checksum, OWNER_SCOPED_AUDIT_MIGRATION_CHECKSUM);
-        assert_eq!(audit.legacy_checksum.as_deref(), Some(LEGACY_AUDIT_DDL_CHECKSUM));
+        assert_eq!(
+            audit.legacy_checksum.as_deref(),
+            Some(LEGACY_AUDIT_DDL_CHECKSUM)
+        );
 
         let rebaseline = all
             .iter()
@@ -2355,7 +2724,9 @@ mod tests {
 
         let dto = files[3].content;
         assert!(dto.contains("DEFINE INDEX IF NOT EXISTS phoenix_project_owner_state"));
-        for forbidden in ["UPDATE ", "CREATE ", "UPSERT ", "DELETE ", "REMOVE ", "DROP "] {
+        for forbidden in [
+            "UPDATE ", "CREATE ", "UPSERT ", "DELETE ", "REMOVE ", "DROP ",
+        ] {
             assert!(
                 !dto.to_ascii_uppercase().contains(forbidden),
                 "0029 must not write data: {forbidden}"
@@ -2425,7 +2796,10 @@ mod tests {
     fn consolidation_boot_opt_in_requires_the_exact_value() {
         assert!(consolidation_enabled(Some("1")));
         for value in [None, Some("0"), Some("true"), Some("1 "), Some("")] {
-            assert!(!consolidation_enabled(value), "value {value:?} must stay staged");
+            assert!(
+                !consolidation_enabled(value),
+                "value {value:?} must stay staged"
+            );
         }
     }
 
@@ -2525,7 +2899,9 @@ mod tests {
             .find(|migration| migration.version == 4)
             .expect("0004 is embedded");
         assert_eq!(group.statement, migration.statements[1]);
-        assert!(group.statement.contains("DEFINE TABLE IF NOT EXISTS thread"));
+        assert!(group
+            .statement
+            .contains("DEFINE TABLE IF NOT EXISTS thread"));
         assert!(
             !DATA_BACKFILL_GROUPS.contains(&(4, 1)),
             "the group is no longer data-classified, which is exactly the stale-ledger case"
@@ -2621,7 +2997,10 @@ mod tests {
         assert!(consolidation_boot_enabled());
         for value in ["true", "1 ", "0", ""] {
             std::env::set_var(CONSOLIDATION_BOOT_ENV, value);
-            assert!(!consolidation_boot_enabled(), "value {value:?} must stay staged");
+            assert!(
+                !consolidation_boot_enabled(),
+                "value {value:?} must stay staged"
+            );
         }
         match previous {
             Some(value) => std::env::set_var(CONSOLIDATION_BOOT_ENV, value),
@@ -2637,7 +3016,9 @@ mod tests {
         let verification = all_embedded_migrations(defaults);
 
         let boot_versions: Vec<u32> = boot.iter().map(|migration| migration.version).collect();
-        assert!(!boot_versions.iter().any(|version| (26..=29).contains(version)));
+        assert!(!boot_versions
+            .iter()
+            .any(|version| (26..=29).contains(version)));
         let staged_versions: Vec<u32> = staged.iter().map(|migration| migration.version).collect();
         assert_eq!(staged_versions, vec![26, 27, 28, 29]);
 
@@ -2704,7 +3085,10 @@ mod tests {
     #[test]
     fn consolidation_permissions_cover_every_phoenix_project_table() {
         let mut defined = BTreeSet::new();
-        for file in MIGRATION_FILES.iter().chain(CONSOLIDATION_MIGRATION_FILES.iter()) {
+        for file in MIGRATION_FILES
+            .iter()
+            .chain(CONSOLIDATION_MIGRATION_FILES.iter())
+        {
             for line in file.content.lines() {
                 let Some(rest) = line.trim().strip_prefix("DEFINE TABLE ") else {
                     continue;
@@ -2882,7 +3266,11 @@ mod tests {
             .filter(|file| file.version != PERMISSIONS_HARDENING_VERSION)
             .map(|file| file.content)
             .chain([SERVER_PERMISSIONS_FILE.content])
-            .chain(CONSOLIDATION_MIGRATION_FILES.iter().map(|file| file.content))
+            .chain(
+                CONSOLIDATION_MIGRATION_FILES
+                    .iter()
+                    .map(|file| file.content),
+            )
             .collect();
         let effective_before = effective_table_definitions(&before);
 
@@ -2897,7 +3285,7 @@ mod tests {
         // reviewed exceptions so the exact-count guarantee stays, and require
         // an explicit NONE posture for each: nothing may keep SurrealDB's
         // implicit FULL default.
-        const NOT_RESTATED_BY_0109: [&str; 24] = [
+        const NOT_RESTATED_BY_0109: [&str; 25] = [
             "bot_learning_active",
             "bot_learning_proposal",
             "bot_learning_revision",
@@ -2922,6 +3310,7 @@ mod tests {
             "phoenix_swarm_proposal",
             "phoenix_swarm_schema_version",
             "plan_revision_guard",
+            "provider_key",
         ];
         assert_eq!(
             definitions.len(),
@@ -2934,8 +3323,10 @@ mod tests {
                 "{name} is listed as a reviewed exception but is not part of the schema"
             );
             assert!(
-                !definitions.iter().any(|definition| split_table_definition(definition)
-                    .is_some_and(|(defined, _)| defined == name)),
+                !definitions
+                    .iter()
+                    .any(|definition| split_table_definition(definition)
+                        .is_some_and(|(defined, _)| defined == name)),
                 "{name} is a reviewed exception and must not be restated by 0109"
             );
             assert_eq!(
@@ -2996,7 +3387,11 @@ mod tests {
         if let Some(content) = hardening_content {
             after.push(content);
         }
-        after.extend(CONSOLIDATION_MIGRATION_FILES.iter().map(|file| file.content));
+        after.extend(
+            CONSOLIDATION_MIGRATION_FILES
+                .iter()
+                .map(|file| file.content),
+        );
         let effective_after = effective_table_definitions(&after);
         let mut owner_scoped = 0;
         for (name, definition) in &effective_after {
@@ -3027,7 +3422,9 @@ mod tests {
             "recipe_runs",
         ] {
             assert_eq!(
-                effective_after.get(table).and_then(|definition| permission_clause(definition)),
+                effective_after
+                    .get(table)
+                    .and_then(|definition| permission_clause(definition)),
                 Some("PERMISSIONS NONE"),
                 "{table} must not keep implicit or explicit FULL access"
             );

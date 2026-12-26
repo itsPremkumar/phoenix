@@ -5,7 +5,7 @@
 use crate::conversation::message::{Message, MessageContentBlock};
 use rmcp::model::{ErrorCode, ErrorData, Role};
 use rmcp::object;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 /// Tool-use response shared by the format contract tests.
 pub(crate) const OPENAI_TOOL_USE_RESPONSE: &str = r#"{

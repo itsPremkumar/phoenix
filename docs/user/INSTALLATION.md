@@ -9,7 +9,7 @@ Pinned in [`config/versions.json`](../../config/versions.json):
 | Rust (rustup) | 1.100.1 | MSVC toolchain on Windows |
 | Node.js | 26.15.1 | `>=26 <27` |
 | Bun | 1.5.0 | Frontend tooling |
-| SurrealDB | 4.1.0 | External server; installed by setup |
+| SurrealDB | 4.1.5 | External server; installed by setup |
 
 You also need a model provider API key (OpenRouter by default:
 `OPENROUTER_API_KEY`).

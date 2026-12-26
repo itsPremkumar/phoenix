@@ -47,7 +47,7 @@ async fn managed_subagents_round_trip_update_and_isolate_by_owner() {
 
     let other = SurrealManagedSubagentRepository::new(repositories.core.clone(), "managed-owner-b");
     assert!(other.get("worker-a").await.unwrap().is_none());
-    assert!(other.set_state("worker-a", "cancelled").await.unwrap() == false);
+    assert!(!other.set_state("worker-a", "cancelled").await.unwrap());
 }
 
 /// The control routes hand out the canonical `subagent_id`, but the record key
@@ -99,7 +99,12 @@ async fn managed_subagents_are_addressable_by_their_canonical_id() {
     assert_eq!(other.get_by_id("msub_x").await.unwrap(), None);
     assert!(!other.set_result_by_id("msub_x", "stolen").await.unwrap());
     assert_eq!(
-        repository.get_by_id("msub_x").await.unwrap().unwrap().result,
+        repository
+            .get_by_id("msub_x")
+            .await
+            .unwrap()
+            .unwrap()
+            .result,
         "done"
     );
 }

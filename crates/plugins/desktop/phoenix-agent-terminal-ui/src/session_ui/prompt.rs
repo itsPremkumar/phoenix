@@ -45,13 +45,16 @@ pub(crate) struct PromptOrder {
 }
 
 fn prompt_may_have_been_sent(error: &anyhow::Error) -> bool {
+    let closed_prefix = crate::daemon_client::DAEMON_CONNECTION_CLOSED_PREFIX;
     !crate::daemon_client::is_daemon_rejection(error)
         && (crate::daemon_client::is_daemon_timeout(error)
             || (crate::daemon_client::is_daemon_unreachable(error)
                 && error.chain().any(|cause| {
                     let message = cause.to_string().to_lowercase();
                     message.contains("connection closed")
-                        || message.starts_with("connection to the phoenix daemon closed")
+                        || message
+                            .get(..closed_prefix.len())
+                            .is_some_and(|head| head.eq_ignore_ascii_case(closed_prefix))
                 })))
 }
 

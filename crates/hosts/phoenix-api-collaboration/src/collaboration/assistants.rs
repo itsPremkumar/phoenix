@@ -120,7 +120,9 @@ async fn list_assistants(
                 .collect();
             Json(json!({ "object": "list", "data": data })).into_response()
         }
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -142,7 +144,9 @@ async fn get_assistant(
         }))
         .into_response(),
         Ok(None) => phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "no such assistant"),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -162,7 +166,9 @@ async fn delete_assistant(
         }))
         .into_response(),
         Ok(false) => phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "no such live assistant"),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -223,7 +229,9 @@ async fn list_threads(
                 .collect();
             Json(json!({ "object": "list", "data": data })).into_response()
         }
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -247,7 +255,9 @@ async fn get_thread(
         }))
         .into_response(),
         Ok(None) => phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "no such thread"),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -269,7 +279,10 @@ async fn add_message(
         Ok(Some(native)) => native,
         Ok(None) => return phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "no such thread"),
         Err(error) => {
-            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                error.to_string(),
+            );
         }
     };
     match repository
@@ -306,7 +319,10 @@ async fn list_messages(
         Ok(Some(native)) => native,
         Ok(None) => return phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "no such thread"),
         Err(error) => {
-            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                error.to_string(),
+            );
         }
     };
     match repository
@@ -328,7 +344,9 @@ async fn list_messages(
                 .collect();
             Json(json!({ "object": "list", "data": data })).into_response()
         }
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -350,7 +368,10 @@ async fn create_run(
         Ok(Some(native)) => native,
         Ok(None) => return phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "no such thread"),
         Err(error) => {
-            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                error.to_string(),
+            );
         }
     };
     match repository
@@ -389,7 +410,10 @@ async fn list_runs(
         Ok(Some(native)) => native,
         Ok(None) => return phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "no such thread"),
         Err(error) => {
-            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                error.to_string(),
+            );
         }
     };
     match repository
@@ -411,7 +435,9 @@ async fn list_runs(
                 .collect();
             Json(json!({ "object": "list", "data": data })).into_response()
         }
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -425,7 +451,10 @@ async fn get_run(
         Ok(Some(native)) => native,
         Ok(None) => return phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "no such thread"),
         Err(error) => {
-            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                error.to_string(),
+            );
         }
     };
     match repository.compat_run_state(&run_id).await {
@@ -444,6 +473,8 @@ async fn get_run(
             .into_response()
         }
         Ok(_) => phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "no such run on that thread"),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }

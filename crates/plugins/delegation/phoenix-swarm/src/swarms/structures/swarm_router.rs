@@ -12,7 +12,8 @@ use crate::swarms::structures::graph_workflow::GraphWorkflow;
 use crate::swarms::structures::heavy_swarm::{HeavySwarm, SwarmVariant};
 use crate::swarms::structures::hierarchical::{HierarchicalSwarm, HierarchicalSwarmOptions};
 use crate::swarms::structures::misc_structures::{
-    AdvisorSwarm, AuctionSwarm, Broadcast, ForestSwarm, OneToOne, SelfMoaSeq, Tree,
+    AdvisorSwarm, AuctionSwarm, Broadcast, ForestSwarm, OneToOne, SelfMoaSeq, SelfMoaSeqOptions,
+    Tree,
 };
 use crate::swarms::structures::mixture_of_agents::MixtureOfAgents;
 use crate::swarms::structures::model_router::ModelRouter;
@@ -301,14 +302,16 @@ pub fn build_structure(
             let model = agents[0].model_name.clone();
             Box::new(SelfMoaSeq::new(
                 ctx.clone(),
-                name,
-                model,
-                0.7,
-                30,
-                6,
-                3,
-                10,
-                output_type,
+                SelfMoaSeqOptions {
+                    name: name.to_string(),
+                    model_name: model,
+                    temperature: 0.7,
+                    num_samples: 30,
+                    window_size: 6,
+                    reserved_slots: 3,
+                    max_loops: 10,
+                    output_type,
+                },
             ))
         }
         SwarmType::AdvisorSwarm => {

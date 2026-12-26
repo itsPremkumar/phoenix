@@ -422,24 +422,52 @@ pub async fn execute(
         "skill:test" => skill_test(arguments),
         "loop:start" => goal_loop_create(state, &owner, "/loop start", arguments, context).await,
         "loop:pause" => {
-            goal_loop_transition(state, &owner, "/loop pause", GoalState::Paused, arguments, context)
-                .await
+            goal_loop_transition(
+                state,
+                &owner,
+                "/loop pause",
+                GoalState::Paused,
+                arguments,
+                context,
+            )
+            .await
         }
         "loop:resume" => {
-            goal_loop_transition(state, &owner, "/loop resume", GoalState::Active, arguments, context)
-                .await
+            goal_loop_transition(
+                state,
+                &owner,
+                "/loop resume",
+                GoalState::Active,
+                arguments,
+                context,
+            )
+            .await
         }
         "loop:status" | "goal:status" => {
             goal_status(state, &owner, &command.name, arguments, context).await
         }
         "goal:create" => goal_create(state, &owner, arguments, context).await,
         "goal:pause" => {
-            goal_loop_transition(state, &owner, "/goal pause", GoalState::Paused, arguments, context)
-                .await
+            goal_loop_transition(
+                state,
+                &owner,
+                "/goal pause",
+                GoalState::Paused,
+                arguments,
+                context,
+            )
+            .await
         }
         "goal:resume" => {
-            goal_loop_transition(state, &owner, "/goal resume", GoalState::Active, arguments, context)
-                .await
+            goal_loop_transition(
+                state,
+                &owner,
+                "/goal resume",
+                GoalState::Active,
+                arguments,
+                context,
+            )
+            .await
         }
         "goal:cancel" => {
             goal_loop_transition(
@@ -468,10 +496,24 @@ pub async fn execute(
         "schedule" => schedule(state, &owner, arguments, context).await,
         "schedule:list" => schedule_list(state, &owner).await,
         "schedule:pause" => {
-            schedule_set_state(state, &owner, "/schedule pause", arguments, JobState::Paused).await
+            schedule_set_state(
+                state,
+                &owner,
+                "/schedule pause",
+                arguments,
+                JobState::Paused,
+            )
+            .await
         }
         "schedule:resume" => {
-            schedule_set_state(state, &owner, "/schedule resume", arguments, JobState::Active).await
+            schedule_set_state(
+                state,
+                &owner,
+                "/schedule resume",
+                arguments,
+                JobState::Active,
+            )
+            .await
         }
         "schedule:remove" => schedule_remove(state, &owner, arguments).await,
         "schedule:runs" => schedule_runs(state, &owner, arguments).await,
@@ -1140,7 +1182,11 @@ async fn goal_loop_transition(
     )
 }
 
-async fn goal_list(state: &AppState, owner: &str, context: Option<&Value>) -> Result<Value, Response> {
+async fn goal_list(
+    state: &AppState,
+    owner: &str,
+    context: Option<&Value>,
+) -> Result<Value, Response> {
     let Some(thread_raw) = context_str(context, "thread_id") else {
         return failure(
             "/goal list",
@@ -1265,7 +1311,10 @@ async fn schedule_set_state(
         .await
         .map_err(storage_error)?
         .ok_or_else(|| {
-            crate::api_error(StatusCode::NOT_FOUND, format!("scheduled job {job_id} was not found"))
+            crate::api_error(
+                StatusCode::NOT_FOUND,
+                format!("scheduled job {job_id} was not found"),
+            )
         })?;
     let allowed = match target {
         JobState::Paused => job.state == JobState::Active,
@@ -1303,7 +1352,11 @@ async fn schedule_set_state(
     )
 }
 
-async fn schedule_remove(state: &AppState, owner: &str, arguments: &str) -> Result<Value, Response> {
+async fn schedule_remove(
+    state: &AppState,
+    owner: &str,
+    arguments: &str,
+) -> Result<Value, Response> {
     let job_id = arguments.trim();
     if job_id.is_empty() || job_id.contains(char::is_whitespace) {
         return failure(
@@ -1360,7 +1413,10 @@ async fn schedule_runs(state: &AppState, owner: &str, arguments: &str) -> Result
         .await
         .map_err(storage_error)?
         .ok_or_else(|| {
-            crate::api_error(StatusCode::NOT_FOUND, format!("scheduled job {job_id} was not found"))
+            crate::api_error(
+                StatusCode::NOT_FOUND,
+                format!("scheduled job {job_id} was not found"),
+            )
         })?;
     let runs = repository
         .list_scheduled_runs(job_id, 20)
@@ -1415,7 +1471,10 @@ async fn memory_remember(
     if content.len() > 16_384 {
         return failure(
             "/memory remember",
-            format!("The record is {} bytes; the substrate accepts at most 16384.", content.len()),
+            format!(
+                "The record is {} bytes; the substrate accepts at most 16384.",
+                content.len()
+            ),
             json!({}),
         );
     }
@@ -1502,7 +1561,10 @@ async fn memory_search(state: &AppState, owner: &str, arguments: &str) -> Result
                 format!("the memory search failed: {error}"),
             )
         })?;
-    let mut out = vec![format!("=== Memories matching '{query}' ({}) ===", hits.len())];
+    let mut out = vec![format!(
+        "=== Memories matching '{query}' ({}) ===",
+        hits.len()
+    )];
     for hit in hits.iter() {
         out.push(format!(
             "  {:.2} | {} | {}",
@@ -1534,7 +1596,8 @@ async fn session_list(state: &AppState, owner: &str) -> Result<Value, Response> 
     let Some(repository) = state.conversation_repository.clone() else {
         return failure(
             "/session list",
-            "No conversation repository is configured; select SurrealDB as the primary engine.".to_string(),
+            "No conversation repository is configured; select SurrealDB as the primary engine."
+                .to_string(),
             json!({"threads": [], "reported": false, "reason": "conversation repository unconfigured"}),
         );
     };
@@ -1579,7 +1642,8 @@ async fn session_new(state: &AppState, owner: &str, arguments: &str) -> Result<V
     let Some(repository) = state.conversation_repository.clone() else {
         return failure(
             "/session new",
-            "No conversation repository is configured; select SurrealDB as the primary engine.".to_string(),
+            "No conversation repository is configured; select SurrealDB as the primary engine."
+                .to_string(),
             json!({"created": false, "reason": "conversation repository unconfigured"}),
         );
     };
@@ -2716,7 +2780,7 @@ async fn usage(state: &AppState, owner: &str) -> Result<Value, Response> {
         output,
         json!({
             "action": "usage_report",
-            "totals": serde_json::to_value(&totals).unwrap_or(Value::Null),
+            "totals": serde_json::to_value(totals).unwrap_or(Value::Null),
             "cost_unknown": totals.cost_unknown,
             "models": models,
         }),
@@ -3325,7 +3389,7 @@ mod tests {
     fn derived_status_is_fail_closed() {
         assert_eq!(derive_overall(&[]), "not_ready");
         let pass = probe_check("a", true, "ok".into(), None);
-        assert_eq!(derive_overall(&[pass.clone()]), "ready");
+        assert_eq!(derive_overall(std::slice::from_ref(&pass)), "ready");
         let unknown = probe_check("b", false, "not run".into(), Some("unknown"));
         assert_eq!(derive_overall(&[pass.clone(), unknown.clone()]), "degraded");
         let failed = probe_check("c", false, "no".into(), None);
@@ -3342,7 +3406,10 @@ mod tests {
         assert_eq!(canonical_name("goal", "list"), "goal:list");
         assert_eq!(canonical_name("goal", ""), "goal");
         assert_eq!(canonical_name("goal", "write the report"), "goal");
-        assert_eq!(remapped_arguments("goal", "write the report"), "write the report");
+        assert_eq!(
+            remapped_arguments("goal", "write the report"),
+            "write the report"
+        );
         assert_eq!(canonical_name("loop", "start"), "loop:start");
         assert_eq!(canonical_name("loop", ""), "loop:status");
         assert_eq!(canonical_name("loop", "pause"), "loop:pause");
@@ -3355,24 +3422,42 @@ mod tests {
         assert_eq!(canonical_name("schedule", "pause job-1"), "schedule:pause");
         assert_eq!(remapped_arguments("schedule", "resume job-1"), "job-1");
         assert_eq!(canonical_name("schedule", "runs job-1"), "schedule:runs");
-        assert_eq!(canonical_name("schedule", "remove job-1"), "schedule:remove");
+        assert_eq!(
+            canonical_name("schedule", "remove job-1"),
+            "schedule:remove"
+        );
         assert_eq!(canonical_name("schedule", "*/15 * * * * list"), "schedule");
-        assert_eq!(remapped_arguments("schedule", "*/15 * * * * list"), "*/15 * * * * list");
+        assert_eq!(
+            remapped_arguments("schedule", "*/15 * * * * list"),
+            "*/15 * * * * list"
+        );
         assert_eq!(canonical_name("schedule", ""), "schedule");
     }
 
     #[test]
     fn the_memory_and_session_families_resolve_their_verbs() {
-        assert_eq!(canonical_name("memory", "remember ship the port"), "memory:remember");
-        assert_eq!(remapped_arguments("memory", "remember ship the port"), "ship the port");
+        assert_eq!(
+            canonical_name("memory", "remember ship the port"),
+            "memory:remember"
+        );
+        assert_eq!(
+            remapped_arguments("memory", "remember ship the port"),
+            "ship the port"
+        );
         assert_eq!(canonical_name("memory", "forget rec-1"), "memory:forget");
         assert_eq!(canonical_name("memory", "search goals"), "memory:search");
         assert_eq!(canonical_name("memory", ""), "memory");
         assert_eq!(canonical_name("memory", "what do you know"), "memory");
         assert_eq!(canonical_name("session", "list"), "session:list");
         assert_eq!(canonical_name("session", ""), "session:list");
-        assert_eq!(canonical_name("session", "new release notes"), "session:new");
-        assert_eq!(remapped_arguments("session", "new release notes"), "release notes");
+        assert_eq!(
+            canonical_name("session", "new release notes"),
+            "session:new"
+        );
+        assert_eq!(
+            remapped_arguments("session", "new release notes"),
+            "release notes"
+        );
         assert_eq!(canonical_name("sessions", "list"), "session:list");
     }
 

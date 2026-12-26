@@ -92,6 +92,32 @@ pub struct SearchHit {
 
 pub use phoenix_storage_surrealdb::records::PendingMemoryProposal;
 
+/// Input payload for writing a validated memory record with an explicit provenance source.
+#[derive(Debug)]
+pub struct MemoryAddInput<'a> {
+    pub kind: String,
+    pub scope: String,
+    pub content: String,
+    pub summary: Option<String>,
+    pub tags: &'a [&'a str],
+    pub confidence: f64,
+    pub salience: f64,
+    pub source_kind: &'a str,
+}
+
+/// Input payload for staging a pending background memory proposal for operator review.
+#[derive(Debug, Clone)]
+pub struct StageProposalInput {
+    pub kind: String,
+    pub scope: String,
+    pub content: String,
+    pub summary: Option<String>,
+    pub tags: Vec<String>,
+    pub confidence: f64,
+    pub salience: f64,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryTreeNode {
     pub label: String,
@@ -144,7 +170,7 @@ impl MemoryService {
             .memory_type
             .as_deref()
             .and_then(MemoryType::parse)
-            .unwrap_or_else(|| match request.category.as_str() {
+            .unwrap_or(match request.category.as_str() {
                 "episodic" => MemoryType::Episodic,
                 "context" => MemoryType::Working,
                 "instructions" => MemoryType::Prospective,
@@ -511,7 +537,7 @@ impl MemoryService {
             .map_err(PhoenixError::from)?;
         if !updated {
             return Err(PhoenixError::NotFound {
-                entity: "procedural_memory".into(),
+                entity: "procedural_memory",
                 id: record_id.to_string(),
             });
         }
@@ -520,7 +546,7 @@ impl MemoryService {
             .await
             .map_err(PhoenixError::from)?
             .ok_or_else(|| PhoenixError::NotFound {
-                entity: "procedural_memory".into(),
+                entity: "procedural_memory",
                 id: record_id.to_string(),
             })?;
         let confidence = record.confidence;
@@ -1152,9 +1178,9 @@ impl MemoryService {
         if let Some(vector) = embed_content(self.embedder.as_ref(), &row.content).await? {
             row.embedding_dim = Some(vector.len() as i64);
             row.embedding_model = Some("embedder".to_string());
-            row.embedding = Some(
-                phoenix_storage_surrealdb::memory_records::encode_embedding(&vector),
-            );
+            row.embedding = Some(phoenix_storage_surrealdb::memory_records::encode_embedding(
+                &vector,
+            ));
         }
 
         if self.store.memory_substrate().is_some() {
@@ -1266,7 +1292,10 @@ impl MemoryService {
             id: MemoryId::new().to_string(),
             kind: memory_type.as_str().to_string(),
             scope,
-            workspace: request.workspace.clone().or_else(|| Some("workspace".into())),
+            workspace: request
+                .workspace
+                .clone()
+                .or_else(|| Some("workspace".into())),
             agent_id: request.agent_id.clone(),
             content,
             summary: request.summary.clone(),
@@ -1333,24 +1362,30 @@ impl MemoryService {
         confidence: f64,
         salience: f64,
     ) -> Result<String> {
-        self.add_with_source(
-            kind, scope, content, summary, tags, confidence, salience, "agent",
-        )
+        self.add_with_source(MemoryAddInput {
+            kind: kind.into(),
+            scope: scope.into(),
+            content: content.into(),
+            summary: summary.map(Into::into),
+            tags,
+            confidence,
+            salience,
+            source_kind: "agent",
+        })
         .await
     }
 
-    pub async fn add_with_source(
-        &self,
-        kind: impl Into<String>,
-        scope: impl Into<String>,
-        content: impl Into<String>,
-        summary: Option<impl Into<String>>,
-        tags: &[&str],
-        confidence: f64,
-        salience: f64,
-        source_kind: &str,
-    ) -> Result<String> {
-        let kind = kind.into();
+    pub async fn add_with_source(&self, input: MemoryAddInput<'_>) -> Result<String> {
+        let MemoryAddInput {
+            kind,
+            scope,
+            content,
+            summary,
+            tags,
+            confidence,
+            salience,
+            source_kind,
+        } = input;
         let memory_type = MemoryType::parse(&kind)
             .ok_or_else(|| PhoenixError::Invalid(format!("unknown memory type `{kind}`")))?;
         if !self.capture_enabled(memory_type) {
@@ -1368,14 +1403,12 @@ impl MemoryService {
                 "memory confidence and salience must be finite values in [0, 1]".into(),
             ));
         }
-        let content: String = content.into();
-        let summary: Option<String> = summary.map(Into::into);
         let item = self
             .write(MemoryWrite {
                 memory_type: Some(memory_type),
-                scope: Some(scope.into()),
-                content: content.into(),
-                summary: summary.map(Into::into),
+                scope: Some(scope),
+                content,
+                summary,
                 tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
                 source_kind: Some(source_kind.to_string()),
                 confidence: Some(confidence),
@@ -1387,17 +1420,17 @@ impl MemoryService {
         Ok(item.id)
     }
 
-    pub async fn stage_proposal(
-        &self,
-        kind: String,
-        scope: String,
-        content: String,
-        summary: Option<String>,
-        tags: Vec<String>,
-        confidence: f64,
-        salience: f64,
-        reason: String,
-    ) -> Result<PendingMemoryProposal> {
+    pub async fn stage_proposal(&self, input: StageProposalInput) -> Result<PendingMemoryProposal> {
+        let StageProposalInput {
+            kind,
+            scope,
+            content,
+            summary,
+            tags,
+            confidence,
+            salience,
+            reason,
+        } = input;
         let memory_type = MemoryType::parse(&kind)
             .ok_or_else(|| PhoenixError::Invalid(format!("unknown memory type `{kind}`")))?;
         if !self.capture_enabled(memory_type) {
@@ -1675,9 +1708,7 @@ impl MemoryService {
                 requested_limit.saturating_mul(2).clamp(1, 50)
             }
             crate::agentic_router::AgenticQueryStrategy::DirectHybrid
-            | crate::agentic_router::AgenticQueryStrategy::TemporalAudit => {
-                requested_limit
-            }
+            | crate::agentic_router::AgenticQueryStrategy::TemporalAudit => requested_limit,
         };
         let terms = query_terms(query);
         let rows = if terms.is_empty() {
@@ -2477,7 +2508,10 @@ mod embed_tests {
         let result = service
             .remember(crate::types::MemoryType::Semantic, "workspace", "a fact")
             .await;
-        assert!(result.is_err(), "the write must report the embedder failure");
+        assert!(
+            result.is_err(),
+            "the write must report the embedder failure"
+        );
 
         let rows = service
             .store()
@@ -2502,8 +2536,8 @@ mod embed_tests {
         let store = phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:"))
             .expect("open the isolated test store");
         let repository: Arc<dyn MemoryRepository> = Arc::new(store);
-        let service = MemoryService::new(repository)
-            .with_embedder(Arc::new(HashingEmbedder::default()));
+        let service =
+            MemoryService::new(repository).with_embedder(Arc::new(HashingEmbedder::default()));
 
         let item = service
             .remember(crate::types::MemoryType::Semantic, "workspace", "a fact")
@@ -2554,10 +2588,7 @@ mod memory_count_tests {
         async fn get_memory(&self, _id: &str) -> Result<Option<MemoryRow>> {
             Ok(None)
         }
-        async fn count_memory_records_by_kind(
-            &self,
-            _scope: &str,
-        ) -> Result<Vec<(String, usize)>> {
+        async fn count_memory_records_by_kind(&self, _scope: &str) -> Result<Vec<(String, usize)>> {
             Ok(vec![
                 ("semantic".to_string(), 4),
                 ("episodic".to_string(), 2),

@@ -403,7 +403,7 @@ async fn list_projects(State(state): State<AppState>, principal: Principal) -> R
             }))
             .into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -513,7 +513,7 @@ async fn get_project(
     {
         Ok(Some(project)) => Json(project_json(&project)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "project not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -605,7 +605,7 @@ async fn update_project(
                 "updated": true,
             }))
             .into_response(),
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
         };
     }
     match repository
@@ -621,7 +621,7 @@ async fn update_project(
     {
         Ok(true) => Json(json!({"id": project.id, "updated": true})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "project not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -642,7 +642,7 @@ async fn delete_project_row(repository: &dyn ProjectRepository, project_id: &str
     match repository.remove_project(project_id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "project not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -707,8 +707,14 @@ async fn project_threads(
         if page_len == 0 {
             break;
         }
-        let page_first = page.first().map(|thread| thread.id.clone()).unwrap_or_default();
-        let page_last = page.last().map(|thread| thread.id.clone()).unwrap_or_default();
+        let page_first = page
+            .first()
+            .map(|thread| thread.id.clone())
+            .unwrap_or_default();
+        let page_last = page
+            .last()
+            .map(|thread| thread.id.clone())
+            .unwrap_or_default();
         let boundary = format!("{page_first}:{page_last}");
         if page_len == 500 && boundary == previous_boundary {
             return api_error(
@@ -830,7 +836,7 @@ async fn add_agent(
     .await
     {
         Ok(agents) => agents,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     if added_agents.is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the agent or agents is required");
@@ -916,7 +922,7 @@ async fn remove_agent(
     {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "agent not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1416,7 +1422,7 @@ async fn join_project(
         joined_at: chrono::Utc::now().to_rfc3339(),
     };
     if let Err(error) = put_project_row(&state, &principal, "crew", &crew).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     let presence = ProjectPresenceRow {
         project_id: project.id.clone(),
@@ -1476,7 +1482,7 @@ async fn heartbeat(
         last_seen_at: chrono::Utc::now().to_rfc3339(),
     };
     if let Err(error) = put_project_row(&state, &principal, "presence", &presence).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     Json(json!({"agent": agent, "status": status})).into_response()
 }
@@ -1607,24 +1613,24 @@ async fn project_memory(
             .await
         {
             Ok(rows) => rows,
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
         };
     let locks =
         match list_project_rows::<ProjectLockRow>(&state, &principal, "locks", &project.id).await {
             Ok(rows) => rows,
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
         };
     let events =
         match list_project_rows::<ProjectEventRow>(&state, &principal, "events", &project.id).await
         {
             Ok(rows) => rows,
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
         };
 
     let scope = project_memory_scope(&principal, &project.id);
     let memories = match state.memory.list_all(&scope, 100).await {
         Ok(rows) => rows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     let mut ordered_decisions = decisions;
     ordered_decisions.sort_by(|left, right| left.created_at.cmp(&right.created_at));
@@ -1695,7 +1701,7 @@ async fn compact_memory(
     let scope = project_memory_scope(&principal, &project.id);
     let memories = match state.memory.list_all(&scope, 500).await {
         Ok(rows) => rows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     let service = match crate::parity_compat::consolidation_service(&state) {
         Ok(service) => service,
@@ -1703,14 +1709,14 @@ async fn compact_memory(
     };
     let proposal = match service.plan(&scope).await {
         Ok(proposal) => proposal,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     let report = match service
         .apply(&proposal.id, Some("project memory compact request"))
         .await
     {
         Ok(report) => report,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     Json(json!({
         "project_id": project.id,
@@ -1774,7 +1780,7 @@ async fn set_constitution(
     {
         Ok(true) => Json(json!({"project_id": project.id, "updated": true})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "project not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1841,7 +1847,7 @@ async fn create_decision(
         decided_at: None,
     };
     if let Err(error) = put_project_row(&state, &principal, "decisions", &decision).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (StatusCode::CREATED, Json(decision_json(&decision))).into_response()
 }
@@ -1898,7 +1904,7 @@ async fn create_goal(
         completed_at: None,
     };
     if let Err(error) = put_project_row(&state, &principal, "goals", &goal).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (StatusCode::CREATED, Json(goal_json(&goal))).into_response()
 }
@@ -1988,7 +1994,7 @@ async fn create_subgoal(
         completed_at: None,
     };
     if let Err(error) = put_project_row(&state, &principal, "goals", &goal).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (StatusCode::CREATED, Json(goal_json(&goal))).into_response()
 }
@@ -2043,7 +2049,7 @@ async fn resolve_approval(
     {
         Ok(true) => Json(json!({"id": approval_id, "decision": decision})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "approval not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -2121,7 +2127,7 @@ async fn release_lock(
     {
         Ok(true) => Json(json!({"id": lock_id, "released": true})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "lock not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -2168,7 +2174,7 @@ async fn create_lock_request(
         resolved_at: None,
     };
     if let Err(error) = put_project_row(&state, &principal, "lock_requests", &request).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (StatusCode::CREATED, Json(lock_request_json(&request))).into_response()
 }
@@ -2230,7 +2236,7 @@ async fn resolve_lock_request(
             Json(json!({"id": request_id, "decision": decision})).into_response()
         }
         Ok(false) => api_error(StatusCode::NOT_FOUND, "lock request not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -2277,7 +2283,7 @@ async fn create_handoff(
         accepted_at: None,
     };
     if let Err(error) = put_project_row(&state, &principal, "handoffs", &handoff).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (StatusCode::CREATED, Json(handoff_json(&handoff))).into_response()
 }
@@ -2309,7 +2315,7 @@ async fn accept_handoff(
     {
         Ok(true) => Json(json!({"id": handoff_id, "accepted": true})).into_response(),
         Ok(false) => api_error(StatusCode::CONFLICT, "the handoff was already resolved"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -2354,7 +2360,7 @@ async fn create_claim(
         updated_at: None,
     };
     if let Err(error) = put_project_row(&state, &principal, "claims", &claim).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (StatusCode::CREATED, Json(claim_json(&claim))).into_response()
 }
@@ -2388,7 +2394,7 @@ async fn create_evidence(
         created_at: chrono::Utc::now().to_rfc3339(),
     };
     if let Err(error) = put_project_row(&state, &principal, "evidence", &evidence).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (StatusCode::CREATED, Json(evidence_json(&evidence))).into_response()
 }
@@ -2438,7 +2444,7 @@ async fn create_checkpoint(
         created_at: chrono::Utc::now().to_rfc3339(),
     };
     if let Err(error) = put_project_row(&state, &principal, "checkpoints", &checkpoint).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (StatusCode::CREATED, Json(checkpoint_json(&checkpoint))).into_response()
 }
@@ -2523,7 +2529,7 @@ async fn create_conflict(
         resolved_at: None,
     };
     if let Err(error) = put_project_row(&state, &principal, "conflicts", &conflict).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (StatusCode::CREATED, Json(conflict_json(&conflict))).into_response()
 }
@@ -2590,7 +2596,7 @@ async fn resolve_conflict(
     {
         Ok(true) => Json(json!({"id": conflict_id, "resolution": resolution})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "conflict not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -2634,7 +2640,7 @@ async fn set_phase(
             Json(json!({"project_id": project.id, "phase": phase})).into_response()
         }
         Ok(false) => api_error(StatusCode::NOT_FOUND, "project not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -2806,7 +2812,7 @@ async fn trajectory_step(
         created_at: chrono::Utc::now().to_rfc3339(),
     };
     if let Err(error) = put_project_row(&state, &principal, "trajectories", &trajectory).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (StatusCode::CREATED, Json(trajectory_json(&trajectory))).into_response()
 }
@@ -2880,7 +2886,7 @@ async fn set_archived(
     match repository.set_project_archived(&project.id, archived).await {
         Ok(true) => Json(json!({"id": project.id, "archived": archived})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "project not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -2897,7 +2903,7 @@ pub async fn resolve(
         Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "project not found")),
         Err(error) => Err(api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &error.to_string(),
+            error.to_string(),
         )),
     }
 }
@@ -3192,7 +3198,12 @@ mod crew_envelope_tests {
         }
     }
 
-    fn lock(resource: &str, holder: &str, state: &str, released_at: Option<&str>) -> ProjectLockRow {
+    fn lock(
+        resource: &str,
+        holder: &str,
+        state: &str,
+        released_at: Option<&str>,
+    ) -> ProjectLockRow {
         ProjectLockRow {
             id: format!("lock-{resource}"),
             project_id: "p1".into(),
@@ -3342,7 +3353,10 @@ mod project_conversation_tests {
 
     #[test]
     fn only_a_non_empty_folder_is_a_project_key() {
-        assert_eq!(project_folder(&project(Some(" C:/work/demo "))), Some("C:/work/demo"));
+        assert_eq!(
+            project_folder(&project(Some(" C:/work/demo "))),
+            Some("C:/work/demo")
+        );
         assert_eq!(project_folder(&project(Some("   "))), None);
         assert_eq!(project_folder(&project(None)), None);
     }
@@ -3410,10 +3424,16 @@ mod project_conversation_tests {
             std::path::PathBuf::from("C:/allowed/two"),
         ];
         let folder = default_project_folder(&roots, "prj_1");
-        assert!(folder.is_some(), "a configured root yields a default folder");
+        assert!(
+            folder.is_some(),
+            "a configured root yields a default folder"
+        );
         if let Some(folder) = folder {
             let path = std::path::PathBuf::from(&folder);
-            assert_eq!(path.file_name().and_then(|name| name.to_str()), Some("prj_1"));
+            assert_eq!(
+                path.file_name().and_then(|name| name.to_str()),
+                Some("prj_1")
+            );
             assert_eq!(
                 path.parent()
                     .and_then(|parent| parent.file_name())

@@ -65,7 +65,7 @@ pub async fn record_outcome(
             }
         }
         SkillStatus::Active => {
-            if skill.failure_count >= retire_failures as i64 + 1 {
+            if skill.failure_count > retire_failures as i64 {
                 SkillStatus::Retired
             } else {
                 SkillStatus::Active
@@ -98,7 +98,7 @@ pub async fn maintain(
                 }
             }
             SkillStatus::Active => {
-                if skill.failure_count >= retire_failures as i64 + 1 {
+                if skill.failure_count > retire_failures as i64 {
                     Some(SkillStatus::Retired)
                 } else {
                     None
@@ -179,7 +179,7 @@ mod tests {
             "an active skill is not retired at the candidate threshold"
         );
         let retired = skill(SkillStatus::Active, 0, 3);
-        assert!(retired.failure_count >= 2 + 1);
+        assert!(retired.failure_count > 2);
     }
 
     #[test]

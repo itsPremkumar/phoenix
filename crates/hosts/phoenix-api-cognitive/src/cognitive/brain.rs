@@ -82,7 +82,15 @@ async fn list_files(State(state): State<AppState>) -> Response {
         &state.config.brain.core_files,
         &state.config.brain.contextual_files,
     );
-    let known = match state.store.list_brain_files().await { Ok(rows) => rows, Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) } };
+    let known = match state.store.list_brain_files().await {
+        Ok(rows) => rows,
+        Err(error) => {
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                error.public_message(),
+            )
+        }
+    };
     let files: Vec<serde_json::Value> = context
         .files
         .iter()
@@ -200,7 +208,11 @@ async fn put_file(
                     );
                     (
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(metadata_failure_body(&outcome.name, &outcome.digest, &error.public_message())),
+                        Json(metadata_failure_body(
+                            &outcome.name,
+                            &outcome.digest,
+                            &error.public_message(),
+                        )),
                     )
                         .into_response()
                 }
@@ -216,7 +228,6 @@ async fn put_file(
         }
     }
 }
-
 
 async fn list_backups(State(state): State<AppState>, Path(name): Path<String>) -> Response {
     let root = brain_root(&state);
@@ -242,7 +253,12 @@ async fn list_proposals(
         .await
     {
         Ok(rows) => rows,
-        Err(error) => return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => {
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                error.to_string(),
+            )
+        }
     };
     Json(json!({
         "proposals": proposals.iter().map(|proposal| json!({
@@ -306,7 +322,11 @@ async fn create_proposal(
     };
     (
         StatusCode::CREATED,
-        Json(created_proposal_body(&proposal.id, &proposal.status, honest)),
+        Json(created_proposal_body(
+            &proposal.id,
+            &proposal.status,
+            honest,
+        )),
     )
         .into_response()
 }
@@ -362,11 +382,8 @@ mod tests {
     /// and labelled as supplied.
     #[test]
     fn a_supplied_confidence_is_preserved_with_an_explicit_basis() {
-        let body = created_proposal_body(
-            "p-1",
-            "pending",
-            CallerConfidence::from_option(Some(0.7)),
-        );
+        let body =
+            created_proposal_body("p-1", "pending", CallerConfidence::from_option(Some(0.7)));
         assert_eq!(body["confidence"], json!(0.7));
         assert_eq!(body["confidence_basis"], json!("caller_supplied"));
     }

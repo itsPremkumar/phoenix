@@ -20,10 +20,7 @@ pub enum AccessDecision {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AdmissionDecision {
     Admit,
-    Rebase {
-        from: EventCursor,
-        reason: String,
-    },
+    Rebase { from: EventCursor, reason: String },
 }
 
 #[derive(Debug)]
@@ -110,7 +107,10 @@ pub enum EventOutcome {
         cursor: EventCursor,
         lag: u64,
     },
-    Rebase { from: EventCursor, reason: String },
+    Rebase {
+        from: EventCursor,
+        reason: String,
+    },
 }
 
 #[must_use]

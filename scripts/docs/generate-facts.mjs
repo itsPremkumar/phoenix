@@ -9,7 +9,7 @@
  * What is generated (recomputed here, so it cannot silently drift):
  *   - toolchain (from config/versions.json)
  *   - database.client_pin (root Cargo.toml) and database.schema (migrations)
- *   - workspace crate/member counts (filesystem + root Cargo.toml members list)
+ *   - workspace crate/member counts (Git-index files + root Cargo.toml members list)
  *     except workspace.effective_members, which requires `cargo metadata`
  *   - plugins (qa/plugin-reachability.json)
  *   - models/providers (config/models.toml, config/providers.toml)
@@ -27,10 +27,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { listTrackedFiles } from './tracked-files.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = path.join(ROOT, 'docs', 'PROJECT_FACTS.json');
 const CHECK = process.argv.includes('--check');
+const trackedFiles = listTrackedFiles(ROOT);
 
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/^\uFEFF/, '');
 const exists = (rel) => fs.existsSync(path.join(ROOT, rel));
@@ -39,7 +41,7 @@ function walk(dir, filter, acc = []) {
   for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
     const rel = path.posix.join(dir, entry.name);
     if (entry.isDirectory()) walk(rel, filter, acc);
-    else if (filter(rel)) acc.push(rel);
+    else if (trackedFiles.has(rel) && filter(rel)) acc.push(rel);
   }
   return acc;
 }

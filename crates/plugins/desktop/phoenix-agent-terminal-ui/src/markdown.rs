@@ -754,14 +754,14 @@ fn push_word_piece(
         }
         if take.is_empty() {
             if *col > 0 {
-                out.finish_row( false);
+                out.finish_row(false);
                 *col = 0;
                 continue;
             }
             break;
         }
         out.push(&take, style);
-        out.finish_row( false);
+        out.finish_row(false);
         *col = 0;
         rest = &rest[taken..];
         rest_width -= tw;
@@ -792,7 +792,7 @@ fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<
         for span in spans {
             out.push(&span.content, span.style);
         }
-        out.finish_row( false);
+        out.finish_row(false);
         return;
     }
     let joined_width: usize = spans.iter().map(|s| str_width(&s.content)).sum();
@@ -800,7 +800,7 @@ fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<
         for span in spans {
             out.push(&span.content, span.style);
         }
-        out.finish_row( false);
+        out.finish_row(false);
         return;
     }
     let tokens = tokenize_spans(spans);
@@ -812,7 +812,7 @@ fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<
             WrapToken::Word(pieces) => {
                 let w: usize = pieces.iter().map(|(t, _)| str_width(t)).sum();
                 if col + w > width && out.has_content {
-                    out.finish_row( true);
+                    out.finish_row(true);
                     col = 0;
                 }
                 for (piece, style) in pieces {
@@ -822,7 +822,7 @@ fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<
             WrapToken::Gap(text, style) => {
                 let w = str_width(text);
                 if col + w > width && out.has_content {
-                    out.finish_row( true);
+                    out.finish_row(true);
                     col = 0;
                     if text.trim().is_empty() {
                         i += 1;
@@ -834,7 +834,7 @@ fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<
         }
         i += 1;
     }
-    out.finish_row( false);
+    out.finish_row(false);
 }
 
 fn list_row_count(

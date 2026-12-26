@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-security"
+publish = false
 description = "Permission policy, secret handling, path jails and egress guards, plus trust classes, credential plans, OS keyring, principals/identity, the execpolicy rules engine, process hardening and the bwrap sandbox launcher (the former phoenix-trust, phoenix-secrets, phoenix-keyring-store, phoenix-identity, phoenix-execpolicy, phoenix-process-hardening and phoenix-bwrap crates)"
 version.workspace = true
 edition.workspace = true

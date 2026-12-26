@@ -32,7 +32,7 @@ impl TreeList {
             .saturating_sub(max / 2)
             .min(self.filtered.len().saturating_sub(max));
         let end = (start + max).min(self.filtered.len());
-        let selected_bg = theme.bg_style(ThemeBg::SelectedBg);
+        let selected_bg = theme.bg_style(ThemeBg::Selected);
         for position in start..end {
             let index = self.filtered[position];
             let node = &self.flat[index];

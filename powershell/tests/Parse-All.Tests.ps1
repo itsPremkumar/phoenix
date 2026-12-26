@@ -16,8 +16,8 @@ foreach ($file in $files) {
     $errors = $null
     [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
     if ($errors -and $errors.Count -gt 0) {
-        foreach ($error in $errors) {
-            $failures += "{0}:{1}: {2}" -f $file.FullName.Replace("$root\", ''), $error.Extent.StartLineNumber, $error.Message
+        foreach ($parseError in $errors) {
+            $failures += "{0}:{1}: {2}" -f $file.FullName.Replace("$root\", ''), $parseError.Extent.StartLineNumber, $parseError.Message
         }
     }
 }

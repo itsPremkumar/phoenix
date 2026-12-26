@@ -29,12 +29,8 @@ pub enum TerminalName {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Multiplexer {
-    Tmux {
-        version: Option<String>,
-    },
-    Zellij {
-        version: Option<String>,
-    },
+    Tmux { version: Option<String> },
+    Zellij { version: Option<String> },
 }
 
 impl TerminalInfo {
@@ -60,13 +56,7 @@ impl TerminalInfo {
         version: Option<String>,
         multiplexer: Option<Multiplexer>,
     ) -> Self {
-        Self::new(
-            name,
-            Some(term_program),
-            version,
-             None,
-            multiplexer,
-        )
+        Self::new(name, Some(term_program), version, None, multiplexer)
     }
 
     fn from_name(
@@ -74,13 +64,7 @@ impl TerminalInfo {
         version: Option<String>,
         multiplexer: Option<Multiplexer>,
     ) -> Self {
-        Self::new(
-            name,
-             None,
-            version,
-             None,
-            multiplexer,
-        )
+        Self::new(name, None, version, None, multiplexer)
     }
 
     fn from_term(term: String, multiplexer: Option<Multiplexer>) -> Self {
@@ -90,23 +74,11 @@ impl TerminalInfo {
             "wezterm" | "wezterm-mux" => TerminalName::WezTerm,
             _ => TerminalName::Unknown,
         };
-        Self::new(
-            name,
-             None,
-             None,
-            Some(term),
-            multiplexer,
-        )
+        Self::new(name, None, None, Some(term), multiplexer)
     }
 
     fn unknown(multiplexer: Option<Multiplexer>) -> Self {
-        Self::new(
-            TerminalName::Unknown,
-             None,
-             None,
-             None,
-            multiplexer,
-        )
+        Self::new(TerminalName::Unknown, None, None, None, multiplexer)
     }
 
     fn user_agent_token(&self) -> String {
@@ -203,7 +175,7 @@ fn detect_terminal_info_from_env(env: &dyn Environment) -> TerminalInfo {
     }
 
     if env.has_non_empty("GHOSTTY_RESOURCES_DIR") {
-        return TerminalInfo::from_name(TerminalName::Ghostty,  None, multiplexer);
+        return TerminalInfo::from_name(TerminalName::Ghostty, None, multiplexer);
     }
 
     if env.has("WEZTERM_VERSION") {
@@ -212,7 +184,7 @@ fn detect_terminal_info_from_env(env: &dyn Environment) -> TerminalInfo {
     }
 
     if env.has("ITERM_SESSION_ID") || env.has("ITERM_PROFILE") || env.has("ITERM_PROFILE_NAME") {
-        return TerminalInfo::from_name(TerminalName::Iterm2,  None, multiplexer);
+        return TerminalInfo::from_name(TerminalName::Iterm2, None, multiplexer);
     }
 
     if env.has("KITTY_WINDOW_ID")
@@ -221,7 +193,7 @@ fn detect_terminal_info_from_env(env: &dyn Environment) -> TerminalInfo {
             .map(|term| term.contains("kitty"))
             .unwrap_or(false)
     {
-        return TerminalInfo::from_name(TerminalName::Kitty,  None, multiplexer);
+        return TerminalInfo::from_name(TerminalName::Kitty, None, multiplexer);
     }
 
     if env.has("ALACRITTY_SOCKET")
@@ -230,11 +202,7 @@ fn detect_terminal_info_from_env(env: &dyn Environment) -> TerminalInfo {
             .map(|term| term == "alacritty")
             .unwrap_or(false)
     {
-        return TerminalInfo::from_name(
-            TerminalName::Alacritty,
-             None,
-            multiplexer,
-        );
+        return TerminalInfo::from_name(TerminalName::Alacritty, None, multiplexer);
     }
 
     if env.has("KONSOLE_VERSION") {
@@ -243,11 +211,7 @@ fn detect_terminal_info_from_env(env: &dyn Environment) -> TerminalInfo {
     }
 
     if env.has("GNOME_TERMINAL_SCREEN") {
-        return TerminalInfo::from_name(
-            TerminalName::GnomeTerminal,
-             None,
-            multiplexer,
-        );
+        return TerminalInfo::from_name(TerminalName::GnomeTerminal, None, multiplexer);
     }
 
     if env.has("VTE_VERSION") {
@@ -256,11 +220,7 @@ fn detect_terminal_info_from_env(env: &dyn Environment) -> TerminalInfo {
     }
 
     if env.has("WT_SESSION") {
-        return TerminalInfo::from_name(
-            TerminalName::WindowsTerminal,
-             None,
-            multiplexer,
-        );
+        return TerminalInfo::from_name(TerminalName::WindowsTerminal, None, multiplexer);
     }
 
     if let Some(term) = env.var_non_empty("TERM") {
@@ -346,4 +306,3 @@ fn format_terminal_version(name: &str, version: &Option<String>) -> String {
 fn none_if_whitespace(value: String) -> Option<String> {
     (!value.trim().is_empty()).then_some(value)
 }
-

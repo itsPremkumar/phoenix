@@ -126,7 +126,9 @@ pub fn fuzzy_score(needle: &[char], path: &Path) -> Option<u32> {
         score -= i64::try_from(position).unwrap_or(i64::MAX).div_euclid(8);
         previous_boundary = boundary;
     }
-    score -= i64::try_from(haystack.len()).unwrap_or(i64::MAX).div_euclid(16);
+    score -= i64::try_from(haystack.len())
+        .unwrap_or(i64::MAX)
+        .div_euclid(16);
     Some(u32::try_from(score.max(1)).unwrap_or(u32::MAX))
 }
 

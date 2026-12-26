@@ -10,9 +10,9 @@ pub mod inventory;
 pub mod quality;
 pub mod repair;
 
-use phoenix_api_kernel::AppState;
 use async_trait::async_trait;
 use axum::Router;
+use phoenix_api_kernel::AppState;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
 #[derive(Default)]

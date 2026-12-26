@@ -115,29 +115,45 @@ impl ThemeColor {
     pub fn to_palette_role(self) -> Option<phoenix_tui::style::palette::Role> {
         match self {
             ThemeColor::Accent => Some(phoenix_tui::style::palette::Role::Accent),
-            ThemeColor::Border | ThemeColor::BorderMuted | ThemeColor::MdCodeBlockBorder | ThemeColor::MdQuoteBorder | ThemeColor::MdHr => {
-                Some(phoenix_tui::style::palette::Role::Border)
-            }
+            ThemeColor::Border
+            | ThemeColor::BorderMuted
+            | ThemeColor::MdCodeBlockBorder
+            | ThemeColor::MdQuoteBorder
+            | ThemeColor::MdHr => Some(phoenix_tui::style::palette::Role::Border),
             ThemeColor::BorderAccent => Some(phoenix_tui::style::palette::Role::Accent),
-            ThemeColor::Success | ThemeColor::ToolDiffAdded => Some(phoenix_tui::style::palette::Role::Success),
-            ThemeColor::Error | ThemeColor::ToolDiffRemoved => Some(phoenix_tui::style::palette::Role::Error),
+            ThemeColor::Success | ThemeColor::ToolDiffAdded => {
+                Some(phoenix_tui::style::palette::Role::Success)
+            }
+            ThemeColor::Error | ThemeColor::ToolDiffRemoved => {
+                Some(phoenix_tui::style::palette::Role::Error)
+            }
             ThemeColor::Warning => Some(phoenix_tui::style::palette::Role::Warning),
-            ThemeColor::Muted | ThemeColor::Dim | ThemeColor::SyntaxComment | ThemeColor::ThinkingOff | ThemeColor::ToolDiffContext => {
-                Some(phoenix_tui::style::palette::Role::Dim)
-            }
-            ThemeColor::Text | ThemeColor::CustomMessageText | ThemeColor::ToolOutput | ThemeColor::ToolDiffText | ThemeColor::MdBody => {
-                Some(phoenix_tui::style::palette::Role::AiText)
-            }
+            ThemeColor::Muted
+            | ThemeColor::Dim
+            | ThemeColor::SyntaxComment
+            | ThemeColor::ThinkingOff
+            | ThemeColor::ToolDiffContext => Some(phoenix_tui::style::palette::Role::Dim),
+            ThemeColor::Text
+            | ThemeColor::CustomMessageText
+            | ThemeColor::ToolOutput
+            | ThemeColor::ToolDiffText
+            | ThemeColor::MdBody => Some(phoenix_tui::style::palette::Role::AiText),
             ThemeColor::UserMessageText => Some(phoenix_tui::style::palette::Role::UserText),
             ThemeColor::CustomMessageLabel | ThemeColor::MdHeading | ThemeColor::SyntaxKeyword => {
                 Some(phoenix_tui::style::palette::Role::Accent)
             }
             ThemeColor::ToolTitle => Some(phoenix_tui::style::palette::Role::Tool),
-            ThemeColor::MdLink | ThemeColor::MdLinkUrl => Some(phoenix_tui::style::palette::Role::FileLink),
+            ThemeColor::MdLink | ThemeColor::MdLinkUrl => {
+                Some(phoenix_tui::style::palette::Role::FileLink)
+            }
             ThemeColor::SyntaxFunction => Some(phoenix_tui::style::palette::Role::Ai),
-            ThemeColor::ThinkingMinimal | ThemeColor::ThinkingLow => Some(phoenix_tui::style::palette::Role::Pending),
+            ThemeColor::ThinkingMinimal | ThemeColor::ThinkingLow => {
+                Some(phoenix_tui::style::palette::Role::Pending)
+            }
             ThemeColor::ThinkingMedium => Some(phoenix_tui::style::palette::Role::Queued),
-            ThemeColor::ThinkingHigh | ThemeColor::ThinkingXhigh => Some(phoenix_tui::style::palette::Role::Asap),
+            ThemeColor::ThinkingHigh | ThemeColor::ThinkingXhigh => {
+                Some(phoenix_tui::style::palette::Role::Asap)
+            }
             _ => None,
         }
     }
@@ -145,43 +161,43 @@ impl ThemeColor {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ThemeBg {
-    SelectedBg,
-    UserMessageBg,
-    CustomMessageBg,
-    ToolPendingBg,
-    ToolSuccessBg,
-    ToolErrorBg,
-    ToolDiffAddedBg,
-    ToolDiffRemovedBg,
-    ToolPanelBg,
+    Selected,
+    UserMessage,
+    CustomMessage,
+    ToolPending,
+    ToolSuccess,
+    ToolError,
+    ToolDiffAdded,
+    ToolDiffRemoved,
+    ToolPanel,
 }
 
 impl ThemeBg {
     fn name(self) -> &'static str {
         match self {
-            ThemeBg::SelectedBg => "selectedBg",
-            ThemeBg::UserMessageBg => "userMessageBg",
-            ThemeBg::CustomMessageBg => "customMessageBg",
-            ThemeBg::ToolPendingBg => "toolPendingBg",
-            ThemeBg::ToolSuccessBg => "toolSuccessBg",
-            ThemeBg::ToolErrorBg => "toolErrorBg",
-            ThemeBg::ToolDiffAddedBg => "toolDiffAddedBg",
-            ThemeBg::ToolDiffRemovedBg => "toolDiffRemovedBg",
-            ThemeBg::ToolPanelBg => "toolPanelBg",
+            ThemeBg::Selected => "selectedBg",
+            ThemeBg::UserMessage => "userMessageBg",
+            ThemeBg::CustomMessage => "customMessageBg",
+            ThemeBg::ToolPending => "toolPendingBg",
+            ThemeBg::ToolSuccess => "toolSuccessBg",
+            ThemeBg::ToolError => "toolErrorBg",
+            ThemeBg::ToolDiffAdded => "toolDiffAddedBg",
+            ThemeBg::ToolDiffRemoved => "toolDiffRemovedBg",
+            ThemeBg::ToolPanel => "toolPanelBg",
         }
     }
 
     #[must_use]
     pub fn to_palette_role(self) -> Option<phoenix_tui::style::palette::Role> {
         match self {
-            ThemeBg::SelectedBg => Some(phoenix_tui::style::palette::Role::SelectionBg),
-            ThemeBg::UserMessageBg => Some(phoenix_tui::style::palette::Role::UserBg),
-            ThemeBg::ToolPendingBg => Some(phoenix_tui::style::palette::Role::Pending),
-            ThemeBg::ToolSuccessBg => Some(phoenix_tui::style::palette::Role::Success),
-            ThemeBg::ToolErrorBg => Some(phoenix_tui::style::palette::Role::Error),
-            ThemeBg::ToolDiffAddedBg => Some(phoenix_tui::style::palette::Role::Success),
-            ThemeBg::ToolDiffRemovedBg => Some(phoenix_tui::style::palette::Role::Error),
-            ThemeBg::CustomMessageBg | ThemeBg::ToolPanelBg => None,
+            ThemeBg::Selected => Some(phoenix_tui::style::palette::Role::SelectionBg),
+            ThemeBg::UserMessage => Some(phoenix_tui::style::palette::Role::UserBg),
+            ThemeBg::ToolPending => Some(phoenix_tui::style::palette::Role::Pending),
+            ThemeBg::ToolSuccess => Some(phoenix_tui::style::palette::Role::Success),
+            ThemeBg::ToolError => Some(phoenix_tui::style::palette::Role::Error),
+            ThemeBg::ToolDiffAdded => Some(phoenix_tui::style::palette::Role::Success),
+            ThemeBg::ToolDiffRemoved => Some(phoenix_tui::style::palette::Role::Error),
+            ThemeBg::CustomMessage | ThemeBg::ToolPanel => None,
         }
     }
 }
@@ -430,9 +446,15 @@ impl Theme {
         let mut bg_colors = BTreeMap::new();
 
         let set_fg = |fg: &mut BTreeMap<&'static str, Style>, color: ThemeColor, c: Color| {
-            fg.insert(color.name(), Style::default().fg(to_terminal_color(c, mode)));
+            fg.insert(
+                color.name(),
+                Style::default().fg(to_terminal_color(c, mode)),
+            );
         };
-        let set_bg = |bg: &mut BTreeMap<&'static str, Style>, bg_colors: &mut BTreeMap<&'static str, Color>, color: ThemeBg, c: Color| {
+        let set_bg = |bg: &mut BTreeMap<&'static str, Style>,
+                      bg_colors: &mut BTreeMap<&'static str, Color>,
+                      color: ThemeBg,
+                      c: Color| {
             let tc = to_terminal_color(c, mode);
             bg_colors.insert(color.name(), tc);
             bg.insert(color.name(), Style::default().bg(tc));
@@ -451,8 +473,16 @@ impl Theme {
         set_fg(&mut fg, ThemeColor::ThinkingText, ui_theme.text_dim);
         set_fg(&mut fg, ThemeColor::UserMessageText, ui_theme.text_body);
         set_fg(&mut fg, ThemeColor::CustomMessageText, ui_theme.text_body);
-        set_fg(&mut fg, ThemeColor::CustomMessageLabel, ui_theme.accent_secondary);
-        set_fg(&mut fg, ThemeColor::RefinementHeader, ui_theme.accent_primary);
+        set_fg(
+            &mut fg,
+            ThemeColor::CustomMessageLabel,
+            ui_theme.accent_secondary,
+        );
+        set_fg(
+            &mut fg,
+            ThemeColor::RefinementHeader,
+            ui_theme.accent_primary,
+        );
         set_fg(&mut fg, ThemeColor::RefinementSummary, ui_theme.text_soft);
         set_fg(&mut fg, ThemeColor::ToolTitle, ui_theme.accent_secondary);
         set_fg(&mut fg, ThemeColor::ToolOutput, ui_theme.text_soft);
@@ -473,7 +503,11 @@ impl Theme {
         set_fg(&mut fg, ThemeColor::ToolDiffContext, ui_theme.text_dim);
         set_fg(&mut fg, ThemeColor::SyntaxComment, ui_theme.text_dim);
         set_fg(&mut fg, ThemeColor::SyntaxKeyword, ui_theme.accent_primary);
-        set_fg(&mut fg, ThemeColor::SyntaxFunction, ui_theme.accent_secondary);
+        set_fg(
+            &mut fg,
+            ThemeColor::SyntaxFunction,
+            ui_theme.accent_secondary,
+        );
         set_fg(&mut fg, ThemeColor::SyntaxVariable, ui_theme.text_body);
         set_fg(&mut fg, ThemeColor::SyntaxString, ui_theme.success);
         set_fg(&mut fg, ThemeColor::SyntaxNumber, ui_theme.warning);
@@ -483,20 +517,69 @@ impl Theme {
         set_fg(&mut fg, ThemeColor::ThinkingOff, ui_theme.text_dim);
         set_fg(&mut fg, ThemeColor::ThinkingMinimal, ui_theme.text_muted);
         set_fg(&mut fg, ThemeColor::ThinkingLow, ui_theme.text_soft);
-        set_fg(&mut fg, ThemeColor::ThinkingMedium, ui_theme.accent_secondary);
+        set_fg(
+            &mut fg,
+            ThemeColor::ThinkingMedium,
+            ui_theme.accent_secondary,
+        );
         set_fg(&mut fg, ThemeColor::ThinkingHigh, ui_theme.accent_primary);
         set_fg(&mut fg, ThemeColor::ThinkingXhigh, ui_theme.accent_action);
         set_fg(&mut fg, ThemeColor::BashMode, ui_theme.accent_action);
 
-        set_bg(&mut bg, &mut bg_colors, ThemeBg::SelectedBg, ui_theme.selection_bg);
-        set_bg(&mut bg, &mut bg_colors, ThemeBg::UserMessageBg, ui_theme.panel_bg);
-        set_bg(&mut bg, &mut bg_colors, ThemeBg::CustomMessageBg, ui_theme.elevated_bg);
-        set_bg(&mut bg, &mut bg_colors, ThemeBg::ToolPendingBg, ui_theme.surface_bg);
-        set_bg(&mut bg, &mut bg_colors, ThemeBg::ToolSuccessBg, ui_theme.surface_bg);
-        set_bg(&mut bg, &mut bg_colors, ThemeBg::ToolErrorBg, ui_theme.error_surface);
-        set_bg(&mut bg, &mut bg_colors, ThemeBg::ToolDiffAddedBg, ui_theme.surface_bg);
-        set_bg(&mut bg, &mut bg_colors, ThemeBg::ToolDiffRemovedBg, ui_theme.error_surface);
-        set_bg(&mut bg, &mut bg_colors, ThemeBg::ToolPanelBg, ui_theme.panel_bg);
+        set_bg(
+            &mut bg,
+            &mut bg_colors,
+            ThemeBg::Selected,
+            ui_theme.selection_bg,
+        );
+        set_bg(
+            &mut bg,
+            &mut bg_colors,
+            ThemeBg::UserMessage,
+            ui_theme.panel_bg,
+        );
+        set_bg(
+            &mut bg,
+            &mut bg_colors,
+            ThemeBg::CustomMessage,
+            ui_theme.elevated_bg,
+        );
+        set_bg(
+            &mut bg,
+            &mut bg_colors,
+            ThemeBg::ToolPending,
+            ui_theme.surface_bg,
+        );
+        set_bg(
+            &mut bg,
+            &mut bg_colors,
+            ThemeBg::ToolSuccess,
+            ui_theme.surface_bg,
+        );
+        set_bg(
+            &mut bg,
+            &mut bg_colors,
+            ThemeBg::ToolError,
+            ui_theme.error_surface,
+        );
+        set_bg(
+            &mut bg,
+            &mut bg_colors,
+            ThemeBg::ToolDiffAdded,
+            ui_theme.surface_bg,
+        );
+        set_bg(
+            &mut bg,
+            &mut bg_colors,
+            ThemeBg::ToolDiffRemoved,
+            ui_theme.error_surface,
+        );
+        set_bg(
+            &mut bg,
+            &mut bg_colors,
+            ThemeBg::ToolPanel,
+            ui_theme.panel_bg,
+        );
 
         let bg_rgb = match ui_theme.surface_bg {
             Color::Rgb(r, g, b) => Some((r, g, b)),
@@ -516,20 +599,28 @@ impl Theme {
     #[must_use]
     pub fn to_ui_theme(&self) -> phoenix_tui::palette::UiTheme {
         let fg_c = |color: ThemeColor| -> Color {
-            self.fg.get(color.name()).and_then(|s| s.fg).unwrap_or(Color::Reset)
+            self.fg
+                .get(color.name())
+                .and_then(|s| s.fg)
+                .unwrap_or(Color::Reset)
         };
         let bg_c = |color: ThemeBg| -> Color {
-            self.bg_colors.get(color.name()).copied().unwrap_or(Color::Reset)
+            self.bg_colors
+                .get(color.name())
+                .copied()
+                .unwrap_or(Color::Reset)
         };
-        let surface = self.background.map_or(Color::Reset, |(r, g, b)| Color::Rgb(r, g, b));
+        let surface = self
+            .background
+            .map_or(Color::Reset, |(r, g, b)| Color::Rgb(r, g, b));
         phoenix_tui::palette::UiTheme {
             name: Box::leak(self.name.clone().into_boxed_str()),
             mode: phoenix_tui::palette::PaletteMode::Dark,
             surface_bg: surface,
-            panel_bg: bg_c(ThemeBg::UserMessageBg),
-            elevated_bg: bg_c(ThemeBg::CustomMessageBg),
-            composer_bg: bg_c(ThemeBg::UserMessageBg),
-            selection_bg: bg_c(ThemeBg::SelectedBg),
+            panel_bg: bg_c(ThemeBg::UserMessage),
+            elevated_bg: bg_c(ThemeBg::CustomMessage),
+            composer_bg: bg_c(ThemeBg::UserMessage),
+            selection_bg: bg_c(ThemeBg::Selected),
             header_bg: surface,
             footer_bg: surface,
             text_dim: fg_c(ThemeColor::Dim),
@@ -543,7 +634,7 @@ impl Theme {
             accent_action: fg_c(ThemeColor::MdLink),
             error_fg: fg_c(ThemeColor::Error),
             error_hover: fg_c(ThemeColor::Error),
-            error_surface: bg_c(ThemeBg::ToolErrorBg),
+            error_surface: bg_c(ThemeBg::ToolError),
             error_border: fg_c(ThemeColor::Error),
             error_text: fg_c(ThemeColor::Error),
             warning: fg_c(ThemeColor::Warning),
@@ -561,8 +652,8 @@ impl Theme {
             status_warning: fg_c(ThemeColor::Warning),
             diff_added_fg: fg_c(ThemeColor::ToolDiffAdded),
             diff_deleted_fg: fg_c(ThemeColor::ToolDiffRemoved),
-            diff_added_bg: bg_c(ThemeBg::ToolDiffAddedBg),
-            diff_deleted_bg: bg_c(ThemeBg::ToolDiffRemovedBg),
+            diff_added_bg: bg_c(ThemeBg::ToolDiffAdded),
+            diff_deleted_bg: bg_c(ThemeBg::ToolDiffRemoved),
             tool_running: fg_c(ThemeColor::Accent),
             tool_success: fg_c(ThemeColor::Success),
             tool_failed: fg_c(ThemeColor::Error),
@@ -629,7 +720,7 @@ impl Theme {
 
     #[must_use]
     pub fn editor_background(&self) -> Option<Style> {
-        Some(self.bg_style(ThemeBg::UserMessageBg))
+        Some(self.bg_style(ThemeBg::UserMessage))
     }
 
     #[must_use]
@@ -655,10 +746,10 @@ impl Theme {
             }
         };
         let (Some(selection), Some(editor_surface)) = (
-            slot_rgb(self.bg_color(ThemeBg::SelectedBg)),
-            slot_rgb(self.bg_color(ThemeBg::UserMessageBg)),
+            slot_rgb(self.bg_color(ThemeBg::Selected)),
+            slot_rgb(self.bg_color(ThemeBg::UserMessage)),
         ) else {
-            return self.bg_style(ThemeBg::SelectedBg);
+            return self.bg_style(ThemeBg::Selected);
         };
         let surface_color = Color::Rgb(
             editor_surface.0 as u8,
@@ -730,7 +821,7 @@ impl Theme {
         }
         match best {
             Some(candidate) => Style::default().bg(candidate),
-            None => self.bg_style(ThemeBg::SelectedBg),
+            None => self.bg_style(ThemeBg::Selected),
         }
     }
 
@@ -907,19 +998,46 @@ mod tests {
         let ui_theme = theme.to_ui_theme();
         assert_eq!(ui_theme.name, "phoenix");
         let projected = Theme::from_ui_theme(&ui_theme, ColorMode::TrueColor);
-        assert_eq!(projected.fg_style(ThemeColor::Accent), theme.fg_style(ThemeColor::Accent));
-        assert_eq!(projected.fg_style(ThemeColor::Success), theme.fg_style(ThemeColor::Success));
-        assert_eq!(projected.fg_style(ThemeColor::Error), theme.fg_style(ThemeColor::Error));
+        assert_eq!(
+            projected.fg_style(ThemeColor::Accent),
+            theme.fg_style(ThemeColor::Accent)
+        );
+        assert_eq!(
+            projected.fg_style(ThemeColor::Success),
+            theme.fg_style(ThemeColor::Success)
+        );
+        assert_eq!(
+            projected.fg_style(ThemeColor::Error),
+            theme.fg_style(ThemeColor::Error)
+        );
     }
 
     #[test]
     fn theme_color_palette_roles() {
-        assert_eq!(ThemeColor::Accent.to_palette_role(), Some(phoenix_tui::style::palette::Role::Accent));
-        assert_eq!(ThemeColor::Border.to_palette_role(), Some(phoenix_tui::style::palette::Role::Border));
-        assert_eq!(ThemeColor::Success.to_palette_role(), Some(phoenix_tui::style::palette::Role::Success));
-        assert_eq!(ThemeColor::Error.to_palette_role(), Some(phoenix_tui::style::palette::Role::Error));
-        assert_eq!(ThemeBg::SelectedBg.to_palette_role(), Some(phoenix_tui::style::palette::Role::SelectionBg));
-        assert_eq!(ThemeBg::UserMessageBg.to_palette_role(), Some(phoenix_tui::style::palette::Role::UserBg));
+        assert_eq!(
+            ThemeColor::Accent.to_palette_role(),
+            Some(phoenix_tui::style::palette::Role::Accent)
+        );
+        assert_eq!(
+            ThemeColor::Border.to_palette_role(),
+            Some(phoenix_tui::style::palette::Role::Border)
+        );
+        assert_eq!(
+            ThemeColor::Success.to_palette_role(),
+            Some(phoenix_tui::style::palette::Role::Success)
+        );
+        assert_eq!(
+            ThemeColor::Error.to_palette_role(),
+            Some(phoenix_tui::style::palette::Role::Error)
+        );
+        assert_eq!(
+            ThemeBg::Selected.to_palette_role(),
+            Some(phoenix_tui::style::palette::Role::SelectionBg)
+        );
+        assert_eq!(
+            ThemeBg::UserMessage.to_palette_role(),
+            Some(phoenix_tui::style::palette::Role::UserBg)
+        );
     }
 
     #[test]
@@ -930,7 +1048,7 @@ mod tests {
             Some(Color::Rgb(0x7c, 0x6f, 0xaf)) => {}
             other => panic!("unexpected accent {other:?}"),
         }
-        let panel = theme.bg_style(ThemeBg::ToolPanelBg);
+        let panel = theme.bg_style(ThemeBg::ToolPanel);
         assert!(matches!(panel.bg, Some(Color::Rgb(0x0d, 0x0d, 0x10))));
     }
 
@@ -1005,7 +1123,7 @@ mod tests {
         )
         .expect("valid theme json");
         let empty_slot = Theme::from_json(&empty_slot, ColorMode::TrueColor);
-        assert_eq!(empty_slot.bg_color(ThemeBg::SelectedBg), Some(Color::Reset));
+        assert_eq!(empty_slot.bg_color(ThemeBg::Selected), Some(Color::Reset));
         assert_eq!(
             empty_slot.selection_row_style().bg,
             Some(crate::onboarding::highlight_wash(&empty_slot)),
@@ -1023,7 +1141,7 @@ mod tests {
                     .bg
                     .expect("the selection wash paints a background");
                 let surface = theme
-                    .bg_color(ThemeBg::UserMessageBg)
+                    .bg_color(ThemeBg::UserMessage)
                     .expect("the editor surface resolves");
                 let (Some(wash_lum), Some(surface_lum)) =
                     (quantized_luminance(wash), quantized_luminance(surface))
@@ -1081,7 +1199,7 @@ mod tests {
         let theme = Theme::from_json(&json, ColorMode::TrueColor);
         assert_eq!(
             theme.soft_selection_style().bg,
-            theme.bg_style(ThemeBg::SelectedBg).bg
+            theme.bg_style(ThemeBg::Selected).bg
         );
     }
 
@@ -1121,7 +1239,7 @@ mod tests {
                 let band_lum = quantized_luminance(band)
                     .unwrap_or_else(|| panic!("{name}/{mode:?}: the band must evaluate"));
                 let surface = theme
-                    .bg_color(ThemeBg::UserMessageBg)
+                    .bg_color(ThemeBg::UserMessage)
                     .and_then(quantized_luminance)
                     .expect("the editor surface evaluates");
                 assert!(

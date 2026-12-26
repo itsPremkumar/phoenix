@@ -25,19 +25,17 @@ fn parse_rows<T: serde::de::DeserializeOwned>(
             .get("logical_id")
             .and_then(Value::as_str)
             .map(str::to_string);
-        if let Some(id) = json_val.get_mut("id") {
-            if let serde_json::Value::String(id) = id {
-                if let Some(pos) = id.find(':') {
-                    let mut key = id[pos + 1..].to_string();
-                    for (open, close) in [('`', '`'), ('\u{27E8}', '\u{27E9}')] {
-                        if let Some(unwrapped) =
-                            key.strip_prefix(open).and_then(|s| s.strip_suffix(close))
-                        {
-                            key = unwrapped.to_string();
-                        }
+        if let Some(Value::String(id)) = json_val.get_mut("id") {
+            if let Some(pos) = id.find(':') {
+                let mut key = id[pos + 1..].to_string();
+                for (open, close) in [('`', '`'), ('\u{27E8}', '\u{27E9}')] {
+                    if let Some(unwrapped) =
+                        key.strip_prefix(open).and_then(|s| s.strip_suffix(close))
+                    {
+                        key = unwrapped.to_string();
                     }
-                    *id = key;
                 }
+                *id = key;
             }
         }
         if let Some(logical_id) = logical_id {
@@ -1101,10 +1099,7 @@ impl SuperagentRepository {
 
     pub async fn save_retrospective(&self, record: &RetrospectiveRecord) -> SuperagentResult<()> {
         let mut content = serde_json::to_value(record).map_err(|e| e.to_string())?;
-        if content
-            .get("actors")
-            .map_or(true, serde_json::Value::is_null)
-        {
+        if content.get("actors").is_none_or(Value::is_null) {
             content["actors"] = serde_json::json!({});
         }
         if let Some(mut existing) = self
@@ -1641,8 +1636,10 @@ mod tests {
         let local = test_repo().await;
         let alpha = project(&local, "alpha");
         let beta = project(&local, "beta");
-        let mut policy = Policy::default();
-        policy.version = "alpha-policy".into();
+        let mut policy = Policy {
+            version: "alpha-policy".into(),
+            ..Policy::default()
+        };
         alpha.save_policy(&policy).await.unwrap();
         policy.version = "beta-policy".into();
         beta.save_policy(&policy).await.unwrap();
@@ -1665,8 +1662,10 @@ mod tests {
         let row = audit("same-decision", "same-rule", "2026-01-01T00:00:00Z");
         alpha.save_shadow_audit(&row).await.unwrap();
         beta.save_shadow_audit(&row).await.unwrap();
-        let mut review = crate::shadow::PrecisionSignals::default();
-        review.human_overrode = Some(true);
+        let review = crate::shadow::PrecisionSignals {
+            human_overrode: Some(true),
+            ..crate::shadow::PrecisionSignals::default()
+        };
         alpha.review_shadow_audit(&row.id, &review).await.unwrap();
         assert_eq!(
             alpha

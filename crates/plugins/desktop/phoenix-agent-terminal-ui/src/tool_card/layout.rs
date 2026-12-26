@@ -79,7 +79,7 @@ impl RowOutput {
         match self {
             Self::Count(count) => *count += 1 + usize::from(*count > 0),
             Self::Paint(rows) => {
-                let bg = theme.bg_style(ThemeBg::ToolPanelBg);
+                let bg = theme.bg_style(ThemeBg::ToolPanel);
                 let children = std::mem::take(rows);
                 rows.push(panel_line(panel_header(card, frame, theme), bg, width));
                 if !children.is_empty() {

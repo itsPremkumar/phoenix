@@ -150,10 +150,8 @@ pub fn extract_meta(html: &str) -> PageMeta {
                     meta.published = content.to_string();
                 }
             }
-            "author" | "article:author" | "og:article:author" => {
-                if meta.author.is_empty() {
-                    meta.author = content.to_string();
-                }
+            "author" | "article:author" | "og:article:author" if meta.author.is_empty() => {
+                meta.author = content.to_string();
             }
             _ => {}
         }
@@ -418,7 +416,7 @@ fn write_markdown(node: &Node, out: &mut String, state: &mut MarkdownState) {
         "script" | "style" | "noscript" | "template" | "svg" | "head" | "iframe" | "form"
         | "button" | "input" | "select" | "textarea" => return,
         "br" => {
-            out.push_str("\n");
+            out.push('\n');
             return;
         }
         "hr" => {

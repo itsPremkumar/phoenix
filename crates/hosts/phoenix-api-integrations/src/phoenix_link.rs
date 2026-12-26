@@ -194,12 +194,15 @@ async fn list_contacts(
     let limit = query.limit.unwrap_or(200).clamp(1, 500);
     let records = match ledger.list(COLLECTION, None, limit).await {
         Ok(records) => records,
-        Err(error) => return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     };
     let mut contacts: BTreeMap<String, LinkContact> = BTreeMap::new();
     for record in &records {
         let body = &record.body;
-        let read = record.state == "read" || body.get("read").and_then(Value::as_bool).unwrap_or(false);
+        let read =
+            record.state == "read" || body.get("read").and_then(Value::as_bool).unwrap_or(false);
         for key in ["from", "to"] {
             let Some(value) = body.get(key).and_then(Value::as_str) else {
                 continue;
@@ -318,10 +321,18 @@ async fn list_messages(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let fetched = inbox.get("messages").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let fetched = inbox
+        .get("messages")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
     let mut rows: Vec<LinkMessage> = Vec::new();
     for msg in fetched {
-        let id = msg.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let id = msg
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         if id.is_empty() {
             continue;
         }
@@ -329,8 +340,16 @@ async fn list_messages(
         if ledger.get(COLLECTION, &id).await.ok().flatten().is_some() {
             continue;
         }
-        let from = msg.get("from").and_then(Value::as_str).unwrap_or("").to_string();
-        let text = msg.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+        let from = msg
+            .get("from")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let text = msg
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let at = msg.get("at").and_then(Value::as_u64).unwrap_or(0);
         let body = json!({
             "id": id, "from": from, "text": text, "at": at,
@@ -342,23 +361,42 @@ async fn list_messages(
     // Read the durable history for this owner.
     let stored = match ledger.list(COLLECTION, None, limit).await {
         Ok(records) => records,
-        Err(error) => return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     };
     for record in stored {
         let body = &record.body;
         rows.push(LinkMessage {
             id: record.record_id.clone(),
-            from: body.get("from").and_then(Value::as_str).unwrap_or("").to_string(),
-            to: body.get("to").and_then(Value::as_str).unwrap_or("").to_string(),
+            from: body
+                .get("from")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            to: body
+                .get("to")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
             to_addressed: body
                 .get("to_addressed")
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string(),
-            text: body.get("text").and_then(Value::as_str).unwrap_or("").to_string(),
+            text: body
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
             at: body.get("at").and_then(Value::as_u64).unwrap_or(0),
-            read: record.state == "read" || body.get("read").and_then(Value::as_bool).unwrap_or(false),
-            direction: body.get("direction").and_then(Value::as_str).unwrap_or("in").to_string(),
+            read: record.state == "read"
+                || body.get("read").and_then(Value::as_bool).unwrap_or(false),
+            direction: body
+                .get("direction")
+                .and_then(Value::as_str)
+                .unwrap_or("in")
+                .to_string(),
         });
     }
     rows.sort_by_key(|r| r.at);
@@ -391,9 +429,14 @@ async fn mark_read(
         Ok(Some(record)) => {
             let mut body = record.body.clone();
             body["read"] = json!(true);
-            match ledger.put(COLLECTION, &id, "read", body, Some(record.version)).await {
+            match ledger
+                .put(COLLECTION, &id, "read", body, Some(record.version))
+                .await
+            {
                 Ok(updated) => Json(record_json(&updated)).into_response(),
-                Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+                Err(error) => {
+                    crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+                }
             }
         }
         Ok(None) => crate::api_error(StatusCode::NOT_FOUND, "message not found"),

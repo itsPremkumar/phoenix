@@ -46,6 +46,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\shared\Phoenix.Config.ps1')
 . (Join-Path $PSScriptRoot '..\shared\Phoenix.Console.ps1')
+. (Join-Path $PSScriptRoot '..\shared\Phoenix.Build.ps1')
 . (Join-Path $PSScriptRoot '..\shared\Phoenix.Surreal.ps1')
 . (Join-Path $PSScriptRoot 'TestStore.ps1')
 
@@ -53,8 +54,13 @@ if ($Port -le 0) { $Port = Get-TestStorePort }
 
 $store = $null
 $savedEnvironment = $null
+$previousSherpa = $env:SHERPA_ONNX_LIB_DIR
 $exitCode = 1
 try {
+    $sherpaLibDir = Resolve-PhoenixSherpaNativeLib
+    if (-not [string]::IsNullOrWhiteSpace($sherpaLibDir)) {
+        $env:SHERPA_ONNX_LIB_DIR = $sherpaLibDir
+    }
     $store = Start-TestStore -Port $Port
     if (-not $SkipDatabaseCleanup) {
         [void](Remove-StaleTestDatabases -Endpoint $store.Endpoint -Username $store.Username -Password $store.Password)
@@ -75,6 +81,7 @@ catch {
     $exitCode = 1
 }
 finally {
+    $env:SHERPA_ONNX_LIB_DIR = $previousSherpa
     if ($null -ne $savedEnvironment) { Restore-TestStoreEnvironment -Saved $savedEnvironment }
     if ($KeepStore) {
         if ($null -ne $store -and $store.Started) {

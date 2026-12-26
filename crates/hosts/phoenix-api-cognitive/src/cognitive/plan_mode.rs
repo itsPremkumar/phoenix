@@ -25,8 +25,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/plan-mode/interview/review", post(interview_review))
 }
 
-pub const EXECUTION_MODES: &[&str] =
-    &["work.normal", "work.plan", "code.normal", "code.plan"];
+pub const EXECUTION_MODES: &[&str] = &["work.normal", "work.plan", "code.normal", "code.plan"];
 
 pub const DEFAULT_MODE: &str = "work.normal";
 
@@ -140,7 +139,9 @@ async fn set_execution_mode(
     let previous = match read_mode_record(&state, &owner).await {
         Ok(Some(record)) => record.mode,
         Ok(None) => DEFAULT_MODE.to_string(),
-        Err(error) => return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
+        Err(error) => {
+            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error)
+        }
     };
     let key = mode_key(&owner);
     let record = json!({
@@ -259,7 +260,7 @@ pub fn estimate_swarm(
     let spans_components =
         (goal_lower.contains("frontend") && goal_lower.contains("backend")) || files_count >= 3;
     if code_signal && spans_components {
-        let workers = files_count.max(3).min(6);
+        let workers = files_count.clamp(3, 6);
         let serial_seconds = 180.0;
         let parallel_stage_seconds = 50.0;
         let overhead_seconds = 15.0;

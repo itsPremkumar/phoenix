@@ -327,10 +327,8 @@ mod tests {
         assert!(!placements.is_empty());
         let right = area.x + area.width;
         assert!(placements.iter().all(|placement| placement.rect.x < right));
-        assert!(
-            placements
-                .iter()
-                .all(|placement| placement.rect.x + placement.rect.width <= right)
-        );
+        assert!(placements
+            .iter()
+            .all(|placement| placement.rect.x + placement.rect.width <= right));
     }
 }

@@ -1027,14 +1027,13 @@ async fn run_interactive_surface(
                         );
                         reconnect = Some(ReconnectLoop::start(&update));
                         session.dirty = true;
-                    } else if arm_shutdown_recovery(
+                    } else if !arm_shutdown_recovery(
                         &mut session,
                         &mut view,
                         &mut reconnect,
                         &mut session_reconnect,
-                    ) {
-                    } else if reconnect.is_some() {
-                    } else {
+                    ) && reconnect.is_none()
+                    {
                         session.note_as(
                             "the daemon connection closed — reconnecting…",
                             crate::chat::StatusKind::Warning,

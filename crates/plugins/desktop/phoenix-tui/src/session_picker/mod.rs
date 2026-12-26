@@ -20,13 +20,19 @@ pub enum SessionStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ResumeTarget {
-    Phoenix { session_id: String },
-    ClaudeCode { session_path: String },
+    Phoenix {
+        session_id: String,
+    },
+    ClaudeCode {
+        session_path: String,
+    },
     CodexSession {
         session_id: String,
         session_path: String,
     },
-    PiSession { session_path: String },
+    PiSession {
+        session_path: String,
+    },
 }
 
 impl ResumeTarget {

@@ -1728,13 +1728,10 @@ mod tests {
         let provenance_view = view.structured.expect("structured result");
         assert_eq!(provenance_view["pillar"], json!("authoritative"));
         assert_eq!(provenance_view["recall_trace_count"], json!(0));
-        assert!(
-            provenance_view["provenance"]
-                .as_array()
-                .expect("sources")
-                .len()
-                >= 1
-        );
+        assert!(!provenance_view["provenance"]
+            .as_array()
+            .expect("sources")
+            .is_empty());
         assert!(provenance_view["associations"].as_array().is_some());
         assert!(
             view.content.contains("confidence"),

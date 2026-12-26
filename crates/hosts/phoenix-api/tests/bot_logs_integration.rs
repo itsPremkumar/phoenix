@@ -47,11 +47,9 @@ impl Fixture {
     async fn open() -> Result<Fixture, Box<dyn std::error::Error>> {
         let surreal = SurrealConfig::isolated_for_tests()?;
         let database = surreal.database.clone();
-        let repositories = SurrealRepositories::open(
-            &surreal,
-            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
-        )
-        .await?;
+        let repositories =
+            SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+                .await?;
         let store = Arc::new(
             SurrealBotStore::new(repositories.bots.clone())
                 .with_config(repositories.bot_config.clone())
@@ -155,7 +153,11 @@ async fn logs_are_scoped_to_the_bot() -> Result<(), Box<dyn std::error::Error>> 
         Some(&alice),
     )
     .await?;
-    assert_eq!(own.status(), StatusCode::OK, "the owner reads her bot's logs");
+    assert_eq!(
+        own.status(),
+        StatusCode::OK,
+        "the owner reads her bot's logs"
+    );
 
     // Another principal gets the same 404 an unknown bot gets, and the body
     // reveals neither the bot nor any of its events.
@@ -238,14 +240,7 @@ async fn logs_shape_matches_the_frontend_reader() -> Result<(), Box<dyn std::err
     .await?;
     assert_eq!(paused.status(), StatusCode::OK, "pause as the owner");
 
-    let response = request(
-        &fixture.app,
-        "GET",
-        &logs_path(&id),
-        None,
-        Some(&alice),
-    )
-    .await?;
+    let response = request(&fixture.app, "GET", &logs_path(&id), None, Some(&alice)).await?;
     assert_eq!(response.status(), StatusCode::OK);
     let body = json(response).await;
 
@@ -291,7 +286,10 @@ async fn logs_shape_matches_the_frontend_reader() -> Result<(), Box<dyn std::err
             .get(1)
             .and_then(|line| line["at"].as_str())
             .ok_or_else(|| std::io::Error::other("older timestamp is missing"))?;
-        assert!(newer >= older, "newest-first ordering: {newer} then {older}");
+        assert!(
+            newer >= older,
+            "newest-first ordering: {newer} then {older}"
+        );
     }
 
     // `level`/`component` are accepted and ignored server-side (the panel

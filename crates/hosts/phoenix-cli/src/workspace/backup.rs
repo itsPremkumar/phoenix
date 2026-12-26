@@ -134,8 +134,6 @@ pub fn describe(path: String) -> Result<()> {
 mod tests {
     use super::*;
     use phoenix_config::DatabaseEngine;
-    use phoenix_storage_surrealdb::{SurrealCoreStore, ThreadRecord};
-    use surrealdb::types::{Datetime, RecordId};
 
     /// The CLI prints `SCHEMA_REVISION` in the backup summary. Staged
     /// consolidation files (0026-0029) must not advance that revision just by

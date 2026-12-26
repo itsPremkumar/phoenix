@@ -145,7 +145,7 @@ impl CronExpr {
             }
             let second = candidate.second();
             if !self.seconds.contains(second) {
-                candidate = candidate + Duration::seconds(1);
+                candidate += Duration::seconds(1);
                 continue;
             }
             return Some(candidate);
@@ -178,7 +178,7 @@ impl CronExpr {
             }
             let second = candidate.second();
             if !self.seconds.contains(second) {
-                candidate = candidate - Duration::seconds(1);
+                candidate -= Duration::seconds(1);
                 continue;
             }
             return Some(candidate);

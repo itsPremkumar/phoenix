@@ -1,8 +1,8 @@
 use phoenix_core::{GoalId, PhoenixError, RunId, TaskId};
-use phoenix_storage_surrealdb::{GoalRow, TaskCancellationStatus, TaskRepository, TaskRow};
 use phoenix_storage_surrealdb::{
     GoalRecord, RunRecord, SurrealCoreStore, SurrealEngine, SurrealTaskRepository,
 };
+use phoenix_storage_surrealdb::{GoalRow, TaskCancellationStatus, TaskRepository, TaskRow};
 
 #[tokio::test]
 async fn repository_runs_owner_scoped_task_lifecycle_on_surrealdb() {
@@ -168,9 +168,9 @@ async fn repository_links_runs_only_to_the_live_task_lease() {
         error: None,
         failure_class: None,
         model: None,
-        created_at: now.clone(),
-        updated_at: Some(now.clone()),
-        started_at: now.clone(),
+        created_at: now,
+        updated_at: Some(now),
+        started_at: now,
         ended_at: None,
         finished_at: None,
         steps: 0,

@@ -140,7 +140,7 @@ impl ConsequenceSimulator {
         for item in self.records_of(MemoryType::Semantic, scope).await? {
             consequences.considered += 1;
             let overlap = relevance(&item.content, action);
-            if overlap >= RELEVANCE_THRESHOLD && overlap < 0.8 {
+            if (RELEVANCE_THRESHOLD..0.8).contains(&overlap) {
                 consequences.facts.push(Consequence {
                     id: item.id,
                     content: item.content,
@@ -244,7 +244,10 @@ mod tests {
         };
         let wire = serde_json::to_value(&consequence).unwrap();
         assert_eq!(wire["confidence"], serde_json::Value::Null);
-        assert_eq!(wire["confidence_basis"], json!(confidence::basis::UNMEASURED));
+        assert_eq!(
+            wire["confidence_basis"],
+            json!(confidence::basis::UNMEASURED)
+        );
         assert_ne!(wire["confidence"], json!(0.5));
     }
 

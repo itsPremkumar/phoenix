@@ -203,7 +203,9 @@ pub async fn ingress_project_room_event(
     }
     let message = system_message(event, &room);
     store.insert_message(&message).await?;
-    store.append_event(&event_row(event, &room, &event_id)).await?;
+    store
+        .append_event(&event_row(event, &room, &event_id))
+        .await?;
     crate::live_events::publish_group_message(&room, &message);
     Ok(ProjectRoomEventOutcome::Appended {
         room_id: room.id,
@@ -400,10 +402,7 @@ mod tests {
         let first = ingress_project_room_event(&store, &event())
             .await
             .expect("first ingress");
-        assert!(matches!(
-            first,
-            ProjectRoomEventOutcome::Appended { .. }
-        ));
+        assert!(matches!(first, ProjectRoomEventOutcome::Appended { .. }));
         let replay = ingress_project_room_event(&store, &event())
             .await
             .expect("replayed ingress");
@@ -532,9 +531,19 @@ mod tests {
             project_room_message_id(&first),
             project_room_message_id(&first.clone())
         );
-        assert_ne!(project_room_event_id(&first), project_room_event_id(
-            &ProjectRoomEvent::new("owner-1", "prj_1", "other", "card.moved", "moved")
-        ));
-        assert_ne!(project_room_event_id(&first), project_room_message_id(&first));
+        assert_ne!(
+            project_room_event_id(&first),
+            project_room_event_id(&ProjectRoomEvent::new(
+                "owner-1",
+                "prj_1",
+                "other",
+                "card.moved",
+                "moved"
+            ))
+        );
+        assert_ne!(
+            project_room_event_id(&first),
+            project_room_message_id(&first)
+        );
     }
 }

@@ -2,9 +2,9 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 
-use anyhow::Result;
 #[cfg(any(target_os = "linux", windows))]
 use anyhow::Context;
+use anyhow::Result;
 
 pub trait TransportStream: Send + Sync {
     fn split(self: Box<Self>) -> (Box<dyn AsyncReadHalf>, Box<dyn AsyncWriteHalf>);
@@ -43,9 +43,8 @@ impl TransportListener for tokio::net::UnixListener {
 }
 
 #[cfg(unix)]
-const MAX_SUN_PATH: usize = size_of::<libc::sockaddr_un>()
-    - std::mem::offset_of!(libc::sockaddr_un, sun_path)
-    - 1;
+const MAX_SUN_PATH: usize =
+    size_of::<libc::sockaddr_un>() - std::mem::offset_of!(libc::sockaddr_un, sun_path) - 1;
 
 #[cfg(unix)]
 #[derive(Debug)]
@@ -454,7 +453,10 @@ mod pipe_name_tests {
         let upper = Path::new(r"\\.\PIPE\phoenix-agent-daemon");
         assert_eq!(pipe_name(upper).unwrap(), r"\\.\PIPE\phoenix-agent-daemon");
         let remote = Path::new(r"\\fileserver\pipe\phoenix-agent");
-        assert_eq!(pipe_name(remote).unwrap(), r"\\fileserver\pipe\phoenix-agent");
+        assert_eq!(
+            pipe_name(remote).unwrap(),
+            r"\\fileserver\pipe\phoenix-agent"
+        );
     }
 
     #[test]

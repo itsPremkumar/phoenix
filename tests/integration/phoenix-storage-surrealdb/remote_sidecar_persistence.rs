@@ -44,7 +44,11 @@ fn remote_loopback_surreal_persists_across_engine_restart() {
                     .expect("record must exist in phase 1");
                 assert_eq!(read1.content, "phoenix-remote-sidecar-persistence-marker");
 
-                repos1.engine.shutdown().await.expect("shutdown phase 1 engine");
+                repos1
+                    .engine
+                    .shutdown()
+                    .await
+                    .expect("shutdown phase 1 engine");
                 drop(repos1);
 
                 let repos2 = SurrealRepositories::open(&config, LOCAL_OWNER_SCOPE)
@@ -57,7 +61,11 @@ fn remote_loopback_surreal_persists_across_engine_restart() {
                     .expect("read record phase 2")
                     .expect("record must persist across engine restart");
                 assert_eq!(read2.content, "phoenix-remote-sidecar-persistence-marker");
-                repos2.engine.shutdown().await.expect("shutdown phase 2 engine");
+                repos2
+                    .engine
+                    .shutdown()
+                    .await
+                    .expect("shutdown phase 2 engine");
             });
         })
         .expect("spawn test thread")

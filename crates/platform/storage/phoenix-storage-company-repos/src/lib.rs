@@ -10,14 +10,11 @@ pub mod company_project_recall;
 
 pub mod repositories {
     pub use phoenix_storage_contracts::repositories::common;
+    pub mod agent_message_repository;
+    pub mod assistant_repository;
     pub mod company_os;
+    pub mod conversation;
     pub mod mcp_task_repository;
     pub mod mod_repository;
     pub mod war_room_repository;
-    pub mod conversation;
-    pub mod agent_message_repository;
-    pub mod assistant_repository;
 }
-
-
-

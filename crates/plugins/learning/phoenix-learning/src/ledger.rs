@@ -67,8 +67,8 @@ impl SkillLedger {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let line = serde_json::to_string(entry)
-            .map_err(|error| LedgerError::Format(error.to_string()))?;
+        let line =
+            serde_json::to_string(entry).map_err(|error| LedgerError::Format(error.to_string()))?;
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -137,8 +137,8 @@ impl SkillLedger {
 fn encode_entries(entries: &[LedgerEntry]) -> Result<String, LedgerError> {
     let mut encoded = String::new();
     for entry in entries {
-        let line = serde_json::to_string(entry)
-            .map_err(|error| LedgerError::Format(error.to_string()))?;
+        let line =
+            serde_json::to_string(entry).map_err(|error| LedgerError::Format(error.to_string()))?;
         encoded.push_str(&line);
         encoded.push('\n');
     }
@@ -159,7 +159,7 @@ mod tests {
 
     fn entry(name: &str, action: &str, before: &str, after: &str) -> LedgerEntry {
         LedgerEntry {
-            id: format!("{name}-{action}-{}", content_hash(after)[..8].to_string()),
+            id: format!("{name}-{action}-{}", &content_hash(after)[..8]),
             at: Utc::now(),
             name: name.to_string(),
             action: action.to_string(),

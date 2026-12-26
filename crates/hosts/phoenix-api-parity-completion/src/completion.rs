@@ -531,10 +531,10 @@ fn promote_ready_tasks(body: &mut Value, now: &str) -> Vec<String> {
         if engine::task_state(task) != "waiting" {
             continue;
         }
-        if task_readiness(body, task).0 {
-            if let Some(id) = engine::task_id(task) {
-                promote.push(id.to_owned());
-            }
+        if task_readiness(body, task).0
+            && let Some(id) = engine::task_id(task)
+        {
+            promote.push(id.to_owned());
         }
     }
     let mut promoted = Vec::new();
@@ -688,10 +688,10 @@ fn block_reasons(body: &Value) -> Vec<String> {
 }
 
 fn evidence_total(body: &Value) -> usize {
-    if let Some(store) = body.get("evidence").and_then(Value::as_object) {
-        if !store.is_empty() {
-            return store.len();
-        }
+    if let Some(store) = body.get("evidence").and_then(Value::as_object)
+        && !store.is_empty()
+    {
+        return store.len();
     }
     body.get("gates")
         .and_then(Value::as_array)
@@ -898,10 +898,10 @@ fn project_children(
                 if !entry.is_object() {
                     return entry;
                 }
-                if entry.get(id_field).is_none() {
-                    if let Some(id) = entry.get("id").cloned() {
-                        entry[id_field] = id;
-                    }
+                if entry.get(id_field).is_none()
+                    && let Some(id) = entry.get("id").cloned()
+                {
+                    entry[id_field] = id;
                 }
                 if let Some(state_field) = state_field {
                     if id_field == "task_id" {
@@ -977,12 +977,10 @@ fn project_children(
                             entry["last_failure"] =
                                 json!(entry.get("note").and_then(Value::as_str).unwrap_or(""));
                         }
-                    } else {
-                        if entry.get(state_field).is_none() {
-                            if let Some(state) = entry.get("state").cloned() {
-                                entry[state_field] = state;
-                            }
-                        }
+                    } else if entry.get(state_field).is_none()
+                        && let Some(state) = entry.get("state").cloned()
+                    {
+                        entry[state_field] = state;
                     }
                 }
                 entry
@@ -1189,10 +1187,12 @@ fn normalize_gate_entry(input: &Value) -> Result<Value, String> {
             gate[field] = default;
         }
     }
-    for field in ["evidence_ids"] {
-        if !gate.get(field).map(Value::is_array).unwrap_or(false) {
-            gate[field] = json!([]);
-        }
+    if !gate
+        .get("evidence_ids")
+        .map(Value::is_array)
+        .unwrap_or(false)
+    {
+        gate["evidence_ids"] = json!([]);
     }
     if gate.get("evidence").is_none() {
         gate["evidence"] = json!([]);
@@ -1457,17 +1457,17 @@ async fn list_scopes(
         None => 100,
     };
     let status = params.get("status").or_else(|| params.get("state"));
-    if let Some(status) = status {
-        if !COMPLETION_SCOPE_STATUSES.contains(&status.as_str()) {
-            return (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({
-                    "detail": format!("unknown status {status:?}; expected one of {COMPLETION_SCOPE_STATUSES:?}"),
-                    "code": "invalid_filter",
-                })),
-            )
-                .into_response();
-        }
+    if let Some(status) = status
+        && !COMPLETION_SCOPE_STATUSES.contains(&status.as_str())
+    {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({
+                "detail": format!("unknown status {status:?}; expected one of {COMPLETION_SCOPE_STATUSES:?}"),
+                "code": "invalid_filter",
+            })),
+        )
+            .into_response();
     }
     let include_terminal = match params.get("include_terminal") {
         Some(value) => match value.parse::<bool>() {
@@ -1528,9 +1528,7 @@ async fn list_scopes(
             let rows: Vec<Value> = scopes
                 .iter()
                 .filter(|scope| {
-                    status
-                        .as_deref()
-                        .is_none_or(|wanted| frontend_scope_status(&scope.state) == wanted)
+                    status.is_none_or(|wanted| frontend_scope_status(&scope.state) == wanted)
                 })
                 .filter(|scope| {
                     include_terminal
@@ -2353,17 +2351,16 @@ async fn create_dispatch(
     }
     match mutate(&ledger, COLLECTION, &scope_id, |current| {
         array_mut(current, "dispatches").push(entry.clone());
-        if let Some(task_id) = task_id.as_deref() {
-            if let Some(task) = find_child_mut(current, "tasks", task_id).ok() {
-                if let Some(ids) = task.get_mut("dispatch_ids").and_then(Value::as_array_mut) {
-                    let dispatch_id = entry
-                        .get("dispatch_id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    if !ids.iter().any(|id| id.as_str() == Some(dispatch_id)) {
-                        ids.push(json!(dispatch_id));
-                    }
-                }
+        if let Some(task_id) = task_id.as_deref()
+            && let Ok(task) = find_child_mut(current, "tasks", task_id)
+            && let Some(ids) = task.get_mut("dispatch_ids").and_then(Value::as_array_mut)
+        {
+            let dispatch_id = entry
+                .get("dispatch_id")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if !ids.iter().any(|id| id.as_str() == Some(dispatch_id)) {
+                ids.push(json!(dispatch_id));
             }
         }
         Ok(())
@@ -3906,8 +3903,8 @@ async fn recover_scope(
                     dispatch["finished_at"] = json!(crate::routes::iso_now());
                 }
             }
-            if let Some(task_id) = task_id {
-                if let Some(task) = current
+            if let Some(task_id) = task_id
+                && let Some(task) = current
                     .get_mut("tasks")
                     .and_then(Value::as_array_mut)
                     .and_then(|rows| {
@@ -3918,14 +3915,13 @@ async fn recover_scope(
                                 == Some(task_id.as_str())
                         })
                     })
-                {
-                    if next == "returned" {
-                        task["state"] = json!("returned");
-                        task["returned_at"] = json!(crate::routes::iso_now());
-                    } else if next == "unknown" {
-                        task["state"] = json!("blocked");
-                        task["blocked_reason"] = json!(reason);
-                    }
+            {
+                if next == "returned" {
+                    task["state"] = json!("returned");
+                    task["returned_at"] = json!(crate::routes::iso_now());
+                } else if next == "unknown" {
+                    task["state"] = json!("blocked");
+                    task["blocked_reason"] = json!(reason);
                 }
             }
         }

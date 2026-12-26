@@ -1372,13 +1372,11 @@ async fn bot_routines(State(state): State<AppState>, Path(bot_id): Path<String>)
     if let Err(response) = bot_or_error(&state, &bot_id).await {
         return response;
     }
-    let routines = match routine_read_answer(
-        &bot_id,
-        state.bot_config().list_routines(&bot_id).await,
-    ) {
-        Ok(routines) => routines,
-        Err(response) => return response,
-    };
+    let routines =
+        match routine_read_answer(&bot_id, state.bot_config().list_routines(&bot_id).await) {
+            Ok(routines) => routines,
+            Err(response) => return response,
+        };
     let list: Vec<Value> = routines.iter().map(routine_json).collect();
     Json(json!({
         "bot": bot_id,
@@ -1608,13 +1606,11 @@ async fn bot_routines_due(
     if let Err(response) = bot_or_error(&state, &bot_id).await {
         return response;
     }
-    let routines = match routine_read_answer(
-        &bot_id,
-        state.bot_config().list_routines(&bot_id).await,
-    ) {
-        Ok(routines) => routines,
-        Err(response) => return response,
-    };
+    let routines =
+        match routine_read_answer(&bot_id, state.bot_config().list_routines(&bot_id).await) {
+            Ok(routines) => routines,
+            Err(response) => return response,
+        };
     let now = chrono::Utc::now();
     let mut rows: Vec<Value> = routines
         .iter()
@@ -1824,7 +1820,10 @@ async fn bot_performance(State(state): State<AppState>, Path(bot_id): Path<Strin
     };
     let routines = match routine_read_answer(
         &performance.bot_name,
-        state.bot_config().list_routines(&performance.bot_name).await,
+        state
+            .bot_config()
+            .list_routines(&performance.bot_name)
+            .await,
     ) {
         Ok(routines) => routines,
         Err(response) => return response,

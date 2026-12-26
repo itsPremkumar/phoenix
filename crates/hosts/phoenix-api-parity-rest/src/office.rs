@@ -323,11 +323,12 @@ fn listed_cards(cards: Vec<Value>, filter: Option<&str>, limit: usize) -> Vec<Va
             card
         })
         .filter(|card| match filter {
-            Some(column) => card
-                .get("column")
-                .and_then(Value::as_str)
-                .and_then(canonical_column)
-                == Some(column),
+            Some(column) => {
+                card.get("column")
+                    .and_then(Value::as_str)
+                    .and_then(canonical_column)
+                    == Some(column)
+            }
             None => true,
         })
         .take(limit)
@@ -348,17 +349,15 @@ async fn list_cards(
         None => None,
     };
     let limit = phoenix_storage_surrealdb::capability_ledger::clamp_limit(
-        params.get("limit").and_then(|raw| raw.parse::<usize>().ok()),
+        params
+            .get("limit")
+            .and_then(|raw| raw.parse::<usize>().ok()),
     );
     let board = match read_company_record(&ledger, BOARD, BOARD_ID).await {
         Ok(board) => board,
         Err(response) => return response,
     };
-    let rows = listed_cards(
-        board.as_ref().map(cards).unwrap_or_default(),
-        filter,
-        limit,
-    );
+    let rows = listed_cards(board.as_ref().map(cards).unwrap_or_default(), filter, limit);
     let count = rows.len();
     ok(json!({
         "configured": board.is_some(),
@@ -2096,7 +2095,7 @@ async fn update_arena_config(
 ) -> Response {
     crate::routes::require_ledger!(ledger, &state, &principal);
     if let Some(rounds) = body.get("rounds").and_then(Value::as_i64) {
-        if rounds < 1 || rounds > 20 {
+        if !(1..=20).contains(&rounds) {
             return bad("`rounds` must be between 1 and 20");
         }
     }

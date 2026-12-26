@@ -8,13 +8,14 @@ use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{
         CallToolResult, ContentBlock, ErrorCode, ErrorData, Implementation, InitializeResult,
-        ServerCapabilities, ServerConfig,
+        ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
     },
     schemars::JsonSchema,
-    tool, tool_handler, tool_router, ServerHandler,
+    service::{MaybeSendFuture, RequestContext},
+    tool, tool_handler, tool_router, RoleServer, ServerHandler,
 };
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf};
+use std::{fs, future::Future, path::PathBuf};
 
 #[cfg(target_os = "macos")]
 use std::sync::{
@@ -143,7 +144,7 @@ pub struct XlsxToolParams {
     pub value: Option<String>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ComputerControllerServer {
     tool_router: ToolRouter<Self>,
     cache_dir: PathBuf,
@@ -161,16 +162,18 @@ impl Default for ComputerControllerServer {
 #[tool_router(router = tool_router)]
 impl ComputerControllerServer {
     pub fn new() -> Self {
-        let cache_dir = choose_app_strategy(crate::servers::APP_STRATEGY.clone())
-            .map(|strategy| strategy.in_cache_dir("computer_controller"))
-            .unwrap_or_else(|_| std::env::temp_dir());
+        let cache_dir = choose_app_strategy(crate::servers::APP_STRATEGY.clone()).map_or_else(
+            |_| std::env::temp_dir(),
+            |strategy| strategy.in_cache_dir("computer_controller"),
+        );
 
-        fs::create_dir_all(&cache_dir).unwrap_or_else(|_| {
-            println!(
-                "Warning: Failed to create cache directory at {:?}",
-                cache_dir
-            )
-        });
+        if let Err(error) = fs::create_dir_all(&cache_dir) {
+            tracing::warn!(
+                cache_dir = %cache_dir.display(),
+                %error,
+                "failed to create computer controller cache directory"
+            );
+        }
 
         #[cfg(target_os = "macos")]
         let os_specific_instructions = indoc! {r#"
@@ -265,11 +268,11 @@ impl ComputerControllerServer {
             "#};
 
         #[cfg(not(target_os = "macos"))]
-        let os_specific_instructions = indoc! {r#"
+        let os_specific_instructions = indoc! {r"
             Use the shell (developer extension) for system automation and scripting tasks.
-        "#};
+        "};
 
-        let instructions = formatdoc! {r#"
+        let instructions = formatdoc! {r"
             You are a helpful assistant to a power user who is not a professional developer, but you may use development tools to help assist them.
             The user may not know how to break down tasks, so you will need to ensure that you do, and run things in batches as needed.
             The ComputerControllerExtension helps you with common tasks like controlling the computer,
@@ -283,7 +286,7 @@ impl ComputerControllerServer {
             There is already a screenshot tool available you can use if needed to see what is on screen.
 
             {os_instructions}
-            "#,
+            ",
             os_instructions = os_specific_instructions,
         };
 
@@ -516,12 +519,9 @@ impl ComputerControllerServer {
             XlsxOperation::ListWorksheets => {
                 let xlsx = xlsx_tool::XlsxTool::new(path)
                     .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
-                let worksheets = xlsx
-                    .list_worksheets()
-                    .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
+                let worksheets = xlsx.list_worksheets();
                 Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "{:#?}",
-                    worksheets
+                    "{worksheets:#?}"
                 ))]))
             }
             XlsxOperation::GetColumns => {
@@ -536,12 +536,9 @@ impl ComputerControllerServer {
                         ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None)
                     })?
                 };
-                let columns = xlsx
-                    .get_column_names(worksheet)
-                    .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
+                let columns = xlsx_tool::XlsxTool::get_column_names(worksheet);
                 Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "{:#?}",
-                    columns
+                    "{columns:#?}"
                 ))]))
             }
             XlsxOperation::GetRange => {
@@ -564,12 +561,10 @@ impl ComputerControllerServer {
                         ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None)
                     })?
                 };
-                let range_data = xlsx
-                    .get_range(worksheet, range)
+                let range_data = xlsx_tool::XlsxTool::get_range(worksheet, range)
                     .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
                 Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "{:#?}",
-                    range_data
+                    "{range_data:#?}"
                 ))]))
             }
             XlsxOperation::FindText => {
@@ -594,12 +589,10 @@ impl ComputerControllerServer {
                         ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None)
                     })?
                 };
-                let matches = xlsx
-                    .find_in_worksheet(worksheet, search_text, case_sensitive)
-                    .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
+                let matches =
+                    xlsx_tool::XlsxTool::find_in_worksheet(worksheet, search_text, case_sensitive);
                 Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "Found matches at: {:#?}",
-                    matches
+                    "Found matches at: {matches:#?}"
                 ))]))
             }
             XlsxOperation::UpdateCell => {
@@ -617,6 +610,8 @@ impl ComputerControllerServer {
                         None,
                     )
                 })?;
+                let row = parse_u32_param(row, "row")?;
+                let col = parse_u32_param(col, "col")?;
                 let value = params.value.as_ref().ok_or_else(|| {
                     ErrorData::new(
                         ErrorCode::INVALID_PARAMS,
@@ -629,13 +624,12 @@ impl ComputerControllerServer {
 
                 let mut xlsx = xlsx_tool::XlsxTool::new(path)
                     .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
-                xlsx.update_cell(worksheet_name, row as u32, col as u32, value)
+                xlsx.update_cell(worksheet_name, row, col, value)
                     .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
                 xlsx.save(path)
                     .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
                 Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "Updated cell ({}, {}) to '{}' in worksheet '{}'",
-                    row, col, value, worksheet_name
+                    "Updated cell ({row}, {col}) to '{value}' in worksheet '{worksheet_name}'"
                 ))]))
             }
             XlsxOperation::Save => {
@@ -663,6 +657,8 @@ impl ComputerControllerServer {
                         None,
                     )
                 })?;
+                let row = parse_u32_param(row, "row")?;
+                let col = parse_u32_param(col, "col")?;
 
                 let xlsx = xlsx_tool::XlsxTool::new(path)
                     .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
@@ -675,12 +671,10 @@ impl ComputerControllerServer {
                         ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None)
                     })?
                 };
-                let cell_value = xlsx
-                    .get_cell_value(worksheet, row as u32, col as u32)
+                let cell_value = xlsx_tool::XlsxTool::get_cell_value(worksheet, row, col)
                     .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
                 Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "{:#?}",
-                    cell_value
+                    "{cell_value:#?}"
                 ))]))
             }
         }
@@ -720,13 +714,12 @@ impl ComputerControllerServer {
             .as_ref()
             .map(|p| serde_json::to_value(p).unwrap_or(serde_json::Value::Null));
 
-        let result = crate::servers::computercontroller::docx_tool::docx_tool(
+        let result = docx_tool::docx_tool(
             path,
             operation_str,
             params.content.as_deref(),
             json_params.as_ref(),
         )
-        .await
         .map_err(|e| ErrorData::new(e.code, e.message, e.data))?;
 
         Ok(CallToolResult::success(result))
@@ -756,16 +749,21 @@ impl ComputerControllerServer {
             PdfOperation::ExtractImages => "extract_images",
         };
 
-        let result = crate::servers::computercontroller::pdf_tool::pdf_tool(
-            path,
-            operation_str,
-            &self.cache_dir,
-        )
-        .await
-        .map_err(|e| ErrorData::new(e.code, e.message, e.data))?;
+        let result = pdf_tool::pdf_tool(path, operation_str, &self.cache_dir)
+            .map_err(|e| ErrorData::new(e.code, e.message, e.data))?;
 
         Ok(CallToolResult::success(result))
     }
+}
+
+fn parse_u32_param(value: u64, name: &str) -> Result<u32, ErrorData> {
+    u32::try_from(value).map_err(|_| {
+        ErrorData::new(
+            ErrorCode::INVALID_PARAMS,
+            format!("Parameter '{name}' exceeds u32::MAX"),
+            None,
+        )
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -807,5 +805,17 @@ impl ServerHandler for ComputerControllerServer {
                 env!("CARGO_PKG_VERSION"),
             ))
             .with_instructions(self.instructions.clone())
+    }
+
+    fn list_tools(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + MaybeSendFuture + '_ {
+        std::future::ready(crate::servers::list_tools_for_router(
+            &self.tool_router,
+            request.as_ref(),
+            &context,
+        ))
     }
 }

@@ -2080,8 +2080,10 @@ mod tests {
         let scheduler = TaskScheduler::new(store.clone(), 1, Duration::from_secs(30)).unwrap();
         let claim = scheduler.claim("budget-worker").await.unwrap().unwrap();
 
-        let mut config = Config::default();
-        config.default_model = Some("meter-model-id".into());
+        let mut config = Config {
+            default_model: Some("meter-model-id".into()),
+            ..Config::default()
+        };
         config.providers.push(ProviderConfig {
             id: "meter".into(),
             kind: ProviderKind::OpenAiCompatible,
@@ -2497,8 +2499,10 @@ mod tests {
             .unwrap();
         assert_eq!(dependency_results.len(), 1);
         assert_eq!(dependency_results[0].result, "UPSTREAM-CONTEXT-MARKER");
-        let mut config = Config::default();
-        config.default_model = Some("delayed-model-id".into());
+        let mut config = Config {
+            default_model: Some("delayed-model-id".into()),
+            ..Config::default()
+        };
         config.providers.push(ProviderConfig {
             id: "delayed".into(),
             kind: ProviderKind::OpenAiCompatible,

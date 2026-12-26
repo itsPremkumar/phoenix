@@ -240,7 +240,10 @@ impl std::error::Error for ApplyPatchFailure {}
 /// # Errors
 ///
 /// Returns the failure with any changes that were applied before it.
-#[expect(clippy::result_large_err, reason = "public API; boxing the failure ripples across the workspace and is tracked as a follow-up")]
+#[expect(
+    clippy::result_large_err,
+    reason = "public API; boxing the failure ripples across the workspace and is tracked as a follow-up"
+)]
 pub fn apply_patch(patch: &str, fs: &dyn PatchFs) -> Result<AppliedPatch, ApplyPatchFailure> {
     let parsed = parse_patch(patch)
         .map_err(|error| ApplyPatchFailure::without_delta(ApplyPatchError::Parse(error)))?;
@@ -317,7 +320,10 @@ impl CommitFailure {
 /// # Errors
 ///
 /// Returns the failure with any changes that were applied before it.
-#[expect(clippy::result_large_err, reason = "public API; boxing the failure ripples across the workspace and is tracked as a follow-up")]
+#[expect(
+    clippy::result_large_err,
+    reason = "public API; boxing the failure ripples across the workspace and is tracked as a follow-up"
+)]
 pub fn apply_parsed(
     parsed: &ParsedPatch,
     fs: &dyn PatchFs,
@@ -741,7 +747,10 @@ fn compute_replacements(
                 replacements.push((
                     start_index + old_start,
                     old_context - old_start,
-                    new_slice.get(new_start..new_context).unwrap_or_default().to_vec(),
+                    new_slice
+                        .get(new_start..new_context)
+                        .unwrap_or_default()
+                        .to_vec(),
                 ));
             }
             old_start = old_context + 1;

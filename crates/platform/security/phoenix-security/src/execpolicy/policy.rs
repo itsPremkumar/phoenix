@@ -89,7 +89,7 @@ impl Policy {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::invalid_pattern`] when `prefix` is empty.
+    /// Returns `Error::invalid_pattern` when `prefix` is empty.
     pub fn add_prefix_rule(&mut self, prefix: &[String], decision: Decision) -> Result<()> {
         let (first_token, rest) = prefix
             .split_first()
@@ -587,8 +587,11 @@ mod tests {
                 .len(),
             1
         );
-        let matched = policy
-            .matches_for_command_with_options(&[other.to_string(), "status".into()], None, &options);
+        let matched = policy.matches_for_command_with_options(
+            &[other.to_string(), "status".into()],
+            None,
+            &options,
+        );
         assert!(matched.is_empty(), "unexpected matches: {matched:?}");
     }
 

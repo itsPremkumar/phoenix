@@ -369,7 +369,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const root = process.argv[1];
-const { PATHS, parseToml, sha256Hex, computeArtifacts } =
+const { PATHS, canonicalSourceBytes, parseToml, sha256Hex, computeArtifacts } =
   await import(pathToFileURL(process.argv[2]).href);
 const full = (rel) => path.join(root, rel);
 const read = (rel) => fs.readFileSync(full(rel), "utf8");
@@ -486,7 +486,10 @@ for (const rel of [".env.example", "config/secrets.example.env"]) {
 
 const fileFact = (rel) => {
   if (!exists(rel)) return { path: rel, bytes: 0, sha256: "", exists: false };
-  const bytes = fs.readFileSync(full(rel));
+  const rawBytes = fs.readFileSync(full(rel));
+  const bytes = [PATHS.models, PATHS.providers].includes(rel)
+    ? canonicalSourceBytes(rawBytes)
+    : rawBytes;
   return { path: rel, bytes: bytes.length, sha256: sha256Hex(bytes), exists: true };
 };
 const sources = {};
@@ -514,7 +517,7 @@ if (!light && exists(PATHS.manifest)) {
   if (manifest) {
     for (const [rel, info] of Object.entries(manifest.sources ?? {})) {
       if (!exists(rel)) { manifestDrift.push(rel + ": source missing"); continue; }
-      const bytes = fs.readFileSync(full(rel));
+      const bytes = canonicalSourceBytes(fs.readFileSync(full(rel)));
       if (bytes.length !== info.bytes || sha256Hex(bytes) !== info.sha256) {
         manifestDrift.push(rel + ": source hash mismatch");
       }
@@ -902,7 +905,7 @@ fn list_rows(
     catalog
         .models
         .iter()
-        .filter(|model| allowed.map_or(true, |ids| ids.contains(&model.canonical_id)))
+        .filter(|model| allowed.is_none_or(|ids| ids.contains(&model.canonical_id)))
         .map(|model| {
             let aliases = aliases_for(catalog, &model.canonical_id);
             let mut row = json!({
@@ -948,7 +951,7 @@ fn list_text(catalog: &Catalog, profile: &str, json: bool, include_source: bool)
         .filter(|model| {
             allowed
                 .as_ref()
-                .map_or(true, |ids| ids.contains(&model.canonical_id))
+                .is_none_or(|ids| ids.contains(&model.canonical_id))
         })
         .collect();
     let alias_count = catalog
@@ -1228,10 +1231,7 @@ fn show(args: ConfigModelsTargetArgs, operation: &str) -> Result<i32> {
 fn decode_chunked(body: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut rest = body;
-    loop {
-        let Some(end) = rest.windows(2).position(|pair| pair == b"\r\n") else {
-            break;
-        };
+    while let Some(end) = rest.windows(2).position(|pair| pair == b"\r\n") {
         let size_text = String::from_utf8_lossy(&rest[..end]);
         let size = usize::from_str_radix(size_text.split(';').next().unwrap_or("0").trim(), 16)
             .unwrap_or(0);

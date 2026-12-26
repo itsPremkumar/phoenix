@@ -181,8 +181,8 @@ impl GraphEngine {
                 entity_count: 0,
                 relation_count: 0,
                 status: "indexing".into(),
-                created_at: now.clone(),
-                updated_at: now.clone(),
+                created_at: now,
+                updated_at: now,
             })
             .await
             .map_err(Self::storage_error)?;
@@ -225,7 +225,7 @@ impl GraphEngine {
                         text: item.chunk.text.clone(),
                         token_estimate: item.chunk.token_estimate as i64,
                         content_hash: content_hash(&item.chunk.text),
-                        created_at: now.clone(),
+                        created_at: now,
                     },
                     chunk_vectors.get(index).cloned(),
                     Some(self.embedder.model_name()),
@@ -280,8 +280,8 @@ impl GraphEngine {
                     community_id: None,
                     valid_from: None,
                     valid_to: None,
-                    created_at: now.clone(),
-                    updated_at: now.clone(),
+                    created_at: now,
+                    updated_at: now,
                 };
                 entity_cache.insert(normalized, row);
             }
@@ -391,8 +391,8 @@ impl GraphEngine {
                     valid_at,
                     invalid_at: None,
                     expired_at: None,
-                    created_at: now.clone(),
-                    updated_at: now.clone(),
+                    created_at: now,
+                    updated_at: now,
                 };
                 merged_relations.insert(key, row);
             }
@@ -462,7 +462,7 @@ impl GraphEngine {
                         claim_type: claim.claim_type.clone(),
                         status: "open".into(),
                         source_chunk_id: chunk_id.clone(),
-                        created_at: now.clone(),
+                        created_at: now,
                     })
                     .await
                     .map_err(Self::storage_error)?;

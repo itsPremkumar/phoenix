@@ -392,9 +392,11 @@ fn split_string_by_token_size(
         let token_size = rng.gen_range(min_token_size..=max_token_size);
         let char_size = (token_size * 4).max(1);
         let end = (index + char_size).min(chars.len());
-        chunks.push(chars.get(index..end).map_or_else(String::new, |slice| {
-            slice.iter().collect()
-        }));
+        chunks.push(
+            chars
+                .get(index..end)
+                .map_or_else(String::new, |slice| slice.iter().collect()),
+        );
         index = end;
     }
     if chunks.is_empty() {

@@ -652,7 +652,10 @@ mod tests {
             after_cancel.state, "cancelled",
             "the last open task was cancelled, so the batch did not complete"
         );
-        assert_eq!(after_cancel.completed, 0, "a cancellation is not a completion");
+        assert_eq!(
+            after_cancel.completed, 0,
+            "a cancellation is not a completion"
+        );
         assert_eq!(after_cancel.failed, 0, "a cancellation is not a failure");
         assert_eq!(after_cancel.cancelled, 1, "the cancelled row is counted");
     }
@@ -783,7 +786,10 @@ mod tests {
             .expect("the batch is read")
             .expect("the batch exists");
         assert_eq!(unchanged.state, "running");
-        assert_eq!(unchanged.ended_at, None, "a refused completion writes nothing");
+        assert_eq!(
+            unchanged.ended_at, None,
+            "a refused completion writes nothing"
+        );
 
         // The refusal is not a dead end: the batch still admits running and
         // every task can settle into a truthful aggregate.

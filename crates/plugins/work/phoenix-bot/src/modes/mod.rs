@@ -105,10 +105,8 @@ pub struct BotFocusModeRegistryPlugin {
 
 impl BotFocusModeRegistryPlugin {
     pub fn new(registry: Arc<BotFocusModeRegistry>) -> Self {
-        let mut manifest = PluginManifest::new(
-            BotFocusModeRegistry::PLUGIN_ID,
-            env!("CARGO_PKG_VERSION"),
-        );
+        let mut manifest =
+            PluginManifest::new(BotFocusModeRegistry::PLUGIN_ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("bots", "mode_registry"));
         manifest.capabilities.push("bots.mode_registry".into());
         manifest
@@ -263,9 +261,8 @@ mod tests {
     #[tokio::test]
     async fn behavior_mode_plugin_registers_and_unregisters_without_policy_grants() {
         let registry = Arc::new(BotFocusModeRegistry::new());
-        let mode = Arc::new(
-            StaticBotFocusMode::new("planning", "Write a checkable plan first.").unwrap(),
-        );
+        let mode =
+            Arc::new(StaticBotFocusMode::new("planning", "Write a checkable plan first.").unwrap());
         let plugin = BotFocusModePlugin::new(mode, registry.clone()).unwrap();
         let manifest = plugin.manifest();
         let plugin_id = manifest.id.clone();
@@ -288,10 +285,12 @@ mod tests {
             .insert("services.register".into());
         set.configure("phoenix.bots.mode_registry", registry_activation)
             .unwrap();
-        let mut mode_activation = phoenix_plugins::PluginActivation::default();
-        mode_activation.settings = serde_json::json!({
-            "instruction": "Use the operator-configured planning focus."
-        });
+        let mode_activation = phoenix_plugins::PluginActivation {
+            settings: serde_json::json!({
+                "instruction": "Use the operator-configured planning focus."
+            }),
+            ..phoenix_plugins::PluginActivation::default()
+        };
         set.configure(&plugin_id, mode_activation).unwrap();
 
         let mut host = phoenix_plugins::PluginHost::new();
@@ -302,7 +301,7 @@ mod tests {
         );
         let mode_status = host
             .statuses()
-            .into_iter()
+            .iter()
             .find(|status| status.id == plugin_id)
             .expect("the mode plugin is mounted");
         assert!(

@@ -6,8 +6,8 @@ pub mod services;
 pub mod storage;
 
 pub use api::create_projects_router;
-pub use files_tool::{ProjectFilesTool, PROJECT_FILES_TOOL};
 pub use domain::*;
+pub use files_tool::{ProjectFilesTool, PROJECT_FILES_TOOL};
 pub use services::*;
 pub use storage::*;
 
@@ -154,14 +154,7 @@ impl PhoenixTool for ProjectManageTool {
                 let folder = arguments["folder"].as_str();
                 match self
                     .service
-                    .create_project_in(
-                        owner_id,
-                        name,
-                        instructions,
-                        None,
-                        company_id,
-                        folder,
-                    )
+                    .create_project_in(owner_id, name, instructions, None, company_id, folder)
                     .await
                 {
                     Ok(proj) => {
@@ -179,9 +172,9 @@ impl PhoenixTool for ProjectManageTool {
                     name: arguments["name"].as_str().map(str::to_string),
                     instructions: arguments["instructions"].as_str().map(str::to_string),
                     presentation: None,
-                    company_id: arguments.get("company_id").map(|value| {
-                        value.as_str().map(str::to_string)
-                    }),
+                    company_id: arguments
+                        .get("company_id")
+                        .map(|value| value.as_str().map(str::to_string)),
                     folder: arguments
                         .get("folder")
                         .map(|value| value.as_str().map(str::to_string)),
@@ -257,9 +250,9 @@ impl PhoenixTool for ProjectManageTool {
                 };
                 match self.service.leave(project_id, bot_name).await {
                     Ok(true) => ToolOutput::ok(format!("Bot '{bot_name}' left '{project_id}'")),
-                    Ok(false) => {
-                        ToolOutput::error(format!("Bot '{bot_name}' is not a member of '{project_id}'"))
-                    }
+                    Ok(false) => ToolOutput::error(format!(
+                        "Bot '{bot_name}' is not a member of '{project_id}'"
+                    )),
                     Err(err) => ToolOutput::error(format!("Failed to leave project: {err}")),
                 }
             }
@@ -273,9 +266,7 @@ impl PhoenixTool for ProjectManageTool {
                 let Some(decision) = arguments["decision"].as_str() else {
                     return ToolOutput::error("decision is required for decide action");
                 };
-                let proposed_by = arguments["bot_name"]
-                    .as_str()
-                    .unwrap_or("agent");
+                let proposed_by = arguments["bot_name"].as_str().unwrap_or("agent");
                 match self
                     .service
                     .create_decision(project_id, title, decision, proposed_by)
@@ -294,7 +285,11 @@ impl PhoenixTool for ProjectManageTool {
                     return ToolOutput::error("resource is required for lock_acquire action");
                 };
                 let holder = arguments["bot_name"].as_str().unwrap_or("agent");
-                match self.service.acquire_lock(project_id, resource, holder).await {
+                match self
+                    .service
+                    .acquire_lock(project_id, resource, holder)
+                    .await
+                {
                     Ok(lock) => ToolOutput::ok(format!("Lock acquired on '{resource}'"))
                         .with_structured(serde_json::to_value(lock).unwrap_or_default()),
                     Err(err) => ToolOutput::error(format!("Failed to acquire lock: {err}")),
@@ -323,11 +318,10 @@ impl PhoenixTool for ProjectManageTool {
                 };
                 let limit = arguments["limit"].as_u64().unwrap_or(20) as usize;
                 match self.service.list_events(project_id, limit).await {
-                    Ok(events) => ToolOutput::ok(format!(
-                        "Found {} events for '{project_id}'",
-                        events.len()
-                    ))
-                    .with_structured(json!({ "project_id": project_id, "events": events })),
+                    Ok(events) => {
+                        ToolOutput::ok(format!("Found {} events for '{project_id}'", events.len()))
+                            .with_structured(json!({ "project_id": project_id, "events": events }))
+                    }
                     Err(err) => ToolOutput::error(format!("Failed to list events: {err}")),
                 }
             }

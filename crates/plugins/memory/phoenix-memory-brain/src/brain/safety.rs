@@ -202,7 +202,7 @@ pub fn list_backups(root: &Path, name: &str) -> Vec<BackupRecord> {
             })
         })
         .collect();
-    records.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+    records.sort_by_key(|record| std::cmp::Reverse(record.created_at));
     records
 }
 

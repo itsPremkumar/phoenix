@@ -76,7 +76,9 @@ pub fn reported_total_or_sum(
         cache_read.unwrap_or(0),
         cache_write.unwrap_or(0),
     ];
-    let parts_sum = parts.iter().fold(0_u64, |acc, value| acc.saturating_add(*value));
+    let parts_sum = parts
+        .iter()
+        .fold(0_u64, |acc, value| acc.saturating_add(*value));
     if reported.is_some_and(|value| value > I32_MAX_U64) || parts_sum > I32_MAX_U64 {
         if let Some(reported) = reported {
             return Some(reported);
@@ -172,6 +174,10 @@ mod tests {
         ));
         assert!(usage_has_any_field(
             &json!({"totalTokenCount": 0}),
+            GOOGLE_FIELDS
+        ));
+        assert!(usage_has_any_field(
+            &json!({"totalTokens": 0}),
             BEDROCK_FIELDS
         ));
         assert!(usage_has_any_field(

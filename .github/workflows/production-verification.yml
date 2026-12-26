@@ -27,9 +27,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Read tool versions from config/versions.json
         id: versions
         shell: pwsh
@@ -38,7 +39,7 @@ jobs:
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "node=$($v.node)`n")
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "bun=$($v.bun)`n")
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ steps.versions.outputs.node }}
       - name: Model config generated artifact check (blocking)
@@ -54,6 +55,7 @@ jobs:
         with:
           bun-version: ${{ steps.versions.outputs.bun }}
       - name: Install the tested Rust toolchain
+        shell: pwsh
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.versions.outputs.rust }}
         run: |
@@ -68,10 +70,13 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libssl-dev bubblewrap
+          sudo apt-get install -y pkg-config libssl-dev libcap-dev bubblewrap
       - name: Frozen frontend dependencies
         working-directory: frontend
         run: bun install --frozen-lockfile
+      - name: Enforce frontend architecture boundaries
+        working-directory: frontend
+        run: bun x depcruise src --config ../.dependency-cruiser.cjs --output-type err
       - name: Check endpoint drift (no hardcoded topology ports)
         shell: pwsh
         run: ./powershell/qa/gates/check-endpoint-drift.ps1
@@ -87,6 +92,10 @@ jobs:
         run: node --test --test-concurrency=1 scripts/qa/rust-bypass-check.test.mjs
       - name: Reject unreviewed Rust bypasses (blocking)
         run: node scripts/qa/rust-bypass-check.mjs
+      - name: Enforce Rust unsafe and allow/expect integrity ratchet (blocking)
+        run: node scripts/integrity/check-integrity.mjs
+      - name: Enforce Rust workspace lint and forbid(unsafe_code) strictness ratchet (blocking)
+        run: node scripts/qa/rust-strictness-ratchet.mjs
       - name: Check dependency policy
         run: cargo deny check
 
@@ -126,7 +135,15 @@ jobs:
         run: node scripts/inventory/production-inventory.mjs
 
       - name: Verification and packaging contracts
-        run: node --test --test-concurrency=1 scripts/inventory/production-inventory.test.mjs scripts/verification-runner.test.mjs scripts/qa/pre-push-gate.test.mjs scripts/storage-architecture.test.mjs scripts/inventory/surrealdb-audit.test.mjs scripts/packaging/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs scripts/scripted-provider.test.mjs scripts/packaging/package-production.test.mjs scripts/packaging/production-build.test.mjs scripts/voice-catalog.test.mjs
+        run: node --test --test-concurrency=1 scripts/inventory/production-inventory.test.mjs scripts/verification-runner.test.mjs scripts/qa/pre-push-gate.test.mjs scripts/docs/tracked-files.test.mjs scripts/model-config/generate-model-rules.test.mjs scripts/storage-architecture.test.mjs scripts/inventory/surrealdb-audit.test.mjs scripts/packaging/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs scripts/scripted-provider.test.mjs scripts/packaging/package-production.test.mjs scripts/packaging/production-build.test.mjs scripts/voice-catalog.test.mjs
+      - name: Configure pinned sherpa-onnx MD native library (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $global:LASTEXITCODE = 0
+          $libDir = @(& ./powershell/speech/Get-SherpaNativeLib.ps1 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) | Select-Object -Last 1
+          if (($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) -or [string]::IsNullOrWhiteSpace($libDir) -or -not (Test-Path -LiteralPath $libDir -PathType Container)) { throw "Get-SherpaNativeLib.ps1 failed" }
+          "SHERPA_ONNX_LIB_DIR=$libDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Complete declared workspace check with warnings denied
         env:
           CARGO_BUILD_WARNINGS: deny
@@ -135,6 +152,28 @@ jobs:
         env:
           CARGO_BUILD_WARNINGS: deny
         run: cargo check -p phoenix-cli --no-default-features --locked -j 1
+      - name: Check lean feature-gated crates without default features (warnings denied)
+        # Prevents unused dependencies or broken cfg gates from leaking heavy
+        # optional subsystems into lean/headless server builds.
+        shell: pwsh
+        env:
+          CARGO_BUILD_WARNINGS: deny
+        run: |
+          $leanPackages = @(
+            'phoenix-documents',
+            'phoenix-codegraph',
+            'phoenix-subagents',
+            'phoenix-runtime',
+            'phoenix-mcp',
+            'phoenix-swarm',
+            'phoenix-tools',
+            'phoenix-host-composition'
+          )
+          foreach ($pkg in $leanPackages) {
+            Write-Host "Checking lean build: $pkg (--no-default-features)"
+            cargo check -p $pkg --no-default-features --locked -j 1
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Clippy all workspace targets
         run: cargo strict-clippy
       - name: Install pinned SurrealDB (Linux)
@@ -284,7 +323,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - name: Install cargo-audit
         uses: taiki-e/install-action@82cd3e7658a6f96c86c0234aeeda1748937cb0a1 # v2.85.13
         with:
@@ -297,9 +338,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Read tool versions from config/versions.json
         id: versions
         shell: pwsh
@@ -325,15 +367,9 @@ jobs:
           } else {
             ./powershell/qa/gates/check-rust-format.ps1 -Changed
           }
-      - name: Report legacy workspace formatting drift without changing files
+      - name: Enforce workspace formatting
         shell: pwsh
-        run: |
-          ./powershell/qa/gates/check-rust-format.ps1 -All *> $env:TEMP\phoenix-rustfmt.log
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "Workspace formatting needs follow-up; see the full diff below."
-            Get-Content $env:TEMP\phoenix-rustfmt.log
-            exit 0
-          }
+        run: ./powershell/qa/gates/check-rust-format.ps1 -All
 
   windows-package:
     name: Windows release package
@@ -341,7 +377,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - name: Read tool versions from config/versions.json
         id: versions
         shell: pwsh
@@ -350,22 +388,40 @@ jobs:
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "node=$($v.node)`n")
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "bun=$($v.bun)`n")
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ steps.versions.outputs.node }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ steps.versions.outputs.bun }}
       - name: Install the tested Rust toolchain
+        shell: pwsh
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.versions.outputs.rust }}
         run: |
           rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
           rustup default $env:RUSTUP_TOOLCHAIN
+      - name: Configure pinned sherpa-onnx MD native library (Windows)
+        shell: pwsh
+        run: |
+          $global:LASTEXITCODE = 0
+          $libDir = @(& ./powershell/speech/Get-SherpaNativeLib.ps1 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) | Select-Object -Last 1
+          if (($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) -or [string]::IsNullOrWhiteSpace($libDir) -or -not (Test-Path -LiteralPath $libDir -PathType Container)) { throw "Get-SherpaNativeLib.ps1 failed" }
+          "SHERPA_ONNX_LIB_DIR=$libDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Build a new checksummed package (no installation/deployment)
         shell: pwsh
         run: ./powershell/build/build-production.ps1 -Release
-      - uses: actions/upload-artifact@v4
+      - name: Report stripped Windows release binary footprint
+        shell: pwsh
+        run: |
+          $bin = Get-ChildItem -Path target/production -Recurse -Filter phoenix.exe -File | Select-Object -First 1
+          if (-not $bin) { throw 'Expected phoenix.exe under target/production/' }
+          $mib = [Math]::Round($bin.Length / 1MB, 2)
+          Write-Host "Windows release binary: $($bin.FullName) ($($bin.Length) bytes / $mib MiB)"
+          if ($env:GITHUB_STEP_SUMMARY) {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### Windows Release Binary Footprint`n- **Binary**: ``$($bin.Name)```n- **Size**: **$mib MiB** ($($bin.Length) bytes)`n"
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: phoenix-windows-release-build
           path: target/production/
@@ -378,7 +434,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - name: Read build inputs from config/versions.json and config/endpoints.json
         id: versions
         shell: pwsh
@@ -389,20 +447,41 @@ jobs:
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "phoenix_port=$($e.phoenix)`n")
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "surreal_endpoint=ws://$($e.host):$($e.surreal)`n")
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Build the non-root runtime image; do not publish or deploy
         # The image entrypoints live under deploy/ (audit 04); the build
         # context stays the repository root. --load keeps the image local:
         # nothing is pushed, so provenance/SBOM attestations are not emitted.
+        env:
+          BUN_VERSION: ${{ steps.versions.outputs.bun }}
+          RUST_VERSION: ${{ steps.versions.outputs.rust }}
+          PHOENIX_PORT: ${{ steps.versions.outputs.phoenix_port }}
         run: |
           docker buildx build --pull --load \
             --cache-from type=gha --cache-to type=gha,mode=max \
-            --build-arg BUN_VERSION=${{ steps.versions.outputs.bun }} \
-            --build-arg RUST_VERSION=${{ steps.versions.outputs.rust }} \
-            --build-arg PHOENIX_PORT=${{ steps.versions.outputs.phoenix_port }} \
+            --build-arg "BUN_VERSION=${BUN_VERSION}" \
+            --build-arg "RUST_VERSION=${RUST_VERSION}" \
+            --build-arg "PHOENIX_PORT=${PHOENIX_PORT}" \
             -f deploy/Dockerfile.production -t phoenix:verification .
       - name: Smoke the runtime entrypoint
         run: docker run --rm --entrypoint phoenix phoenix:verification --version
+      - name: Report Linux release binary and container image footprint
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin_bytes="$(docker run --rm --entrypoint stat phoenix:verification -c '%s' /usr/local/bin/phoenix)"
+          img_bytes="$(docker image inspect phoenix:verification --format '{{.Size}}')"
+          bin_mib="$(awk "BEGIN { printf \"%.2f\", ${bin_bytes} / 1048576 }")"
+          img_mib="$(awk "BEGIN { printf \"%.2f\", ${img_bytes} / 1048576 }")"
+          echo "Linux release binary: ${bin_mib} MiB (${bin_bytes} bytes)"
+          echo "Linux container image: ${img_mib} MiB (${img_bytes} bytes)"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo '### Linux Container & Binary Footprint'
+              printf -- '- **Binary (`/usr/local/bin/phoenix`)**: **%s MiB** (%s bytes)\n' "${bin_mib}" "${bin_bytes}"
+              printf -- '- **Container Image (`phoenix:verification`)**: **%s MiB** (%s bytes)\n' "${img_mib}" "${img_bytes}"
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
       - name: Validate the compose profile
         env:
           PHOENIX_API_KEY: validation-only

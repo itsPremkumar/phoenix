@@ -47,7 +47,7 @@ fn task_plan_row(owner_id: &str, goal_id: &str, task_id: &str, now: Datetime) ->
         deadline: None,
         progress: None,
         payload: None,
-        created_at: now.clone(),
+        created_at: now,
         updated_at: now,
     }
 }
@@ -80,8 +80,8 @@ async fn applying_goal_plan_batches_tasks_dependencies_and_routes() -> Result<()
         completed_at: None,
         budget: None,
         result: None,
-        created_at: now.clone(),
-        updated_at: now.clone(),
+        created_at: now,
+        updated_at: now,
     })
     .await?;
 
@@ -89,9 +89,9 @@ async fn applying_goal_plan_batches_tasks_dependencies_and_routes() -> Result<()
     let task_b = "batch-task-b";
     let task_c = "batch-task-c";
     let tasks = vec![
-        task_plan_row(owner_id, goal_id, task_a, now.clone()),
-        task_plan_row(owner_id, goal_id, task_b, now.clone()),
-        task_plan_row(owner_id, goal_id, task_c, now.clone()),
+        task_plan_row(owner_id, goal_id, task_a, now),
+        task_plan_row(owner_id, goal_id, task_b, now),
+        task_plan_row(owner_id, goal_id, task_c, now),
     ];
     let dependencies = vec![
         (task_b.to_string(), vec![task_a.to_string()]),
@@ -170,8 +170,8 @@ async fn approving_swarm_plan_batches_replacement_rows_and_edges() -> Result<(),
         completed_at: None,
         budget: None,
         result: None,
-        created_at: now.clone(),
-        updated_at: now.clone(),
+        created_at: now,
+        updated_at: now,
     })
     .await?;
     let member_bot = bot(&repositories).await;
@@ -194,8 +194,8 @@ async fn approving_swarm_plan_batches_replacement_rows_and_edges() -> Result<(),
     let task_b = "approved-task-b";
     let task_c = "approved-task-c";
     let tasks = vec![
-        task_plan_row(owner_id, &goal_key, task_a, now.clone()),
-        task_plan_row(owner_id, &goal_key, task_b, now.clone()),
+        task_plan_row(owner_id, &goal_key, task_a, now),
+        task_plan_row(owner_id, &goal_key, task_b, now),
         task_plan_row(owner_id, &goal_key, task_c, now),
     ];
     let dependencies = vec![
@@ -289,8 +289,8 @@ async fn failed_plan_replacement_rolls_back_before_batched_retry() -> Result<(),
         completed_at: None,
         budget: None,
         result: None,
-        created_at: now.clone(),
-        updated_at: now.clone(),
+        created_at: now,
+        updated_at: now,
     })
     .await?;
     let member_bot = bot(&repositories).await;
@@ -312,8 +312,8 @@ async fn failed_plan_replacement_rolls_back_before_batched_retry() -> Result<(),
     let old_task_a = "rollback-old-task-a";
     let old_task_b = "rollback-old-task-b";
     let initial_tasks = vec![
-        task_plan_row(owner_id, &goal_key, old_task_a, now.clone()),
-        task_plan_row(owner_id, &goal_key, old_task_b, now.clone()),
+        task_plan_row(owner_id, &goal_key, old_task_a, now),
+        task_plan_row(owner_id, &goal_key, old_task_b, now),
     ];
     let initial_dependencies = vec![(old_task_b.to_string(), vec![old_task_a.to_string()])];
     let no_routes = Vec::new();
@@ -345,7 +345,7 @@ async fn failed_plan_replacement_rolls_back_before_batched_retry() -> Result<(),
     let new_task_a = "rollback-new-task-a";
     let new_task_b = "rollback-new-task-b";
     let replacement_tasks = vec![
-        task_plan_row(owner_id, &goal_key, new_task_a, now.clone()),
+        task_plan_row(owner_id, &goal_key, new_task_a, now),
         task_plan_row(owner_id, &goal_key, new_task_b, now),
     ];
     let replacement_dependencies = vec![(new_task_b.to_string(), vec![new_task_a.to_string()])];

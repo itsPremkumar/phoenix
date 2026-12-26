@@ -115,7 +115,7 @@ mod tests {
         assert_eq!(skills[0].name, "good");
         assert_eq!(rejects.len(), 1);
         assert_eq!(rejects[0].0, "bad");
-        assert!(!rejects[0].1.is_empty());
+        assert_ne!(rejects[0].1, "");
 
         let accepted = install_bundled_skills(vec![doc(
             "later",

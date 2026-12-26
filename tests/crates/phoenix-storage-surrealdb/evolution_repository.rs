@@ -317,7 +317,11 @@ async fn a_commit_publishes_the_version_and_the_audit_together() {
     assert_eq!(outcome.decision.result_version, Some(2));
     assert_eq!(outcome.decision.candidate_digest.as_deref(), Some("digest"));
     assert_eq!(
-        repository.list_evolution_candidates("exp-commit").await.unwrap()[0].state,
+        repository
+            .list_evolution_candidates("exp-commit")
+            .await
+            .unwrap()[0]
+            .state,
         "promoted"
     );
 }

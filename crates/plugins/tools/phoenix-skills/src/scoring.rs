@@ -15,7 +15,9 @@ pub enum ActivationStrategy {
     CriteriaOnly,
     NameAndDescription,
     Disabled,
-    ThirdParty { extension_id: String },
+    ThirdParty {
+        extension_id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

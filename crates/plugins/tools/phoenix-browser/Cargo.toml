@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-browser"
+publish = false
 description = "Browser automation over the Chrome DevTools Protocol (Obscura default engine, Chromium fallback)"
 version.workspace = true
 edition.workspace = true
@@ -37,3 +38,5 @@ download = ["dep:zip", "dep:tar", "dep:flate2"]
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]

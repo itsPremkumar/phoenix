@@ -225,7 +225,7 @@ mod test {
             assert_eq!(output.original_size, node.original_size);
             assert_eq!(output.offset, node.offset);
             assert_eq!(output.parent_id, parent);
-            assert!(!output.chunk.is_empty());
+            assert_ne!(output.chunk, "");
         }
 
         #[tokio::test]
@@ -281,7 +281,7 @@ mod test {
                 .await
                 .unwrap();
 
-            assert!(!outputs.is_empty());
+            assert_ne!(outputs, []);
             assert!(outputs.iter().all(|output| !output.chunk.trim().is_empty()));
             assert!(outputs.iter().any(|output| output.chunk.contains("α")));
             assert!(outputs.iter().any(|output| output.chunk.contains("日本語")));
@@ -297,7 +297,7 @@ mod test {
                 .try_collect()
                 .await
                 .unwrap();
-            assert!(blank_outputs.is_empty());
+            assert_eq!(blank_outputs, []);
         }
     }
 }

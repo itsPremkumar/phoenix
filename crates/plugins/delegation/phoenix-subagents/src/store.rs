@@ -297,7 +297,7 @@ impl SubagentRunStore for InMemorySubagentStore {
             })
             .cloned()
             .collect();
-        children.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        children.sort_by_key(|a| std::cmp::Reverse(a.created_at));
         children.truncate(limit);
         Ok(children)
     }
@@ -312,7 +312,7 @@ impl SubagentRunStore for InMemorySubagentStore {
             .filter(|record| self.visible(record) && record.state.holds_budget())
             .cloned()
             .collect();
-        live.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        live.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
         live.truncate(limit);
         Ok(live)
     }
@@ -327,7 +327,7 @@ impl SubagentRunStore for InMemorySubagentStore {
             .filter(|record| self.visible(record) && record.state.is_resumable())
             .cloned()
             .collect();
-        resumable.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        resumable.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
         resumable.truncate(limit);
         Ok(resumable)
     }
@@ -346,7 +346,7 @@ impl SubagentRunStore for InMemorySubagentStore {
             .filter(|record| self.visible(record) && record.owner == owner)
             .cloned()
             .collect();
-        owned.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        owned.sort_by_key(|a| std::cmp::Reverse(a.created_at));
         owned.truncate(limit);
         Ok(owned)
     }

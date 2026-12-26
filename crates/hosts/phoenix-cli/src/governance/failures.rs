@@ -20,8 +20,8 @@ pub fn taxonomy(json: bool) -> Result<()> {
         return Ok(());
     }
     println!(
-        "{:<22} {:<10} {:<10} {}",
-        "CLASS", "RETRYABLE", "NEEDS HUMAN", "RULE"
+        "{:<22} {:<10} {:<10} RULE",
+        "CLASS", "RETRYABLE", "NEEDS HUMAN"
     );
     for class in NodeFailureClass::all() {
         println!(

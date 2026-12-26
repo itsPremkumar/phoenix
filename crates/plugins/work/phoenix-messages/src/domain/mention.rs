@@ -203,7 +203,11 @@ mod tests {
 
     #[test]
     fn a_role_mention_resolves_its_holders_and_previews_empty_roles() {
-        let roles = roles(&[("alice", "reviewer"), ("bob", "reviewer"), ("carol", "coder")]);
+        let roles = roles(&[
+            ("alice", "reviewer"),
+            ("bob", "reviewer"),
+            ("carol", "coder"),
+        ]);
         let plan = MentionPlan::resolve(
             &members(&["alice", "bob", "carol"]),
             &roles,

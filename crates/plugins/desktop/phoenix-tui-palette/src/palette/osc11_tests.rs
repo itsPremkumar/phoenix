@@ -12,7 +12,10 @@ fn poll_timeout_millis_rounds_up_and_clamps() {
     assert_eq!(poll_timeout_millis(std::time::Duration::ZERO), 1);
     assert_eq!(poll_timeout_millis(std::time::Duration::from_millis(5)), 5);
     assert_eq!(poll_timeout_millis(std::time::Duration::from_nanos(1)), 1);
-    assert_eq!(poll_timeout_millis(std::time::Duration::from_secs(u64::MAX)), i32::MAX);
+    assert_eq!(
+        poll_timeout_millis(std::time::Duration::from_secs(u64::MAX)),
+        i32::MAX
+    );
 }
 
 #[cfg(unix)]
@@ -20,9 +23,15 @@ fn poll_timeout_millis_rounds_up_and_clamps() {
 fn wait_readable_reports_timeout_then_readiness() {
     use std::os::fd::AsFd;
     let (reader, mut writer) = std::io::pipe().expect("create an isolated pipe");
-    assert!(!wait_readable(reader.as_fd(), std::time::Duration::from_millis(1)));
+    assert!(!wait_readable(
+        reader.as_fd(),
+        std::time::Duration::from_millis(1)
+    ));
     std::io::Write::write_all(&mut writer, b"x").expect("write one byte");
-    assert!(wait_readable(reader.as_fd(), std::time::Duration::from_millis(100)));
+    assert!(wait_readable(
+        reader.as_fd(),
+        std::time::Duration::from_millis(100)
+    ));
 }
 
 #[cfg(unix)]
@@ -71,12 +80,8 @@ fn terminal_reply_reader_leaves_one_burst_typed_suffix_on_the_descriptor() {
             burst.len()
         );
 
-        let (answered, reply, carried) = read_terminal_reply(
-            &mut reader,
-            case.query,
-            Duration::from_secs(1),
-            case.csi,
-        );
+        let (answered, reply, carried) =
+            read_terminal_reply(&mut reader, case.query, Duration::from_secs(1), case.csi);
         drop(writer);
         let mut remaining = Vec::new();
         reader
@@ -113,12 +118,8 @@ fn terminal_reply_reader_retains_incomplete_control_reply_separately_from_typeah
     );
     drop(writer);
 
-    let (answered, reply, carried) = read_terminal_reply(
-        &mut reader,
-        b"\x1b]11;?\x07",
-        Duration::from_secs(1),
-        false,
-    );
+    let (answered, reply, carried) =
+        read_terminal_reply(&mut reader, b"\x1b]11;?\x07", Duration::from_secs(1), false);
 
     assert!(
         !answered,

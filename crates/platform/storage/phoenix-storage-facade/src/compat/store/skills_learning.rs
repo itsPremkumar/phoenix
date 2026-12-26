@@ -246,10 +246,7 @@ impl Store {
         &self,
         submission: crate::FeedbackSubmission<'_>,
     ) -> phoenix_core::Result<crate::feedback::FeedbackEvent> {
-        self.repositories
-            .learning
-            .record_feedback(submission)
-            .await
+        self.repositories.learning.record_feedback(submission).await
     }
 
     pub async fn list_feedback(

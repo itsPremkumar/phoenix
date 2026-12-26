@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-durable-ext"
+publish = false
 description = "Built-in coding tools for Phoenix Durable (read/write/edit/bash) routed through execution environments"
 version.workspace = true
 edition.workspace = true
@@ -11,3 +12,6 @@ phoenix-durable-core.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+
+[lints]
+workspace = true

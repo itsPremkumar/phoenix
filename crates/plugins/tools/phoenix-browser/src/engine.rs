@@ -657,8 +657,7 @@ pub async fn launch_lightpanda(
     spec: &LaunchSpec,
     debug_port: u16,
 ) -> Result<LaunchedEngine, BrowserError> {
-    let install_dir =
-        engine_install_dir(&spec.install_dir, crate::setup::lightpanda_install_dir);
+    let install_dir = engine_install_dir(&spec.install_dir, crate::setup::lightpanda_install_dir);
     let version = std::env::var("PHOENIX_LIGHTPANDA_VERSION")
         .unwrap_or_else(|_| spec.lightpanda_version.clone());
     let binary = crate::setup::ensure_lightpanda(&install_dir, &version)

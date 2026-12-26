@@ -64,12 +64,7 @@ pub(super) struct RecordingReporter {
 }
 
 impl RecordingReporter {
-    fn wait_until<T, F>(
-        mutex: &Mutex<T>,
-        cv: &Condvar,
-        timeout: Duration,
-        mut predicate: F,
-    ) -> bool
+    fn wait_until<T, F>(mutex: &Mutex<T>, cv: &Condvar, timeout: Duration, mut predicate: F) -> bool
     where
         F: FnMut(&T) -> bool,
     {
@@ -359,8 +354,7 @@ fn run_returns_directory_matches_for_query() {
     .expect("run ok");
 
     assert!(results.matches.iter().any(|m| {
-        m.path == Path::new("docs").join("guides")
-            && m.match_type == MatchType::Directory
+        m.path == Path::new("docs").join("guides") && m.match_type == MatchType::Directory
     }));
 }
 

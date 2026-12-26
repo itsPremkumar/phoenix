@@ -15,7 +15,6 @@ phoenix-memory.workspace = true
 phoenix-models.workspace = true
 phoenix-orchestrator.workspace = true
 phoenix-plugin-sdk.workspace = true
-phoenix-plugins.workspace = true
 phoenix-security.workspace = true
 phoenix-storage-surrealdb.workspace = true
 phoenix-superagent.workspace = true
@@ -30,3 +29,5 @@ uuid.workspace = true
 async-stream.workspace = true
 hex.workspace = true
 tracing.workspace = true
+
+[lints]

@@ -159,7 +159,7 @@ pub fn models_from_generated_json(raw: &serde_json::Value) -> Option<Vec<Model>>
         if !input.is_finite() || input < 0.0 || !output.is_finite() || output < 0.0 {
             continue;
         }
-        let vision = tags.iter().any(|tag| *tag == "vision")
+        let vision = tags.contains(&"vision")
             || template.is_some_and(|model| {
                 model
                     .input
@@ -175,8 +175,7 @@ pub fn models_from_generated_json(raw: &serde_json::Value) -> Option<Vec<Model>>
             api: template.map_or_else(|| "openai-completions".to_string(), |m| m.api.clone()),
             provider: provider.to_string(),
             base_url: template.map_or_else(String::new, |m| m.base_url.clone()),
-            reasoning: template.is_some_and(|m| m.reasoning)
-                || tags.iter().any(|tag| *tag == "reasoning"),
+            reasoning: template.is_some_and(|m| m.reasoning) || tags.contains(&"reasoning"),
             thinking_level_map: template.and_then(|m| m.thinking_level_map.clone()),
             input: if vision {
                 vec![ModelInput::Text, ModelInput::Image]

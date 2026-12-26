@@ -88,11 +88,7 @@ pub fn detect_levels(edges: &[Edge], nodes: usize, max_levels: usize) -> Vec<Lev
         if levels.len() >= max_levels || groups.len() >= mapping.len() || groups.len() < 2 {
             break;
         }
-        let node_group: Vec<usize> = labels
-            .iter()
-            .enumerate()
-            .map(|(_node, label)| label_to_group[label])
-            .collect();
+        let node_group: Vec<usize> = labels.iter().map(|label| label_to_group[label]).collect();
         let mut contracted: HashMap<(usize, usize), f64> = HashMap::new();
         for edge in &current_edges {
             if edge.src >= node_group.len() || edge.dst >= node_group.len() {

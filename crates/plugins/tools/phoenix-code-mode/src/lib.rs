@@ -243,9 +243,8 @@ mod tests {
     #[tokio::test]
     async fn a_report_counts_the_output_and_scans_the_program() {
         let config = CodeModeConfig::default();
-        let callback: ToolCallback = std::sync::Arc::new(|_, _| {
-            Box::pin(async { Ok(serde_json::Value::Null) })
-        });
+        let callback: ToolCallback =
+            std::sync::Arc::new(|_, _| Box::pin(async { Ok(serde_json::Value::Null) }));
         let result = execute_with_report(
             "async function run() { return 'hello'; }".into(),
             callback,

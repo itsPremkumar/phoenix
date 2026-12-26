@@ -37,6 +37,13 @@ dyn_clone::clone_trait_object!(ToolExecutor);
 
 pub type CommandOutputSink<'a> = dyn FnMut(&CommandOutputChunk) + Send + 'a;
 
+/// Streams any buffered chunks from `result` into `sink` and returns `result`.
+///
+/// # Errors
+///
+/// Returns the original `CommandError` when `result` is `Err`, after forwarding
+/// any captured output chunks on `CommandError::NonZeroExit` or
+/// `CommandError::TimedOut`.
 pub fn report_buffered_output(
     result: Result<CommandOutput, CommandError>,
     sink: &mut CommandOutputSink<'_>,

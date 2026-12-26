@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{SubagentError, SubagentResult};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Budget {
     pub max_steps: Option<u64>,
@@ -10,18 +10,6 @@ pub struct Budget {
     pub max_concurrent_children: Option<u32>,
     pub max_depth: Option<u32>,
     pub max_summary_chars: Option<usize>,
-}
-
-impl Default for Budget {
-    fn default() -> Self {
-        Self {
-            max_steps: None,
-            timeout_secs: None,
-            max_concurrent_children: None,
-            max_depth: None,
-            max_summary_chars: None,
-        }
-    }
 }
 
 impl Budget {

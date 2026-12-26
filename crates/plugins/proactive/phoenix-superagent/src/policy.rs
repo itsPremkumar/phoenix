@@ -1099,7 +1099,7 @@ mod tests {
         );
         assert!(observed.observation);
         let back: MandateBasis =
-            serde_json::from_value(serde_json::to_value(&observed).unwrap()).unwrap();
+            serde_json::from_value(serde_json::to_value(observed).unwrap()).unwrap();
         assert_eq!(back, observed);
         assert_eq!(
             Basis::from(observed),

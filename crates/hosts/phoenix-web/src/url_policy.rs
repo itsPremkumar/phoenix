@@ -85,8 +85,7 @@ fn ipv4_is_private(host: &str) -> bool {
 pub fn url_targets_metadata(url: &str) -> bool {
     host_of(url).is_some_and(|host| {
         let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
-        METADATA_HOSTS.contains(&host.as_str())
-            || host.starts_with("169.254.169.254")
+        METADATA_HOSTS.contains(&host.as_str()) || host.starts_with("169.254.169.254")
     })
 }
 

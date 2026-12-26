@@ -709,8 +709,10 @@ mod tests {
         );
         let models = phoenix_models::ModelRouter::new(vec![provider], registry, None, None);
         let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).expect("tools");
-        let mut config = phoenix_config::Config::default();
-        config.default_model = Some("test-model".to_string());
+        let config = phoenix_config::Config {
+            default_model: Some("test-model".to_string()),
+            ..Default::default()
+        };
         let agent = AgentRunner::new(store.clone(), config, models, tools);
         (store, agent, calls)
     }

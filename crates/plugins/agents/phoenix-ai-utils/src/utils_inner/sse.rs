@@ -135,13 +135,11 @@ mod tests {
 
     #[test]
     fn decodes_phoenix_inference_capture() {
-        let text = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/testdata/phoenix_inference_glm53_flash.sse"
-        ))
-        .unwrap();
+        let text = include_str!(
+            "../../../../../../tests/integration/phoenix-agent-ai/testdata/phoenix_inference_glm53_flash.sse"
+        );
         let mut decoder = SseDecoder::new();
-        let events = decoder.push_text(&text);
+        let events = decoder.push_text(text);
         let extra = decoder.finish();
         assert_eq!(events.len() + extra.len(), 44);
         let expected_lines: Vec<&str> = text

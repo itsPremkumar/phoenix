@@ -109,11 +109,7 @@ fn parse_pattern(pattern: &str) -> Option<Vec<PatternToken>> {
             }
             _ => (1, Some(1)),
         };
-        tokens.push(PatternToken {
-            allowed,
-            min,
-            max,
-        });
+        tokens.push(PatternToken { allowed, min, max });
     }
     Some(tokens)
 }
@@ -171,9 +167,9 @@ fn is_valid_alias_key(value: &str) -> bool {
             .chars()
             .next()
             .is_some_and(|c| c.is_ascii_alphanumeric())
-        && value.chars().all(|c| {
-            c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == '/'
-        })
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == '/')
 }
 
 /// Generated secret prefixes paired with the minimum credential length the
@@ -216,15 +212,13 @@ fn has_known_secret_prefix(value: &str) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-    secret_prefix_rules()
-        .iter()
-        .any(|&(prefix, min_len)| {
-            if min_len == 0 {
-                starts_with_ignore_ascii_case(trimmed, prefix)
-            } else {
-                trimmed.starts_with(prefix) && trimmed.len() >= min_len
-            }
-        })
+    secret_prefix_rules().iter().any(|&(prefix, min_len)| {
+        if min_len == 0 {
+            starts_with_ignore_ascii_case(trimmed, prefix)
+        } else {
+            trimmed.starts_with(prefix) && trimmed.len() >= min_len
+        }
+    })
 }
 
 /// Conservative secret heuristic. It is deliberately biased toward known
@@ -239,9 +233,9 @@ fn looks_like_secret(value: &str) -> bool {
     // credentials. Known credential prefixes above still win, so this does
     // not exempt values such as `sk-.../suffix`.
     if trimmed.contains('/')
-        && trimmed.chars().all(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '/')
-        })
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '/'))
     {
         return false;
     }
@@ -377,7 +371,9 @@ fn scan_json(value: &Value, path: &str, operator: bool, issues: &mut Vec<ConfigI
                         issues,
                         "E_SUBSTRING_PRICING",
                         &child_path,
-                        format!("pricing rule key '{key}' is not allowed; pricing is exact-id only"),
+                        format!(
+                            "pricing rule key '{key}' is not allowed; pricing is exact-id only"
+                        ),
                     );
                 }
                 if operator && is_operator_price_key(key) {
@@ -418,7 +414,9 @@ fn scan_json(value: &Value, path: &str, operator: bool, issues: &mut Vec<ConfigI
                 issues,
                 "E_ENV_VALUE",
                 path,
-                format!("value at '{path}' looks like a secret; config may hold env var NAMES only"),
+                format!(
+                    "value at '{path}' looks like a secret; config may hold env var NAMES only"
+                ),
             );
         }
         _ => {}
@@ -438,9 +436,7 @@ fn check_schema_version(version: u32, path: &str, issues: &mut Vec<ConfigIssue>)
             issues,
             "E_SCHEMA_VERSION",
             path,
-            format!(
-                "unsupported schema_version {version}; expected {EXPECTED_SCHEMA_VERSION}"
-            ),
+            format!("unsupported schema_version {version}; expected {EXPECTED_SCHEMA_VERSION}"),
         );
     }
 }
@@ -618,7 +614,10 @@ pub fn validate_providers(config: &ProvidersConfig) -> Vec<ConfigIssue> {
                 &mut issues,
                 "E_PROVIDER_ID_EMPTY",
                 format!("{path}.id"),
-                format!("provider id '{}' must match {PROVIDER_ID_PATTERN}", provider.id),
+                format!(
+                    "provider id '{}' must match {PROVIDER_ID_PATTERN}",
+                    provider.id
+                ),
             ),
             _ => {}
         }
@@ -685,7 +684,10 @@ pub fn validate_providers(config: &ProvidersConfig) -> Vec<ConfigIssue> {
                         &mut issues,
                         "E_ALIAS_COLLISION",
                         format!("{path}.aliases"),
-                        format!("provider alias '{alias}' is claimed by both '{previous}' and '{}'", provider.id),
+                        format!(
+                            "provider alias '{alias}' is claimed by both '{previous}' and '{}'",
+                            provider.id
+                        ),
                     );
                 }
             }
@@ -710,7 +712,10 @@ pub fn validate_operator(config: &OperatorConfig) -> Vec<ConfigIssue> {
             &mut issues,
             "E_PROFILE_UNDEFINED",
             "profile",
-            format!("active profile '{}' is not declared in profiles", config.profile),
+            format!(
+                "active profile '{}' is not declared in profiles",
+                config.profile
+            ),
         );
     }
     if config.defaults.default_provider.trim().is_empty() {
@@ -850,9 +855,8 @@ fn check_model_provider_links(
             .canonical_id
             .split_once('/')
             .unwrap_or((model.canonical_id.as_str(), ""));
-        let canonical_prefix_ok = !tail.is_empty()
-            && prefix == model.provider.trim()
-            && is_valid_provider_id(prefix);
+        let canonical_prefix_ok =
+            !tail.is_empty() && prefix == model.provider.trim() && is_valid_provider_id(prefix);
         if !canonical_prefix_ok {
             issue(
                 issues,
@@ -922,7 +926,10 @@ fn check_operator_selections(
             "default_model",
             issues,
         );
-        let eval_model = profile.eval_model.as_deref().unwrap_or(&profile.default_model);
+        let eval_model = profile
+            .eval_model
+            .as_deref()
+            .unwrap_or(&profile.default_model);
         check_reference(
             eval_model,
             &local,
@@ -1094,11 +1101,7 @@ mod tests {
 
     #[test]
     fn valid_configuration_has_no_issues() {
-        let issues = validate_all(
-            &minimal_models(),
-            &minimal_providers(),
-            &minimal_operator(),
-        );
+        let issues = validate_all(&minimal_models(), &minimal_providers(), &minimal_operator());
         assert!(issues.is_empty(), "unexpected issues: {issues:?}");
     }
 
@@ -1124,7 +1127,9 @@ mod tests {
     fn rejects_unresolved_and_invalid_aliases() {
         let mut models = minimal_models();
         models.aliases.insert("broken".into(), "missing/id".into());
-        models.aliases.insert("bad alias".into(), "openai/gpt-4o-mini".into());
+        models
+            .aliases
+            .insert("bad alias".into(), "openai/gpt-4o-mini".into());
         let found = codes(&validate_models(&models));
         assert!(found.contains(&"E_ALIAS_UNRESOLVED"));
         assert!(found.contains(&"E_ALIAS_INVALID"));
@@ -1141,7 +1146,9 @@ mod tests {
     #[test]
     fn rejects_alias_colliding_with_provider_id() {
         let mut models = minimal_models();
-        models.aliases.insert("openrouter".into(), "openai/gpt-4o-mini".into());
+        models
+            .aliases
+            .insert("openrouter".into(), "openai/gpt-4o-mini".into());
         let issues = validate_all(&models, &minimal_providers(), &minimal_operator());
         assert!(codes(&issues).contains(&"E_ALIAS_COLLISION"));
     }
@@ -1180,7 +1187,9 @@ mod tests {
     #[test]
     fn rejects_secret_looking_values() {
         assert!(looks_like_secret("sk-proj-AbC123defGHI456jklMNO789pqrSTU"));
-        assert!(looks_like_secret("ghp_abcdefghijklmnopqrstuvwxyz0123456789"));
+        assert!(looks_like_secret(
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+        ));
         assert!(!looks_like_secret("OPENROUTER_API_KEY"));
         assert!(!looks_like_secret("https://openrouter.ai/api/v1"));
         assert!(!looks_like_secret("openai/gpt-4o-mini"));
@@ -1252,7 +1261,9 @@ mod tests {
     #[test]
     fn rejects_substring_pricing_rules_and_operator_prices() {
         let mut models = minimal_models();
-        models.aliases.insert("contains".into(), "openai/gpt-4o-mini".into());
+        models
+            .aliases
+            .insert("contains".into(), "openai/gpt-4o-mini".into());
         assert!(codes(&validate_models(&models)).contains(&"E_SUBSTRING_PRICING"));
 
         let mut operator = minimal_operator();
@@ -1311,7 +1322,10 @@ mod tests {
             &operator,
         ));
         assert_eq!(
-            found.iter().filter(|&&code| code == "E_CAP_OVER_CAP").count(),
+            found
+                .iter()
+                .filter(|&&code| code == "E_CAP_OVER_CAP")
+                .count(),
             2
         );
     }
@@ -1396,12 +1410,10 @@ mod tests {
         models.aliases.clear();
         let mut operator = minimal_operator();
         operator.profiles.get_mut("default").unwrap().default_model = "openai".into();
-        assert!(codes(&validate_all(
-            &models,
-            &minimal_providers(),
-            &operator
-        ))
-        .contains(&"E_FK_PROVIDER_MISSING"));
+        assert!(
+            codes(&validate_all(&models, &minimal_providers(), &operator))
+                .contains(&"E_FK_PROVIDER_MISSING")
+        );
     }
 
     #[test]
@@ -1455,15 +1467,14 @@ mod tests {
 
         // A tier that omits both optional cache rates stays valid.
         let mut models = minimal_models();
-        models.models[0]
-            .cost_per_million
-            .tiers
-            .push(serde_json::from_value(json!({
+        models.models[0].cost_per_million.tiers.push(
+            serde_json::from_value(json!({
                 "above_input_tokens": 200_000,
                 "input": 0.30,
                 "output": 1.20,
             }))
-            .expect("tier parses"));
+            .expect("tier parses"),
+        );
         assert!(
             validate_models(&models).is_empty(),
             "a finite tier without cache overrides must be accepted"
@@ -1481,11 +1492,7 @@ mod tests {
             }))
             .unwrap(),
         );
-        let issues = validate_all(
-            &minimal_models(),
-            &minimal_providers(),
-            &operator,
-        );
+        let issues = validate_all(&minimal_models(), &minimal_providers(), &operator);
         assert!(
             !codes(&issues).contains(&"E_FK_MODEL_MISSING"),
             "alias-backed cap must resolve: {issues:?}"

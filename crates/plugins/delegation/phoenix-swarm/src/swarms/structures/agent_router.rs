@@ -70,7 +70,7 @@ impl AgentRouter {
             .unwrap_or_else(|| self.agents[0].clone())
     }
 
-pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
         crate::swarms::structures::run_impl_body!(self, task, SwarmType::AgentRouter)
     }
 

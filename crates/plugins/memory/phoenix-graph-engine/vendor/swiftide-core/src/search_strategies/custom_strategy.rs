@@ -1,5 +1,5 @@
-use crate::querying::{self, Query, states};
-use anyhow::{Result, anyhow};
+use crate::querying::{self, states, Query};
+use anyhow::{anyhow, Result};
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
@@ -65,6 +65,12 @@ impl<Q: Send + Sync> CustomStrategy<Q> {
         }
     }
 
+    /// Builds a query of type `Q` from the pending `query_node`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no query function has been set or if the configured
+    /// query generator returns an error.
     pub async fn build_query(&self, query_node: &Query<states::Pending>) -> Result<Q> {
         match (&self.query, &self.async_query) {
             (Some(query_fn), _) => query_fn(query_node),

@@ -216,15 +216,27 @@ mod tests {
             None
         );
         assert_eq!(
-            cancel_wait_deadline(CancelWait::Seconds(5), start, start + Duration::from_secs(2)),
+            cancel_wait_deadline(
+                CancelWait::Seconds(5),
+                start,
+                start + Duration::from_secs(2)
+            ),
             Some(Duration::from_secs(3))
         );
         assert_eq!(
-            cancel_wait_deadline(CancelWait::Seconds(5), start, start + Duration::from_secs(5)),
+            cancel_wait_deadline(
+                CancelWait::Seconds(5),
+                start,
+                start + Duration::from_secs(5)
+            ),
             Some(Duration::ZERO)
         );
         assert_eq!(
-            cancel_wait_deadline(CancelWait::Seconds(5), start, start + Duration::from_secs(30)),
+            cancel_wait_deadline(
+                CancelWait::Seconds(5),
+                start,
+                start + Duration::from_secs(30)
+            ),
             Some(Duration::ZERO)
         );
     }

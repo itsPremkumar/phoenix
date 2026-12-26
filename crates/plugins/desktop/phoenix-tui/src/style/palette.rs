@@ -1,6 +1,6 @@
 use ratatui::style::Color;
-use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::RwLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Role {
@@ -410,7 +410,7 @@ mod tests {
 #[cfg(test)]
 mod buffer_tests {
     use super::*;
-    use crate::style::theme_mode::{ThemeMode, adapt_buffer_for_display};
+    use crate::style::theme_mode::{adapt_buffer_for_display, ThemeMode};
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
@@ -500,7 +500,7 @@ mod buffer_tests {
 #[cfg(test)]
 mod light_theme_interaction {
     use super::*;
-    use crate::style::theme_mode::{ThemeMode, adapt_buffer_for_display};
+    use crate::style::theme_mode::{adapt_buffer_for_display, ThemeMode};
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 

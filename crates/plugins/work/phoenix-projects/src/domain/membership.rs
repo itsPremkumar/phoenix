@@ -1,10 +1,11 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MemberRole {
     Lead,
+    #[default]
     Worker,
     Reviewer,
     Observer,
@@ -30,15 +31,10 @@ impl MemberRole {
     }
 }
 
-impl Default for MemberRole {
-    fn default() -> Self {
-        Self::Worker
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PresenceStatus {
+    #[default]
     Active,
     Idle,
     Working,
@@ -65,12 +61,6 @@ impl PresenceStatus {
             "offline" => Self::Offline,
             _ => Self::Active,
         }
-    }
-}
-
-impl Default for PresenceStatus {
-    fn default() -> Self {
-        Self::Active
     }
 }
 

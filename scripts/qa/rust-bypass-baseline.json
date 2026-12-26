@@ -1365,6 +1365,14 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/hosts/phoenix-api/tests/bot_logs_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/bot_ownership_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/hosts/phoenix-api/tests/bot_roster_reachability_integration.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -1374,6 +1382,10 @@
       "suppressions": []
     },
     "crates/hosts/phoenix-api/tests/bot_skills_workspace_integration.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-api/tests/bot_verb_removals_integration.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -1798,6 +1810,10 @@
       "suppressions": []
     },
     "crates/hosts/phoenix-supervisor/src/backoff.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/hosts/phoenix-supervisor/src/datastore.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -6906,7 +6922,11 @@
     },
     "crates/plugins/diagnostics/phoenix-vitals/src/lib.rs": {
       "unsafeSites": [],
-      "suppressions": []
+      "suppressions": [
+        "clippy::cast_precision_loss, clippy::as_conversions, reason = \"metric samples are approximate by definition; one documented boundary instead of per-site casts\"",
+        "clippy::cast_possible_truncation, clippy::as_conversions, reason = \"metric samples are approximate by definition; one documented boundary instead of per-site casts\"",
+        "clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::as_conversions, reason = \"metric samples are approximate by definition; one documented boundary instead of per-site casts\""
+      ]
     },
     "crates/plugins/diagnostics/phoenix-vitals/src/plugin.rs": {
       "unsafeSites": [],
@@ -8260,6 +8280,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/models/phoenix-model-providers/src/providers/llama_cpp_omni.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/models/phoenix-model-providers/src/providers/mod.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -8490,11 +8514,51 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/proactive/phoenix-proactive/src/board.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/proactive/phoenix-proactive/src/board_signals/blocked.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/proactive/phoenix-proactive/src/board_signals/deadline.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/proactive/phoenix-proactive/src/board_signals/dependencies.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/proactive/phoenix-proactive/src/board_signals/mod.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/proactive/phoenix-proactive/src/board_signals/review.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/proactive/phoenix-proactive/src/board_signals/risk.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/proactive/phoenix-proactive/src/board_signals/stale.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/proactive/phoenix-proactive/src/board_signals/wip.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/proactive/phoenix-proactive/src/bot_preferences.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
     "crates/plugins/proactive/phoenix-proactive/src/brief.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/proactive/phoenix-proactive/src/brief_project.rs": {
       "unsafeSites": [],
       "suppressions": []
     },
@@ -9424,11 +9488,11 @@
     "crates/plugins/tools/phoenix-computer/src/computer_windows.rs": {
       "unsafeSites": [
         "if unsafe { IsWindowVisible(window) } == 0 {",
-        "let length = unsafe { GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32) };",
+        "let length = unsafe {",
         "unsafe { EnumWindows(Some(on_window), Lparam(0)) };",
         "let foreground = unsafe { GetForegroundWindow() };",
         "let length = unsafe { GetWindowTextW(foreground, title.as_mut_ptr(), 256) };",
-        "if unsafe { GetWindowRect(window, &mut rect) } == 0 {",
+        "if unsafe { GetWindowRect(window, std::ptr::from_mut(&mut rect)) } == 0 {",
         "unsafe { SetForegroundWindow(window) }"
       ],
       "suppressions": []
@@ -9885,6 +9949,18 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/work/phoenix-bot/src/learning/mod.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/work/phoenix-bot/src/learning/repository.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/plugins/work/phoenix-bot/src/learning/surrealdb.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/work/phoenix-bot/src/lib.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -10329,6 +10405,10 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/work/phoenix-ticket-worker/src/ticket_worker/kanban_board_source.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/work/phoenix-ticket-worker/src/ticket_worker/kanban_dispatch.rs": {
       "unsafeSites": [],
       "suppressions": []
@@ -10341,8 +10421,86 @@
       "unsafeSites": [],
       "suppressions": []
     },
+    "crates/plugins/work/phoenix-ticket-worker/src/ticket_worker/test_support.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
     "crates/plugins/work/phoenix-ticket-worker/src/ticket_worker/worker_loop.rs": {
       "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/verification/counterexamples/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/verification/counterexamples/mod.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/verification/dashboard.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/verification/engine/lib.rs": {
+      "unsafeSites": [
+        "if source.contains(\"unsafe {\")",
+        "|| source.contains(\"unsafe fn\")",
+        "|| source.contains(\"unsafe impl\")",
+        "if line.contains(\"unsafe {\")",
+        "|| line.contains(\"unsafe fn \")",
+        "|| line.contains(\"unsafe impl \")"
+      ],
+      "suppressions": [
+        "unused"
+      ]
+    },
+    "crates/verification/evidence/mod.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/verification/harness/mod.rs": {
+      "unsafeSites": [
+        "// Count unsafe sites: `unsafe {`, `unsafe fn`, `unsafe impl`",
+        "// Count unsafe sites: `unsafe {`, `unsafe fn`, `unsafe impl`",
+        "// Count unsafe sites: `unsafe {`, `unsafe fn`, `unsafe impl`",
+        "// Match `unsafe {`, `unsafe fn`, `unsafe impl`",
+        "// Match `unsafe {`, `unsafe fn`, `unsafe impl`",
+        "// Match `unsafe {`, `unsafe fn`, `unsafe impl`",
+        "// `unsafe {` at start of line or after whitespace",
+        "if trimmed.starts_with(\"unsafe {\") || trimmed == \"unsafe {\" {",
+        "if trimmed.starts_with(\"unsafe {\") || trimmed == \"unsafe {\" {",
+        "// `unsafe fn` or `unsafe impl` at start",
+        "// `unsafe fn` or `unsafe impl` at start",
+        "if trimmed.starts_with(\"unsafe fn \") || trimmed.starts_with(\"unsafe impl \") {",
+        "if trimmed.starts_with(\"unsafe fn \") || trimmed.starts_with(\"unsafe impl \") {",
+        "unsafe fn unsafe_fn() {",
+        "unsafe {",
+        "assert_eq!(count, 2); // unsafe fn + unsafe {",
+        "assert_eq!(count, 2); // unsafe fn + unsafe {"
+      ],
+      "suppressions": [
+        "unused",
+        "unused"
+      ]
+    },
+    "crates/verification/lib.rs": {
+      "unsafeSites": [],
+      "suppressions": []
+    },
+    "crates/verification/memory_safety.rs": {
+      "unsafeSites": [
+        "if source.contains(\"unsafe {\") || source.contains(\"unsafe fn\") {",
+        "if source.contains(\"unsafe {\") || source.contains(\"unsafe fn\") {",
+        "unsafe {"
+      ],
+      "suppressions": []
+    },
+    "crates/verification/specifications/mod.rs": {
+      "unsafeSites": [
+        "// Check for unsafe fn",
+        "let is_unsafe_fn = source.lines().any(|l| l.trim().starts_with(\"unsafe fn\"));",
+        "let source = r#\"unsafe fn raw_pointer_deref(ptr: *const i32) -> i32 {"
+      ],
       "suppressions": []
     },
     "frontend/src-tauri/build.rs": {

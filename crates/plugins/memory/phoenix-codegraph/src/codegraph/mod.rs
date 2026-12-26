@@ -979,7 +979,7 @@ fn caller() -> u32 { target() }
         .unwrap();
         std::fs::write(dir.join("target/generated.rs"), "fn generated() {}\n").unwrap();
 
-        let graph = index(&[dir.clone()], IndexLimits::default());
+        let graph = index(std::slice::from_ref(&dir), IndexLimits::default());
         assert_eq!(graph.file_count(), 1, "the build directory is skipped");
         assert!(graph.symbols().iter().any(|symbol| symbol.name == "helper"));
         assert!(graph

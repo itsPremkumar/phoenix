@@ -79,22 +79,18 @@ async fn a_second_tenant_cannot_read_or_stream_another_tenants_room() {
         "/api/groups/private-room/stream",
     ] {
         assert_eq!(
-            request(&app, "GET", path, None, Some(&other)).await.status(),
+            request(&app, "GET", path, None, Some(&other))
+                .await
+                .status(),
             StatusCode::NOT_FOUND,
             "{path} must not leak another owner's room"
         );
     }
 
     assert_eq!(
-        request(
-            &app,
-            "GET",
-            "/api/groups/private-room",
-            None,
-            Some(&owner)
-        )
-        .await
-        .status(),
+        request(&app, "GET", "/api/groups/private-room", None, Some(&owner))
+            .await
+            .status(),
         StatusCode::OK
     );
 
@@ -224,7 +220,11 @@ async fn two_rooms_with_the_same_name_do_not_cross_deliver_stream_events() {
         Some(&alice),
     )
     .await;
-    assert!(posted_own.status().is_success(), "{:?}", posted_own.status());
+    assert!(
+        posted_own.status().is_success(),
+        "{:?}",
+        posted_own.status()
+    );
 
     let saw_own = timeout(Duration::from_secs(2), async {
         while let Some(Ok(chunk)) = frames.next().await {

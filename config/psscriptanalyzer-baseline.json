@@ -1,0 +1,156 @@
+{
+    "schema_version":  1,
+    "generated_at":  "2026-12-24",
+    "tool":  "PSScriptAnalyzer",
+    "tool_version":  "1.25.0",
+    "description":  "Known-legacy PSScriptAnalyzer findings in powershell/**/*.ps1. Ratchet only: remove entries or reduce counts when violations are fixed. New findings (new rule, new file, or increased count) fail the gate.",
+    "entries":  {
+                    "powershell/build/build-production.ps1":  {
+                                                                  "PSAvoidAssignmentToAutomaticVariable":  2,
+                                                                  "PSReviewUnusedParameter":  1
+                                                              },
+                    "powershell/build/clean-dev-artifacts.ps1":  {
+                                                                     "PSAvoidAssignmentToAutomaticVariable":  1
+                                                                 },
+                    "powershell/build/deploy-production.ps1":  {
+                                                                   "PSReviewUnusedParameter":  1,
+                                                                   "PSUseShouldProcessForStateChangingFunctions":  2
+                                                               },
+                    "powershell/build/Enable-RustOptimization.ps1":  {
+                                                                         "PSUseOutputTypeCorrectly":  4,
+                                                                         "PSUseSingularNouns":  1
+                                                                     },
+                    "powershell/build/Enable-Sccache.ps1":  {
+                                                                "PSReviewUnusedParameter":  2
+                                                            },
+                    "powershell/build/Verify-Sccache.ps1":  {
+                                                                "PSReviewUnusedParameter":  5,
+                                                                "PSUseSingularNouns":  1
+                                                            },
+                    "powershell/dev/dev-backend.ps1":  {
+                                                           "PSAvoidUsingEmptyCatchBlock":  1,
+                                                           "PSUseShouldProcessForStateChangingFunctions":  2
+                                                       },
+                    "powershell/dev/dev-environment.ps1":  {
+                                                               "PSAvoidUsingEmptyCatchBlock":  1
+                                                           },
+                    "powershell/entrypoints/dev-backend.ps1":  {
+                                                                   "PSUseBOMForUnicodeEncodedFile":  1
+                                                               },
+                    "powershell/entrypoints/install-surrealdb.ps1":  {
+                                                                         "PSAvoidUsingEmptyCatchBlock":  1
+                                                                     },
+                    "powershell/entrypoints/setup.ps1":  {
+                                                             "PSUseApprovedVerbs":  1
+                                                         },
+                    "powershell/ocr/Install-OcrModels.ps1":  {
+                                                                 "PSAvoidAssignmentToAutomaticVariable":  1
+                                                             },
+                    "powershell/qa/gates/check-endpoint-drift.ps1":  {
+                                                                         "PSUseBOMForUnicodeEncodedFile":  1
+                                                                     },
+                    "powershell/qa/gates/check-parity-drift.ps1":  {
+                                                                       "PSAvoidAssignmentToAutomaticVariable":  1
+                                                                   },
+                    "powershell/qa/gates/qa-delete-gate.ps1":  {
+                                                                   "PSUseApprovedVerbs":  1,
+                                                                   "PSUseShouldProcessForStateChangingFunctions":  1
+                                                               },
+                    "powershell/qa/gates/qa-mirror-manifest.ps1":  {
+                                                                       "PSAvoidUsingEmptyCatchBlock":  1,
+                                                                       "PSUseApprovedVerbs":  1,
+                                                                       "PSUseSingularNouns":  2
+                                                                   },
+                    "powershell/qa/gates/verify-hardcodes.ps1":  {
+                                                                     "PSAvoidAssignmentToAutomaticVariable":  1
+                                                                 },
+                    "powershell/qa/lib/Phoenix.Smoke.ps1":  {
+                                                                "PSUseShouldProcessForStateChangingFunctions":  2
+                                                            },
+                    "powershell/qa/smoke/verify-botmode-kanban.ps1":  {
+                                                                          "PSAvoidUsingEmptyCatchBlock":  2,
+                                                                          "PSUseBOMForUnicodeEncodedFile":  1,
+                                                                          "PSUseDeclaredVarsMoreThanAssignments":  1,
+                                                                          "PSUseShouldProcessForStateChangingFunctions":  1,
+                                                                          "PSUseUsingScopeModifierInNewRunspaces":  2
+                                                                      },
+                    "powershell/runtime/backup-db.ps1":  {
+                                                             "PSUseBOMForUnicodeEncodedFile":  1
+                                                         },
+                    "powershell/runtime/public-access.ps1":  {
+                                                                 "PSAvoidAssignmentToAutomaticVariable":  1,
+                                                                 "PSUseShouldProcessForStateChangingFunctions":  3,
+                                                                 "PSUseSingularNouns":  1,
+                                                                 "PSUseUsingScopeModifierInNewRunspaces":  1
+                                                             },
+                    "powershell/runtime/share-frontend.ps1":  {
+                                                                  "PSUseUsingScopeModifierInNewRunspaces":  4
+                                                              },
+                    "powershell/runtime/tray.ps1":  {
+                                                        "PSAvoidUsingEmptyCatchBlock":  2,
+                                                        "PSReviewUnusedParameter":  4,
+                                                        "PSUseShouldProcessForStateChangingFunctions":  6
+                                                    },
+                    "powershell/shared/Phoenix.DotEnv.ps1":  {
+                                                                 "PSUseShouldProcessForStateChangingFunctions":  1,
+                                                                 "PSUseSingularNouns":  1
+                                                             },
+                    "powershell/shared/Phoenix.Process.ps1":  {
+                                                                  "PSAvoidUsingEmptyCatchBlock":  1,
+                                                                  "PSUseShouldProcessForStateChangingFunctions":  2
+                                                              },
+                    "powershell/shared/Phoenix.Surreal.ps1":  {
+                                                                  "PSAvoidUsingEmptyCatchBlock":  2,
+                                                                  "PSAvoidUsingPlainTextForPassword":  2,
+                                                                  "PSAvoidUsingUsernameAndPasswordParams":  2,
+                                                                  "PSUseShouldProcessForStateChangingFunctions":  2,
+                                                                  "PSUseSingularNouns":  2
+                                                              },
+                    "powershell/shared/ShareFrontend.ps1":  {
+                                                                "PSUseShouldProcessForStateChangingFunctions":  1,
+                                                                "PSUseSingularNouns":  1
+                                                            },
+                    "powershell/speech/Install-LocalSpeechModels.ps1":  {
+                                                                            "PSUseApprovedVerbs":  1
+                                                                        },
+                    "powershell/speech/Setup-Lfm3Omni.ps1":  {
+                                                                 "PSAvoidAssignmentToAutomaticVariable":  1
+                                                             },
+                    "powershell/tests/Measure-TrayReadiness.ps1":  {
+                                                                       "PSAvoidOverwritingBuiltInCmdlets":  1,
+                                                                       "PSReviewUnusedParameter":  1,
+                                                                       "PSUseShouldProcessForStateChangingFunctions":  1
+                                                                   },
+                    "powershell/tests/Phoenix.DelegatedAccess.Tests.ps1":  {
+                                                                               "PSUseSingularNouns":  1
+                                                                           },
+                    "powershell/tests/Phoenix.Process.Tests.ps1":  {
+                                                                       "PSAvoidOverwritingBuiltInCmdlets":  1,
+                                                                       "PSReviewUnusedParameter":  4
+                                                                   },
+                    "powershell/tests/Phoenix.RustOptimization.Tests.ps1":  {
+                                                                                "PSUseSingularNouns":  1
+                                                                            },
+                    "powershell/tests/Phoenix.ScriptSafety.Tests.ps1":  {
+                                                                            "PSUseSingularNouns":  1
+                                                                        },
+                    "powershell/tests/Phoenix.ShareFrontend.Tests.ps1":  {
+                                                                             "PSUseSingularNouns":  1
+                                                                         },
+                    "powershell/tests/Phoenix.Surreal.Tests.ps1":  {
+                                                                       "PSUseDeclaredVarsMoreThanAssignments":  1
+                                                                   },
+                    "powershell/tests/Test-RestoreDrill.ps1":  {
+                                                                   "PSReviewUnusedParameter":  1,
+                                                                   "PSUseShouldProcessForStateChangingFunctions":  2,
+                                                                   "PSUseSingularNouns":  1
+                                                               },
+                    "powershell/tests/TestStore.ps1":  {
+                                                           "PSAvoidUsingEmptyCatchBlock":  1,
+                                                           "PSAvoidUsingPlainTextForPassword":  2,
+                                                           "PSAvoidUsingUsernameAndPasswordParams":  2,
+                                                           "PSUseShouldProcessForStateChangingFunctions":  4,
+                                                           "PSUseSingularNouns":  3
+                                                       }
+                }
+}

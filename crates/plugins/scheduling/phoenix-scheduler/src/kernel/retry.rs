@@ -106,8 +106,7 @@ impl BackoffPolicy {
             Self::Dispatch => shifted(Self::DISPATCH_BASE_MS, Self::DISPATCH_CAP_MS),
             Self::Linear => u64::from(attempt)
                 .saturating_mul(Self::LINEAR_STEP_MS)
-                .min(Self::LINEAR_CAP_MS)
-                .max(Self::LINEAR_STEP_MS),
+                .clamp(Self::LINEAR_STEP_MS, Self::LINEAR_CAP_MS),
             Self::Notification => {
                 let multiplier = 1u64.checked_shl(n).unwrap_or(u64::MAX);
                 poll_ms.max(1).saturating_mul(multiplier)

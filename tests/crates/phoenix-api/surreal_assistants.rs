@@ -1,8 +1,8 @@
 use axum::body::{to_bytes, Body};
 use http::{header, Request, StatusCode};
 use phoenix_config::Config;
-use phoenix_security::identity::{hash_password, UserId};
 use phoenix_models::{ModelRegistry, ModelRouter};
+use phoenix_security::identity::{hash_password, UserId};
 use phoenix_storage_surrealdb::SurrealRepositories;
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
@@ -43,7 +43,10 @@ async fn login(app: &axum::Router, email: &str) -> String {
 
 #[tokio::test]
 async fn assistant_compat_routes_use_injected_surreal_repository() {
-    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+        .await
+        .unwrap()
+        .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     const ORIGIN: &str = "http://127.0.0.1:3033";
     let mut config = Config::default();
     config.auth.enabled = true;

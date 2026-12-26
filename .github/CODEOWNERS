@@ -1,0 +1,17 @@
+# Repository owner handle used as CODEOWNER (replace with a team handle when one exists).
+# Paths are evaluated top-to-bottom; last match wins.
+
+* @itsPremkumar
+
+/.github/workflows/ @itsPremkumar
+/.github/CODEOWNERS @itsPremkumar
+/lefthook.yml @itsPremkumar
+/scripts/qa/ @itsPremkumar
+/scripts/release/ @itsPremkumar
+/powershell/qa/ @itsPremkumar
+/config/versions.json @itsPremkumar
+/config/endpoints.json @itsPremkumar
+/deny.toml @itsPremkumar
+/rust-toolchain.toml @itsPremkumar
+/Cargo.lock @itsPremkumar
+/docs/security/ @itsPremkumar

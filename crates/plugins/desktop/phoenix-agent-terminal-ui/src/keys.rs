@@ -5,10 +5,8 @@ pub type KeyId = String;
 
 #[must_use]
 pub fn key_event_to_id(key: &KeyEvent) -> Option<KeyId> {
-    if key.kind == ct::KeyEventKind::Release || key.kind == ct::KeyEventKind::Repeat {
-        if key.kind == ct::KeyEventKind::Release {
-            return None;
-        }
+    if key.kind == ct::KeyEventKind::Release {
+        return None;
     }
     if key
         .modifiers

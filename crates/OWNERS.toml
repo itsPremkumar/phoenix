@@ -343,16 +343,6 @@ owner = "phoenix-orchestrator"
 
 
 [[crates]]
-name = "phoenix-subagent-control"
-path = "crates/plugins/delegation/phoenix-subagent-control"
-role = "engine"
-status = "wired-pending"
-concern = "phoenix-subagent-control"
-owner = "phoenix-subagent-control"
-reason = "Controlling the subagent fleet; awaiting wiring into agent host delegation protocols."
-
-
-[[crates]]
 name = "phoenix-subagents"
 path = "crates/plugins/delegation/phoenix-subagents"
 role = "engine"
@@ -746,16 +736,6 @@ owner = "phoenix-skills"
 
 
 [[crates]]
-name = "phoenix-spill"
-path = "crates/plugins/tools/phoenix-spill"
-role = "bundle"
-status = "wired-pending"
-concern = "phoenix-spill"
-owner = "phoenix-spill"
-reason = "Spilling large context to disk; awaiting wiring into context overflow handler."
-
-
-[[crates]]
 name = "phoenix-tools"
 path = "crates/plugins/tools/phoenix-tools"
 role = "bundle"
@@ -845,3 +825,731 @@ concern = "phoenix-projects"
 owner = "phoenix-projects"
 
 
+
+[[crates]]
+name = "phoenix-agent-types-incident"
+path = "crates/contracts/phoenix-agent-types-incident"
+role = "contract"
+status = "live"
+concern = "phoenix-agent-types-incident"
+owner = "phoenix-agent-types-incident"
+
+[[crates]]
+name = "phoenix-agent-types-platform"
+path = "crates/contracts/phoenix-agent-types-platform"
+role = "contract"
+status = "live"
+concern = "phoenix-agent-types-platform"
+owner = "phoenix-agent-types-platform"
+
+[[crates]]
+name = "phoenix-desktop-types"
+path = "crates/contracts/phoenix-desktop-types"
+role = "contract"
+status = "live"
+concern = "phoenix-desktop-types"
+owner = "phoenix-desktop-types"
+
+[[crates]]
+name = "phoenix-model-config"
+path = "crates/contracts/phoenix-model-config"
+role = "contract"
+status = "live"
+concern = "phoenix-model-config"
+owner = "phoenix-model-config"
+
+[[crates]]
+name = "phoenix-provider-contracts"
+path = "crates/contracts/phoenix-provider-contracts"
+role = "contract"
+status = "live"
+concern = "phoenix-provider-contracts"
+owner = "phoenix-provider-contracts"
+
+[[crates]]
+name = "phoenix-provider-formats"
+path = "crates/contracts/phoenix-provider-formats"
+role = "contract"
+status = "live"
+concern = "phoenix-provider-formats"
+owner = "phoenix-provider-formats"
+
+[[crates]]
+name = "phoenix-api-cognitive"
+path = "crates/hosts/phoenix-api-cognitive"
+role = "surface"
+status = "live"
+concern = "phoenix-api-cognitive"
+owner = "phoenix-api-cognitive"
+
+[[crates]]
+name = "phoenix-api-collaboration"
+path = "crates/hosts/phoenix-api-collaboration"
+role = "surface"
+status = "live"
+concern = "phoenix-api-collaboration"
+owner = "phoenix-api-collaboration"
+
+[[crates]]
+name = "phoenix-api-company-apex"
+path = "crates/hosts/phoenix-api-company-apex"
+role = "surface"
+status = "live"
+concern = "phoenix-api-company-apex"
+owner = "phoenix-api-company-apex"
+
+[[crates]]
+name = "phoenix-api-company-core"
+path = "crates/hosts/phoenix-api-company-core"
+role = "surface"
+status = "live"
+concern = "phoenix-api-company-core"
+owner = "phoenix-api-company-core"
+
+[[crates]]
+name = "phoenix-api-company-enterprise"
+path = "crates/hosts/phoenix-api-company-enterprise"
+role = "surface"
+status = "live"
+concern = "phoenix-api-company-enterprise"
+owner = "phoenix-api-company-enterprise"
+
+[[crates]]
+name = "phoenix-api-company-workforce"
+path = "crates/hosts/phoenix-api-company-workforce"
+role = "surface"
+status = "live"
+concern = "phoenix-api-company-workforce"
+owner = "phoenix-api-company-workforce"
+
+[[crates]]
+name = "phoenix-api-core"
+path = "crates/hosts/phoenix-api-core"
+role = "surface"
+status = "live"
+concern = "phoenix-api-core"
+owner = "phoenix-api-core"
+
+[[crates]]
+name = "phoenix-api-evolution"
+path = "crates/hosts/phoenix-api-evolution"
+role = "surface"
+status = "live"
+concern = "phoenix-api-evolution"
+owner = "phoenix-api-evolution"
+
+[[crates]]
+name = "phoenix-api-execution"
+path = "crates/hosts/phoenix-api-execution"
+role = "surface"
+status = "live"
+concern = "phoenix-api-execution"
+owner = "phoenix-api-execution"
+
+[[crates]]
+name = "phoenix-api-governance"
+path = "crates/hosts/phoenix-api-governance"
+role = "surface"
+status = "live"
+concern = "phoenix-api-governance"
+owner = "phoenix-api-governance"
+
+[[crates]]
+name = "phoenix-api-integrations"
+path = "crates/hosts/phoenix-api-integrations"
+role = "surface"
+status = "live"
+concern = "phoenix-api-integrations"
+owner = "phoenix-api-integrations"
+
+[[crates]]
+name = "phoenix-api-kernel"
+path = "crates/hosts/phoenix-api-kernel"
+role = "surface"
+status = "live"
+concern = "phoenix-api-kernel"
+owner = "phoenix-api-kernel"
+
+[[crates]]
+name = "phoenix-api-parity-completion"
+path = "crates/hosts/phoenix-api-parity-completion"
+role = "surface"
+status = "live"
+concern = "phoenix-api-parity-completion"
+owner = "phoenix-api-parity-completion"
+
+[[crates]]
+name = "phoenix-api-parity-ext"
+path = "crates/hosts/phoenix-api-parity-ext"
+role = "surface"
+status = "live"
+concern = "phoenix-api-parity-ext"
+owner = "phoenix-api-parity-ext"
+
+[[crates]]
+name = "phoenix-api-parity-peer"
+path = "crates/hosts/phoenix-api-parity-peer"
+role = "surface"
+status = "live"
+concern = "phoenix-api-parity-peer"
+owner = "phoenix-api-parity-peer"
+
+[[crates]]
+name = "phoenix-api-parity-peer-ext"
+path = "crates/hosts/phoenix-api-parity-peer-ext"
+role = "surface"
+status = "live"
+concern = "phoenix-api-parity-peer-ext"
+owner = "phoenix-api-parity-peer-ext"
+
+[[crates]]
+name = "phoenix-api-parity-rest"
+path = "crates/hosts/phoenix-api-parity-rest"
+role = "surface"
+status = "live"
+concern = "phoenix-api-parity-rest"
+owner = "phoenix-api-parity-rest"
+
+[[crates]]
+name = "phoenix-api-shared-helpers"
+path = "crates/hosts/phoenix-api-shared-helpers"
+role = "surface"
+status = "live"
+concern = "phoenix-api-shared-helpers"
+owner = "phoenix-api-shared-helpers"
+
+[[crates]]
+name = "phoenix-arch-tests"
+path = "crates/kernel/phoenix-arch-tests"
+role = "root"
+status = "live"
+concern = "phoenix-arch-tests"
+owner = "phoenix-arch-tests"
+
+[[crates]]
+name = "phoenix-outbound-proxy"
+path = "crates/platform/network/phoenix-outbound-proxy"
+role = "toolkit"
+status = "live"
+concern = "phoenix-outbound-proxy"
+owner = "phoenix-outbound-proxy"
+
+[[crates]]
+name = "phoenix-runtime-install-context"
+path = "crates/platform/runtime/phoenix-runtime-install-context"
+role = "toolkit"
+status = "live"
+concern = "phoenix-runtime-install-context"
+owner = "phoenix-runtime-install-context"
+
+[[crates]]
+name = "phoenix-utils-absolute-path"
+path = "crates/platform/runtime/phoenix-utils-absolute-path"
+role = "toolkit"
+status = "live"
+concern = "phoenix-utils-absolute-path"
+owner = "phoenix-utils-absolute-path"
+
+[[crates]]
+name = "phoenix-sandbox-proxy"
+path = "crates/platform/security/phoenix-sandbox-proxy"
+role = "toolkit"
+status = "live"
+concern = "phoenix-sandbox-proxy"
+owner = "phoenix-sandbox-proxy"
+
+[[crates]]
+name = "phoenix-speech"
+path = "crates/platform/speech/phoenix-speech"
+role = "toolkit"
+status = "live"
+concern = "phoenix-speech"
+owner = "phoenix-speech"
+
+[[crates]]
+name = "phoenix-storage-artifacts"
+path = "crates/platform/storage/phoenix-storage-artifacts"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-artifacts"
+owner = "phoenix-storage-artifacts"
+
+[[crates]]
+name = "phoenix-storage-attachments"
+path = "crates/platform/storage/phoenix-storage-attachments"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-attachments"
+owner = "phoenix-storage-attachments"
+
+[[crates]]
+name = "phoenix-storage-backup"
+path = "crates/platform/storage/phoenix-storage-backup"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-backup"
+owner = "phoenix-storage-backup"
+
+[[crates]]
+name = "phoenix-storage-company-repos"
+path = "crates/platform/storage/phoenix-storage-company-repos"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-company-repos"
+owner = "phoenix-storage-company-repos"
+
+[[crates]]
+name = "phoenix-storage-continuity"
+path = "crates/platform/storage/phoenix-storage-continuity"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-continuity"
+owner = "phoenix-storage-continuity"
+
+[[crates]]
+name = "phoenix-storage-contracts"
+path = "crates/platform/storage/phoenix-storage-contracts"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-contracts"
+owner = "phoenix-storage-contracts"
+
+[[crates]]
+name = "phoenix-storage-core-repos"
+path = "crates/platform/storage/phoenix-storage-core-repos"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-core-repos"
+owner = "phoenix-storage-core-repos"
+
+[[crates]]
+name = "phoenix-storage-desktop-repos"
+path = "crates/platform/storage/phoenix-storage-desktop-repos"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-desktop-repos"
+owner = "phoenix-storage-desktop-repos"
+
+[[crates]]
+name = "phoenix-storage-evolution-repos"
+path = "crates/platform/storage/phoenix-storage-evolution-repos"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-evolution-repos"
+owner = "phoenix-storage-evolution-repos"
+
+[[crates]]
+name = "phoenix-storage-facade"
+path = "crates/platform/storage/phoenix-storage-facade"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-facade"
+owner = "phoenix-storage-facade"
+
+[[crates]]
+name = "phoenix-storage-governance-repos"
+path = "crates/platform/storage/phoenix-storage-governance-repos"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-governance-repos"
+owner = "phoenix-storage-governance-repos"
+
+[[crates]]
+name = "phoenix-storage-live"
+path = "crates/platform/storage/phoenix-storage-live"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-live"
+owner = "phoenix-storage-live"
+
+[[crates]]
+name = "phoenix-storage-memory-graph"
+path = "crates/platform/storage/phoenix-storage-memory-graph"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-memory-graph"
+owner = "phoenix-storage-memory-graph"
+
+[[crates]]
+name = "phoenix-storage-memory-records"
+path = "crates/platform/storage/phoenix-storage-memory-records"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-memory-records"
+owner = "phoenix-storage-memory-records"
+
+[[crates]]
+name = "phoenix-storage-misc-repos"
+path = "crates/platform/storage/phoenix-storage-misc-repos"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-misc-repos"
+owner = "phoenix-storage-misc-repos"
+
+[[crates]]
+name = "phoenix-storage-persistence"
+path = "crates/platform/storage/phoenix-storage-persistence"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-persistence"
+owner = "phoenix-storage-persistence"
+
+[[crates]]
+name = "phoenix-storage-records"
+path = "crates/platform/storage/phoenix-storage-records"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-records"
+owner = "phoenix-storage-records"
+
+[[crates]]
+name = "phoenix-storage-schema"
+path = "crates/platform/storage/phoenix-storage-schema"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-schema"
+owner = "phoenix-storage-schema"
+
+[[crates]]
+name = "phoenix-storage-swarm-repos"
+path = "crates/platform/storage/phoenix-storage-swarm-repos"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-swarm-repos"
+owner = "phoenix-storage-swarm-repos"
+
+[[crates]]
+name = "phoenix-storage-work-repos"
+path = "crates/platform/storage/phoenix-storage-work-repos"
+role = "toolkit"
+status = "live"
+concern = "phoenix-storage-work-repos"
+owner = "phoenix-storage-work-repos"
+
+[[crates]]
+name = "phoenix-surreal-engine"
+path = "crates/platform/storage/phoenix-surreal-engine"
+role = "toolkit"
+status = "live"
+concern = "phoenix-surreal-engine"
+owner = "phoenix-surreal-engine"
+
+[[crates]]
+name = "phoenix-ai-oauth"
+path = "crates/plugins/agents/phoenix-ai-oauth"
+role = "engine"
+status = "live"
+concern = "phoenix-ai-oauth"
+owner = "phoenix-ai-oauth"
+
+[[crates]]
+name = "phoenix-ai-providers"
+path = "crates/plugins/agents/phoenix-ai-providers"
+role = "engine"
+status = "live"
+concern = "phoenix-ai-providers"
+owner = "phoenix-ai-providers"
+
+[[crates]]
+name = "phoenix-ai-types"
+path = "crates/plugins/agents/phoenix-ai-types"
+role = "engine"
+status = "live"
+concern = "phoenix-ai-types"
+owner = "phoenix-ai-types"
+
+[[crates]]
+name = "phoenix-ai-utils"
+path = "crates/plugins/agents/phoenix-ai-utils"
+role = "engine"
+status = "live"
+concern = "phoenix-ai-utils"
+owner = "phoenix-ai-utils"
+
+[[crates]]
+name = "phoenix-goal-engine"
+path = "crates/plugins/delegation/phoenix-goal-engine"
+role = "engine"
+status = "live"
+concern = "phoenix-goal-engine"
+owner = "phoenix-goal-engine"
+
+[[crates]]
+name = "phoenix-desktop-control"
+path = "crates/plugins/desktop/phoenix-desktop-control"
+role = "engine"
+status = "live"
+concern = "phoenix-desktop-control"
+owner = "phoenix-desktop-control"
+
+[[crates]]
+name = "phoenix-desktop-hud"
+path = "crates/plugins/desktop/phoenix-desktop-hud"
+role = "engine"
+status = "live"
+concern = "phoenix-desktop-hud"
+owner = "phoenix-desktop-hud"
+
+[[crates]]
+name = "phoenix-desktop-native"
+path = "crates/plugins/desktop/phoenix-desktop-native"
+role = "engine"
+status = "live"
+concern = "phoenix-desktop-native"
+owner = "phoenix-desktop-native"
+
+[[crates]]
+name = "phoenix-tui-code-preview"
+path = "crates/plugins/desktop/phoenix-tui-code-preview"
+role = "engine"
+status = "live"
+concern = "phoenix-tui-code-preview"
+owner = "phoenix-tui-code-preview"
+
+[[crates]]
+name = "phoenix-tui-daemon-client"
+path = "crates/plugins/desktop/phoenix-tui-daemon-client"
+role = "engine"
+status = "live"
+concern = "phoenix-tui-daemon-client"
+owner = "phoenix-tui-daemon-client"
+
+[[crates]]
+name = "phoenix-tui-keybindings"
+path = "crates/plugins/desktop/phoenix-tui-keybindings"
+role = "engine"
+status = "live"
+concern = "phoenix-tui-keybindings"
+owner = "phoenix-tui-keybindings"
+
+[[crates]]
+name = "phoenix-tui-palette"
+path = "crates/plugins/desktop/phoenix-tui-palette"
+role = "engine"
+status = "live"
+concern = "phoenix-tui-palette"
+owner = "phoenix-tui-palette"
+
+[[crates]]
+name = "phoenix-tui-render"
+path = "crates/plugins/desktop/phoenix-tui-render"
+role = "engine"
+status = "live"
+concern = "phoenix-tui-render"
+owner = "phoenix-tui-render"
+
+[[crates]]
+name = "phoenix-tui-transcript"
+path = "crates/plugins/desktop/phoenix-tui-transcript"
+role = "engine"
+status = "live"
+concern = "phoenix-tui-transcript"
+owner = "phoenix-tui-transcript"
+
+[[crates]]
+name = "phoenix-tui-usage"
+path = "crates/plugins/desktop/phoenix-tui-usage"
+role = "engine"
+status = "live"
+concern = "phoenix-tui-usage"
+owner = "phoenix-tui-usage"
+
+[[crates]]
+name = "phoenix-tui-visual-debug"
+path = "crates/plugins/desktop/phoenix-tui-visual-debug"
+role = "engine"
+status = "live"
+concern = "phoenix-tui-visual-debug"
+owner = "phoenix-tui-visual-debug"
+
+[[crates]]
+name = "phoenix-link"
+path = "crates/plugins/integrations/phoenix-link"
+role = "engine"
+status = "live"
+concern = "phoenix-link"
+owner = "phoenix-link"
+
+[[crates]]
+name = "phoenix-codegraph"
+path = "crates/plugins/memory/phoenix-codegraph"
+role = "engine"
+status = "live"
+concern = "phoenix-codegraph"
+owner = "phoenix-codegraph"
+
+[[crates]]
+name = "phoenix-memory-brain"
+path = "crates/plugins/memory/phoenix-memory-brain"
+role = "engine"
+status = "live"
+concern = "phoenix-memory-brain"
+owner = "phoenix-memory-brain"
+
+[[crates]]
+name = "phoenix-memory-cognition"
+path = "crates/plugins/memory/phoenix-memory-cognition"
+role = "engine"
+status = "live"
+concern = "phoenix-memory-cognition"
+owner = "phoenix-memory-cognition"
+
+[[crates]]
+name = "phoenix-memory-cognition-engine"
+path = "crates/plugins/memory/phoenix-memory-cognition-engine"
+role = "engine"
+status = "live"
+concern = "phoenix-memory-cognition-engine"
+owner = "phoenix-memory-cognition-engine"
+
+[[crates]]
+name = "phoenix-memory-letta"
+path = "crates/plugins/memory/phoenix-memory-letta"
+role = "engine"
+status = "live"
+concern = "phoenix-memory-letta"
+owner = "phoenix-memory-letta"
+
+[[crates]]
+name = "phoenix-memory-retrieval"
+path = "crates/plugins/memory/phoenix-memory-retrieval"
+role = "engine"
+status = "live"
+concern = "phoenix-memory-retrieval"
+owner = "phoenix-memory-retrieval"
+
+[[crates]]
+name = "phoenix-memory-service"
+path = "crates/plugins/memory/phoenix-memory-service"
+role = "engine"
+status = "live"
+concern = "phoenix-memory-service"
+owner = "phoenix-memory-service"
+
+[[crates]]
+name = "phoenix-memory-support"
+path = "crates/plugins/memory/phoenix-memory-support"
+role = "engine"
+status = "live"
+concern = "phoenix-memory-support"
+owner = "phoenix-memory-support"
+
+[[crates]]
+name = "phoenix-memory-types"
+path = "crates/plugins/memory/phoenix-memory-types"
+role = "engine"
+status = "live"
+concern = "phoenix-memory-types"
+owner = "phoenix-memory-types"
+
+[[crates]]
+name = "phoenix-grounding"
+path = "crates/plugins/models/phoenix-grounding"
+role = "engine"
+status = "live"
+concern = "phoenix-grounding"
+owner = "phoenix-grounding"
+
+[[crates]]
+name = "phoenix-model-providers"
+path = "crates/plugins/models/phoenix-model-providers"
+role = "engine"
+status = "live"
+concern = "phoenix-model-providers"
+owner = "phoenix-model-providers"
+
+[[crates]]
+name = "phoenix-superagent-core"
+path = "crates/plugins/proactive/phoenix-superagent-core"
+role = "engine"
+status = "live"
+concern = "phoenix-superagent-core"
+owner = "phoenix-superagent-core"
+
+[[crates]]
+name = "phoenix-superagent-integrations"
+path = "crates/plugins/proactive/phoenix-superagent-integrations"
+role = "engine"
+status = "live"
+concern = "phoenix-superagent-integrations"
+owner = "phoenix-superagent-integrations"
+
+[[crates]]
+name = "phoenix-scheduler-cron"
+path = "crates/plugins/scheduling/phoenix-scheduler-cron"
+role = "engine"
+status = "live"
+concern = "phoenix-scheduler-cron"
+owner = "phoenix-scheduler-cron"
+
+[[crates]]
+name = "phoenix-computer-use"
+path = "crates/plugins/tools/phoenix-computer-use"
+role = "bundle"
+status = "live"
+concern = "phoenix-computer-use"
+owner = "phoenix-computer-use"
+
+[[crates]]
+name = "phoenix-mcp-tasks"
+path = "crates/plugins/tools/phoenix-mcp-tasks"
+role = "bundle"
+status = "live"
+concern = "phoenix-mcp-tasks"
+owner = "phoenix-mcp-tasks"
+
+[[crates]]
+name = "phoenix-ticket-worker"
+path = "crates/plugins/work/phoenix-ticket-worker"
+role = "engine"
+status = "live"
+concern = "phoenix-ticket-worker"
+owner = "phoenix-ticket-worker"
+
+[[crates]]
+name = "phoenix-verification"
+path = "crates/verification"
+role = "root"
+status = "live"
+concern = "phoenix-verification"
+owner = "phoenix-verification"
+
+[[crates]]
+name = "phoenix-verification-counterexamples"
+path = "crates/verification/counterexamples"
+role = "toolkit"
+status = "live"
+concern = "phoenix-verification-counterexamples"
+owner = "phoenix-verification-counterexamples"
+
+[[crates]]
+name = "phoenix-verification-engine"
+path = "crates/verification/engine"
+role = "toolkit"
+status = "live"
+concern = "phoenix-verification-engine"
+owner = "phoenix-verification-engine"
+
+[[crates]]
+name = "phoenix-verification-evidence"
+path = "crates/verification/evidence"
+role = "toolkit"
+status = "live"
+concern = "phoenix-verification-evidence"
+owner = "phoenix-verification-evidence"
+
+[[crates]]
+name = "phoenix-verification-harness"
+path = "crates/verification/harness"
+role = "toolkit"
+status = "live"
+concern = "phoenix-verification-harness"
+owner = "phoenix-verification-harness"
+
+[[crates]]
+name = "phoenix-verification-specifications"
+path = "crates/verification/specifications"
+role = "toolkit"
+status = "live"
+concern = "phoenix-verification-specifications"
+owner = "phoenix-verification-specifications"

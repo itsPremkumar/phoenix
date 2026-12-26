@@ -43,7 +43,7 @@ pub async fn list(json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
     }
-    println!("{:<40} {:<24} {}", "ID", "TITLE", "UPDATED");
+    println!("{:<40} {:<24} UPDATED", "ID", "TITLE");
     for thread in threads {
         println!(
             "{:<40} {:<24} {}",

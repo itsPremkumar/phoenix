@@ -130,9 +130,7 @@ pub fn report(config: &Config) -> Vec<Feature> {
 
     features.push(Feature {
         name: "memory.embeddings",
-        state: if config.memory.embedding_provider.is_some() {
-            FeatureState::Enabled
-        } else if config.memory.local_embedder {
+        state: if config.memory.embedding_provider.is_some() || config.memory.local_embedder {
             FeatureState::Enabled
         } else {
             FeatureState::Unavailable
@@ -438,10 +436,7 @@ pub fn run(json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
     }
-    println!(
-        "{:<18} {:<12} {:<28} {}",
-        "FEATURE", "STATE", "CONTROL", "NOTE"
-    );
+    println!("{:<18} {:<12} {:<28} NOTE", "FEATURE", "STATE", "CONTROL");
     for feature in &features {
         println!(
             "{:<18} {:<12} {:<28} {}",

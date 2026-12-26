@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-learning"
+publish = false
 description = "The learning loop: nudges, skill authoring, curation, ledger and the learning graph"
 version.workspace = true
 edition.workspace = true
@@ -8,7 +9,6 @@ license.workspace = true
 
 [dependencies]
 phoenix-core.workspace = true
-phoenix-config.workspace = true
 phoenix-skills.workspace = true
 phoenix-plugin-sdk.workspace = true
 phoenix-security.workspace = true
@@ -24,3 +24,5 @@ thiserror.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[lints]

@@ -110,11 +110,7 @@ fn bedrock_endpoint_port(endpoint: &str) -> u16 {
         .unwrap_or(443)
 }
 
-fn bedrock_http_error(
-    status: u16,
-    body: &str,
-    headers: &HashMap<String, String>,
-) -> ProviderError {
+fn bedrock_http_error(status: u16, body: &str, headers: &HashMap<String, String>) -> ProviderError {
     let parsed = serde_json::from_str::<Value>(body).ok();
     let body_code = parsed
         .as_ref()
@@ -479,20 +475,22 @@ async fn run_stream(
     }
 
     headers.extend(
-        resolve_auth_headers(&options, &extra_signed_headers, &host, &region, &path, &payload)
-            .await?,
+        resolve_auth_headers(
+            &options,
+            &extra_signed_headers,
+            &host,
+            &region,
+            &path,
+            &payload,
+        )
+        .await?,
     );
 
-    let scheme = url::Url::parse(&url).map_or_else(
-        |_| String::new(),
-        |parsed| parsed.scheme().to_string(),
-    );
+    let scheme =
+        url::Url::parse(&url).map_or_else(|_| String::new(), |parsed| parsed.scheme().to_string());
     let endpoint_port = bedrock_endpoint_port(&url);
-    let transport = h2::select_transport(
-        &scheme,
-        bedrock_force_http1(),
-        bedrock_proxy_configured(),
-    );
+    let transport =
+        h2::select_transport(&scheme, bedrock_force_http1(), bedrock_proxy_configured());
     let mut response: BedrockResponse = match transport {
         h2::BedrockTransport::Http1Handler => BedrockResponse::Http(
             send(RequestOptions {
@@ -527,19 +525,17 @@ async fn run_stream(
             .await?,
         ),
         h2::BedrockTransport::H2Cleartext => BedrockResponse::H2(
-            h2::send_h2(
-                h2::H2RequestOptions {
-                    url,
-                    headers,
-                    body: payload.to_string().into_bytes(),
-                    signal: options.base.signal.clone(),
-                    timeout_ms: options.base.timeout_ms,
-                    connection: ConnectionErrorProfile::AwsHttp2 {
-                        host: host.clone(),
-                        port: endpoint_port,
-                    },
+            h2::send_h2(h2::H2RequestOptions {
+                url,
+                headers,
+                body: payload.to_string().into_bytes(),
+                signal: options.base.signal.clone(),
+                timeout_ms: options.base.timeout_ms,
+                connection: ConnectionErrorProfile::AwsHttp2 {
+                    host: host.clone(),
+                    port: endpoint_port,
                 },
-            )
+            })
             .await?,
         ),
     };

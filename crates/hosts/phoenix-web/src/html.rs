@@ -176,12 +176,10 @@ pub fn parse(html: &str) -> Node {
             let content_end = find_case_insensitive(&bytes, index, &closing).unwrap_or(bytes.len());
             let content: String = bytes[index..content_end].iter().collect();
             index = match find_case_insensitive(&bytes, index, &closing) {
-                Some(position) => {
-                    match skip_to(&bytes, position, ">") {
-                        Some(end) => end + 1,
-                        None => bytes.len(),
-                    }
-                }
+                Some(position) => match skip_to(&bytes, position, ">") {
+                    Some(end) => end + 1,
+                    None => bytes.len(),
+                },
                 None => bytes.len(),
             };
             let node = Node {
@@ -203,15 +201,12 @@ pub fn parse(html: &str) -> Node {
             continue;
         }
         if IMPLIED_CLOSE.contains(&name.as_str()) {
-            if let Some(open) = stack.last() {
-                if open.tag == name {
-                    let node = stack.pop().expect("the stack is not empty");
-                    stack
-                        .last_mut()
-                        .expect("the root is never popped")
-                        .children
-                        .push(node);
-                }
+            if let Some(node) = stack.pop_if(|open| open.tag == name) {
+                stack
+                    .last_mut()
+                    .expect("the root is never popped")
+                    .children
+                    .push(node);
             }
         }
         let node = Node {
@@ -244,7 +239,7 @@ pub fn parse(html: &str) -> Node {
     root
 }
 
-fn push_text(stack: &mut Vec<Node>, text: &str) {
+fn push_text(stack: &mut [Node], text: &str) {
     if let Some(current) = stack.last_mut() {
         current.children.push(Node {
             tag: String::new(),

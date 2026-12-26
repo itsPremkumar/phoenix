@@ -13,6 +13,7 @@
 edition = "2024"
 rust-version = "1.97"
 name = "swiftide-core"
+publish = false
 version = "0.33.0"
 build = false
 autolib = false
@@ -152,10 +153,6 @@ version = "1.0"
 features = ["std"]
 default-features = false
 
-[dependencies.strum]
-version = "0.28"
-default-features = false
-
 [dependencies.strum_macros]
 version = "0.28"
 default-features = false
@@ -245,3 +242,5 @@ unsafe_code = "forbid"
 level = "warn"
 priority = 0
 check-cfg = ["cfg(coverage,coverage_nightly)"]
+
+[lints]

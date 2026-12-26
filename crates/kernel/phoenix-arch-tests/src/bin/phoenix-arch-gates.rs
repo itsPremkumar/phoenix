@@ -1,4 +1,8 @@
-#![expect(clippy::print_stdout, clippy::print_stderr, reason = "gate CLI reports results to the operator on stdout and stderr")]
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "gate CLI reports results to the operator on stdout and stderr"
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
@@ -238,12 +242,11 @@ fn update_baselines(
     ExitCode::SUCCESS
 }
 
-fn write_crate_index(
-    root: &std::path::Path,
-    declared: &[gates::CrateDeclaration],
-) -> bool {
+fn write_crate_index(root: &std::path::Path, declared: &[gates::CrateDeclaration]) -> bool {
     let mut out = String::from("# The crates\n\n");
-    out.push_str("Generated from `crates/OWNERS.toml` by `phoenix-arch-gates --update-baselines`.\n");
+    out.push_str(
+        "Generated from `crates/OWNERS.toml` by `phoenix-arch-gates --update-baselines`.\n",
+    );
     out.push_str("Do not edit it: the manifest is the source, and `phoenix crates` prints the\n");
     out.push_str("same thing for the running binary.\n\n");
     out.push_str("| Crate | Role | Status | Concern | Owner |\n");
@@ -355,7 +358,10 @@ fn check_baselines(
     for finding in gates::unreachable_crate_findings(&baseline, &unreachable) {
         violations.push(finding.to_string());
     }
-    let manifest = root.join("crates").join("kernel").join("phoenix-arch-tests");
+    let manifest = root
+        .join("crates")
+        .join("kernel")
+        .join("phoenix-arch-tests");
     match gates::declared_unwired(&manifest.join(gates::UNWIRED_MANIFEST)) {
         Ok(declared) => {
             for finding in gates::undeclared_unwired_findings(&unreachable, &declared) {
@@ -479,10 +485,9 @@ fn check_store_gates(
     violations: &mut Vec<String>,
 ) -> bool {
     let stores = gates::concern_store_findings(root);
-    let Ok(store_baseline) = load_baseline::<gates::StoreBaseline>(
-        &baselines.join("g18-concern-stores.json"),
-        "G18",
-    ) else {
+    let Ok(store_baseline) =
+        load_baseline::<gates::StoreBaseline>(&baselines.join("g18-concern-stores.json"), "G18")
+    else {
         return false;
     };
     let vocabularies = gates::concern_vocabulary_findings(root);

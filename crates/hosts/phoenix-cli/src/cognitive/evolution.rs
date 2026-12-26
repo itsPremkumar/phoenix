@@ -324,8 +324,8 @@ pub async fn candidates(experiment_id: &str) -> Result<()> {
         return Ok(());
     }
     println!(
-        "{:<28} {:>4} {:<12} {:>9}  {}",
-        "ID", "ITER", "STATE", "SCORE", "REASON"
+        "{:<28} {:>4} {:<12} {:>9}  REASON",
+        "ID", "ITER", "STATE", "SCORE"
     );
     for candidate in &candidates {
         println!(
@@ -694,7 +694,7 @@ pub async fn targets() -> Result<()> {
         println!("No optimisable targets were found.");
         return Ok(());
     }
-    println!("{:<12} {:<28} {}", "KIND", "NAME", "DESCRIPTION");
+    println!("{:<12} {:<28} DESCRIPTION", "KIND", "NAME");
     for entry in &found {
         println!(
             "{:<12} {:<28} {}",

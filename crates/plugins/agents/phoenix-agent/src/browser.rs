@@ -116,17 +116,17 @@ impl AgentRunner {
         tokio::spawn(async move {
             let _run_permit = run_permit;
             if let Err(error) = runner
-                .execute_turn_inner(
+                .execute_turn_inner(TurnExecution {
                     thread_id,
-                    &content,
-                    Vec::new(),
-                    None,
-                    CancellationToken::new(),
-                    None,
-                    None,
-                    Some(run_id),
-                    true,
-                )
+                    content: &content,
+                    attachments: Vec::new(),
+                    task_link: None,
+                    cancellation: CancellationToken::new(),
+                    events: None,
+                    parent_run_id: None,
+                    run_id_override: Some(run_id),
+                    run_precreated: true,
+                })
                 .await
             {
                 tracing::error!(%error, %run_id, "background thread run failed");
@@ -158,17 +158,17 @@ impl AgentRunner {
         tokio::spawn(async move {
             let _run_permit = run_permit;
             let result = runner
-                .execute_turn_inner(
+                .execute_turn_inner(TurnExecution {
                     thread_id,
-                    &content,
-                    Vec::new(),
-                    None,
-                    CancellationToken::new(),
-                    Some(events.clone()),
-                    None,
-                    Some(run_id),
-                    true,
-                )
+                    content: &content,
+                    attachments: Vec::new(),
+                    task_link: None,
+                    cancellation: CancellationToken::new(),
+                    events: Some(events.clone()),
+                    parent_run_id: None,
+                    run_id_override: Some(run_id),
+                    run_precreated: true,
+                })
                 .await;
             let terminal = match result {
                 Ok(row) => {
@@ -261,17 +261,17 @@ impl AgentRunner {
                     .await;
             }
             let result = runner
-                .execute_turn_inner(
+                .execute_turn_inner(TurnExecution {
                     thread_id,
-                    &content,
-                    Vec::new(),
-                    None,
-                    CancellationToken::new(),
-                    streaming.then(|| tx.clone()),
-                    None,
-                    Some(run_id),
-                    true,
-                )
+                    content: &content,
+                    attachments: Vec::new(),
+                    task_link: None,
+                    cancellation: CancellationToken::new(),
+                    events: streaming.then(|| tx.clone()),
+                    parent_run_id: None,
+                    run_id_override: Some(run_id),
+                    run_precreated: true,
+                })
                 .await;
             if let Ok(row) = &result {
                 runner.maybe_review_completed_turn(

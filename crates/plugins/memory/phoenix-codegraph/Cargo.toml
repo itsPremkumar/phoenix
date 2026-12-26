@@ -12,6 +12,7 @@ publish = false
 # `--no-default-features` to drop the tree-sitter runtime and all six grammars.
 default = ["tree-sitter"]
 tree-sitter = [
+    "dep:serde",
     "dep:tree-sitter",
     "dep:tree-sitter-rust",
     "dep:tree-sitter-python",
@@ -21,12 +22,10 @@ tree-sitter = [
 ]
 
 [dependencies]
-phoenix-core.workspace = true
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
 chrono.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-tracing.workspace = true
-regex.workspace = true
 
 [dependencies.tree-sitter]
 version = "0.25"
@@ -57,3 +56,5 @@ optional = true
 version = "0.23"
 default-features = false
 optional = true
+
+[lints]

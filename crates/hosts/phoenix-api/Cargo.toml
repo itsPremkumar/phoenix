@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-api"
+publish = false
 description = "HTTP/SSE transport for the Phoenix runtime"
 version.workspace = true
 edition.workspace = true
@@ -31,7 +32,6 @@ phoenix-agent.workspace = true
 phoenix-channels.workspace = true
 phoenix-link.workspace = true
 phoenix-apply-patch.workspace = true
-phoenix-a2a.workspace = true
 
 phoenix-core.workspace = true
 
@@ -210,3 +210,5 @@ path = "../../../tests/crates/phoenix-api/workforce.rs"
 
 
 
+
+[lints]

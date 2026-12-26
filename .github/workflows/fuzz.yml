@@ -1,0 +1,52 @@
+name: Fuzz smoke
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  config-parse-fuzz:
+    name: Config parse fuzz smoke (scheduled)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Install nightly Rust
+        run: |
+          rustup toolchain install nightly --profile minimal
+          rustup default nightly
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Run config_parse fuzz smoke
+        working-directory: fuzz
+        run: cargo +nightly fuzz run config_parse -- -max_total_time=30
+      - name: Upload fuzz artifacts
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fuzz-artifacts-config-parse
+          path: |
+            fuzz/artifacts/config_parse/
+            fuzz/corpus/config_parse/
+          if-no-files-found: ignore
+
+  miri-security-ub-check:
+    name: Miri undefined-behavior check on pure-Rust sanitization (scheduled)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Install nightly Rust and Miri
+        run: |
+          rustup toolchain install nightly --profile minimal --component miri rust-src
+          rustup default nightly
+      - name: Run Miri over phoenix-sanitization unit tests
+        run: cargo +nightly miri test --locked -p phoenix-sanitization -j 1

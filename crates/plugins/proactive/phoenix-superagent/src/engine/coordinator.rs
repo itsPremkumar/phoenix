@@ -107,13 +107,9 @@ enum EffectExecution {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResumeOutcome {
-    Resumed {
-        assignment_id: String,
-    },
+    Resumed { assignment_id: String },
     Queued,
-    Revoked {
-        reason: RevocationReason,
-    },
+    Revoked { reason: RevocationReason },
     NotOpen,
     AlreadyRunning,
 }
@@ -2030,9 +2026,7 @@ impl SuperagentCoordinator {
             return self.defer_effect(effects, row).await;
         };
         match outbox.get_receipt(&row.key).await {
-            Ok(None) => {
-                self.complete_effect(effects, row).await
-            }
+            Ok(None) => self.complete_effect(effects, row).await,
             Ok(Some(receipt)) => match receipt.status {
                 ReceiptStatus::Pending => {
                     info!(
@@ -2141,10 +2135,10 @@ impl SuperagentCoordinator {
 
         if let Ok(tickets) = self.repo.list_open_tickets().await {
             for ticket in tickets {
-                if ticket.stage == TicketStage::Queued {
-                    if self.slots.try_acquire_slot(&ticket.id, false).await {
-                        let _ = self.launch_assignment(&ticket.id).await;
-                    }
+                if ticket.stage == TicketStage::Queued
+                    && self.slots.try_acquire_slot(&ticket.id, false).await
+                {
+                    let _ = self.launch_assignment(&ticket.id).await;
                 }
             }
         }
@@ -2242,8 +2236,10 @@ mod tests {
         members: &[&str],
     ) -> crate::domain::policy::Policy {
         use std::collections::BTreeSet;
-        let mut policy = crate::domain::policy::Policy::default();
-        policy.accept_mode = mode;
+        let mut policy = crate::domain::policy::Policy {
+            accept_mode: mode,
+            ..crate::domain::policy::Policy::default()
+        };
         policy.allowed_members.insert(
             "github".into(),
             members

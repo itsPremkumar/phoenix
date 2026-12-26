@@ -227,7 +227,8 @@ const UNION_IDS: &str = "LET $ids = array::distinct(array::concat($lex.*.id, $ve
 const UNION_IDS_VECTOR_ONLY: &str = "LET $ids = array::distinct($vec.*.id);\n";
 
 fn hydration(graph_depth: u8) -> String {
-    let hops = format!("<->{MEMORY_RELATION_TABLE}<->{MEMORY_TABLE}").repeat(usize::from(graph_depth));
+    let hops =
+        format!("<->{MEMORY_RELATION_TABLE}<->{MEMORY_TABLE}").repeat(usize::from(graph_depth));
     format!(
         r#"LET $records = (
     SELECT
@@ -515,13 +516,28 @@ mod tests {
     fn golden_ranking_blends_vector_text_and_graph_then_truncates() {
         let envelope = RecallEnvelope {
             lexical: vec![
-                LexicalCandidate { id: "r1".into(), bm25: 1.0 },
-                LexicalCandidate { id: "r2".into(), bm25: 0.5 },
+                LexicalCandidate {
+                    id: "r1".into(),
+                    bm25: 1.0,
+                },
+                LexicalCandidate {
+                    id: "r2".into(),
+                    bm25: 0.5,
+                },
             ],
             vector: vec![
-                VectorCandidate { id: "r1".into(), distance: 0.1 },
-                VectorCandidate { id: "r2".into(), distance: 0.2 },
-                VectorCandidate { id: "r3".into(), distance: 0.15 },
+                VectorCandidate {
+                    id: "r1".into(),
+                    distance: 0.1,
+                },
+                VectorCandidate {
+                    id: "r2".into(),
+                    distance: 0.2,
+                },
+                VectorCandidate {
+                    id: "r3".into(),
+                    distance: 0.15,
+                },
             ],
             records: vec![
                 record("r1", vec![]),
@@ -534,7 +550,9 @@ mod tests {
         };
         let hits = blend(&query(3), envelope, 3);
         assert_eq!(
-            hits.iter().map(|hit| hit.record_id.as_str()).collect::<Vec<_>>(),
+            hits.iter()
+                .map(|hit| hit.record_id.as_str())
+                .collect::<Vec<_>>(),
             vec!["r1", "r2", "r3"]
         );
         assert!((hits[0].score - 0.84).abs() < 0.001, "{}", hits[0].score);
@@ -542,14 +560,24 @@ mod tests {
         assert!((hits[2].score - 0.5767).abs() < 0.001, "{}", hits[2].score);
         assert!(hits[2].graph_context.contains(&"r2".to_string()));
 
-        let truncated = blend(&query(2), RecallEnvelope {
-            lexical: vec![],
-            vector: vec![
-                VectorCandidate { id: "r1".into(), distance: 0.2 },
-                VectorCandidate { id: "r2".into(), distance: 0.2 },
-            ],
-            records: vec![record("r1", vec![]), record("r2", vec![])],
-        }, 2);
+        let truncated = blend(
+            &query(2),
+            RecallEnvelope {
+                lexical: vec![],
+                vector: vec![
+                    VectorCandidate {
+                        id: "r1".into(),
+                        distance: 0.2,
+                    },
+                    VectorCandidate {
+                        id: "r2".into(),
+                        distance: 0.2,
+                    },
+                ],
+                records: vec![record("r1", vec![]), record("r2", vec![])],
+            },
+            2,
+        );
         assert_eq!(truncated.len(), 2);
         assert_eq!(truncated[0].record_id, "r1", "ties break by record id");
     }

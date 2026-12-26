@@ -12,34 +12,78 @@ pre-commit:
       # source pins one by one on every unrelated commit.
       root: frontend
       glob: "frontend/**/*.{ts,tsx}"
-      run: bunx biome lint --write {staged_files}
+      run: bun x biome lint --write {staged_files}
     - name: oxlint
       root: frontend
       glob: "frontend/**/*.{ts,tsx}"
-      run: bunx oxlint {staged_files}
+      run: bun x oxlint {staged_files}
 
 pre-push:
-  # Serialized on purpose: the typechecker, the test suite and the
-  # architecture tools are memory-hungry, and running them at the same time
-  # exhausts the commit limit on a small host (tsc aborts with errno=1455).
+  # Serialize memory-heavy checks and stream every job's output live so long
+  # verification runs always show real-time progress instead of buffering.
   parallel: false
+  follow: true
   jobs:
-    - name: typecheck
+    - name: frontend-verification
       root: frontend
-      run: bun run typecheck
-    - name: type-aware-lint
+      # Full frontend type, lint, unit, render/property, bundle and artifact checks.
+      # Cargo remains in the dedicated isolated backend gate below.
+      run: bun run verify:pre-push
+    - name: architecture-boundaries
       root: frontend
-      # Warnings are recorded ratchet entries; this gate blocks new ERRORS.
-      run: bun run lint:types
-    - name: unit-tests
+      # Cross-domain component imports are blocking.
+      run: bun x depcruise src --config ../.dependency-cruiser.cjs --output-type err
+    - name: unused-code-inventory
       root: frontend
-      run: bun run test
-    - name: architecture
-      root: frontend
-      # Report-only until the dead-export/cycle backlog is cleared: the ratchet
-      # policy starts a new gate non-blocking and flips it to blocking at zero
-      # findings. dependency-cruiser + knip findings are still printed in full.
-      run: bunx depcruise src --config ../.dependency-cruiser.cjs --output-type err; bunx knip --no-exit-code
+      # Existing unused-export backlog is reported until its ratchet reaches zero.
+      run: bun x knip --no-exit-code
+    - name: powershell-contract-tests
+      run: powershell -NoProfile -ExecutionPolicy Bypass -File powershell/tests/Run-PowerShellTests.ps1
+    - name: powershell-static-analysis
+      run: powershell -NoProfile -ExecutionPolicy Bypass -File powershell/qa/gates/check-powershell-lint.ps1
+    - name: surrealql-static-validation
+      run: powershell -NoProfile -ExecutionPolicy Bypass -File powershell/qa/gates/check-surrealql.ps1
+    - name: endpoint-config-drift
+      run: powershell -NoProfile -ExecutionPolicy Bypass -File powershell/qa/gates/check-endpoint-drift.ps1
+    - name: secret-and-machine-path-sweep
+      run: powershell -NoProfile -ExecutionPolicy Bypass -File powershell/qa/gates/verify-hardcodes.ps1
+    - name: generated-documentation-facts
+      run: node scripts/docs/generate-facts.mjs --check
+    - name: documentation-generator-regression
+      run: node --test scripts/docs/tracked-files.test.mjs
+    - name: documentation-contracts
+      run: node scripts/docs/check-docs.mjs
+    - name: documented-environment-variables
+      run: node scripts/docs/check-env-vars.mjs --check
+    - name: actionlint-workflows
+      glob: ".github/workflows/*.yml"
+      # Pinned actionlint (config/versions.json); blocks invalid workflow YAML/expressions.
+      run: node scripts/qa/run-actionlint.mjs -color
+    - name: rust-bypass-guard
+      # Blocks unreviewed unsafe sites (including #[unsafe(...)] and static mut),
+      # lint suppressions, and compiler warning/cap/bootstrap overrides.
+      run: node scripts/qa/rust-bypass-check.mjs
+    - name: rust-integrity-ratchet
+      # Monotonic ratchet over unsafe sites and allow/expect attributes in crates/.
+      run: node scripts/integrity/check-integrity.mjs
+    - name: rust-strictness-ratchet
+      # Enforces [lints] workspace = true and #![forbid(unsafe_code)] ratchet.
+      run: node scripts/qa/rust-strictness-ratchet.mjs
+    - name: rust-dependency-policy
+      # Blocks known CVEs, yanked crates, disallowed licenses, wildcards, and unapproved sources.
+      run: cargo deny check
+    - name: frontend-dependency-audit
+      # Blocks high/critical frontend advisories in frontend/bun.lock.
+      run: node scripts/qa/bun-audit.mjs
+    - name: centralization-literals
+      # Enforces single-source endpoint and toolchain-version authorities.
+      run: node scripts/centralization/inventory-literals.mjs --check
+    - name: table-literals-ratchet
+      # Prevents new raw table-name string literals outside schema constants.
+      run: node scripts/centralization/check-table-literals.mjs --check
+    - name: db-migration-destructive-lint
+      # Blocks unreviewed DROP/REMOVE/DELETE/TRUNCATE migration statements.
+      run: node scripts/qa/db-migration-smoke.mjs --lint --migrations-dir crates/platform/storage/phoenix-storage-schema/migrations --allowlist config/db-migration-lint-allowlist.json
     - name: changed-scope-rust
       # The script consumes Git's pre-push ref list, checks the exact pushed
       # commit in a temporary worktree, and serializes Cargo/isolated DB runs.

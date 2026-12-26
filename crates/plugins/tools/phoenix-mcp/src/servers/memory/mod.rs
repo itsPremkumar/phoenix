@@ -274,7 +274,12 @@ impl MemoryServer {
         } else {
             memory_mcp_store()
                 .lock()
-                .map(|m| m.keys().filter(|p| p.starts_with(&prefix)).cloned().collect())
+                .map(|m| {
+                    m.keys()
+                        .filter(|p| p.starts_with(&prefix))
+                        .cloned()
+                        .collect()
+                })
                 .unwrap_or_default()
         };
         for path in keys {

@@ -63,7 +63,7 @@ mod tests {
     fn context() -> ChildContext {
         let run_id = phoenix_core::RunId::new();
         ChildContext {
-            run_id: run_id.clone(),
+            run_id,
             request: SpawnRequest::new("test goal"),
             spec: crate::spawn::ResolvedSpec {
                 preset_id: None,

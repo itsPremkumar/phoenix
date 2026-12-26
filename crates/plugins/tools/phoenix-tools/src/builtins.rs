@@ -216,7 +216,10 @@ mod tests {
         .expect("the bundle builds")
         .expect("the browser family has tools to offer");
         assert!(
-            bundle.tool_names().iter().any(|name| name == "browser_navigate"),
+            bundle
+                .tool_names()
+                .iter()
+                .any(|name| name == "browser_navigate"),
             "browser_navigate must be mounted: {:?}",
             bundle.tool_names()
         );
@@ -245,4 +248,3 @@ mod tests {
         assert_eq!(crate::desktop::PLUGIN_ID, "phoenix.desktop.control");
     }
 }
-

@@ -165,16 +165,14 @@ fn supervisor_config(config: &Config, program: PathBuf) -> SupervisorConfig {
             let local = config.database.surreal.path.as_deref().map(str::to_string);
             match local {
                 Some(path) => PathBuf::from(path),
-                None => PathBuf::from(
-                    config
-                        .service
-                        .store
-                        .path
-                        .trim()
-                        .is_empty()
-                        .then(|| "phoenix.surrealdb".to_string())
-                        .unwrap_or_else(|| config.service.store.path.trim().to_string()),
-                ),
+                None => {
+                    let trimmed = config.service.store.path.trim();
+                    PathBuf::from(if trimmed.is_empty() {
+                        "phoenix.surrealdb"
+                    } else {
+                        trimmed
+                    })
+                }
             }
         } else {
             PathBuf::from(&config.database.url)
@@ -387,16 +385,16 @@ fn install_binary(source: &std::path::Path, target: &std::path::Path) -> Result<
     let previous = bin_dir.join(format!("phoenix.previous{extension}"));
     if target.is_file() {
         let _ = std::fs::remove_file(&previous);
-        if let Err(error) = std::fs::rename(&target, &previous) {
+        if let Err(error) = std::fs::rename(target, &previous) {
             let _ = std::fs::remove_file(&staged);
             return Err(error).context("the previous install could not be kept for rollback");
         }
     }
-    match std::fs::rename(&staged, &target) {
+    match std::fs::rename(&staged, target) {
         Ok(()) => Ok(target.to_path_buf()),
         Err(error) => {
             if previous.is_file() {
-                let _ = std::fs::rename(&previous, &target);
+                let _ = std::fs::rename(&previous, target);
             }
             let _ = std::fs::remove_file(&staged);
             Err(error).with_context(|| {
@@ -2285,9 +2283,9 @@ mod tests {
         // must still win over it (a per-user install stays per-user).
         let mut config = Config::default();
         config.service.scope = ServiceScope::User;
-        assert_eq!(persisted_system(&config, &paths), false);
+        assert!(!persisted_system(&config, &paths));
         save_scope(&paths, ServiceScope::System).expect("save");
-        assert_eq!(persisted_system(&config, &paths), true);
+        assert!(persisted_system(&config, &paths));
     }
 
     #[test]

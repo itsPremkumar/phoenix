@@ -1,5 +1,7 @@
 use crate::cognition_engine::repo::CognitionRepo;
-use crate::cognition_engine::types::{CognitionResult, OwnerScope, SensoryEntry};
+use crate::cognition_engine::types::{
+    CognitionResult, HierarchyNodeInput, OwnerScope, SensoryEntry,
+};
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct Residency {
@@ -50,17 +52,19 @@ impl MemoryOs {
             }
             repo.insert_hierarchy_node(
                 owner,
-                1,
-                None,
-                &format!(
-                    "[spilled from sensory:{}] {}",
-                    entry.source,
-                    entry.text.trim()
-                ),
-                None,
-                None,
-                vec![format!("sensory:{}", entry.source)],
-                crate::cognition_engine::working::estimate_tokens(&entry.text),
+                HierarchyNodeInput {
+                    level: 1,
+                    parent_id: None,
+                    content: format!(
+                        "[spilled from sensory:{}] {}",
+                        entry.source,
+                        entry.text.trim()
+                    ),
+                    covers_from: None,
+                    covers_to: None,
+                    source_ids: vec![format!("sensory:{}", entry.source)],
+                    token_count: crate::cognition_engine::working::estimate_tokens(&entry.text),
+                },
             )
             .await?;
             residency.spilled += 1;

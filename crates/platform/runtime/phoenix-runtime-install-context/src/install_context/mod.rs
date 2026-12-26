@@ -123,8 +123,7 @@ impl InstallContext {
     pub fn package_manifest(&self) -> Option<CodexPackageManifest> {
         let package_layout = self.package_layout.as_ref()?;
         let manifest =
-            std::fs::read_to_string(package_layout.package.join(PACKAGE_METADATA_FILENAME))
-                .ok()?;
+            std::fs::read_to_string(package_layout.package.join(PACKAGE_METADATA_FILENAME)).ok()?;
         serde_json::from_str(&manifest).ok()
     }
 
@@ -178,12 +177,10 @@ impl InstallContext {
             }
         }
 
-        current_exe
-            .and_then(Path::parent)
-            .map_or_else(
-                || PathBuf::from(CODE_MODE_HOST_EXECUTABLE_NAME),
-                |parent| parent.join(CODE_MODE_HOST_EXECUTABLE_NAME),
-            )
+        current_exe.and_then(Path::parent).map_or_else(
+            || PathBuf::from(CODE_MODE_HOST_EXECUTABLE_NAME),
+            |parent| parent.join(CODE_MODE_HOST_EXECUTABLE_NAME),
+        )
     }
 
     pub fn bundled_resource(&self, file_name: impl AsRef<Path>) -> Option<AbsolutePathBuf> {
@@ -218,7 +215,10 @@ impl CodexPackageLayout {
         #[cfg(windows)]
         if let Ok(contents) = std::fs::read(exe_dir.join(PACKAGE_METADATA_FILENAME)) {
             if let Ok(metadata) = serde_json::from_slice::<serde_json::Value>(&contents) {
-                if metadata.get("layoutVersion").and_then(serde_json::Value::as_u64) == Some(1)
+                if metadata
+                    .get("layoutVersion")
+                    .and_then(serde_json::Value::as_u64)
+                    == Some(1)
                     && metadata
                         .get("entrypoint")
                         .and_then(serde_json::Value::as_str)

@@ -7,9 +7,10 @@ use super::{
 
 pub const RECONCILIATION_FANOUT: usize = 32;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReconcileMode {
+    #[default]
     Committed,
     Skipped,
     Superseded,
@@ -24,12 +25,6 @@ impl ReconcileMode {
             ReconcileMode::Superseded => "superseded",
             ReconcileMode::Uncertainty => "uncertainty",
         }
-    }
-}
-
-impl Default for ReconcileMode {
-    fn default() -> Self {
-        ReconcileMode::Committed
     }
 }
 

@@ -10,7 +10,7 @@ fn model_validation_scales_with_a_large_catalog() -> Result<(), Box<dyn std::err
     let mut config = Config::default();
     // Validation requires a configured store, but this pure-logic benchmark
     // does not connect to it or open an embedded database.
-    config.database.surreal.endpoint = Some("ws://127.0.0.1:8000".to_owned());
+    config.database.surreal.endpoint = Some(phoenix_config::ports::surreal_endpoint());
     config.providers.push(ProviderConfig {
         id: "bench-provider".to_owned(),
         ..ProviderConfig::default()

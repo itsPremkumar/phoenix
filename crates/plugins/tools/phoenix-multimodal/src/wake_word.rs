@@ -162,7 +162,7 @@ impl WakeWordSession {
         if pcm.is_empty() {
             return Err(InvalidFrame::new("empty frame is not valid PCM16 audio"));
         }
-        if pcm.len() % 2 != 0 {
+        if !pcm.len().is_multiple_of(2) {
             return Err(InvalidFrame::new(format!(
                 "odd-length frame ({} bytes) is not PCM16 (2 bytes/sample)",
                 pcm.len()
@@ -220,7 +220,7 @@ pub async fn score_frame(config: &WakeWordConfig, pcm: &[u8]) -> Result<f64, Str
     else {
         return Err("no wake-word scorer endpoint is configured".into());
     };
-    if pcm.is_empty() || pcm.len() % 2 != 0 {
+    if pcm.is_empty() || !pcm.len().is_multiple_of(2) {
         return Err("the scored frame must be non-empty PCM16".into());
     }
     let client = reqwest::Client::builder()
@@ -353,6 +353,6 @@ mod tests {
         let FrameEvent::Score { score } = clamped else {
             panic!("42.0 must clamp to 1.0 which crosses the threshold only as a wake");
         };
-        assert!(score >= 0.0 && score <= 1.0);
+        assert!((0.0..=1.0).contains(&score));
     }
 }

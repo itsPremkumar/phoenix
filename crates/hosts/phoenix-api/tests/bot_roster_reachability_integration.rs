@@ -36,14 +36,16 @@ struct Fixture {
 async fn external_app(auth: bool) -> Fixture {
     use phoenix_storage_surrealdb::config::DatabaseSettings;
 
-    let mut settings = DatabaseSettings::default();
-    settings.namespace = "phoenix_test".into();
-    settings.database = format!("api_bot_roster_reach_{}", uuid::Uuid::new_v4().simple());
+    let mut settings = DatabaseSettings {
+        namespace: "phoenix_test".into(),
+        database: format!("api_bot_roster_reach_{}", uuid::Uuid::new_v4().simple()),
+        ..Default::default()
+    };
     if settings.endpoint.is_none() && settings.path.is_none() {
         settings.endpoint = std::env::var("PHOENIX_SURREAL_ENDPOINT").ok();
         if settings.endpoint.is_none() {
-            let endpoints =
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/endpoints.json");
+            let endpoints = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../config/endpoints.json");
             if let Ok(content) = std::fs::read_to_string(endpoints) {
                 let value: Value =
                     serde_json::from_str(&content).expect("endpoints config is valid JSON");
@@ -174,7 +176,10 @@ async fn login_cookie(app: &Router, email: &str) -> String {
 
 async fn user_id(app: &Router, cookie: &str) -> String {
     let me = json(request(app, "GET", "/api/v1/auth/me", None, Some(cookie)).await).await;
-    me["id"].as_str().expect("the session names its user").to_owned()
+    me["id"]
+        .as_str()
+        .expect("the session names its user")
+        .to_owned()
 }
 
 async fn cleanup(fixture: Fixture) {
@@ -224,7 +229,9 @@ async fn roster_is_served_at_the_frontend_path_with_the_snapshot_and_legacy_rows
         "hidden_count is reported: {body}"
     );
     assert!(body["sections"].is_array(), "sections are reported: {body}");
-    let agents = body["agents"].as_array().expect("the snapshot lists agents");
+    let agents = body["agents"]
+        .as_array()
+        .expect("the snapshot lists agents");
     assert!(
         agents
             .iter()
@@ -233,7 +240,9 @@ async fn roster_is_served_at_the_frontend_path_with_the_snapshot_and_legacy_rows
     );
 
     // The legacy projection `frontend/src/lib/bots.ts::fetchBotRoster` reads.
-    let legacy = body["bots"].as_array().expect("the legacy projection is kept");
+    let legacy = body["bots"]
+        .as_array()
+        .expect("the legacy projection is kept");
     assert!(
         legacy
             .iter()

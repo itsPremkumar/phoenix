@@ -109,9 +109,7 @@ pub fn registered_test_paths(repo_root: &Path) -> Result<BTreeSet<String>, GateE
             let Some(path) = test.path else {
                 continue;
             };
-            registered.insert(normalize_relative(
-                &Path::new(&member.path).join(path),
-            ));
+            registered.insert(normalize_relative(&Path::new(&member.path).join(path)));
         }
     }
     Ok(registered)

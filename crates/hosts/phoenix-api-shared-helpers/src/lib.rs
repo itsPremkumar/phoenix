@@ -1,6 +1,11 @@
 #![forbid(unsafe_code)]
 //! Shared route helpers extracted from phoenix-api so route crates can depend
 //! on them without a cycle.
+//!
+//! Additive error-profile seam is re-exported by the kernel glob below; the
+//! obsolete `ErrorField` / `ResponseProfile` experiment is replaced by the
+//! single canonical `ErrorProfile` / `map_error_with` / `unavailable_with`.
+//! The full parity helper set stays available under `parity_helpers::*`.
 
 // resolve_owner is intentionally NOT defined here: the glob re-export
 // of phoenix-api-kernel below carries the canonical implementation
@@ -8,11 +13,6 @@
 pub use phoenix_api_kernel::*;
 
 pub mod parity_helpers;
-
-/// Additive error-profile seam is re-exported by the kernel glob above; the
-/// obsolete `ErrorField` / `ResponseProfile` experiment is replaced by the
-/// single canonical `ErrorProfile` / `map_error_with` / `unavailable_with`.
-/// The full parity helper set stays available under `parity_helpers::*`.
 
 /// Shared read-only permission check used by enterprise/parity route modules.
 pub fn require_workflows_read(
@@ -156,9 +156,7 @@ mod parity_reexport_contract_tests {
             kernel_require_state,
             kernel_required_str,
             |message: &str| kernel_unavailable(message),
-            |profile: KernelErrorProfile, message: &str| {
-                kernel_unavailable_with(profile, message)
-            },
+            |profile: KernelErrorProfile, message: &str| kernel_unavailable_with(profile, message),
             |message: &str| kernel_unprocessable(message),
             kernel_validate_credential_reference,
         );

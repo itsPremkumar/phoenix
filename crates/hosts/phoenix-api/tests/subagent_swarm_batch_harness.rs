@@ -8,13 +8,11 @@
 
 use axum::http::StatusCode;
 use axum::Router;
-use phoenix_storage_surrealdb::{
-    BatchRepository, BotRepository, SurrealRepositories, SwarmRepository, LOCAL_OWNER_SCOPE,
-};
+use phoenix_storage_surrealdb::{SurrealRepositories, LOCAL_OWNER_SCOPE};
 use serde_json::json;
 
 mod support {
-    include!("support/request_simple.rs");
+    include!("support/request_simple_with_principal.rs");
     include!("support/json.rs");
 }
 
@@ -202,10 +200,11 @@ async fn two_bots_one_swarm_one_batch_round_trip_against_the_isolated_store() {
         .await
         .expect("list swarm members");
     assert_eq!(members.len(), 2);
-    let member_ids: std::collections::HashSet<&str> =
-        members.iter().map(|member| member.bot_id.as_str()).collect();
-    let created_ids: std::collections::HashSet<&str> =
-        bot_ids.iter().map(String::as_str).collect();
+    let member_ids: std::collections::HashSet<&str> = members
+        .iter()
+        .map(|member| member.bot_id.as_str())
+        .collect();
+    let created_ids: std::collections::HashSet<&str> = bot_ids.iter().map(String::as_str).collect();
     assert_eq!(member_ids, created_ids);
 
     let batch_rows = repositories
@@ -244,10 +243,7 @@ async fn two_bots_one_swarm_one_batch_round_trip_against_the_isolated_store() {
 
     // -- owner scope: another owner sees nothing ---------------------------
     let other = repositories.scoped_to("other-owner");
-    assert_eq!(
-        other.bots.count_bots().await.expect("count other bots"),
-        0
-    );
+    assert_eq!(other.bots.count_bots().await.expect("count other bots"), 0);
     assert!(other
         .swarms
         .list_swarms(None, None, 10)

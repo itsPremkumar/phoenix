@@ -36,3 +36,5 @@ phoenix-vitals.workspace = true
 phoenix-voice.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tower.workspace = true
+
+[lints]

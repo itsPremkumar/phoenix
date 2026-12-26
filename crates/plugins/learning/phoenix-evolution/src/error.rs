@@ -29,7 +29,9 @@ pub enum EvolutionError {
     #[error("invalid evolution state transition: {0}")]
     InvalidTransition(String),
 
-    #[error("stale evolution baseline: version {expected} was expected, but version {actual} is live")]
+    #[error(
+        "stale evolution baseline: version {expected} was expected, but version {actual} is live"
+    )]
     StaleBaseline { expected: i64, actual: i64 },
 
     #[error("evolution decision conflict: {0}")]

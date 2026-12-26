@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-pipeline"
+publish = false
 description = "Hook pipeline for the Phoenix agent runtime: model, tool and lifecycle hooks"
 version.workspace = true
 edition.workspace = true
@@ -19,3 +20,5 @@ tracing.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]

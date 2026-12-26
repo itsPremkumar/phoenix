@@ -415,7 +415,7 @@ impl EvolutionRegistry {
 
     /// Approves a candidate only after its own run's evidence has been
     /// checked: stored digest, finite quality, acceptance report and the
-    /// constraints the run evaluated under (see [`PromotionEvidence`]).
+    /// constraints the run evaluated under (see `PromotionEvidence`).
     pub async fn approve(&self, id: &str) -> Result<(), RegistryError> {
         let _guard = self.gate.lock().await;
         let candidate = self

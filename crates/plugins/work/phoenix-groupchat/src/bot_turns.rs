@@ -46,7 +46,7 @@ pub const SYSTEM_NOTICE_KINDS: &[&str] = &["system_ack", "system_notice", "bot_t
 
 /// Whether a stored room row kind is a system notice rather than a message.
 pub fn is_system_notice(kind: &str) -> bool {
-    SYSTEM_NOTICE_KINDS.iter().any(|notice| *notice == kind)
+    SYSTEM_NOTICE_KINDS.contains(&kind)
 }
 
 /// Whether the message explicitly asks to share with every active member.
@@ -364,9 +364,11 @@ impl BotTurn {
         };
         let project_context = match body.get("project_context") {
             None | Some(Value::Null) => None,
-            Some(value) => Some(serde_json::from_value::<ProjectContext>(value.clone()).map_err(
-                |error| format!("bot turn record has a malformed `project_context`: {error}"),
-            )?),
+            Some(value) => Some(
+                serde_json::from_value::<ProjectContext>(value.clone()).map_err(|error| {
+                    format!("bot turn record has a malformed `project_context`: {error}")
+                })?,
+            ),
         };
         Ok(Some(Self {
             group_id: required("group_id")?,
@@ -614,7 +616,10 @@ mod tests {
     fn a_system_ack_never_spawns_turns() {
         let ack = "@operator Acknowledged by @architect. Inspecting group context in #general and standing by.";
         let plan = plan_bot_turns("{}", "system", ack, &members(&["architect"]));
-        assert!(plan.is_empty(), "an ACK is a notice, not a mention: {plan:?}");
+        assert!(
+            plan.is_empty(),
+            "an ACK is a notice, not a mention: {plan:?}"
+        );
         assert_eq!(plan.suppressed, Some(TurnSuppression::NonHumanSender));
     }
 
@@ -689,8 +694,7 @@ mod tests {
     #[test]
     fn share_all_respects_room_mode_and_human_sender() {
         let room = members(&["a"]);
-        let parallel =
-            json!({ "phoenix_group_chat": { "mode": "parallel" } }).to_string();
+        let parallel = json!({ "phoenix_group_chat": { "mode": "parallel" } }).to_string();
         let plan = plan_bot_turns(&parallel, "operator", "@all hi", &room);
         assert!(plan.is_empty());
         assert_eq!(plan.suppressed, Some(TurnSuppression::NotMentionMode));
@@ -704,7 +708,6 @@ mod tests {
         assert!(plan.is_empty());
         assert_eq!(plan.suppressed, Some(TurnSuppression::NoActiveMembers));
     }
-
 
     #[test]
     fn a_turn_record_round_trips_and_duplicates_share_an_id() {
@@ -814,7 +817,9 @@ mod tests {
             share_all: true,
             project_context: Some(context.clone()),
         };
-        let parsed = BotTurn::from_body(&turn.body()).expect("body parses").expect("a bot turn");
+        let parsed = BotTurn::from_body(&turn.body())
+            .expect("body parses")
+            .expect("a bot turn");
         assert_eq!(parsed, turn);
         assert!(parsed.share_all);
         assert_eq!(parsed.project_context, Some(context.clone()));
@@ -823,10 +828,12 @@ mod tests {
         assert!(prompt.contains("alice"));
         assert!(prompt.contains("Fix login"));
         assert!(prompt.contains("ship it"));
-        let without =
-            bot_turn_prompt_with_context("general", "architect", "operator", "hi", None);
+        let without = bot_turn_prompt_with_context("general", "architect", "operator", "hi", None);
         assert!(!without.contains("Project:"));
-        assert_eq!(without, bot_turn_prompt("general", "architect", "operator", "hi"));
+        assert_eq!(
+            without,
+            bot_turn_prompt("general", "architect", "operator", "hi")
+        );
     }
 
     #[test]
@@ -846,7 +853,6 @@ mod tests {
         let error = BotTurn::from_body(&body).expect_err("a malformed context must be reported");
         assert!(error.contains("project_context"), "{error}");
     }
-
 
     #[test]
     fn outcomes_report_their_terminal_state() {

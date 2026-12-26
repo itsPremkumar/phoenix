@@ -63,7 +63,9 @@ pub enum FreeRouterUnavailable {
         count: usize,
         retry_after_seconds: f64,
     },
-    ModelNotOffered { model: String },
+    ModelNotOffered {
+        model: String,
+    },
     NoDiscovery,
 }
 
@@ -943,8 +945,10 @@ mod tests {
         };
         b.models = vec!["bm".to_string()];
         state.providers.insert("b".to_string(), b);
-        let mut c = FreeProviderState::default();
-        c.models = vec!["cm".to_string()];
+        let c = FreeProviderState {
+            models: vec!["cm".to_string()],
+            ..Default::default()
+        };
         state.providers.insert("c".to_string(), c);
         let order = order(&["a", "b", "c"]);
         let pairs = state
@@ -993,8 +997,10 @@ mod tests {
     #[test]
     fn a_targeted_model_prefix_selects_the_provider() {
         let mut state = FreeRouterState::default();
-        let mut a = FreeProviderState::default();
-        a.models = vec!["am".to_string(), "am2".to_string()];
+        let a = FreeProviderState {
+            models: vec!["am".to_string(), "am2".to_string()],
+            ..Default::default()
+        };
         state.providers.insert("a".to_string(), a);
         let order = order(&["a"]);
         let pairs = state
@@ -1055,13 +1061,20 @@ auth_type = "api_key"
     #[test]
     fn an_unset_key_is_not_a_keyless_declaration() {
         let gateways = keyless_gateways(
-            vec![provider("keyed"), provider("keyless"), provider("unprofiled")],
+            vec![
+                provider("keyed"),
+                provider("keyless"),
+                provider("unprofiled"),
+            ],
             &profiles(),
             [],
         );
         assert_eq!(
             gateways,
-            vec![("keyless".to_string(), "https://keyless.example/v1".to_string())],
+            vec![(
+                "keyless".to_string(),
+                "https://keyless.example/v1".to_string()
+            )],
             "only the declared keyless provider may be offered to the free router"
         );
     }
@@ -1072,15 +1085,27 @@ auth_type = "api_key"
             vec![provider("keyless")],
             &profiles(),
             [
-                ("keyless".to_string(), "https://keyless.example/v1".to_string()),
-                ("vireonix".to_string(), "https://vireonix.example/v1".to_string()),
+                (
+                    "keyless".to_string(),
+                    "https://keyless.example/v1".to_string(),
+                ),
+                (
+                    "vireonix".to_string(),
+                    "https://vireonix.example/v1".to_string(),
+                ),
             ],
         );
         assert_eq!(
             gateways,
             vec![
-                ("keyless".to_string(), "https://keyless.example/v1".to_string()),
-                ("vireonix".to_string(), "https://vireonix.example/v1".to_string()),
+                (
+                    "keyless".to_string(),
+                    "https://keyless.example/v1".to_string()
+                ),
+                (
+                    "vireonix".to_string(),
+                    "https://vireonix.example/v1".to_string()
+                ),
             ]
         );
     }

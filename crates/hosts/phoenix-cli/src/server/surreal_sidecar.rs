@@ -401,20 +401,19 @@ pub async fn start(
             remove_pid_marker_async(&marker, pid).await;
             return Err(format!("SurrealDB exited before it became ready ({status}); check that its data directory is not already open by another Phoenix process").into());
         }
-        match tokio::time::timeout(Duration::from_millis(200), TcpStream::connect(address)).await {
-            Ok(Ok(mut stream)) => {
-                // An accepted socket only proves the listener is open. While
-                // the datastore is still opening (WAL replay, startup
-                // operations) `/ready` answers 503, so keep waiting for it.
-                if probe_ready(&mut stream, address).await {
-                    tracing::debug!(
-                        sidecar_listen_ms = readiness_started.elapsed().as_millis() as u64,
-                        "managed SurrealDB is ready"
-                    );
-                    break;
-                }
+        if let Ok(Ok(mut stream)) =
+            tokio::time::timeout(Duration::from_millis(200), TcpStream::connect(address)).await
+        {
+            // An accepted socket only proves the listener is open. While
+            // the datastore is still opening (WAL replay, startup
+            // operations) `/ready` answers 503, so keep waiting for it.
+            if probe_ready(&mut stream, address).await {
+                tracing::debug!(
+                    sidecar_listen_ms = readiness_started.elapsed().as_millis() as u64,
+                    "managed SurrealDB is ready"
+                );
+                break;
             }
-            Ok(Err(_)) | Err(_) => {}
         }
         if Instant::now() >= deadline {
             if let Err(error) = child.kill().await {

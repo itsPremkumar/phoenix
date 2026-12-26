@@ -302,7 +302,9 @@ mod tests {
 
         let restored = manager.restore_session("s1").await;
         assert_eq!(
-            restored.as_ref().map(|snapshot| snapshot.session_id.as_str()),
+            restored
+                .as_ref()
+                .map(|snapshot| snapshot.session_id.as_str()),
             Some("s1")
         );
         assert!(
@@ -317,7 +319,9 @@ mod tests {
     async fn the_entry_cap_evicts_the_oldest_snapshot() {
         let (manager, _) = manager(limits(2, usize::MAX, Duration::from_secs(60)));
         for session_id in ["s1", "s2", "s3"] {
-            manager.capture_snapshot(snapshot(session_id, "notes")).await;
+            manager
+                .capture_snapshot(snapshot(session_id, "notes"))
+                .await;
         }
 
         assert_eq!(manager.len().await, 2);

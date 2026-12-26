@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-multimodal"
+publish = false
 description = "Vision, OCR, audio, and wake-word tool plugin for Phoenix"
 version.workspace = true
 edition.workspace = true
@@ -30,3 +31,5 @@ uuid.workspace = true
 phoenix-config.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]

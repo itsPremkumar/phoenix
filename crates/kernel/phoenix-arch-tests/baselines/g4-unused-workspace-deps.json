@@ -4,9 +4,7 @@
       "phoenix-core"
     ],
     "phoenix-acp": [],
-    "phoenix-agent": [
-      "phoenix-pipeline"
-    ],
+    "phoenix-agent": [],
     "phoenix-agent-ai": [
       "phoenix-agent-types"
     ],
@@ -17,12 +15,9 @@
     "phoenix-agent-types": [],
     "phoenix-ai-oauth": [],
     "phoenix-ai-providers": [],
-    "phoenix-ai-types": [
-      "phoenix-provider-types"
-    ],
+    "phoenix-ai-types": [],
     "phoenix-ai-utils": [],
     "phoenix-api": [
-      "phoenix-a2a",
       "phoenix-apply-patch",
       "phoenix-bot",
       "phoenix-browser",
@@ -48,12 +43,7 @@
     "phoenix-api-governance": [],
     "phoenix-api-kernel": [],
     "phoenix-api-parity-completion": [],
-    "phoenix-api-parity-peer": [
-      "phoenix-api-kernel"
-    ],
-    "phoenix-bash": [
-      "phoenix-core"
-    ],
+    "phoenix-api-parity-peer": [],
     "phoenix-bot": [
       "phoenix-kanban",
       "phoenix-proactive"
@@ -67,41 +57,32 @@
       "phoenix-hooks"
     ],
     "phoenix-code-mode": [],
-    "phoenix-codegraph": [
-      "phoenix-core"
-    ],
     "phoenix-company": [],
     "phoenix-company-workspace": [],
-    "phoenix-computer": [
-      "phoenix-core"
-    ],
+    "phoenix-computer-use": [],
     "phoenix-config": [],
     "phoenix-context-management": [],
+    "phoenix-core": [],
     "phoenix-decisions": [],
+    "phoenix-desktop-control": [],
+    "phoenix-desktop-hud": [],
+    "phoenix-desktop-native": [],
     "phoenix-documents": [],
-    "phoenix-environments": [
-      "phoenix-core"
-    ],
     "phoenix-evals": [
-      "phoenix-core"
-    ],
-    "phoenix-events": [
       "phoenix-core"
     ],
     "phoenix-evolution": [],
     "phoenix-filesystem": [],
     "phoenix-fleet": [
-      "phoenix-core",
-      "phoenix-storage-surrealdb"
+      "phoenix-core"
     ],
     "phoenix-goal-engine": [],
     "phoenix-goals-core": [],
-    "phoenix-governance": [
-      "phoenix-storage-surrealdb"
-    ],
+    "phoenix-governance": [],
     "phoenix-graph-engine": [
       "phoenix-unified-exec"
     ],
+    "phoenix-grounding": [],
     "phoenix-groupchat": [],
     "phoenix-harness": [
       "phoenix-skills"
@@ -110,7 +91,6 @@
     "phoenix-journal": [],
     "phoenix-kanban": [],
     "phoenix-learning": [
-      "phoenix-config",
       "phoenix-core"
     ],
     "phoenix-link": [],
@@ -149,21 +129,14 @@
     "phoenix-memory-support": [
       "phoenix-config",
       "phoenix-models",
-      "phoenix-plugin-sdk",
       "phoenix-security"
     ],
     "phoenix-memory-types": [],
     "phoenix-messages": [],
     "phoenix-model-providers": [
-      "phoenix-agent-ai",
-      "phoenix-agent-types",
-      "phoenix-config",
       "phoenix-core",
-      "phoenix-observability",
       "phoenix-plugin-sdk",
-      "phoenix-security",
-      "phoenix-storage-surrealdb",
-      "phoenix-utils"
+      "phoenix-storage-surrealdb"
     ],
     "phoenix-models": [
       "phoenix-provider-types"
@@ -176,45 +149,27 @@
     "phoenix-orchestrator": [
       "phoenix-runtime"
     ],
-    "phoenix-outbound-proxy": [
-      "phoenix-core"
-    ],
     "phoenix-pipeline": [],
     "phoenix-plugin-sdk": [],
     "phoenix-plugins": [],
-    "phoenix-proactive": [
-      "phoenix-config"
-    ],
+    "phoenix-proactive": [],
     "phoenix-projects": [],
     "phoenix-provider-formats": [],
     "phoenix-provider-types": [],
-    "phoenix-python": [
-      "phoenix-core"
-    ],
     "phoenix-recipes": [
       "phoenix-core"
     ],
     "phoenix-research": [],
     "phoenix-runtime": [
-      "phoenix-config",
-      "phoenix-core",
-      "phoenix-observability",
-      "phoenix-security"
+      "phoenix-core"
     ],
     "phoenix-runtime-install-context": [],
     "phoenix-sandbox": [],
-    "phoenix-sandbox-proxy": [
-      "phoenix-core",
-      "phoenix-security"
-    ],
     "phoenix-sanitization": [],
     "phoenix-scheduler": [],
     "phoenix-scheduler-cron": [],
     "phoenix-security": [],
     "phoenix-session-format": [],
-    "phoenix-skills": [
-      "phoenix-core"
-    ],
     "phoenix-storage-artifacts": [],
     "phoenix-storage-attachments": [],
     "phoenix-storage-backup": [],
@@ -227,8 +182,6 @@
     "phoenix-storage-continuity": [
       "phoenix-core",
       "phoenix-security",
-      "phoenix-storage-core-repos",
-      "phoenix-storage-persistence",
       "phoenix-storage-records",
       "phoenix-storage-schema",
       "phoenix-surreal-engine"
@@ -237,16 +190,13 @@
       "phoenix-plugin-sdk"
     ],
     "phoenix-storage-core-repos": [
-      "phoenix-security",
-      "phoenix-storage-records",
-      "phoenix-storage-schema",
-      "phoenix-surreal-engine"
+      "phoenix-storage-schema"
     ],
+    "phoenix-storage-desktop-repos": [],
     "phoenix-storage-evolution-repos": [
       "phoenix-security",
       "phoenix-storage-records",
-      "phoenix-storage-schema",
-      "phoenix-surreal-engine"
+      "phoenix-storage-schema"
     ],
     "phoenix-storage-facade": [],
     "phoenix-storage-governance-repos": [
@@ -268,19 +218,14 @@
       "phoenix-surreal-engine"
     ],
     "phoenix-storage-misc-repos": [
-      "phoenix-security",
-      "phoenix-storage-live",
       "phoenix-storage-records",
-      "phoenix-storage-schema",
-      "phoenix-surreal-engine"
+      "phoenix-storage-schema"
     ],
     "phoenix-storage-persistence": [
       "phoenix-core",
       "phoenix-security",
-      "phoenix-storage-core-repos",
       "phoenix-storage-records",
-      "phoenix-storage-schema",
-      "phoenix-surreal-engine"
+      "phoenix-storage-schema"
     ],
     "phoenix-storage-records": [],
     "phoenix-storage-surrealdb": [
@@ -296,8 +241,7 @@
     "phoenix-storage-work-repos": [
       "phoenix-security",
       "phoenix-storage-records",
-      "phoenix-storage-schema",
-      "phoenix-surreal-engine"
+      "phoenix-storage-schema"
     ],
     "phoenix-subagents": [],
     "phoenix-superagent": [],
@@ -308,10 +252,7 @@
       "phoenix-security"
     ],
     "phoenix-ticket-worker": [],
-    "phoenix-tools": [
-      "phoenix-config",
-      "phoenix-python"
-    ],
+    "phoenix-tools": [],
     "phoenix-tui": [
       "phoenix-agent-types",
       "phoenix-usage-types"
@@ -323,6 +264,7 @@
     "phoenix-utils": [
       "phoenix-core"
     ],
+    "phoenix-verification": [],
     "phoenix-vitals": [
       "phoenix-core"
     ],

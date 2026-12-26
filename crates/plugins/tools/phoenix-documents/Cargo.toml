@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-documents"
+publish = false
 description = "Document parsing and generation: thirteen input formats, four output formats"
 version.workspace = true
 edition.workspace = true
@@ -35,10 +36,6 @@ optional = true
 
 [dependencies.quick-xml]
 version = "0.42"
-default-features = false
-
-[dependencies.csv]
-version = "1"
 default-features = false
 
 [dependencies.pdf-extract]

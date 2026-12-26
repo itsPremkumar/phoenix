@@ -10,9 +10,7 @@ pub const HUMAN_LANE_SLOTS: usize = 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SlotKind {
     Launch,
-    Wake {
-        by_person: bool,
-    },
+    Wake { by_person: bool },
 }
 
 impl fmt::Display for SlotKind {

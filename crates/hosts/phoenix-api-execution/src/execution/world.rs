@@ -69,6 +69,8 @@ async fn world(ScopedAppState(state): ScopedAppState, Query(query): Query<WorldQ
             }))
             .into_response()
         }
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+        }
     }
 }

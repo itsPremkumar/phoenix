@@ -226,11 +226,15 @@ fn render_task_scheduler(spec: &ServiceSpec) -> Registration {
         "schtasks /Create /TN \"{}\" /TR \"{}\" /SC ONLOGON /RL LIMITED /F\n",
         spec.label, task_command
     ));
-    contents.push_str("\n");
+    contents.push('\n');
     contents.push_str("The scheduled task starts the supervisor at every logon.\n");
-    contents.push_str("PREREQUISITE: this user-scope task needs an interactive logon; after a reboot\n");
+    contents.push_str(
+        "PREREQUISITE: this user-scope task needs an interactive logon; after a reboot\n",
+    );
     contents.push_str("Phoenix stays down until someone logs on. Install with --system (or set\n");
-    contents.push_str("service.scope = \"system\") for a session-0 ONSTART task that needs no login.\n");
+    contents.push_str(
+        "service.scope = \"system\") for a session-0 ONSTART task that needs no login.\n",
+    );
     contents.push_str("To start it now:\n");
     contents.push_str(&format!("schtasks /Run /TN \"{}\"\n", spec.label));
     contents.push_str("\nTo remove it:\n");
@@ -255,7 +259,7 @@ fn render_task_scheduler_onstart(spec: &ServiceSpec) -> Registration {
         "schtasks /Create /TN \"{}\" /TR \"{}\" /SC ONSTART /RU SYSTEM /RL HIGHEST /F\n",
         spec.label, task_command
     ));
-    contents.push_str("\n");
+    contents.push('\n');
     contents.push_str("The task starts the supervisor at boot in session 0 as SYSTEM;\n");
     contents.push_str("no interactive logon is required. The tray is a separate, per-user\n");
     contents.push_str("registration and is optional for headless operation.\n");
@@ -359,7 +363,7 @@ pub fn render_task_scheduler_watchdog_for(spec: &ServiceSpec) -> Registration {
         "schtasks /Create /TN \"{}\" /TR \"{}\" /SC MINUTE /MO 1 {} /F\n",
         spec.label, task_command, privileges
     ));
-    contents.push_str("\n");
+    contents.push('\n');
     contents.push_str("The scheduled task runs one watchdog pass every minute.\n");
     contents.push_str("Each pass restarts the supervisor or the tray if it died,\n");
     contents.push_str("and stands down while a stop request is on file.\n");
@@ -546,7 +550,8 @@ mod tests {
 
     #[test]
     fn the_user_task_states_its_interactive_logon_prerequisite() {
-        let registration = render_task_scheduler(&spec(vec!["service", "run"], "com.phoenix.agent"));
+        let registration =
+            render_task_scheduler(&spec(vec!["service", "run"], "com.phoenix.agent"));
         assert!(
             registration.contents.contains("ONLOGON"),
             "the user task still uses ONLOGON: {}",

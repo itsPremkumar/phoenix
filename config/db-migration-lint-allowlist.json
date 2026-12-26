@@ -1,0 +1,47 @@
+{
+  "description": "Reviewed allowlist for existing destructive SurrealDB migration statements. New destructive statements must NOT be added here without review; prefer additive migrations. Remove entries when migrations are squashed/rebaselined.",
+  "allow": [
+    {
+      "file": "0024_durability.surql",
+      "rule": "REMOVE_INDEX",
+      "reason": "Legacy cleanup: removes obsolete audit_event_source index during durability migration; reviewed as intentional schema evolution.",
+      "reviewed_on": "2026-12-24",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "file": "0107_index_cleanup.surql",
+      "rule": "REMOVE_INDEX",
+      "reason": "Intentional index cleanup/removal of superseded indexes; reviewed as part of index optimization sweep.",
+      "reviewed_on": "2026-12-24",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "file": "0108_index_gap_fill.surql",
+      "rule": "REMOVE_INDEX",
+      "reason": "Replaces phoenix_group_name index during gap-fill migration; reviewed as intentional index redefinition.",
+      "reviewed_on": "2026-12-24",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "file": "0110_schema_typing.surql",
+      "rule": "REMOVE_INDEX",
+      "reason": "Removes old evolution_experiment indexes before typed-schema redefinition; reviewed as intentional.",
+      "reviewed_on": "2026-12-24",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "file": "0118_plan_revision_unique.surql",
+      "rule": "REMOVE_INDEX",
+      "reason": "Removes non-unique plan_revision_goal index to replace with unique constraint; reviewed as intentional.",
+      "reviewed_on": "2026-12-24",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "file": "0121_remove_unused_computed_fields.surql",
+      "rule": "REMOVE_FIELD",
+      "reason": "Intentional removal of unused computed fields (is_currently_valid, live_recency, evidence_count); reviewed and confirmed unused.",
+      "reviewed_on": "2026-12-24",
+      "expires_on": "2027-06-30"
+    }
+  ]
+}

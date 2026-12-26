@@ -1,0 +1,11 @@
+# Gitleaks config. Do not add broad allowlists. Every allowlist entry must be reviewed and justified.
+title = "Phoenix gitleaks config"
+
+[extend]
+# Use default gitleaks rules.
+
+[allowlist]
+description = "Reviewed false positives only; keep empty unless a real false positive is documented."
+paths = []
+regexes = []
+stopwords = []

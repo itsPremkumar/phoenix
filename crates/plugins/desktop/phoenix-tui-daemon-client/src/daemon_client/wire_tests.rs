@@ -224,7 +224,9 @@ fn snapshot_frames_carry_their_identifiers() {
         "index": 2,
         "messages": [message()],
     })) {
-        Some(DaemonClientEvent::SnapshotChunk { index, messages, .. }) => {
+        Some(DaemonClientEvent::SnapshotChunk {
+            index, messages, ..
+        }) => {
             assert_eq!(index, 2);
             assert_eq!(messages.len(), 1);
         }

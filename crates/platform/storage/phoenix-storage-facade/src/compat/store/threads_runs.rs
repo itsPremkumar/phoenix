@@ -689,9 +689,12 @@ impl Store {
 
     pub async fn list_thread_branches(
         &self,
-        _thread_id: &str,
+        thread_id: &str,
     ) -> phoenix_core::Result<Vec<crate::threads::ThreadBranchRow>> {
-        unavailable("list_thread_branches")
+        self.repositories
+            .conversations
+            .list_thread_branches(parse_key(thread_id)?)
+            .await
     }
 
     pub async fn insert_thread_feedback(
@@ -1400,16 +1403,10 @@ impl crate::RunRepository for Store {
     ) -> phoenix_core::Result<Option<crate::EventRow>> {
         self.repositories.runs.latest_event_kind(id, kind).await
     }
-    async fn is_resumable_root_chat(
-        &self,
-        id: phoenix_core::RunId,
-    ) -> phoenix_core::Result<bool> {
+    async fn is_resumable_root_chat(&self, id: phoenix_core::RunId) -> phoenix_core::Result<bool> {
         self.repositories.runs.is_resumable_root_chat(id).await
     }
-    async fn is_resumable_subagent(
-        &self,
-        id: phoenix_core::RunId,
-    ) -> phoenix_core::Result<bool> {
+    async fn is_resumable_subagent(&self, id: phoenix_core::RunId) -> phoenix_core::Result<bool> {
         self.repositories.runs.is_resumable_subagent(id).await
     }
     async fn list_child_run_activity(

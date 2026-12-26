@@ -1,4 +1,4 @@
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::CertificateDer;
@@ -51,7 +51,9 @@ pub fn http_client_builder() -> Result<reqwest::ClientBuilder, String> {
     Ok(reqwest::Client::builder().tls_certs_only(roots))
 }
 
-static WS_CONFIG: LazyLock<anyhow::Result<Arc<rustls::ClientConfig>>> = LazyLock::new(|| {
+static WS_CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+
+fn build_ws_config() -> anyhow::Result<Arc<rustls::ClientConfig>> {
     let mut roots = rustls::RootCertStore::empty();
     roots.add_parsable_certificates(NATIVE_CERTS.iter().cloned());
     roots.add_parsable_certificates(EXTRA_CERTS.iter().cloned());
@@ -67,11 +69,17 @@ static WS_CONFIG: LazyLock<anyhow::Result<Arc<rustls::ClientConfig>>> = LazyLock
     Ok(Arc::new(
         builder.with_root_certificates(roots).with_no_client_auth(),
     ))
-});
+}
 
 pub fn websocket_connector() -> tokio_tungstenite::Connector {
-    match WS_CONFIG.as_ref() {
-        Ok(config) => tokio_tungstenite::Connector::Rustls(Arc::clone(config)),
+    if let Some(config) = WS_CONFIG.get() {
+        return tokio_tungstenite::Connector::Rustls(Arc::clone(config));
+    }
+    match build_ws_config() {
+        Ok(config) => {
+            let cached = WS_CONFIG.get_or_init(|| config);
+            tokio_tungstenite::Connector::Rustls(Arc::clone(cached))
+        }
         Err(error) => {
             // A plain connector still refuses `wss` URLs in tokio-tungstenite,
             // so a missing provider fails closed instead of downgrading TLS.

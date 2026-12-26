@@ -14,9 +14,9 @@ pub mod subagent_batches;
 pub mod supervision;
 pub mod teams;
 
-use phoenix_api_kernel::AppState;
 use async_trait::async_trait;
 use axum::Router;
+use phoenix_api_kernel::AppState;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
 #[derive(Default)]

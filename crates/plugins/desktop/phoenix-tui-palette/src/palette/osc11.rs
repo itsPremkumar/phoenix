@@ -319,7 +319,10 @@ fn poll_timeout_millis(timeout: std::time::Duration) -> i32 {
 
 #[cfg(unix)]
 fn wait_readable(fd: std::os::fd::BorrowedFd<'_>, timeout: std::time::Duration) -> bool {
-    let mut pollfds = [rustix::event::PollFd::new(&fd, rustix::event::PollFlags::IN)];
+    let mut pollfds = [rustix::event::PollFd::new(
+        &fd,
+        rustix::event::PollFlags::IN,
+    )];
     let millis = poll_timeout_millis(timeout);
     // rustix 1.1.6: `Timespec { tv_sec: Secs, tv_nsec: Nsecs }`, and
     // `PollFd::new`/`poll`/`revents` are safe functions.

@@ -1,0 +1,38 @@
+name: Actionlint
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: actionlint-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  actionlint:
+    name: Actionlint / workflow lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Read tool versions from config/versions.json
+        id: versions
+        shell: bash
+        run: |
+          # Source of truth for pinned actionlint version (no floating "latest").
+          version=$(node -e "const v=require('./config/versions.json'); process.stdout.write(String(v.actionlint))")
+          test -n "$version"
+          echo "actionlint=$version" >> "$GITHUB_OUTPUT"
+          echo "actionlint version (pinned): $version"
+
+      - name: Run actionlint (pinned, checksum-verified)
+        shell: bash
+        run: node scripts/qa/run-actionlint.mjs -color

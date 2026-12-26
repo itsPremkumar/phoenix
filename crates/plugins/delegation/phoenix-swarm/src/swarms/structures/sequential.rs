@@ -72,11 +72,6 @@ impl SequentialWorkflow {
 
     fn internal_swarm(&self) -> Result<AgentRearrange> {
         let flow = self.sequential_flow();
-        let collab = if self.output_type == OutputType::Dict {
-            Some(MULTI_AGENT_COLLAB_PROMPT_TWO.to_owned())
-        } else {
-            Some(MULTI_AGENT_COLLAB_PROMPT_TWO.to_owned())
-        };
         AgentRearrange::new(
             self.ctx.clone(),
             self.name.clone(),
@@ -85,7 +80,7 @@ impl SequentialWorkflow {
             self.max_loops,
             self.output_type,
             self.team_awareness,
-            Some(collab.unwrap_or_default()),
+            Some(MULTI_AGENT_COLLAB_PROMPT_TWO.to_owned()),
         )
     }
 

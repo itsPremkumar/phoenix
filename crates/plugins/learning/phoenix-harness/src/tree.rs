@@ -79,9 +79,11 @@ struct Patterns {
     plugin: Option<Regex>,
 }
 
-fn pattern_cache() -> &'static Mutex<HashMap<(String, String, String), Arc<Patterns>>> {
-    static CACHE: OnceLock<Mutex<HashMap<(String, String, String), Arc<Patterns>>>> =
-        OnceLock::new();
+type PatternCacheKey = (String, String, String);
+type PatternCache = Mutex<HashMap<PatternCacheKey, Arc<Patterns>>>;
+
+fn pattern_cache() -> &'static PatternCache {
+    static CACHE: OnceLock<PatternCache> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -640,7 +642,7 @@ fn check_skills(
         let head: String = front.chars().take(600).collect();
         if !head
             .lines()
-            .any(|line| line.starts_with("description:") && line[12..].trim().len() > 0)
+            .any(|line| line.starts_with("description:") && !line[12..].trim().is_empty())
         {
             errs.push(format!(
                 "{rel} needs a `description:` in its frontmatter, or the skill is dropped SILENTLY at load"
@@ -702,7 +704,7 @@ fn check_subagents(
         }
         if !head
             .lines()
-            .any(|line| line.starts_with("description:") && line[12..].trim().len() > 0)
+            .any(|line| line.starts_with("description:") && !line[12..].trim().is_empty())
         {
             errs.push(format!("{rel} needs a `description:`"));
         }

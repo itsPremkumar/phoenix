@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use phoenix_core::{GoalId, GoalState, ThreadId};
 use phoenix_security::identity::{Action, Principal, Resource};
-use phoenix_storage_surrealdb::{OwnedResource, Ownership, SwarmRepository, TaskRepository};
+use phoenix_storage_surrealdb::{OwnedResource, Ownership};
 use phoenix_tools::{ApprovalState, Origin, ToolInvocation};
 
 use super::{
@@ -905,7 +905,6 @@ async fn run_swarm_async(
         );
     }
     let body = body.map(|Json(body)| body).unwrap_or(Value::Null);
-    let mut policy_verdict: Option<String> = None;
     let owner_id = crate::memory_owner_for_principal(&principal);
     let swarms = state.swarms().scoped_to(&owner_id);
     let current = match swarms.get_swarm(&swarm_id).await {
@@ -936,7 +935,7 @@ async fn run_swarm_async(
             )
         }
     };
-    {
+    let policy_verdict = {
         let verdict = match crate::routes::policy::admission_verdict(
             &state,
             &owner_id,
@@ -966,8 +965,8 @@ async fn run_swarm_async(
                 format!("the operator policy engine denied this swarm start: {reason}"),
             );
         }
-        policy_verdict = Some(word);
-    }
+        Some(word)
+    };
     let tasks_before_gate = state
         .tasks()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
@@ -1223,7 +1222,10 @@ mod threadless_contract_tests {
         for absent in [json!({}), json!({"thread_id": null})] {
             let minted = requested_thread_id(&absent).expect("an absent id mints a fresh one");
             assert_eq!(
-                minted.to_string().parse::<ThreadId>().expect("the minted id is a ThreadId"),
+                minted
+                    .to_string()
+                    .parse::<ThreadId>()
+                    .expect("the minted id is a ThreadId"),
                 minted,
                 "a minted id must itself be a valid thread id"
             );

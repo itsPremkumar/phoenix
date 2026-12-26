@@ -1,13 +1,15 @@
 use std::sync::Arc;
 
-use phoenix_storage_surrealdb::EvolutionRepository;
 use phoenix_storage_surrealdb::contracts::{EvolutionCandidateSpec, EvolutionEvaluationSpec};
+use phoenix_storage_surrealdb::EvolutionRepository;
 
 use crate::candidate::{Candidate, CandidateState};
 use crate::config::{EvolutionTarget, TargetKind};
 use crate::constraints::ConstraintResult;
 use crate::error::{EvolutionError, Result};
 use crate::fitness::FitnessScore;
+
+pub type EvolutionTraceTuple = (String, Option<String>, bool, f64, u64, String);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExperimentRecord {
@@ -162,30 +164,9 @@ impl CandidateRegistry {
             .map_err(|error| EvolutionError::Storage(error.to_string()))
     }
 
-    pub async fn store_evaluation(
-        &self,
-        id: &str,
-        experiment_id: &str,
-        candidate_id: Option<&str>,
-        dataset_name: &str,
-        split: &str,
-        examples: usize,
-        score: f64,
-        metrics_json: &str,
-        report_json: Option<&str>,
-    ) -> Result<()> {
+    pub async fn store_evaluation(&self, spec: EvolutionEvaluationSpec<'_>) -> Result<()> {
         self.store
-            .insert_evolution_evaluation(EvolutionEvaluationSpec {
-                id,
-                experiment_id,
-                candidate_id,
-                dataset_name,
-                split,
-                examples: examples as i64,
-                score,
-                metrics_json,
-                report_json,
-            })
+            .insert_evolution_evaluation(spec)
             .await
             .map_err(|error| EvolutionError::Storage(error.to_string()))?;
         Ok(())
@@ -207,7 +188,7 @@ impl CandidateRegistry {
         &self,
         experiment_id: &str,
         candidate_id: Option<&str>,
-        traces: &[(String, Option<String>, bool, f64, u64, String)],
+        traces: &[EvolutionTraceTuple],
     ) -> Result<()> {
         self.store
             .insert_evolution_traces(experiment_id, candidate_id, traces)
@@ -601,8 +582,13 @@ mod tests {
         // One isolated external database, reused across the simulated restart.
         let config = SurrealConfig::isolated_for_tests().unwrap();
         {
-            let repositories = SurrealRepositories::open(&config, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await.unwrap();
-            let registry = CandidateRegistry::new(Arc::new(repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)));
+            let repositories =
+                SurrealRepositories::open(&config, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+                    .await
+                    .unwrap();
+            let registry = CandidateRegistry::new(Arc::new(
+                repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+            ));
             registry
                 .create_experiment("exp-1", &target, "{}", None, None)
                 .await
@@ -614,8 +600,13 @@ mod tests {
             drop(registry);
             repositories.engine.shutdown().await.unwrap();
         }
-        let repositories = SurrealRepositories::open(&config, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await.unwrap();
-        let registry = CandidateRegistry::new(Arc::new(repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)));
+        let repositories =
+            SurrealRepositories::open(&config, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+                .await
+                .unwrap();
+        let registry = CandidateRegistry::new(Arc::new(
+            repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+        ));
         let record = registry.experiment("exp-1").await.unwrap().unwrap();
         assert_eq!(record.target.name, "release");
         let versions = registry.versions(&target).await.unwrap();

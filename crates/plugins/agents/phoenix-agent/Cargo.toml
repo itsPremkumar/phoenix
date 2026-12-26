@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-agent"
+publish = false
 description = "Planning, tool-calling execution loop, verification and resumability"
 version.workspace = true
 edition.workspace = true
@@ -17,7 +18,6 @@ phoenix-skills.workspace = true
 phoenix-hooks.workspace = true
 phoenix-memory.workspace = true
 phoenix-models.workspace = true
-phoenix-pipeline.workspace = true
 phoenix-recipes.workspace = true
 phoenix-runtime.workspace = true
 phoenix-security.workspace = true
@@ -49,3 +49,5 @@ uuid.workspace = true
 
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]

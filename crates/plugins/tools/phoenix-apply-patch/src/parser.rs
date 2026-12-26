@@ -32,7 +32,10 @@ impl fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[expect(clippy::enum_variant_names, reason = "public API; variant rename ripples across the workspace and is tracked as a follow-up")]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "public API; variant rename ripples across the workspace and is tracked as a follow-up"
+)]
 pub enum Hunk {
     AddFile {
         path: String,

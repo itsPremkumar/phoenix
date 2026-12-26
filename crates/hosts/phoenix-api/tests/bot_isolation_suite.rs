@@ -21,14 +21,13 @@
 
 use axum::http::StatusCode;
 use axum::Router;
-use phoenix_security::identity::{Principal, Role, UserId};
+use phoenix_security::identity::{Principal, Role};
 use phoenix_storage_surrealdb::SurrealRepositories;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
 use tempfile::TempDir;
 
 mod support {
-    include!("support/request_simple.rs");
+    include!("support/request_simple_with_principal.rs");
     include!("support/json.rs");
 }
 
@@ -40,13 +39,6 @@ use support::{json, request_simple_with_principal};
 /// authenticated-route requirement.
 fn owner_principal() -> Principal {
     Principal::local_operator()
-}
-
-/// A second, distinct owner used by cross-owner isolation assertions.
-fn other_principal(email: &str) -> Principal {
-    let mut roles = BTreeSet::new();
-    roles.insert(Role::Owner);
-    Principal::user(UserId::new(), email, roles)
 }
 
 /// Default request helper: injects the owner principal so existing tests keep
@@ -71,6 +63,143 @@ async fn request_as(
     request_simple_with_principal(app, method, path, body, Some(principal.clone())).await
 }
 
+/// Request helper that authenticates with a real `phx1.` session bearer token.
+async fn request_with_token(
+    app: &Router,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    token: &str,
+) -> axum::response::Response {
+    use tower::ServiceExt as _;
+
+    let mut builder = axum::http::Request::builder()
+        .method(method)
+        .uri(path)
+        .header(axum::http::header::AUTHORIZATION, format!("Bearer {token}"));
+    let body = if let Some(body) = body {
+        builder = builder.header(axum::http::header::CONTENT_TYPE, "application/json");
+        axum::body::Body::from(body.to_string())
+    } else {
+        axum::body::Body::empty()
+    };
+    app.clone()
+        .oneshot(builder.body(body).expect("valid request"))
+        .await
+        .expect("router responded")
+}
+
+struct AuthFixture {
+    fixture: Fixture,
+    owner_a_token: String,
+    owner_b_token: String,
+}
+
+impl AuthFixture {
+    async fn open() -> AuthFixture {
+        let surreal = phoenix_storage_surrealdb::SurrealConfig::isolated_for_tests().expect(
+            "an isolated external SurrealDB test store is required; \
+             run through powershell/tests/Run-IsolatedDbTests.ps1",
+        );
+        let database = surreal.database.clone();
+        let repositories =
+            SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+                .await
+                .expect("open the isolated external database");
+        let workspace = TempDir::new().expect("workspace temp dir");
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+        let mut config = phoenix_config::Config::default();
+        config.security.workspace_roots = vec![workspace.path().to_path_buf()];
+        config.auth.enabled = true;
+        config.auth.allow_registration = true;
+
+        let auth =
+            phoenix_api::auth::AuthService::with_repository(&config, repositories.identity.clone())
+                .expect("build auth service");
+        auth.initialize(
+            "alice@bot-isolation.fixture",
+            "correct horse battery",
+            Some("Alice"),
+        )
+        .await
+        .expect("initialize owner A");
+        let owner_b_id = auth
+            .register(
+                "bob@bot-isolation.fixture",
+                "correct horse battery",
+                Some("Bob"),
+            )
+            .await
+            .expect("register owner B");
+        repositories
+            .identity
+            .set_user_roles(owner_b_id, &[Role::Owner.as_str().to_string()])
+            .await
+            .expect("grant owner role to owner B");
+        let (owner_a_token, _) = auth
+            .login("alice@bot-isolation.fixture", "correct horse battery")
+            .await
+            .expect("log in owner A");
+        let (owner_b_token, _) = auth
+            .login("bob@bot-isolation.fixture", "correct horse battery")
+            .await
+            .expect("log in owner B");
+        assert!(
+            owner_a_token.starts_with("phx1."),
+            "owner A session token must use phx1 format"
+        );
+        assert!(
+            owner_b_token.starts_with("phx1."),
+            "owner B session token must use phx1 format"
+        );
+
+        let models =
+            phoenix_models::build_router(&config, None, None).expect("build the model router");
+        let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).expect("empty tool registry");
+        let app = phoenix_api::router_with_extras(
+            store,
+            config,
+            models,
+            tools,
+            Vec::new(),
+            phoenix_api::Extras {
+                identity_repository: Some(repositories.identity.clone()),
+                ownership_repository: Some(repositories.ownership.clone()),
+                health_repository: Some(repositories.health.clone()),
+                ..Default::default()
+            },
+        );
+        AuthFixture {
+            fixture: Fixture {
+                app,
+                repositories,
+                database,
+                workspace,
+            },
+            owner_a_token,
+            owner_b_token,
+        }
+    }
+
+    async fn cleanup(self) {
+        self.fixture.cleanup().await;
+    }
+}
+
+async fn create_bot_with_token(app: &Router, token: &str, name: &str) -> String {
+    let body = json!({"name": name, "role": "general"});
+    let response = request_with_token(app, "POST", "/api/bots", Some(body), token).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::CREATED,
+        "bot {name} must be created"
+    );
+    json(response).await["data"]["id"]
+        .as_str()
+        .expect("created bot id")
+        .to_string()
+}
+
 struct Fixture {
     app: Router,
     repositories: SurrealRepositories,
@@ -86,12 +215,10 @@ impl Fixture {
              run through powershell/tests/Run-IsolatedDbTests.ps1",
         );
         let database = surreal.database.clone();
-        let repositories = SurrealRepositories::open(
-            &surreal,
-            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
-        )
-        .await
-        .expect("open the isolated external database");
+        let repositories =
+            SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+                .await
+                .expect("open the isolated external database");
         let workspace = TempDir::new().expect("workspace temp dir");
         let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let mut config = phoenix_config::Config::default();
@@ -100,8 +227,7 @@ impl Fixture {
         config.security.workspace_roots = vec![workspace.path().to_path_buf()];
         let models =
             phoenix_models::build_router(&config, None, None).expect("build the model router");
-        let tools =
-            phoenix_tools::ToolRegistry::new(&[], true, &[]).expect("empty tool registry");
+        let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).expect("empty tool registry");
         let app = phoenix_api::router_with_extras(
             store,
             config,
@@ -391,7 +517,11 @@ async fn run_scope_case(fixture: &Fixture, case: ScopeCase) {
         // own codeword while both other bots stay blind.
         remember(app, &bots.c_key, &gamma).await;
         assert_knows(&bot_memory(app, &bots.c).await, "the control", &gamma);
-        assert_recalls(&recall(app, &bots.c_key, &gamma).await, "the control", &gamma);
+        assert_recalls(
+            &recall(app, &bots.c_key, &gamma).await,
+            "the control",
+            &gamma,
+        );
         assert_does_not_know(&bot_memory(app, &bots.a).await, "A", &gamma);
         assert_does_not_know(&bot_memory(app, &bots.b).await, "B", &gamma);
     }
@@ -586,20 +716,20 @@ async fn authored_skill_codewords_stay_with_their_bot() {
 
 #[tokio::test]
 async fn bot_settings_are_owner_scoped() {
-    let fixture = Fixture::open().await;
-    let app = &fixture.app;
-    let owner = owner_principal();
-    let other = other_principal("bob@bot-isolation.fixture");
+    let auth = AuthFixture::open().await;
+    let app = &auth.fixture.app;
+    let owner = &auth.owner_a_token;
+    let other = &auth.owner_b_token;
 
-    let bot_id = create_bot(app, "owner-scoped-settings", None).await;
+    let bot_id = create_bot_with_token(app, owner, "owner-scoped-settings").await;
 
     // Owner A writes a settings section through the host route.
-    let put = request_as(
+    let put = request_with_token(
         app,
         "PUT",
         &format!("/api/bots/{bot_id}/settings/general"),
         Some(json!({"value": {"display_name": "Owner A settings"}})),
-        &owner,
+        owner,
     )
     .await;
     assert_eq!(put.status(), StatusCode::OK, "owner A must write settings");
@@ -609,12 +739,12 @@ async fn bot_settings_are_owner_scoped() {
     assert_eq!(put_body["value"]["display_name"], "Owner A settings");
 
     // Owner A reads it back.
-    let get = request_as(
+    let get = request_with_token(
         app,
         "GET",
         &format!("/api/bots/{bot_id}/settings/general"),
         None,
-        &owner,
+        owner,
     )
     .await;
     assert_eq!(get.status(), StatusCode::OK, "owner A must read settings");
@@ -623,12 +753,12 @@ async fn bot_settings_are_owner_scoped() {
     assert_eq!(get_body["version"], 1);
 
     // Owner B cannot read owner A's bot settings.
-    let other_get = request_as(
+    let other_get = request_with_token(
         app,
         "GET",
         &format!("/api/bots/{bot_id}/settings/general"),
         None,
-        &other,
+        other,
     )
     .await;
     assert_eq!(
@@ -638,12 +768,12 @@ async fn bot_settings_are_owner_scoped() {
     );
 
     // Owner B cannot overwrite owner A's bot settings.
-    let other_put = request_as(
+    let other_put = request_with_token(
         app,
         "PUT",
         &format!("/api/bots/{bot_id}/settings/general"),
         Some(json!({"value": {"display_name": "Hijacked by B"}})),
-        &other,
+        other,
     )
     .await;
     assert_eq!(
@@ -653,12 +783,12 @@ async fn bot_settings_are_owner_scoped() {
     );
 
     // Owner A's data is unchanged after the refused cross-owner write.
-    let after = request_as(
+    let after = request_with_token(
         app,
         "GET",
         &format!("/api/bots/{bot_id}/settings/general"),
         None,
-        &owner,
+        owner,
     )
     .await;
     assert_eq!(after.status(), StatusCode::OK);
@@ -666,25 +796,25 @@ async fn bot_settings_are_owner_scoped() {
     assert_eq!(after_body["value"]["display_name"], "Owner A settings");
     assert_eq!(after_body["version"], 1);
 
-    fixture.cleanup().await;
+    auth.cleanup().await;
 }
 
 #[tokio::test]
 async fn bot_inbox_is_owner_scoped() {
-    let fixture = Fixture::open().await;
-    let app = &fixture.app;
-    let owner = owner_principal();
-    let other = other_principal("bob@bot-isolation.fixture");
+    let auth = AuthFixture::open().await;
+    let app = &auth.fixture.app;
+    let owner = &auth.owner_a_token;
+    let other = &auth.owner_b_token;
 
-    let bot_id = create_bot(app, "owner-scoped-inbox", None).await;
+    let bot_id = create_bot_with_token(app, owner, "owner-scoped-inbox").await;
 
     // Owner A can read the bot inbox.
-    let own = request_as(
+    let own = request_with_token(
         app,
         "GET",
         &format!("/api/bots/{bot_id}/inbox"),
         None,
-        &owner,
+        owner,
     )
     .await;
     assert_eq!(own.status(), StatusCode::OK, "owner A must read the inbox");
@@ -695,12 +825,12 @@ async fn bot_inbox_is_owner_scoped() {
     );
 
     // Owner B cannot read owner A's bot inbox.
-    let other_read = request_as(
+    let other_read = request_with_token(
         app,
         "GET",
         &format!("/api/bots/{bot_id}/inbox"),
         None,
-        &other,
+        other,
     )
     .await;
     assert_eq!(
@@ -715,12 +845,12 @@ async fn bot_inbox_is_owner_scoped() {
     );
 
     // Owner A's inbox is still readable after the refused cross-owner read.
-    let after = request_as(
+    let after = request_with_token(
         app,
         "GET",
         &format!("/api/bots/{bot_id}/inbox"),
         None,
-        &owner,
+        owner,
     )
     .await;
     assert_eq!(after.status(), StatusCode::OK);
@@ -730,7 +860,7 @@ async fn bot_inbox_is_owner_scoped() {
         "owner A inbox must remain readable: {after_body}"
     );
 
-    fixture.cleanup().await;
+    auth.cleanup().await;
 }
 
 #[tokio::test]
@@ -876,21 +1006,15 @@ async fn bot_settings_stale_expected_version_conflicts_on_scoped_path() {
 
 #[tokio::test]
 async fn bot_logs_and_roster_cross_principal_refused() {
-    let fixture = Fixture::open().await;
-    let app = &fixture.app;
-    let owner = owner_principal();
-    let other = other_principal("bob@bot-isolation.fixture");
-    let bot_id = create_bot(app, "owner-scoped-logs-roster", None).await;
+    let auth = AuthFixture::open().await;
+    let app = &auth.fixture.app;
+    let owner = &auth.owner_a_token;
+    let other = &auth.owner_b_token;
+    let bot_id = create_bot_with_token(app, owner, "owner-scoped-logs-roster").await;
 
     // Owner A can read the bot logs.
-    let own_logs = request_as(
-        app,
-        "GET",
-        &format!("/api/bots/{bot_id}/logs"),
-        None,
-        &owner,
-    )
-    .await;
+    let own_logs =
+        request_with_token(app, "GET", &format!("/api/bots/{bot_id}/logs"), None, owner).await;
     assert_eq!(own_logs.status(), StatusCode::OK, "owner A must read logs");
     let own_logs_body = json(own_logs).await;
     assert!(
@@ -899,14 +1023,8 @@ async fn bot_logs_and_roster_cross_principal_refused() {
     );
 
     // Owner B cannot read owner A's bot logs.
-    let other_logs = request_as(
-        app,
-        "GET",
-        &format!("/api/bots/{bot_id}/logs"),
-        None,
-        &other,
-    )
-    .await;
+    let other_logs =
+        request_with_token(app, "GET", &format!("/api/bots/{bot_id}/logs"), None, other).await;
     assert_eq!(
         other_logs.status(),
         StatusCode::NOT_FOUND,
@@ -919,12 +1037,12 @@ async fn bot_logs_and_roster_cross_principal_refused() {
     );
 
     // Owner B cannot patch owner A's roster entry.
-    let other_roster = request_as(
+    let other_roster = request_with_token(
         app,
         "PATCH",
         &format!("/api/bots/{bot_id}/roster"),
         Some(json!({"status": "archived"})),
-        &other,
+        other,
     )
     .await;
     assert_eq!(
@@ -934,19 +1052,13 @@ async fn bot_logs_and_roster_cross_principal_refused() {
     );
 
     // Owner A's bot is still visible to owner A through logs (no cross-owner mutation).
-    let after_logs = request_as(
-        app,
-        "GET",
-        &format!("/api/bots/{bot_id}/logs"),
-        None,
-        &owner,
-    )
-    .await;
+    let after_logs =
+        request_with_token(app, "GET", &format!("/api/bots/{bot_id}/logs"), None, owner).await;
     assert_eq!(
         after_logs.status(),
         StatusCode::OK,
         "owner A must still read logs after refused cross-owner attempts"
     );
 
-    fixture.cleanup().await;
+    auth.cleanup().await;
 }

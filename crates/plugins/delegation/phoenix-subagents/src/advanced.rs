@@ -1372,7 +1372,7 @@ impl WorkflowPattern for WorktreeIsolation {
         );
         request.route.worktree = Some(true);
         if let Some(preset) = Some(worker_preset.as_str()) {
-            request = request.as_preset(preset);
+            request = request.with_preset(preset);
         }
         let child = run.gate.spawn_child(run.ctx, request).await?;
         let result = with_route(
@@ -1835,7 +1835,7 @@ impl WorkflowPattern for BattleRoyale {
                     scored.push((idx, 0));
                 }
             }
-            scored.sort_by(|a, b| b.1.cmp(&a.1));
+            scored.sort_by_key(|a| std::cmp::Reverse(a.1));
 
             let keep = ((survivors.len() as f64) * (1.0 - elimination_rate)).ceil() as usize;
             let keep = keep.max(1).min(survivors.len());
@@ -2046,7 +2046,7 @@ impl WorkflowPattern for CrewFlow {
         let goal = run.ctx.request.goal.as_str();
         let base = run.base_context("");
 
-        let default_states = vec!["research", "draft", "review", "finalize"];
+        let default_states = ["research", "draft", "review", "finalize"];
         let states: Vec<String> = run
             .ctx
             .request
@@ -2473,7 +2473,7 @@ impl WorkflowPattern for EvolutionarySearch {
                     scored.push((idx, 0));
                 }
             }
-            scored.sort_by(|a, b| b.1.cmp(&a.1));
+            scored.sort_by_key(|a| std::cmp::Reverse(a.1));
 
             if let Some((idx, score)) = scored.first() {
                 if *score >= best_score {
@@ -2566,8 +2566,7 @@ impl WorkflowPattern for TournamentDebate {
         while bracket.len() > 1 {
             round += 1;
             let mut winners: Vec<String> = Vec::new();
-            let mut pairs = bracket.chunks(2).peekable();
-            while let Some(pair) = pairs.next() {
+            for pair in bracket.chunks(2) {
                 if pair.len() == 1 {
                     winners.push(pair[0].clone());
                     continue;
@@ -2964,7 +2963,7 @@ mod tests {
         async fn spawn_child(
             &self,
             _parent: &ChildContext,
-            request: SpawnRequest,
+            _request: SpawnRequest,
         ) -> SubagentResult<crate::spawn::ChildResult> {
             let answer = r#"```json
 {
@@ -2995,7 +2994,7 @@ mod tests {
             request.parameters.insert(key.into(), value);
         }
         ChildContext {
-            run_id: run_id.clone(),
+            run_id,
             request,
             spec: ResolvedSpec {
                 preset_id: None,

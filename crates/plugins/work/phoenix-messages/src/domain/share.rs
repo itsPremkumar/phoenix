@@ -22,7 +22,11 @@ pub fn mentioned_handles(content: &str) -> Vec<String> {
             continue;
         };
         let clean = candidate.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
-        if clean.is_empty() || handles.iter().any(|handle| handle.eq_ignore_ascii_case(clean)) {
+        if clean.is_empty()
+            || handles
+                .iter()
+                .any(|handle| handle.eq_ignore_ascii_case(clean))
+        {
             continue;
         }
         handles.push(clean.to_string());
@@ -52,7 +56,10 @@ pub fn share_all_targets(members: &[String], sender: &str, cap: usize) -> Vec<St
         if name.is_empty() || name.eq_ignore_ascii_case(sender.trim()) {
             continue;
         }
-        if targets.iter().any(|target| target.eq_ignore_ascii_case(name)) {
+        if targets
+            .iter()
+            .any(|target| target.eq_ignore_ascii_case(name))
+        {
             continue;
         }
         targets.push(name.to_owned());

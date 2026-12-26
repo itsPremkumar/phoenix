@@ -476,7 +476,8 @@ mod tests {
             entry("openrouter", "z-ai/glm-5.3"),
             entry("phoenix-inference", "z-ai/glm-5.3"),
         ];
-        let resolved = find_current_model_entry(&catalog, Some("phoenix-inference"), "z-ai/glm-5.3");
+        let resolved =
+            find_current_model_entry(&catalog, Some("phoenix-inference"), "z-ai/glm-5.3");
         assert_eq!(
             resolved.map(|model| model.provider.as_str()),
             Some("phoenix-inference"),
@@ -487,7 +488,8 @@ mod tests {
     #[test]
     fn a_known_provider_never_adopts_another_providers_same_id() {
         let catalog = vec![entry("openrouter", "z-ai/glm-5.3")];
-        let resolved = find_current_model_entry(&catalog, Some("phoenix-inference"), "z-ai/glm-5.3");
+        let resolved =
+            find_current_model_entry(&catalog, Some("phoenix-inference"), "z-ai/glm-5.3");
         assert!(
             resolved.is_none(),
             "a missing own-provider entry must resolve no current model"

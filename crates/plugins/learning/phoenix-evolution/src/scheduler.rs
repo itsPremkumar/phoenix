@@ -165,11 +165,18 @@ impl EvolutionScheduler {
         if let Ok(mut cancellations) = self.cancellations.lock() {
             cancellations.remove(job_id);
         }
-        let _ = self
-            .running
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
-                value.checked_sub(1)
-            });
+        let mut current = self.running.load(Ordering::SeqCst);
+        while let Some(next) = current.checked_sub(1) {
+            match self.running.compare_exchange_weak(
+                current,
+                next,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => break,
+                Err(observed) => current = observed,
+            }
+        }
         // A cancelled job stays cancelled even if the work ignores the signal
         // and later reports success.
         let state = if state != JobState::Cancelled

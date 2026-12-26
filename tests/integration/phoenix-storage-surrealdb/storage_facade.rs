@@ -156,10 +156,7 @@ async fn session_usage_dashboard_batches_database_reads_and_preserves_totals(
             .scoped_to(owner_id)
             .apply_provider_usage(&record, 1)
             .await?;
-        let cost_micros = match priced_cost {
-            Some(value) => value,
-            None => 0,
-        };
+        let cost_micros: i64 = priced_cost.unwrap_or_default();
         expected.push((
             thread_id,
             title,

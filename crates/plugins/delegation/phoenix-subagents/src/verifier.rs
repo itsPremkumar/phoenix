@@ -97,13 +97,12 @@ impl SubagentVerifier for EvidenceVerifier {
                 .guidelines
                 .iter()
                 .any(|guideline| guideline.contains("source"))
+            && !(cites || says_unverified)
         {
-            if !(cites || says_unverified) {
-                reasons.push(
-                    "the preset requires citations and the answer neither cites nor marks claims unverified"
-                        .into(),
-                );
-            }
+            reasons.push(
+                "the preset requires citations and the answer neither cites nor marks claims unverified"
+                    .into(),
+            );
         }
 
         if reasons.is_empty() {
@@ -288,7 +287,7 @@ mod tests {
     fn context(schema: Option<Value>, guidelines: Vec<String>) -> ChildContext {
         let run_id = RunId::new();
         ChildContext {
-            run_id: run_id.clone(),
+            run_id,
             request: crate::spawn::SpawnRequest::new("verify me"),
             spec: ResolvedSpec {
                 preset_id: None,

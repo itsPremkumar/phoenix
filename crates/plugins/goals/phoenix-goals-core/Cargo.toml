@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-goals-core"
+publish = false
 description = "Canonical goals.core service: one typed contract over Phoenix's durable goal and goal-loop repositories"
 version.workspace = true
 edition.workspace = true
@@ -20,3 +21,5 @@ tracing.workspace = true
 phoenix-plugins.workspace = true
 tower.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]

@@ -517,8 +517,8 @@ pub fn draw(frame: &mut ratatui::Frame, app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
 
     #[test]
     fn slash_commands_do_not_reach_the_model() {
@@ -546,11 +546,10 @@ mod tests {
     fn the_insights_command_requests_a_report_without_a_turn() {
         let mut app = App::new("m".into());
         assert!(app.submit("/help").is_none());
-        assert!(
-            app.rows
-                .iter()
-                .any(|row| matches!(row, Row::Notice(text) if text.contains("/insights")))
-        );
+        assert!(app
+            .rows
+            .iter()
+            .any(|row| matches!(row, Row::Notice(text) if text.contains("/insights"))));
         assert_eq!(app.submit("/insights"), None);
         assert_eq!(app.take_insights_request(), Some(None));
         assert_eq!(app.take_insights_request(), None);
@@ -636,8 +635,8 @@ mod tests {
 
     #[test]
     fn the_restore_guard_runs_on_panic_unwinding() {
-        use std::sync::Arc;
         use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
         let restores = Arc::new(AtomicUsize::new(0));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let restores = Arc::clone(&restores);
@@ -656,8 +655,8 @@ mod tests {
 
     #[test]
     fn the_restore_guard_runs_on_a_normal_drop() {
-        use std::sync::Arc;
         use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
         let restores = Arc::new(AtomicUsize::new(0));
         {
             let restores = Arc::clone(&restores);

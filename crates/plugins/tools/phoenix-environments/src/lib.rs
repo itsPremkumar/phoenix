@@ -820,7 +820,7 @@ mod tests {
                 args: if cfg!(windows) {
                     vec!["/C".into(), "echo".into(), "y".repeat(5000)]
                 } else {
-                    vec!["-c".into(), format!("printf 'y%.0s' $(seq 1 5000)")]
+                    vec!["-c".into(), "printf 'y%.0s' $(seq 1 5000)".to_string()]
                 },
                 max_output_bytes: 100,
                 ..Default::default()

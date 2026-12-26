@@ -157,7 +157,10 @@ mod tests {
 
     #[test]
     fn the_workspace_scope_is_only_reached_by_naming_it() {
-        assert_eq!(BotMemoryScope::parse("workspace"), BotMemoryScope::Workspace);
+        assert_eq!(
+            BotMemoryScope::parse("workspace"),
+            BotMemoryScope::Workspace
+        );
         assert!(BotMemoryScope::parse("workspace").is_operator_scope());
         assert!(!BotMemoryScope::parse("bot").is_operator_scope());
     }
@@ -207,10 +210,7 @@ mod tests {
         let (metadata, changed) =
             with_persisted_memory_scope(Some(serde_json::json!({"memory_scope": "  "})));
         assert!(changed);
-        assert_eq!(
-            metadata,
-            Some(serde_json::json!({"memory_scope": "bot"}))
-        );
+        assert_eq!(metadata, Some(serde_json::json!({"memory_scope": "bot"})));
     }
 
     #[test]

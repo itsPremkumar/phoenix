@@ -14,11 +14,11 @@ use crate::signal::{Signal, SignalKind};
 
 pub mod blocked;
 pub mod deadline;
+pub mod dependencies;
 pub mod review;
+pub mod risk;
 pub mod stale;
 pub mod wip;
-pub mod risk;
-pub mod dependencies;
 
 /// The dedup scope of a board card: its project when known, else its board.
 pub fn board_scope(card: &BoardCard) -> String {

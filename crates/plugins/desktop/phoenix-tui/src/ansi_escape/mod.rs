@@ -45,4 +45,3 @@ pub fn ansi_escape(s: &str) -> Text<'static> {
         },
     }
 }
-

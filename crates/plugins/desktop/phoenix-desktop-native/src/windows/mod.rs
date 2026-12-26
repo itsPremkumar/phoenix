@@ -360,46 +360,64 @@ mod tests {
                 }
             }
         }
+        /// Best-effort pointer restoration for the drop guard.
+        fn restore_pointer_best_effort(&mut self) {
+            let Some((x, y)) = self.pointer_origin.take() else {
+                return;
+            };
+            let restored = {
+                let _guard = POINTER_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+                move_pointer(x, y)
+            };
+            if let Err(error) = restored {
+                tracing::warn!(%error, "the pointer could not be restored after the fixture test");
+            }
+        }
+
+        /// Best-effort fixture shutdown for the drop guard.
+        fn stop_child_best_effort(&mut self) {
+            if let Err(error) = std::fs::write(&self.stop_path, b"stop") {
+                tracing::warn!(%error, "the fixture stop file could not be written");
+            }
+            if let Some(child) = self.child.take() {
+                reap_child(child);
+            }
+        }
+    }
+
+    fn kill_and_reap(child: &mut Child) {
+        if let Err(error) = child.kill() {
+            tracing::warn!(%error, "the fixture could not be killed");
+        }
+        if let Err(error) = child.wait() {
+            tracing::warn!(%error, "the fixture could not be reaped");
+        }
+    }
+
+    fn reap_child(mut child: Child) {
+        let deadline = Instant::now() + STOP_DEADLINE;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(POLL_INTERVAL);
+                }
+                Ok(None) => {
+                    kill_and_reap(&mut child);
+                    break;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "the fixture process state could not be read");
+                    break;
+                }
+            }
+        }
     }
 
     impl Drop for Fixture {
         fn drop(&mut self) {
-            if let Some((x, y)) = self.pointer_origin.take() {
-                let restored = {
-                    let _guard = POINTER_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-                    move_pointer(x, y)
-                };
-                if let Err(error) = restored {
-                    tracing::warn!(%error, "the pointer could not be restored after the fixture test");
-                }
-            }
-            if let Err(error) = std::fs::write(&self.stop_path, b"stop") {
-                tracing::warn!(%error, "the fixture stop file could not be written");
-            }
-            if let Some(mut child) = self.child.take() {
-                let deadline = Instant::now() + STOP_DEADLINE;
-                loop {
-                    match child.try_wait() {
-                        Ok(Some(_)) => break,
-                        Ok(None) if Instant::now() < deadline => {
-                            std::thread::sleep(POLL_INTERVAL);
-                        }
-                        Ok(None) => {
-                            if let Err(error) = child.kill() {
-                                tracing::warn!(%error, "the fixture could not be killed");
-                            }
-                            if let Err(error) = child.wait() {
-                                tracing::warn!(%error, "the fixture could not be reaped");
-                            }
-                            break;
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "the fixture process state could not be read");
-                            break;
-                        }
-                    }
-                }
-            }
+            self.restore_pointer_best_effort();
+            self.stop_child_best_effort();
         }
     }
 

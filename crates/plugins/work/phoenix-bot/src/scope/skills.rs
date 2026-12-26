@@ -59,7 +59,8 @@ mod tests {
 
     #[test]
     fn a_declared_skill_the_library_does_not_have_is_reported() {
-        let binding = BotSkillBinding::bind(&names(&["rust", "brainfuck"]), false, &names(&["rust"]));
+        let binding =
+            BotSkillBinding::bind(&names(&["rust", "brainfuck"]), false, &names(&["rust"]));
         assert_eq!(binding.unknown, names(&["brainfuck"]));
     }
 

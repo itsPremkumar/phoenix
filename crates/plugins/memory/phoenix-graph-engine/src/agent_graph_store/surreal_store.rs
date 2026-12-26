@@ -97,7 +97,7 @@ impl AgentGraphStore for SurrealAgentGraphStore {
                 parent_thread_id: parent_thread_id.to_string(),
                 child_thread_id: child_thread_id.to_string(),
                 status: status.as_str().to_string(),
-                created_at: now.clone(),
+                created_at: now,
                 updated_at: now,
             };
             let id = RecordId::new(THREAD_SPAWN_EDGE_TABLE, child_thread_id.to_string());

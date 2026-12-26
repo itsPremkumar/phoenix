@@ -177,7 +177,7 @@ impl SwarmPlugin {
             .map_err(|error| {
                 format!("PHOENIX_SWARM_IDENTITY_SECRET is not valid Unicode: {error}")
             })?;
-        if identity_secret.as_bytes().len() < 32 {
+        if identity_secret.len() < 32 {
             return Err("PHOENIX_SWARM_IDENTITY_SECRET must contain at least 32 bytes".into());
         }
 

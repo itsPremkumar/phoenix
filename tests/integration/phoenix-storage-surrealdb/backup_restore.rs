@@ -80,7 +80,10 @@ async fn logical_snapshot(engine: &SurrealEngine) -> Value {
     let schema = query_value(engine, "INFO FOR DB;").await;
     let table_names = schema["tables"].as_object().unwrap();
     let mut tables = BTreeMap::new();
-    for name in table_names.keys().filter(|name| !INTERNAL_TABLES.contains(&name.as_str())) {
+    for name in table_names
+        .keys()
+        .filter(|name| !INTERNAL_TABLES.contains(&name.as_str()))
+    {
         let records: surrealdb::types::Value = engine
             .db()
             .query("SELECT * FROM type::table($table) ORDER BY id;")

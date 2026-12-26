@@ -45,8 +45,12 @@ pub struct InboundMessage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum OutboundMessage {
-    Text { text: String },
-    Markdown { text: String },
+    Text {
+        text: String,
+    },
+    Markdown {
+        text: String,
+    },
     File {
         path: String,
         caption: Option<String>,
@@ -59,7 +63,10 @@ pub enum OutboundMessage {
         path: String,
         caption: Option<String>,
     },
-    Actions { text: String, buttons: Vec<Button> },
+    Actions {
+        text: String,
+        buttons: Vec<Button>,
+    },
 }
 
 impl OutboundMessage {
@@ -106,7 +113,8 @@ impl ChannelsPlugin {
 #[async_trait::async_trait]
 impl phoenix_plugins::PhoenixPlugin for ChannelsPlugin {
     fn manifest(&self) -> phoenix_plugins::PluginManifest {
-        let mut manifest = phoenix_plugins::PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
+        let mut manifest =
+            phoenix_plugins::PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(phoenix_plugins::PluginCategory::new(
             "integration",
             "channels",

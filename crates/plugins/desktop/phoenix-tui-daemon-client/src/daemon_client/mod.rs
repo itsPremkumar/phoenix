@@ -28,6 +28,7 @@ use errors::{command_type_debug, response_data_or_error, DirectRequestError};
 pub use errors::{
     is_daemon_rejection, is_daemon_timeout, is_daemon_unreachable, is_kernel_not_running,
     is_update_restarting_rejection, rejected_provider_unauthenticated, RequestRejected,
+    DAEMON_CONNECTION_CLOSED_PREFIX,
 };
 
 pub const DEFAULT_REQUEST_TIMEOUT_MS: u64 = 30_000;
@@ -55,9 +56,17 @@ pub enum DaemonClientEvent {
         active_session_id: String,
         reason: String,
     },
-    DirectLinkLost { active_session_id: String },
-    SessionListItem { session: Value, request_id: String },
-    SessionListProgress { loaded: u64, total: u64 },
+    DirectLinkLost {
+        active_session_id: String,
+    },
+    SessionListItem {
+        session: Value,
+        request_id: String,
+    },
+    SessionListProgress {
+        loaded: u64,
+        total: u64,
+    },
     DaemonClosing {
         reason: String,
         update: Option<DaemonClosingUpdate>,
@@ -122,7 +131,9 @@ pub enum DaemonClientEvent {
         error: String,
     },
     /// The daemon detached the session from this client.
-    SessionDetached { active_session_id: String },
+    SessionDetached {
+        active_session_id: String,
+    },
 }
 
 pub(crate) fn client_event_from_value(value: &Value) -> Option<DaemonClientEvent> {
@@ -266,7 +277,10 @@ pub(crate) fn client_event_from_value(value: &Value) -> Option<DaemonClientEvent
         "session_snapshot_chunk" => Some(DaemonClientEvent::SnapshotChunk {
             active_session_id: frame_session_id(value),
             snapshot_id: frame_string(value, "snapshotId"),
-            index: value.get("index").and_then(Value::as_u64).unwrap_or_default(),
+            index: value
+                .get("index")
+                .and_then(Value::as_u64)
+                .unwrap_or_default(),
             messages: value
                 .get("messages")
                 .and_then(Value::as_array)
@@ -665,7 +679,7 @@ impl DaemonClient {
         match tokio::time::timeout(Duration::from_millis(timeout_ms), rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(anyhow!(
-                "Connection to the Phoenix daemon closed. Socket: {}.",
+                "{DAEMON_CONNECTION_CLOSED_PREFIX}. Socket: {}.",
                 self.socket_path.display()
             )),
             Err(_) => {

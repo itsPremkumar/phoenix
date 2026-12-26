@@ -70,4 +70,3 @@ pub fn router() -> Router<AppState> {
         .merge(workforce::router())
         .merge(workforce_restart_recovery::router())
 }
-

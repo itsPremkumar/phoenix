@@ -152,10 +152,11 @@ mod tests {
     const API_TOKEN: &str = "isolated-voice-session-test-token";
 
     async fn application(config: phoenix_config::Config) -> Router {
-        let repositories =
-            phoenix_storage_surrealdb::SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
-                .await
-                .unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
         let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let models = phoenix_models::build_router(&config, None, None).unwrap();
         let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).unwrap();
@@ -287,10 +288,11 @@ mod tests {
 
     #[tokio::test]
     async fn authenticated_viewer_cannot_issue_a_voice_execution_ticket() {
-        let repositories =
-            phoenix_storage_surrealdb::SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
-                .await
-                .unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
         let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let mut config = config();
         config.auth.enabled = true;
@@ -475,8 +477,10 @@ mod tests {
 
     #[test]
     fn socket_addresses_handle_ipv6_and_refuse_credentials_or_unspecified_binds() {
-        let mut config = phoenix_config::ServerConfig::default();
-        config.port = 9009;
+        let mut config = phoenix_config::ServerConfig {
+            port: 9009,
+            ..Default::default()
+        };
         assert_eq!(
             socket_address(&config).unwrap().as_str(),
             "ws://127.0.0.1:9009/api/multimodal/voice"

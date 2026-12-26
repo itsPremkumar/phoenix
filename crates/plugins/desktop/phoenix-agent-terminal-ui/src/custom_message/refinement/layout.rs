@@ -315,13 +315,13 @@ fn rich_change_rows(
             '+' => {
                 if theme.mode == ColorMode::TrueColor {
                     (
-                        ThemeBg::ToolDiffAddedBg,
+                        ThemeBg::ToolDiffAdded,
                         ThemeColor::ToolDiffAdded,
                         ThemeColor::MdCodeBlock,
                     )
                 } else {
                     (
-                        ThemeBg::ToolPanelBg,
+                        ThemeBg::ToolPanel,
                         ThemeColor::ToolDiffAdded,
                         ThemeColor::ToolDiffAdded,
                     )
@@ -330,20 +330,20 @@ fn rich_change_rows(
             '-' => {
                 if theme.mode == ColorMode::TrueColor {
                     (
-                        ThemeBg::ToolDiffRemovedBg,
+                        ThemeBg::ToolDiffRemoved,
                         ThemeColor::ToolDiffRemoved,
                         ThemeColor::MdCodeBlock,
                     )
                 } else {
                     (
-                        ThemeBg::ToolPanelBg,
+                        ThemeBg::ToolPanel,
                         ThemeColor::ToolDiffRemoved,
                         ThemeColor::ToolDiffRemoved,
                     )
                 }
             }
             _ => (
-                ThemeBg::ToolPanelBg,
+                ThemeBg::ToolPanel,
                 ThemeColor::ToolDiffContext,
                 ThemeColor::MdCodeBlock,
             ),
@@ -418,13 +418,13 @@ mod tests {
             rows[1][1].style,
             theme
                 .fg_style(ThemeColor::ToolDiffRemoved)
-                .patch(theme.bg_style(ThemeBg::ToolDiffRemovedBg))
+                .patch(theme.bg_style(ThemeBg::ToolDiffRemoved))
         );
         assert_eq!(
             rows[2][1].style,
             theme
                 .fg_style(ThemeColor::ToolDiffAdded)
-                .patch(theme.bg_style(ThemeBg::ToolDiffAddedBg))
+                .patch(theme.bg_style(ThemeBg::ToolDiffAdded))
         );
     }
 

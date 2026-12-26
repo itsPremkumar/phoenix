@@ -8,11 +8,12 @@ use crate::storage::SuperagentRepository;
 
 pub const COST_TABLE: &str = "superagent_cost";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CostRole {
     Router,
     Worker,
+    #[default]
     Assessor,
 }
 
@@ -23,12 +24,6 @@ impl CostRole {
             CostRole::Worker => "worker",
             CostRole::Assessor => "assessor",
         }
-    }
-}
-
-impl Default for CostRole {
-    fn default() -> Self {
-        CostRole::Assessor
     }
 }
 
@@ -325,8 +320,10 @@ mod tests {
             payload_hash: "hash".into(),
             received_at: Utc::now(),
         };
-        let mut policy = Policy::default();
-        policy.accept_mode = AcceptMode::Auto;
+        let mut policy = Policy {
+            accept_mode: AcceptMode::Auto,
+            ..Policy::default()
+        };
         policy.allowed_members.insert(
             "github".into(),
             ["bob".to_string()]

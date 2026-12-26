@@ -291,14 +291,13 @@ impl UsageOverlay {
         let selected_id = self.selected_item().map(|item| item.id.clone());
         next.filter = self.filter.clone();
         next.apply_filter();
-        if let Some(selected_id) = selected_id {
-            if let Some(selected) = next
+        if let Some(selected_id) = selected_id
+            && let Some(selected) = next
                 .filtered
                 .iter()
                 .position(|item_idx| next.items[*item_idx].id == selected_id)
-            {
-                next.selected = selected;
-            }
+        {
+            next.selected = selected;
         }
         *self = next;
     }

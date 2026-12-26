@@ -39,10 +39,12 @@ fn terminate_process(pid: u32) {
     let _ = pid;
 }
 
+type ToolInvocationHistory = Arc<Mutex<HashMap<String, Vec<(String, Instant)>>>>;
+
 #[derive(Default, Clone)]
 pub struct WatchdogSupervisor {
     tracked_jobs: Arc<Mutex<HashMap<String, TrackedJob>>>,
-    tool_invocation_history: Arc<Mutex<HashMap<String, Vec<(String, Instant)>>>>,
+    tool_invocation_history: ToolInvocationHistory,
 }
 
 impl WatchdogSupervisor {

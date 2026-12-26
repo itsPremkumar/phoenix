@@ -153,8 +153,7 @@ impl Write for RotatingWriter {
         self.rotate_if_full()?;
         match self.file.as_mut() {
             Some(file) => file.write(buffer),
-            None => Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
+            None => Err(std::io::Error::other(
                 "the rotating writer has no open file",
             )),
         }
@@ -229,13 +228,18 @@ mod tests {
             .write_all("y".repeat(64).as_bytes())
             .expect("write past the cap");
         writer.flush().expect("flush");
-        writer.write_all(b"z").expect("a write after the cap rotates");
+        writer
+            .write_all(b"z")
+            .expect("a write after the cap rotates");
         writer.flush().expect("flush");
         assert!(log.path.is_file(), "the current log is recreated");
         let rotated = log.rotated();
         assert_eq!(rotated.len(), 1, "the old log was rotated");
         let rotated = std::fs::read_to_string(&rotated[0]).expect("read rotated");
-        assert!(rotated.contains("yyyy"), "old output is preserved: {rotated}");
+        assert!(
+            rotated.contains("yyyy"),
+            "old output is preserved: {rotated}"
+        );
         let current = std::fs::read_to_string(&log.path).expect("read current");
         assert_eq!(current, "z", "new output is in the current log: {current}");
     }

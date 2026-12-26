@@ -114,7 +114,7 @@ impl GroupChat {
         results.into_iter().filter_map(|r| r.ok()).collect()
     }
 
-pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
         crate::swarms::structures::run_impl_body!(self, task, SwarmType::GroupChat)
     }
 

@@ -140,7 +140,7 @@ pub fn build(root: &Path, roots: &[PathBuf], limits: &MapLimits) -> Result<RepoM
     for entry in &entries {
         let mut depends_on: Vec<String> = Vec::new();
         for import in &entry.imports {
-            match resolve(&entry, import, &index, &buckets) {
+            match resolve(entry, import, &index, &buckets) {
                 Some(Resolved::File(path)) => {
                     if path != entry.path && !depends_on.contains(&path) {
                         depends_on.push(path);
@@ -399,9 +399,7 @@ fn candidates_for(entry: &FileEntry, import: &str) -> Vec<String> {
         if let Some(after) = rest.strip_prefix("./") {
             rest = after;
         }
-        let joined = if base.is_empty() {
-            rest.to_string()
-        } else if directory.is_empty() {
+        let joined = if base.is_empty() || directory.is_empty() {
             rest.to_string()
         } else {
             format!("{directory}/{rest}")

@@ -226,12 +226,22 @@ impl ToolSpec {
         ToolSpecBuilder::default()
     }
 
+    /// Validates and returns the strict parameters schema for this tool specification.
+    ///
+    /// # Errors
+    ///
+    /// Returns a `ToolSpecError` if `parameters_schema` fails strict schema validation.
     pub fn strict_parameters_schema(&self) -> Result<StrictToolParametersSchema, ToolSpecError> {
         Ok(StrictToolParametersSchema::try_from_raw(
             self.parameters_schema.as_ref(),
         )?)
     }
 
+    /// Returns the canonicalized JSON representation of the strict parameters schema.
+    ///
+    /// # Errors
+    ///
+    /// Returns a `ToolSpecError` if `parameters_schema` fails strict schema validation.
     pub fn canonical_parameters_schema_json(&self) -> Result<JsonValue, ToolSpecError> {
         Ok(canonicalize_json(
             self.strict_parameters_schema()?.into_json(),
@@ -240,6 +250,12 @@ impl ToolSpec {
 }
 
 impl ToolSpecBuilder {
+    /// Builds a validated `ToolSpec` from the configured builder fields.
+    ///
+    /// # Errors
+    ///
+    /// Returns a `ToolSpecBuildError` if `name` or `description` is missing, or if
+    /// `parameters_schema` fails strict schema validation.
     pub fn build(&self) -> Result<ToolSpec, ToolSpecBuildError> {
         let name = self
             .name
@@ -334,7 +350,7 @@ pub fn canonicalize_json(value: JsonValue) -> JsonValue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
     use std::collections::{BTreeSet, HashSet};
     use std::hash::{DefaultHasher, Hash, Hasher};
 

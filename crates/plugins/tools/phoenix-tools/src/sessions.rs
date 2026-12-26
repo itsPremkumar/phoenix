@@ -150,9 +150,9 @@ pub async fn send_message(
     let receiver_mode = phoenix_security::trust::SessionMode::parse(&peer.mode)
         .unwrap_or(phoenix_security::trust::SessionMode::Default);
     let disposition = phoenix_security::trust::evaluate_delivery(
-        &registry.messaging(),
+        registry.messaging(),
         sender_mode,
-        &registry.machine_id(),
+        registry.machine_id(),
         receiver_mode,
         &peer.machine_id,
     );
@@ -194,15 +194,16 @@ pub async fn send_message(
             ToolOutput::ok(format!("the message was delivered to `{}`", peer.name))
                 .with_structured(json!({"to": peer.name, "status": "delivered"}))
         }
-        phoenix_security::trust::MessageDisposition::Hold { reason, .. } => ToolOutput::ok(format!(
-            "the message to `{}` is held for an explicit approval: {reason}",
-            peer.name
-        ))
-        .with_structured(json!({"to": peer.name, "status": "held", "reason": reason})),
-        phoenix_security::trust::MessageDisposition::Refuse { reason } => ToolOutput::error(format!(
-            "the message to `{}` was refused: {reason}",
-            peer.name
-        )),
+        phoenix_security::trust::MessageDisposition::Hold { reason, .. } => {
+            ToolOutput::ok(format!(
+                "the message to `{}` is held for an explicit approval: {reason}",
+                peer.name
+            ))
+            .with_structured(json!({"to": peer.name, "status": "held", "reason": reason}))
+        }
+        phoenix_security::trust::MessageDisposition::Refuse { reason } => ToolOutput::error(
+            format!("the message to `{}` was refused: {reason}", peer.name),
+        ),
     }
 }
 
@@ -216,6 +217,6 @@ mod tests {
 
     #[test]
     fn a_message_longer_than_the_bound_is_refused() {
-        assert!(MAX_MESSAGE_BYTES > 0);
+        const { assert!(MAX_MESSAGE_BYTES > 0) };
     }
 }

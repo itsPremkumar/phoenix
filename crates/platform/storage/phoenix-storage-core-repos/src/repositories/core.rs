@@ -2931,8 +2931,13 @@ impl SurrealCoreStore {
         }
         let run_id = Self::id("run", &record_id);
         self.engine
-            .transaction(move |transaction| {
-                Box::pin(async move {
+            .transaction_with_retry(move || {
+                let run_id = run_id.clone();
+                let owner_id = owner_id.clone();
+                let next_state = next_state.clone();
+                let error = error.clone();
+                move |transaction| {
+                    Box::pin(async move {
                     let mut response = transaction
                         .query("SELECT * FROM $id WHERE owner_id = $owner;")
                         .bind(("id", value(run_id.clone())))
@@ -3026,6 +3031,7 @@ impl SurrealCoreStore {
                         })?;
                     Ok(())
                 })
+                }
             })
             .await
     }
@@ -3093,8 +3099,11 @@ impl SurrealCoreStore {
         let record = record.clone();
         let steps = steps.min(i64::MAX as u64) as i64;
         self.engine
-            .transaction(move |transaction| {
-                Box::pin(async move {
+            .transaction_with_retry(move || {
+                let owner_id = owner_id.clone();
+                let record = record.clone();
+                move |transaction| {
+                    Box::pin(async move {
                     let run_id = match record.run_id.as_deref() {
                         Some(run_id) => {
                             let mut response = transaction
@@ -3214,6 +3223,7 @@ impl SurrealCoreStore {
                     }
                     Ok(())
                 })
+                }
             })
             .await
     }
@@ -3293,8 +3303,12 @@ impl SurrealCoreStore {
         let output = output.to_string();
         let run_id = Self::id("run", &record_id);
         self.engine
-            .transaction(move |transaction| {
-                Box::pin(async move {
+            .transaction_with_retry(move || {
+                let run_id = run_id.clone();
+                let owner_id = owner_id.clone();
+                let output = output.clone();
+                move |transaction| {
+                    Box::pin(async move {
                     let mut response = transaction
                         .query("SELECT * FROM $id WHERE owner_id = $owner;")
                         .bind(("id", value(run_id.clone())))
@@ -3383,6 +3397,7 @@ impl SurrealCoreStore {
                         })?;
                     Ok(())
                 })
+                }
             })
             .await
     }
@@ -3396,8 +3411,11 @@ impl SurrealCoreStore {
         let owner_id = owner_id.to_string();
         let run_id = Self::id("run", &record_id);
         self.engine
-            .transaction(move |transaction| {
-                Box::pin(async move {
+            .transaction_with_retry(move || {
+                let run_id = run_id.clone();
+                let owner_id = owner_id.clone();
+                move |transaction| {
+                    Box::pin(async move {
                     let mut response = transaction
                         .query("SELECT * FROM $id WHERE owner_id = $owner;")
                         .bind(("id", value(run_id.clone())))
@@ -3561,6 +3579,7 @@ impl SurrealCoreStore {
                         })?;
                     Ok(())
                 })
+                }
             })
             .await
     }
@@ -6485,7 +6504,10 @@ mod tests {
         engine
             .execute_with(
                 "UPDATE $id SET lease_expires = time::now() - 1s;",
-                vec![("id", value(SurrealCoreStore::id("run", "run-expired-lease")))],
+                vec![(
+                    "id",
+                    value(SurrealCoreStore::id("run", "run-expired-lease")),
+                )],
             )
             .await
             .expect("force the lease to expire");
@@ -6494,7 +6516,10 @@ mod tests {
             .recover_in_flight_runs_for_owner(OWNER)
             .await
             .expect("recover");
-        assert_eq!(summary.failed, 1, "an expired lease means the executor is gone");
+        assert_eq!(
+            summary.failed, 1,
+            "an expired lease means the executor is gone"
+        );
         let run = store
             .get_run("run-expired-lease")
             .await

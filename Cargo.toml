@@ -71,6 +71,7 @@ members = [
 "crates/plugins/proactive/phoenix-superagent-integrations",
 "crates/plugins/proactive/phoenix-superagent-core",
 "crates/plugins/memory/phoenix-memory-brain",
+"crates/verification",
 "crates/plugins/memory/phoenix-memory-types",
 "crates/plugins/memory/phoenix-memory-cognition-engine",
 "crates/plugins/memory/phoenix-memory-letta",
@@ -97,6 +98,7 @@ members = [
     "crates/plugins/tools/phoenix-code-mode",
     "crates/plugins/tools/phoenix-tools",
     "crates/plugins/tools/phoenix-skills",
+    "crates/verification",
     "crates/plugins/tools/phoenix-office",
     "crates/plugins/learning/phoenix-learning",
     # Restored gate harness: compiles tests/{crates,integration}/phoenix-arch-tests/gates.rs
@@ -321,7 +323,6 @@ phoenix-sandbox-proxy = { path = "crates/platform/security/phoenix-sandbox-proxy
 # interactive toolset re-enables tree-sitter explicitly through
 # phoenix-tools' `tree-sitter` feature.
 phoenix-codegraph = { path = "crates/plugins/memory/phoenix-codegraph", default-features = false }
-phoenix-outbound-proxy = { path = "crates/platform/network/phoenix-outbound-proxy" }
 phoenix-model-providers = { path = "crates/plugins/models/phoenix-model-providers" }
 phoenix-grounding = { path = "crates/plugins/models/phoenix-grounding" }
 phoenix-api-company-core = { path = "crates/hosts/phoenix-api-company-core" }
@@ -361,7 +362,6 @@ phoenix-subagents = { path = "crates/plugins/delegation/phoenix-subagents" }
 phoenix-observability = { path = "crates/platform/observability/phoenix-observability" }
 phoenix-models = { path = "crates/plugins/models/phoenix-models" }
 phoenix-memory = { path = "crates/plugins/memory/phoenix-memory" }
-phoenix-pipeline = { path = "crates/plugins/scheduling/phoenix-pipeline" }
 phoenix-apply-patch = { path = "crates/plugins/tools/phoenix-apply-patch" }
 phoenix-unified-exec = { path = "crates/plugins/tools/phoenix-unified-exec" }
 phoenix-sandbox = { path = "crates/platform/security/phoenix-sandbox" }
@@ -382,7 +382,6 @@ phoenix-superagent = { path = "crates/plugins/proactive/phoenix-superagent" }
 phoenix-mcp = { path = "crates/plugins/tools/phoenix-mcp" }
 phoenix-mcp-tasks = { path = "crates/plugins/tools/phoenix-mcp-tasks" }
 phoenix-hooks = { path = "crates/plugins/governance/phoenix-hooks" }
-phoenix-python = { path = "crates/plugins/tools/phoenix-python" }
 phoenix-a2a = { path = "crates/plugins/protocols/phoenix-a2a" }
 phoenix-acp = { path = "crates/plugins/protocols/phoenix-acp" }
 # The iroh-based roaming peer transport is dormant (no workspace crate names
@@ -414,15 +413,11 @@ phoenix-durable-plugin = { path = "crates/platform/durable/phoenix-durable-plugi
 phoenix-durable-api = { path = "crates/platform/durable/phoenix-durable-api" }
 phoenix-agent-types = { path = "crates/contracts/phoenix-agent-types" }
 phoenix-tui-session = { path = "crates/contracts/phoenix-tui-session" }
-phoenix-file-search = { path = "crates/plugins/tools/phoenix-file-search" }
-phoenix-sanitization = { path = "crates/platform/security/phoenix-sanitization" }
 phoenix-usage-types = { path = "crates/contracts/phoenix-usage-types" }
 phoenix-provider-types = { path = "crates/contracts/phoenix-provider-types" }
 phoenix-model-config = { path = "crates/contracts/phoenix-model-config" }
 phoenix-speech = { path = "crates/platform/speech/phoenix-speech" }
 phoenix-desktop-types = { path = "crates/contracts/phoenix-desktop-types" }
-phoenix-context-management = { path = "crates/plugins/agents/phoenix-context-management" }
-phoenix-sdk-types = { path = "crates/contracts/phoenix-sdk-types" }
 phoenix-provider-contracts = { path = "crates/contracts/phoenix-provider-contracts" }
 phoenix-agent-ai = { path = "crates/plugins/agents/phoenix-agent-ai" }
 phoenix-utils = { path = "crates/platform/runtime/phoenix-utils" }
@@ -506,7 +501,7 @@ tempfile = "3"
 # is enabled because the pinned client's WebSocket engine does not implement
 # SurrealDB's export/import RPCs (only HTTP and local engines do); the backup
 # path opens a short-lived HTTP connection to the same external server.
-surrealdb = { version = "=4.1.0", default-features = false, features = ["protocol-ws", "protocol-http", "rustls"] }
+surrealdb = { version = "=4.1.5", default-features = false, features = ["protocol-ws", "protocol-http", "rustls"] }
 thiserror = "2"
 tiny-skia = "0.11"
 sysinfo = { version = "0.33", default-features = false, features = ["disk", "multithread", "system"] }

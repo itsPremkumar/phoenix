@@ -108,7 +108,9 @@ mod tests {
     async fn check(policy: EgressPolicy, url: &str) -> Value {
         let response = ssrf_check_handler(
             State(Arc::new(SecurityApiState { egress: policy })),
-            Json(SsrfCheckRequest { url: url.to_owned() }),
+            Json(SsrfCheckRequest {
+                url: url.to_owned(),
+            }),
         )
         .await
         .expect("the SSRF check answers with a JSON verdict");

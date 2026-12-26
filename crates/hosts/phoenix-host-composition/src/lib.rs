@@ -36,7 +36,8 @@ pub fn load_exec_policy(
     ignore_user_and_project: bool,
 ) -> Result<(phoenix_security::execpolicy::Policy, Vec<String>), String> {
     let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    let dirs = phoenix_security::execpolicy::discover_rules_dirs(&root).selected(ignore_user_and_project);
+    let dirs =
+        phoenix_security::execpolicy::discover_rules_dirs(&root).selected(ignore_user_and_project);
     if dirs.is_empty() {
         return Ok((phoenix_security::execpolicy::Policy::empty(), Vec::new()));
     }
@@ -61,7 +62,9 @@ fn build_gate(
                 .ok_or_else(|| format!("`{capability}` names an unknown origin `{origin}`"))?;
             let requirement = match requirement.as_str() {
                 "ungated" => phoenix_security::trust::GateRequirement::Ungated,
-                "gated_unless_granted" => phoenix_security::trust::GateRequirement::GatedUnlessGranted,
+                "gated_unless_granted" => {
+                    phoenix_security::trust::GateRequirement::GatedUnlessGranted
+                }
                 "forbidden" => phoenix_security::trust::GateRequirement::Forbidden,
                 "ask" => phoenix_security::trust::GateRequirement::Ask,
                 "allow" => phoenix_security::trust::GateRequirement::Allow,
@@ -231,15 +234,14 @@ pub fn code_mode_config(config: &Config) -> Result<phoenix_tools::CodeModeConfig
                 config.code_mode.mode
             )
         })?;
-    let dynamic_call_policy = phoenix_tools::DynamicCallPolicy::parse(
-        config.code_mode.dynamic_call_policy.trim(),
-    )
-    .ok_or_else(|| {
-        format!(
+    let dynamic_call_policy =
+        phoenix_tools::DynamicCallPolicy::parse(config.code_mode.dynamic_call_policy.trim())
+            .ok_or_else(|| {
+                format!(
             "code_mode.dynamic_call_policy `{}` is not one of allow, require_approval or deny",
             config.code_mode.dynamic_call_policy
         )
-    })?;
+            })?;
     Ok(phoenix_tools::CodeModeConfig {
         mode,
         timeout_ms: config.code_mode.timeout_ms,
@@ -384,7 +386,8 @@ fn network_hosts(
     ignore_user_and_project: bool,
 ) -> Result<(Vec<String>, Vec<String>), String> {
     let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    let dirs = phoenix_security::execpolicy::discover_rules_dirs(&root).selected(ignore_user_and_project);
+    let dirs =
+        phoenix_security::execpolicy::discover_rules_dirs(&root).selected(ignore_user_and_project);
     if dirs.is_empty() {
         return Ok((config.security.sandbox_allowed_hosts.clone(), Vec::new()));
     }
@@ -425,13 +428,11 @@ fn load_registry_packages(
     // Plugin activations and grants are canonical SurrealDB state shared with
     // the server, the standalone CLI and the tests; package artifacts stay on
     // disk under `<registry_root>/packages/<id>`.
-    let state_store = std::sync::Arc::new(
-        phoenix_storage_surrealdb::SurrealPluginStateStore::new(
-            store.repositories().unification.clone(),
-            phoenix_config::local_owner_scope(),
-            tokio::runtime::Handle::current(),
-        ),
-    );
+    let state_store = std::sync::Arc::new(phoenix_storage_surrealdb::SurrealPluginStateStore::new(
+        store.repositories().unification.clone(),
+        phoenix_config::local_owner_scope(),
+        tokio::runtime::Handle::current(),
+    ));
     let registry = phoenix_plugins::Registry::new(registry_root(), state_store);
     let Ok(packages) = registry.packages() else {
         return Vec::new();
@@ -755,20 +756,13 @@ async fn build_tooling_with_inner(
     add_builtin_plugin(
         &mut linked_plugins,
         &mut plugin_config,
-        phoenix_company_workspace::WorkspacePlugin::with_store(
-            store.clone(),
-            Some(bot_service),
-        ),
+        phoenix_company_workspace::WorkspacePlugin::with_store(store.clone(), Some(bot_service)),
     )?;
     // Wave 2 seam: publish the runtime model-config handle and the
     // config.models read/reload capabilities. The handle is injected by the
     // host (or built once here for the legacy composition entry point); no
     // loader is duplicated and the service is registered once in activate().
-    add_builtin_plugin(
-        &mut linked_plugins,
-        &mut plugin_config,
-        config_plugin,
-    )?;
+    add_builtin_plugin(&mut linked_plugins, &mut plugin_config, config_plugin)?;
     // Phoenix Link — worldwide E2E agent-to-agent messaging. Registered only
     // when enabled; the private key is resolved from an env:/file: reference.
     if config.phoenix_link.enabled {
@@ -882,9 +876,9 @@ async fn build_tooling_with_inner(
         add_builtin_plugin(
             &mut linked_plugins,
             &mut plugin_config,
-            phoenix_agent::delegation::DelegationRegistryPlugin::new(
-                Arc::new(phoenix_agent::delegation::DelegationRegistry::new()),
-            ),
+            phoenix_agent::delegation::DelegationRegistryPlugin::new(Arc::new(
+                phoenix_agent::delegation::DelegationRegistry::new(),
+            )),
         )?;
     }
     if !subagent_extensions_supplied {
@@ -1414,9 +1408,8 @@ async fn build_tooling_with_inner(
         }
     }
     tools = tools.with_runtime_service(
-        plugin_host.service::<phoenix_storage_surrealdb::AuditRecorder>(
-            plugin_surface::AUDIT_SERVICE,
-        )?,
+        plugin_host
+            .service::<phoenix_storage_surrealdb::AuditRecorder>(plugin_surface::AUDIT_SERVICE)?,
     )?;
     if config.memory.cognition.enabled {
         match plugin_host.service::<phoenix_memory::cognition_engine::CognitionService>(
@@ -1745,10 +1738,7 @@ impl phoenix_plugins::PhoenixPlugin for SharedToolBundlePlugin {
         self.manifest.clone()
     }
 
-    async fn activate(
-        &self,
-        context: phoenix_plugins::PluginContext,
-    ) -> Result<(), String> {
+    async fn activate(&self, context: phoenix_plugins::PluginContext) -> Result<(), String> {
         for spec in &self.tools {
             context
                 .register_tool(Arc::new(DelegatedFamilyTool {
@@ -1867,6 +1857,36 @@ fn compose_desktop_plugins(
             .or_default()
             .order = 1;
     }
+    let grounding_composed = config
+        .plugins
+        .get(phoenix_grounding::PLUGIN_ID)
+        .is_none_or(|activation| activation.enabled);
+    if grounding_composed {
+        add_builtin_plugin(
+            plugins,
+            plugin_config,
+            phoenix_grounding::GroundingPlugin::default(),
+        )?;
+        plugin_config
+            .entry(phoenix_grounding::PLUGIN_ID.to_string())
+            .or_default()
+            .order = 1;
+    }
+    if config
+        .plugins
+        .get(phoenix_computer_use::plugin::PLUGIN_ID)
+        .is_none_or(|activation| activation.enabled)
+    {
+        add_builtin_plugin(
+            plugins,
+            plugin_config,
+            phoenix_computer_use::ComputerUsePlugin::new(),
+        )?;
+        plugin_config
+            .entry(phoenix_computer_use::plugin::PLUGIN_ID.to_string())
+            .or_default()
+            .order = 1;
+    }
     add_builtin_plugin(
         plugins,
         plugin_config,
@@ -1882,6 +1902,11 @@ fn compose_desktop_plugins(
         activation
             .accessible_services
             .insert(phoenix_desktop_hud::HUD_SERVICE.to_string());
+    }
+    if grounding_composed {
+        activation
+            .accessible_services
+            .insert(phoenix_grounding::GROUNDING_SERVICE.to_string());
     }
     // The storage runtime's owner-scoped desktop repository is registered by
     // the host (see `register_desktop_repository_service`); the control
@@ -1919,9 +1944,7 @@ fn register_desktop_repository_service(
 ) -> Result<(), phoenix_plugins::PluginError> {
     host.register_service_key(
         &phoenix_storage_surrealdb::runtime::DESKTOP_REPOSITORY_SERVICE_KEY,
-        Arc::new(phoenix_storage_surrealdb::runtime::DesktopRepositoryHandle::new(
-            repository,
-        )),
+        Arc::new(phoenix_storage_surrealdb::runtime::DesktopRepositoryHandle::new(repository)),
     )
 }
 
@@ -1931,7 +1954,7 @@ fn register_desktop_repository_service(
 /// This is the single mapping authority: the control session receives it as
 /// its plugin settings, and the CLI seeds the API-side policy with the same
 /// value through
-/// [`phoenix_api_execution::execution::operator::install_computer_policy`],
+/// `phoenix_api_execution::execution::operator::install_computer_policy`,
 /// so the two sides cannot drift to different defaults.
 #[cfg(feature = "desktop")]
 #[must_use]
@@ -2083,7 +2106,10 @@ mod tests {
             plugin_surface::SUBAGENT_RUN_STORE_SERVICE,
             plugin_surface::SUBAGENT_EVENT_SINK_SERVICE,
         ] {
-            assert!(keys.contains(&key), "composed surface key `{key}` is missing");
+            assert!(
+                keys.contains(&key),
+                "composed surface key `{key}` is missing"
+            );
         }
         #[cfg(feature = "desktop")]
         for plugin in [
@@ -2304,9 +2330,14 @@ mod tests {
         let first =
             shared_bundle_plugin("phoenix.tools.first", "tools", "first", &family, &registry)
                 .expect("a declared family tool is offered");
-        let second =
-            shared_bundle_plugin("phoenix.tools.second", "tools", "second", &family, &registry)
-                .expect("a declared family tool is offered again");
+        let second = shared_bundle_plugin(
+            "phoenix.tools.second",
+            "tools",
+            "second",
+            &family,
+            &registry,
+        )
+        .expect("a declared family tool is offered again");
         assert!(
             Arc::ptr_eq(&first.registry, &second.registry),
             "family bundles must delegate to the same ToolRegistry instance"
@@ -2892,10 +2923,7 @@ mod tests {
             Err(fake_desktop_unused())
         }
 
-        async fn end_session(
-            &self,
-            _session_id: &str,
-        ) -> phoenix_core::Result<DesktopSessionRow> {
+        async fn end_session(&self, _session_id: &str) -> phoenix_core::Result<DesktopSessionRow> {
             Err(fake_desktop_unused())
         }
 
@@ -3025,7 +3053,11 @@ mod tests {
         on.tools.computer_control = true;
         let mut plugins = phoenix_plugins::PluginSet::new();
         let mut activations = std::collections::BTreeMap::new();
-        assert!(compose_desktop_plugins(&on, &mut plugins, &mut activations)?);
+        assert!(compose_desktop_plugins(
+            &on,
+            &mut plugins,
+            &mut activations
+        )?);
         let control = activations
             .get(phoenix_desktop_control::PLUGIN_ID)
             .ok_or("the control activation is present")?;
@@ -3137,8 +3169,7 @@ mod tests {
     #[cfg(feature = "desktop")]
     async fn mounted_desktop_host(
         config: &phoenix_config::Config,
-    ) -> Result<(phoenix_plugins::PluginHost, bool), Box<dyn std::error::Error + Send + Sync>>
-    {
+    ) -> Result<(phoenix_plugins::PluginHost, bool), Box<dyn std::error::Error + Send + Sync>> {
         let mut plugins = phoenix_plugins::PluginSet::new();
         let mut activations = std::collections::BTreeMap::new();
         let composed = compose_desktop_plugins(config, &mut plugins, &mut activations)?;

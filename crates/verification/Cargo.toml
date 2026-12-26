@@ -1,0 +1,47 @@
+[package]
+name = "phoenix-verification"
+publish = false
+description = "Formal Verification & Quality Engineering Engine for Phoenix"
+version.workspace = true
+edition = "2021"
+license = "MIT"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+# Core verification engine
+phoenix-verification-engine = { path = "engine" }
+phoenix-verification-specifications = { path = "specifications" }
+phoenix-verification-harness = { path = "harness" }
+phoenix-verification-evidence = { path = "evidence" }
+phoenix-verification-counterexamples = { path = "counterexamples" }
+
+# Runtime dependencies
+anyhow.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+
+# dev-dependencies
+[dev-dependencies]
+tempfile = "3"
+
+# Features for different verification levels
+# These are feature gates, not dependency inclusions
+# The engine crate is always available; features control what's enabled
+[features]
+# Standard verification features (compiles with basic tools)
+standard = []
+# Lightweight development features (no formal verification tools)
+lightweight = []
+# Deep verification features (formal verification tools: Kani, Creusot, Verus, Miri)
+deep = []
+# Individual tool features
+kani = []
+creusot = []
+verus = []
+miri = []
+# Dashboard integration (evidence/counterexample storage)
+dashboard = []
+
+[lints]

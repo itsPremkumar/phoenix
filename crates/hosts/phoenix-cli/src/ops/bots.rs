@@ -53,8 +53,8 @@ async fn list(service: &BotService, args: crate::cli::BotsListArgs) -> Result<()
         return Ok(());
     }
     println!(
-        "{:<28} {:<12} {:<12} {:<18} {:<10} {}",
-        "NAME", "ROLE", "STATE", "DEPARTMENT", "MODEL", "ALIVE"
+        "{:<28} {:<12} {:<12} {:<18} {:<10} ALIVE",
+        "NAME", "ROLE", "STATE", "DEPARTMENT", "MODEL"
     );
     for bot in &bots {
         println!(
@@ -122,8 +122,8 @@ async fn health(service: &BotService, args: crate::cli::BotsHealthArgs) -> Resul
     println!("killswitch {}", overview.kill_switch);
     if !overview.bots.is_empty() {
         println!(
-            "\n{:<28} {:<12} {:<10} {}",
-            "NAME", "LIVENESS", "RESPONDS", "LAST HEARTBEAT"
+            "\n{:<28} {:<12} {:<10} LAST HEARTBEAT",
+            "NAME", "LIVENESS", "RESPONDS"
         );
         for bot in &overview.bots {
             println!(
@@ -163,10 +163,16 @@ async fn capabilities(service: &BotService, args: crate::cli::BotsCapabilitiesAr
     println!("toolsets    {}", scope.toolsets.join(", "));
     println!("skills      {}", scope.skills.join(", "));
     println!("mcp servers {}", scope.declared.mcp_servers.join(", "));
-    if let Some(denied) = scope.denied_capabilities.filter(|denied| !denied.is_empty()) {
+    if let Some(denied) = scope
+        .denied_capabilities
+        .filter(|denied| !denied.is_empty())
+    {
         println!("denied      {}", denied.join(", "));
     }
-    if let Some(demoted) = scope.demoted_capabilities.filter(|demoted| !demoted.is_empty()) {
+    if let Some(demoted) = scope
+        .demoted_capabilities
+        .filter(|demoted| !demoted.is_empty())
+    {
         println!("demoted     {}", demoted.join(", "));
     }
     Ok(())

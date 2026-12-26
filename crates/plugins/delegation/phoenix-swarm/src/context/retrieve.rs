@@ -4,7 +4,7 @@ pub fn scoped(notes: &[BlackboardNote], scope: &str, task_id: Option<&str>) -> V
     notes
         .iter()
         .filter(|n| scope == "*" || n.tags.iter().any(|t| t == scope))
-        .filter(|n| task_id.map_or(true, |t| n.task_id.as_deref() == Some(t)))
+        .filter(|n| task_id.is_none_or(|t| n.task_id.as_deref() == Some(t)))
         .cloned()
         .collect()
 }

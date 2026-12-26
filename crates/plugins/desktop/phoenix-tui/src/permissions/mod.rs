@@ -5,11 +5,11 @@ use anyhow::Result;
 use chrono::Utc;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::{
-    Frame,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Paragraph, Wrap},
+    Frame,
 };
 use serde_json::{Map, Value};
 use std::io::IsTerminal;
@@ -874,7 +874,7 @@ pub fn run_permissions() -> Result<()> {
 pub mod safety {
     use anyhow::{Context, Result};
     use chrono::{DateTime, TimeZone, Utc};
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
     use std::fs;
     use std::path::PathBuf;
 
@@ -898,10 +898,10 @@ pub mod safety {
     }
 
     fn permissions_base_dir() -> PathBuf {
-        if let Ok(dir) = std::env::var("PHOENIX_PERMISSIONS_DIR") {
-            if !dir.trim().is_empty() {
-                return PathBuf::from(dir);
-            }
+        if let Ok(dir) = std::env::var("PHOENIX_PERMISSIONS_DIR")
+            && !dir.trim().is_empty()
+        {
+            return PathBuf::from(dir);
         }
         let home = std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))

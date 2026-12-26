@@ -30,7 +30,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const BASELINE = "scripts/qa/rust-strictness-baseline.json";
 const BASELINE_NOTE =
   "Reviewed baseline for the Rust strictness ratchet. nonInheritors and cratesMissingForbid may only shrink.";
-const UNSAFE_SITE = /\bunsafe\s+(?:\{|fn\b|impl\b|trait\b|extern\b)/g;
+const UNSAFE_SITE = /\bunsafe\s+(?:\{|fn\b|impl\b|trait\b|extern\b)|#\s*\[\s*unsafe\s*\(|\bstatic\s+mut\b/g;
 const FORBID_UNSAFE = /#!\[forbid\(unsafe_code\)\]/;
 
 /**
@@ -56,7 +56,7 @@ function unsafeSiteCount(source) {
 }
 
 function hasForbidUnsafe(crateDir) {
-  return ["src/lib.rs", "src/main.rs"].some((relative) => {
+  return ["src/lib.rs", "src/main.rs", "lib.rs", "mod.rs"].some((relative) => {
     const file = path.join(crateDir, relative);
     return fs.existsSync(file) && FORBID_UNSAFE.test(fs.readFileSync(file, "utf8"));
   });

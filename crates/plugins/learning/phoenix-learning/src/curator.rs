@@ -132,7 +132,7 @@ impl Curator {
         if target.exists() {
             return Ok(Some(target));
         }
-        copy_dir(&root, &target, &root)?;
+        copy_dir(root, &target, root)?;
         self.prune_backups(root)?;
         Ok(Some(target))
     }

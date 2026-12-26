@@ -780,7 +780,7 @@ impl GoalEngine {
                 Some(&staff::autopilot_swarm_name(&goal.title)),
                 max_concurrency,
                 None,
-                (!plan_summary.is_empty()).then(|| plan_summary.as_str()),
+                (!plan_summary.is_empty()).then_some(plan_summary.as_str()),
                 &members,
                 "autopilot",
             )
@@ -1117,7 +1117,7 @@ mod tests {
         let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(owner_id)
             .await
             .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-        let conversations = repositories.conversations();
+        let conversations = repositories.conversations.clone();
         let thread_id = ThreadId::new();
 
         create_thread_for_owner(

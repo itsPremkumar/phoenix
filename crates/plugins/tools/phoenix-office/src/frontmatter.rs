@@ -53,7 +53,7 @@ impl Document {
             // The parser reads one field per line, so a line break inside a
             // value would inject extra lines and could end the frontmatter
             // early. Keep each field on a single line.
-            let value = value.replace('\r', " ").replace('\n', " ");
+            let value = value.replace(['\r', '\n'], " ");
             let line = format!("{key}: {value}\n");
             output.push_str(&line);
         }

@@ -128,6 +128,16 @@ fn cursor_version() -> u8 {
     1
 }
 
+struct GitLabTrigger<'a> {
+    parent: ObjectKind,
+    iid: u64,
+    native_id: String,
+    body: &'a str,
+    at: &'a str,
+    payload: &'a Value,
+    meta: Value,
+}
+
 pub struct GitLabSource {
     project: String,
     agent_username: String,
@@ -211,17 +221,16 @@ impl GitLabSource {
     fn thread(&self, kind: &str, iid: u64) -> ThreadKey {
         ThreadKey(format!("gitlab:{}:{kind}:{iid}", self.source_id))
     }
-    fn trigger(
-        &self,
-        kind: &str,
-        parent: ObjectKind,
-        iid: u64,
-        native_id: String,
-        body: &str,
-        at: &str,
-        payload: &Value,
-        meta: Value,
-    ) -> Trigger {
+    fn trigger(&self, kind: &str, event: GitLabTrigger<'_>) -> Trigger {
+        let GitLabTrigger {
+            parent,
+            iid,
+            native_id,
+            body,
+            at,
+            payload,
+            meta,
+        } = event;
         let actor = payload
             .pointer("/author/username")
             .and_then(Value::as_str)
@@ -285,13 +294,15 @@ impl GitLabSource {
         }
         self.trigger(
             kind.as_str(),
-            kind,
-            iid,
-            format!("{}:{iid}@{at}", kind.as_str()),
-            body,
-            at,
-            object,
-            meta,
+            GitLabTrigger {
+                parent: kind,
+                iid,
+                native_id: format!("{}:{iid}@{at}", kind.as_str()),
+                body,
+                at,
+                payload: object,
+                meta,
+            },
         )
     }
     fn note_trigger(&self, kind: ObjectKind, iid: u64, note: &Value) -> Option<Trigger> {
@@ -305,13 +316,15 @@ impl GitLabSource {
             .unwrap_or_else(|| string(note, "created_at"));
         Some(self.trigger(
             "note",
-            kind,
-            iid,
-            format!("note:{}:{iid}:{id}@{at}", kind.as_str()),
-            string(note, "body"),
-            at,
-            note,
-            json!({"row":"notes", "iid":iid, "object_kind":kind.as_str(), "note_id":id}),
+            GitLabTrigger {
+                parent: kind,
+                iid,
+                native_id: format!("note:{}:{iid}:{id}@{at}", kind.as_str()),
+                body: string(note, "body"),
+                at,
+                payload: note,
+                meta: json!({"row":"notes", "iid":iid, "object_kind":kind.as_str(), "note_id":id}),
+            },
         ))
     }
 
@@ -373,8 +386,7 @@ impl GitLabSource {
                         if let Some(t) = self.note_trigger(kind, iid, note) {
                             push(&mut triggers, &mut seen, t);
                         }
-                    }
-                    else {
+                    } else {
                         error.get_or_insert("GitLab note is missing its parent iid".to_string());
                     }
                 }

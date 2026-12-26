@@ -71,12 +71,9 @@ async fn read_lines(
     principal: Principal,
     Json(body): Json<ReadRequest>,
 ) -> Response {
-    if let Err(response) = phoenix_api_kernel::require_permission(
-        &state,
-        &principal,
-        Resource::Projects,
-        Action::Read,
-    ) {
+    if let Err(response) =
+        phoenix_api_kernel::require_permission(&state, &principal, Resource::Projects, Action::Read)
+    {
         return response;
     }
     let Some(root) = state.config.security.workspace_roots.first().cloned() else {

@@ -1,11 +1,7 @@
 use axum::http::{header, HeaderMap};
 use phoenix_config::ServerConfig;
 
-pub fn origin_allowed(
-    server: &ServerConfig,
-    headers: &HeaderMap,
-    allow_absent: bool,
-) -> bool {
+pub fn origin_allowed(server: &ServerConfig, headers: &HeaderMap, allow_absent: bool) -> bool {
     let mut origins = headers.get_all(header::ORIGIN).iter();
     let Some(origin) = origins.next() else {
         return allow_absent;

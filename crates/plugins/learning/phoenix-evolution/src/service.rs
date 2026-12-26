@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use phoenix_models::ModelRouter;
 use phoenix_security::identity::Role;
 use phoenix_storage_surrealdb::{
-    EvolutionCandidateTransition, EvolutionCommitSpec, EvolutionDecisionSpec, EvolutionVersionChange,
+    EvolutionCandidateTransition, EvolutionCommitSpec, EvolutionDecisionSpec,
+    EvolutionVersionChange,
 };
 use tokio::sync::OwnedSemaphorePermit;
 
@@ -58,7 +59,9 @@ fn live_version(versions: &[StoredVersion]) -> i64 {
 /// Refuse a decision made against a baseline that is no longer live.
 fn require_expected_baseline(expected: Option<i64>, actual: i64) -> Result<()> {
     match expected {
-        Some(expected) if expected != actual => Err(EvolutionError::StaleBaseline { expected, actual }),
+        Some(expected) if expected != actual => {
+            Err(EvolutionError::StaleBaseline { expected, actual })
+        }
         _ => Ok(()),
     }
 }
@@ -303,14 +306,7 @@ impl EvolutionService {
     ) -> Result<EvolutionOutcome> {
         let mut job = self.begin_job(target, experiment_id)?;
         let result = self
-            .start_inner(
-                target,
-                baseline,
-                source,
-                golden,
-                generated,
-                experiment_id,
-            )
+            .start_inner(target, baseline, source, golden, generated, experiment_id)
             .await;
         let (state, error) = match &result {
             Ok(outcome) if outcome.stage == EvolutionStage::Failed => {
@@ -422,17 +418,17 @@ impl EvolutionService {
                 serde_json::to_string(&report.metrics).unwrap_or_else(|_| "{}".to_string());
             let body = serde_json::to_string(report).unwrap_or_else(|_| "{}".to_string());
             self.registry
-                .store_evaluation(
-                    &format!("eval_{experiment_id}_baseline"),
+                .store_evaluation(phoenix_storage_surrealdb::EvolutionEvaluationSpec {
+                    id: &format!("eval_{experiment_id}_baseline"),
                     experiment_id,
-                    None,
-                    "default",
-                    &report.split,
-                    report.examples,
-                    report.score(),
-                    &metrics,
-                    Some(&body),
-                )
+                    candidate_id: None,
+                    dataset_name: "default",
+                    split: &report.split,
+                    examples: i64::try_from(report.examples).unwrap_or(i64::MAX),
+                    score: report.score(),
+                    metrics_json: &metrics,
+                    report_json: Some(&body),
+                })
                 .await?;
         }
 
@@ -1003,14 +999,8 @@ mod tests {
             .await
             .unwrap();
         for id in ["cand-active", "cand-promoted", "cand-rejected"] {
-            let mut candidate = Candidate::proposed(
-                id,
-                "exp-1",
-                0,
-                TargetKind::Prompt,
-                "summary",
-                "a body",
-            );
+            let mut candidate =
+                Candidate::proposed(id, "exp-1", 0, TargetKind::Prompt, "summary", "a body");
             if id == "cand-rejected" {
                 candidate.state = CandidateState::Rejected;
             }
@@ -1038,9 +1028,9 @@ mod tests {
         )
         .await
         .unwrap();
-        CandidateRegistry::new(Arc::new(repositories.store_for_owner(
-            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
-        )))
+        CandidateRegistry::new(Arc::new(
+            repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+        ))
     }
 
     fn actor() -> DecisionActor {
@@ -1123,11 +1113,24 @@ mod tests {
         let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
 
         let error = service
-            .promote("exp-stale", Some("cand-stale"), &actor(), None, Some(0), None)
+            .promote(
+                "exp-stale",
+                Some("cand-stale"),
+                &actor(),
+                None,
+                Some(0),
+                None,
+            )
             .await
             .unwrap_err();
         assert!(
-            matches!(error, EvolutionError::StaleBaseline { expected: 0, actual: 1 }),
+            matches!(
+                error,
+                EvolutionError::StaleBaseline {
+                    expected: 0,
+                    actual: 1
+                }
+            ),
             "{error}"
         );
         assert_eq!(registry.versions(&target).await.unwrap().len(), 1);
@@ -1168,7 +1171,10 @@ mod tests {
             service.promote("exp-race", Some("cand-a"), &actor, None, Some(1), None),
             service.promote("exp-race", Some("cand-b"), &actor, None, Some(1), None),
         );
-        let winners = [&left, &right].iter().filter(|result| result.is_ok()).count();
+        let winners = [&left, &right]
+            .iter()
+            .filter(|result| result.is_ok())
+            .count();
         assert_eq!(winners, 1, "left: {left:?}, right: {right:?}");
         let loser = if left.is_err() { &left } else { &right };
         assert!(
@@ -1521,7 +1527,10 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(matches!(error, EvolutionError::DecisionConflict(_)), "{error}");
+        assert!(
+            matches!(error, EvolutionError::DecisionConflict(_)),
+            "{error}"
+        );
         assert!(registry.decisions("exp-digest").await.unwrap().is_empty());
         assert_eq!(
             registry.candidates("exp-digest").await.unwrap()[0].state,
@@ -1686,7 +1695,14 @@ mod tests {
         let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
 
         let error = service
-            .approve("exp-promoted", Some("cand-promoted"), &actor(), None, None, None)
+            .approve(
+                "exp-promoted",
+                Some("cand-promoted"),
+                &actor(),
+                None,
+                None,
+                None,
+            )
             .await
             .unwrap_err();
         assert!(

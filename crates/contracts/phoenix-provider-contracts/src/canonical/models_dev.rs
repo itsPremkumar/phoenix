@@ -56,14 +56,16 @@ fn parse_modalities(model_data: &Value, field: &str) -> Vec<Modality> {
     model_data
         .get("modalities")
         .and_then(|m| m.get(field))
-        .and_then(|v| v.as_array()).map_or_else(|| vec![Modality::Text], |arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str())
-                .filter_map(|s| {
-                    serde_json::from_value(Value::String(s.to_string())).ok()
-                })
-                .collect()
-        })
+        .and_then(|v| v.as_array())
+        .map_or_else(
+            || vec![Modality::Text],
+            |arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str())
+                    .filter_map(|s| serde_json::from_value(Value::String(s.to_string())).ok())
+                    .collect()
+            },
+        )
 }
 
 fn parse_context_tiers(cost: &Value) -> Vec<PricingTier> {
@@ -259,7 +261,10 @@ mod tests {
             variant("gpt-4o-2024-11-20", Some("2024-11-20"), Some("2024-11-20")),
             variant("gpt-4o-2024-05-13", Some("2024-05-13"), Some("2024-05-13")),
         ];
-        assert_eq!(variants.get(pick_winning_variant(&variants)).unwrap().0, "gpt-4o");
+        assert_eq!(
+            variants.get(pick_winning_variant(&variants)).unwrap().0,
+            "gpt-4o"
+        );
 
         let variants = vec![
             variant(

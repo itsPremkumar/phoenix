@@ -8,10 +8,7 @@ pub enum LettaError {
     Storage(String),
 
     #[error("{entity} not found: {id}")]
-    NotFound {
-        entity: &'static str,
-        id: String,
-    },
+    NotFound { entity: &'static str, id: String },
 
     #[error("invalid input: {0}")]
     Invalid(String),

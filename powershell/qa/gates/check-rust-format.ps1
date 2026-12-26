@@ -36,15 +36,39 @@ try {
         $files = @('')
     }
 
-    foreach ($file in $files) {
-        if ($file) {
-            # A changed-file check must lint only that file. rustfmt otherwise
-            # follows `mod` declarations and reports formatting drift from
-            # unrelated sibling modules in the same crate.
-            rustfmt --edition 2021 --check --config-path rustfmt.toml --config skip_children=true -- "$file"
-        } else {
-            cargo fmt --all -- --check
+    if ($Changed) {
+        $byEdition = @{ '2021' = @(); '2024' = @() }
+        foreach ($file in $files) {
+            $dir = Split-Path -Parent $file
+            $edition = '2021'
+            while ($dir -and $dir -ne '.') {
+                $manifest = Join-Path $dir 'Cargo.toml'
+                if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+                    $manifestText = Get-Content -LiteralPath $manifest -Raw
+                    if ($manifestText -match '(?m)^\s*edition\s*=\s*"2024"') {
+                        $edition = '2024'
+                    }
+                    break
+                }
+                $dir = Split-Path -Parent $dir
+            }
+            $byEdition[$edition] += $file
         }
+
+        foreach ($edition in @('2021', '2024')) {
+            $group = $byEdition[$edition]
+            for ($i = 0; $i -lt $group.Count; $i += 50) {
+                $end = [Math]::Min($i + 49, $group.Count - 1)
+                $batch = @($group[$i..$end])
+                # A changed-file check must lint only those files. rustfmt otherwise
+                # follows `mod` declarations and reports formatting drift from
+                # unrelated sibling modules in the same crate.
+                & rustfmt --edition $edition --check --config-path rustfmt.toml --config skip_children=true -- @batch
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+        }
+    } else {
+        cargo fmt --all -- --check
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 } finally {

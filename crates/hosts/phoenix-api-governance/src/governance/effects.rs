@@ -59,7 +59,9 @@ async fn list_side_effects(
             "data": effects.iter().map(effect_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+        }
     }
 }
 
@@ -80,7 +82,9 @@ async fn side_effect_summary(State(state): State<AppState>) -> Response {
             "oldest_unaccounted_seconds": summary.oldest_unaccounted_seconds,
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+        }
     }
 }
 
@@ -113,6 +117,8 @@ async fn reconcile_side_effect(
             StatusCode::NOT_FOUND,
             "no effect with that identifier is waiting for a verdict",
         ),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+        }
     }
 }

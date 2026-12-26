@@ -111,10 +111,7 @@ pub enum FormatError {
     #[error("malformed session document: {0}")]
     Malformed(String),
     #[error("session format generation {found} is newer than this build supports ({supported}); open it with a newer build")]
-    FutureVersion {
-        found: u32,
-        supported: u32,
-    },
+    FutureVersion { found: u32, supported: u32 },
     #[error("refusing to write generation {0}: a committed generation is never rewritten")]
     RefuseDowngrade(u32),
 }

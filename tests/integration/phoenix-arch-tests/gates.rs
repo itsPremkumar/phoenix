@@ -223,7 +223,10 @@ fn g12_every_shared_name_has_a_decision() -> Result<(), Box<dyn std::error::Erro
     // BTreeSet iteration is already sorted; collect into a Vec for an exact
     // two-way comparison against the sorted findings.
     let expected: Vec<String> = recorded.names.iter().cloned().collect();
-    let mut actual: Vec<String> = findings.iter().map(|finding| finding.name.clone()).collect();
+    let mut actual: Vec<String> = findings
+        .iter()
+        .map(|finding| finding.name.clone())
+        .collect();
     actual.sort();
     assert_eq!(
         expected, actual,

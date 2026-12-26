@@ -20,9 +20,11 @@ use support::{json as read_json, request_simple as request};
 async fn external_app() -> (Router, SurrealRepositories, String) {
     use phoenix_storage_surrealdb::config::DatabaseSettings;
 
-    let mut settings = DatabaseSettings::default();
-    settings.namespace = "phoenix_test".into();
-    settings.database = format!("api_lifecycle_{}", uuid::Uuid::new_v4().simple());
+    let mut settings = DatabaseSettings {
+        namespace: "phoenix_test".into(),
+        database: format!("api_lifecycle_{}", uuid::Uuid::new_v4().simple()),
+        ..Default::default()
+    };
     if settings.endpoint.is_none() && settings.path.is_none() {
         settings.endpoint = std::env::var("PHOENIX_SURREAL_ENDPOINT").ok();
         if settings.endpoint.is_none() {
@@ -324,13 +326,7 @@ async fn mcp_config_crud_declares_its_runtime_is_staged() {
     assert_eq!(replaced["runtime"], "staged");
     assert_eq!(replaced["result"]["removed"][0], "staged-server");
 
-    let deleted = request(
-        &app,
-        "DELETE",
-        "/api/mcp/config/servers/other-server",
-        None,
-    )
-    .await;
+    let deleted = request(&app, "DELETE", "/api/mcp/config/servers/other-server", None).await;
     assert_eq!(deleted.status(), StatusCode::OK);
     let deleted = read_json(deleted).await;
     assert_eq!(deleted["deleted"], true);

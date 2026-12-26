@@ -109,22 +109,52 @@ impl FileIndex {
             return false;
         };
         let canonical_base = base.canonicalize().unwrap_or_else(|_| base.to_path_buf());
+        let Some(mut entries) = walk_index_entries(base, cap) else {
+            self.replace(IndexState::Disabled);
+            return false;
+        };
+        let mut build_events = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            build_events.push(event);
+        }
+        if !build_events.is_empty() {
+            match plan_batch(&entries, &build_events, base, &canonical_base) {
+                Update::Unchanged => {}
+                Update::Replace(updated) => {
+                    if updated.len() > cap {
+                        self.replace(IndexState::Disabled);
+                        return false;
+                    }
+                    entries = updated;
+                }
+                Update::Rebuild => {
+                    if !base.is_dir() {
+                        self.replace(IndexState::Unbuilt);
+                        return false;
+                    }
+                    let Some(rewalked) = walk_index_entries(base, cap) else {
+                        self.replace(IndexState::Disabled);
+                        return false;
+                    };
+                    entries = rewalked;
+                }
+                Update::Disable => {
+                    self.replace(IndexState::Disabled);
+                    return false;
+                }
+            }
+        }
+        self.replace(IndexState::Ready {
+            entries: Arc::new(entries),
+            _watcher: watcher,
+        });
         drop(spawn_applier(
             Arc::downgrade(&self.shared),
             events,
             base.to_path_buf(),
             canonical_base,
         ));
-        if let Some(entries) = walk_index_entries(base, cap) {
-            self.replace(IndexState::Ready {
-                entries: Arc::new(entries),
-                _watcher: watcher,
-            });
-            true
-        } else {
-            self.replace(IndexState::Disabled);
-            false
-        }
+        true
     }
 
     fn replace(&self, state: IndexState) {
@@ -306,24 +336,71 @@ impl Update {
     }
 }
 
-fn plan_batch(
-    entries: &[Box<str>],
+fn is_structural_event(kind: notify::EventKind) -> bool {
+    matches!(
+        kind,
+        notify::EventKind::Create(_)
+            | notify::EventKind::Remove(_)
+            | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
+            | notify::EventKind::Any
+            | notify::EventKind::Other
+    )
+}
+
+fn is_unknown_modify(kind: notify::EventKind) -> bool {
+    matches!(
+        kind,
+        notify::EventKind::Modify(
+            notify::event::ModifyKind::Any | notify::event::ModifyKind::Other
+        )
+    )
+}
+
+fn rewalk_base(entries: &[Box<str>], base: &Path) -> Update {
+    if !base.is_dir() {
+        return Update::Rebuild;
+    }
+    let Some(fresh) = walk_index_entries(base, MAX_INDEX_ENTRIES) else {
+        return Update::Disable;
+    };
+    if fresh.as_slice() == entries {
+        Update::Unchanged
+    } else {
+        Update::Replace(fresh)
+    }
+}
+
+struct BatchPaths {
+    rels: BTreeSet<String>,
+    structural: BTreeSet<String>,
+    replaced: BTreeSet<String>,
+}
+
+enum BatchPlan {
+    Paths(BatchPaths),
+    Immediate(Update),
+}
+
+fn collect_batch_paths(
     batch: &[notify::Result<Event>],
     base: &Path,
     canonical_base: &Path,
-) -> Update {
+) -> BatchPlan {
     if batch.iter().any(Result::is_err) {
-        return Update::Disable;
+        return BatchPlan::Immediate(Update::Disable);
     }
     let mut rels: BTreeSet<String> = BTreeSet::new();
+    let mut structural: BTreeSet<String> = BTreeSet::new();
     let mut replaced: BTreeSet<String> = BTreeSet::new();
     for event in batch.iter().flatten() {
         if event.need_rescan() {
-            return Update::Rebuild;
+            return BatchPlan::Immediate(Update::Rebuild);
         }
         if event.kind.is_access() {
             continue;
         }
+        let is_structural = is_structural_event(event.kind);
+        let is_replaced = is_structural || is_unknown_modify(event.kind);
         for raw_rel in event
             .paths
             .iter()
@@ -331,28 +408,41 @@ fn plan_batch(
         {
             let rel = to_display_path(&raw_rel.to_string_lossy());
             if Path::new(&rel) != raw_rel {
-                return Update::Rebuild;
+                return BatchPlan::Immediate(Update::Rebuild);
             }
-            if matches!(
-                event.kind,
-                notify::EventKind::Create(_)
-                    | notify::EventKind::Remove(_)
-                    | notify::EventKind::Modify(
-                        notify::event::ModifyKind::Name(_)
-                            | notify::event::ModifyKind::Any
-                            | notify::event::ModifyKind::Other,
-                    )
-                    | notify::EventKind::Any
-                    | notify::EventKind::Other
-            ) {
+            if is_structural {
+                structural.insert(rel.clone());
+            }
+            if is_replaced {
                 replaced.insert(rel.clone());
             }
             rels.insert(rel);
         }
     }
+    BatchPlan::Paths(BatchPaths {
+        rels,
+        structural,
+        replaced,
+    })
+}
+
+fn plan_batch(
+    entries: &[Box<str>],
+    batch: &[notify::Result<Event>],
+    base: &Path,
+    canonical_base: &Path,
+) -> Update {
+    let BatchPaths {
+        rels,
+        structural,
+        replaced,
+    } = match collect_batch_paths(batch, base, canonical_base) {
+        BatchPlan::Paths(paths) => paths,
+        BatchPlan::Immediate(update) => return update,
+    };
     if rels.iter().any(|rel| {
         rel.rsplit('/').next() == Some(GIT_DIR)
-            && (replaced.contains(rel) || base.join(rel).is_file())
+            && (structural.contains(rel) || !base.join(rel).is_dir())
     }) {
         return Update::Rebuild;
     }
@@ -361,14 +451,32 @@ fn plan_batch(
         .filter(|rel| !rel.split('/').any(|component| component == GIT_DIR))
         .cloned()
         .collect();
-    if rels.iter().any(|rel| is_ignore_rules_name(rel)) {
+    if rels
+        .iter()
+        .any(|rel| is_ignore_rules_name(rel) && structural.contains(rel))
+    {
         return Update::Rebuild;
+    }
+    if rels
+        .iter()
+        .any(|rel| rel.is_empty() && (structural.contains(rel) || !base.is_dir()))
+    {
+        return Update::Rebuild;
+    }
+    if rels
+        .iter()
+        .any(|rel| is_ignore_rules_name(rel) || (rel.is_empty() && replaced.contains(rel)))
+    {
+        return rewalk_base(entries, base);
     }
     let mut removals: Vec<Range<usize>> = Vec::new();
     let mut gone: Vec<String> = Vec::new();
     let mut rewalked: BTreeSet<&str> = BTreeSet::new();
     let mut inserted: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
     for rel in &rels {
+        if rel.is_empty() {
+            continue;
+        }
         if rel
             .match_indices('/')
             .any(|(index, _)| rewalked.contains(&rel[..index]))
@@ -386,15 +494,10 @@ fn plan_batch(
         } else {
             rel.clone()
         };
-        if is_directory && replaced.contains(rel) {
-            if rel.is_empty() {
-                return Update::Rebuild;
-            }
-            if contains(entries, &form) {
-                removals.push(range_under(entries, &form));
-                rewalked.insert(rel);
-                continue;
-            }
+        if is_directory && replaced.contains(rel) && contains(entries, &form) {
+            removals.push(range_under(entries, &form));
+            rewalked.insert(rel);
+            continue;
         }
         if contains(entries, &form) {
             continue;
@@ -414,9 +517,6 @@ fn plan_batch(
             .push((rel.clone(), is_directory));
     }
     for rel in &gone {
-        if rel.is_empty() {
-            return Update::Rebuild;
-        }
         remove_subtree(entries, rel, &mut removals);
     }
     let mut additions: Vec<Box<str>> = Vec::new();
@@ -807,6 +907,67 @@ mod freshness_tests {
         let event =
             Event::new(notify::EventKind::Remove(RemoveKind::Folder)).add_path(base.join(".git"));
         apply_batch(&mut state, &[Ok(event)], base);
+        assert_matches_live_walk(&state, base);
+    }
+
+    #[test]
+    fn git_directory_unknown_modify_keeps_the_ready_index() {
+        let outer = tempfile::tempdir().expect("tempdir");
+        let base = outer.path();
+        std::fs::create_dir(base.join(".git")).expect("git init");
+        std::fs::write(base.join("visible.rs"), "visible").expect("write");
+        let mut state = snapshot(base);
+        let event =
+            Event::new(notify::EventKind::Modify(ModifyKind::Any)).add_path(base.join(".git"));
+        apply_batch(&mut state, &[Ok(event)], base);
+        assert!(
+            matches!(state, IndexState::Ready { .. }),
+            "Windows-style directory modify on an existing .git dir must keep the index ready"
+        );
+        assert_matches_live_walk(&state, base);
+    }
+
+    #[test]
+    fn base_directory_unknown_modify_refreshes_in_place_and_keeps_ready() {
+        let outer = tempfile::tempdir().expect("tempdir");
+        let base = outer.path();
+        std::fs::write(base.join("initial.rs"), "initial").expect("write");
+        let mut state = snapshot(base);
+        let noop_event =
+            Event::new(notify::EventKind::Modify(ModifyKind::Any)).add_path(base.to_path_buf());
+        apply_batch(&mut state, &[Ok(noop_event)], base);
+        assert!(
+            matches!(state, IndexState::Ready { .. }),
+            "no-op modify on base must preserve ready state"
+        );
+        std::fs::write(base.join("added.rs"), "added").expect("write");
+        let update_event =
+            Event::new(notify::EventKind::Modify(ModifyKind::Any)).add_path(base.to_path_buf());
+        apply_batch(&mut state, &[Ok(update_event)], base);
+        assert!(
+            matches!(state, IndexState::Ready { .. }),
+            "modify on existing base must refresh in place instead of tearing down to Unbuilt"
+        );
+        assert_matches_live_walk(&state, base);
+    }
+
+    #[test]
+    fn ignore_file_modify_refreshes_in_place_and_keeps_ready() {
+        let outer = tempfile::tempdir().expect("tempdir");
+        let base = outer.path();
+        std::fs::create_dir(base.join(".git")).expect("git init");
+        std::fs::write(base.join(".gitignore"), "").expect("write gitignore");
+        std::fs::write(base.join("secret.rs"), "secret").expect("write secret");
+        std::fs::write(base.join("visible.rs"), "visible").expect("write visible");
+        let mut state = snapshot(base);
+        std::fs::write(base.join(".gitignore"), "secret.rs\n").expect("update gitignore");
+        let event = Event::new(notify::EventKind::Modify(ModifyKind::Any))
+            .add_path(base.join(".gitignore"));
+        apply_batch(&mut state, &[Ok(event)], base);
+        assert!(
+            matches!(state, IndexState::Ready { .. }),
+            "modifying an ignore file should refresh in place and keep the index ready"
+        );
         assert_matches_live_walk(&state, base);
     }
 }

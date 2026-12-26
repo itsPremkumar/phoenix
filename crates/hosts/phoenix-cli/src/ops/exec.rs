@@ -116,7 +116,7 @@ async fn run_in_current_dir(args: &ExecArgs) -> Result<i32> {
         }
         config.agent.reasoning_effort = Some(effort);
     }
-    apply_security_flags(&mut config, &args);
+    apply_security_flags(&mut config, args);
     let errors = config.validate();
     if !errors.is_empty() {
         let details = errors
@@ -128,13 +128,13 @@ async fn run_in_current_dir(args: &ExecArgs) -> Result<i32> {
     }
 
     let output_schema = load_output_schema(args.output_schema.as_deref())?;
-    let audit = security_overrides(&args);
+    let audit = security_overrides(args);
 
     let (store, ephemeral_database) = open_store(&config, args.ephemeral).await?;
     let cleanup_engine = ephemeral_database
         .as_ref()
         .map(|_| store.repositories().engine.clone());
-    let result = dispatch(&args, &config, store, output_schema, audit).await;
+    let result = dispatch(args, &config, store, output_schema, audit).await;
     if let (Some(database), Some(engine)) = (ephemeral_database, cleanup_engine) {
         if let Err(error) = engine.remove_database(&database).await {
             if result.is_ok() {
@@ -1100,7 +1100,7 @@ fn decode_utf16(
     encoding: &str,
     decode: fn([u8; 2]) -> u16,
 ) -> Result<String, String> {
-    if input.len() % 2 != 0 {
+    if !input.len().is_multiple_of(2) {
         return Err(format!("prompt is not valid {encoding}"));
     }
     let units: Vec<u16> = input
@@ -2318,7 +2318,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let image = dir.path().join("shot.png");
         std::fs::write(&image, [0x89, b'P', b'N', b'G']).unwrap();
-        let parts = load_images(&[image.clone()]).unwrap();
+        let parts = load_images(std::slice::from_ref(&image)).unwrap();
         assert_eq!(parts.len(), 1);
         match &parts[0] {
             phoenix_core::ContentPart::Image {

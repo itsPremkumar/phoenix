@@ -49,7 +49,10 @@ pub fn router() -> Router<AppState> {
             "/api/bots/kill-switch",
             get(get_kill_switch).post(set_kill_switch),
         )
-        .route("/api/bots/{bot_id}", get(get_bot).patch(patch_bot).delete(delete_bot))
+        .route(
+            "/api/bots/{bot_id}",
+            get(get_bot).patch(patch_bot).delete(delete_bot),
+        )
         .route(
             "/api/bots/{bot_id}/memory",
             get(bot_memory).delete(clear_bot_memory),
@@ -1090,8 +1093,10 @@ async fn auto_forge_bot(
 
 async fn create_bot(
     State(state): State<AppState>,
+    principal: Principal,
     Json(input): Json<CreateBotRequest>,
 ) -> Response {
+    let owner = crate::memory_owner_for_principal(&principal);
     let request = phoenix_bot::ForgeRequest {
         name: input.name.clone(),
         display_name: input.display_name.clone(),
@@ -1107,7 +1112,7 @@ async fn create_bot(
         max_concurrency: input.max_concurrency,
         metadata: input.metadata.clone(),
     };
-    let result = match state.bot_service().forge(request, ACTOR).await {
+    let result = match state.bot_service_for(&owner).forge(request, ACTOR).await {
         Ok(result) => result,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
     };
@@ -1705,11 +1710,7 @@ async fn bot_events(
     if let Err(response) = bot_or_404(&state, &bot_id).await {
         return response;
     }
-    match state
-        .store
-        .bot_events(&bot_id, query.resolve(100))
-        .await
-    {
+    match state.store.bot_events(&bot_id, query.resolve(100)).await {
         Ok(rows) => {
             let list: Vec<Value> = rows.iter().map(event_json).collect();
             Json(json!({
@@ -1894,8 +1895,10 @@ async fn bot_inbox(
         Ok(b) => b,
         Err(response) => return response,
     };
+    let owner = crate::memory_owner_for_principal(&principal);
     let rows = match state
         .agent_messages()
+        .scoped_to(&owner)
         .bot_inbox(
             &bot.id,
             query.unread_only.unwrap_or(true),
@@ -1906,7 +1909,12 @@ async fn bot_inbox(
         Ok(rows) => rows,
         Err(error) => return phoenix_error(error),
     };
-    let unread = match state.bots().bot_inbox_unread_count(&bot.id).await {
+    let unread = match state
+        .bots()
+        .scoped_to(&owner)
+        .bot_inbox_unread_count(&bot.id)
+        .await
+    {
         Ok(count) => count,
         Err(error) => return phoenix_error(error),
     };
@@ -1958,7 +1966,9 @@ async fn inbox_message_action(
         Ok(bot) => bot,
         Err(response) => return response,
     };
-    match update_inbox_message(state.agent_messages().as_ref(), &bot, message_id, action).await {
+    let owner = crate::memory_owner_for_principal(principal);
+    let messages = state.agent_messages().scoped_to(&owner);
+    match update_inbox_message(messages.as_ref(), &bot, message_id, action).await {
         Ok(row) => Json(json!({"data": message_json(&row)})).into_response(),
         Err(error) => phoenix_error(error),
     }
@@ -2011,7 +2021,11 @@ fn resolved_bot_memory_scope(
     let parsed = declared
         .as_deref()
         .and_then(phoenix_bot::BotMemoryScope::parse_declared);
-    let source = if parsed.is_some() { "declared" } else { "default" };
+    let source = if parsed.is_some() {
+        "declared"
+    } else {
+        "default"
+    };
     let scope = parsed.unwrap_or_default();
     (scope, profile.memory_scope_key(), source)
 }
@@ -3810,7 +3824,8 @@ async fn swarm_tasks(
         Ok(goal_id) => goal_id,
         Err(error) => return phoenix_error(phoenix_core::PhoenixError::Invalid(error.to_string())),
     };
-    let tasks = match crate::workforce::swarm_view_tasks(&state, &principal, &swarm, goal_id).await {
+    let tasks = match crate::workforce::swarm_view_tasks(&state, &principal, &swarm, goal_id).await
+    {
         Ok(tasks) => tasks,
         Err(error) => return phoenix_error(error),
     };
@@ -4480,7 +4495,10 @@ mod tests {
         let message = inbox_message("the key is sk-abcdefghijklmnop");
         let redacted = "the key is [REDACTED]".to_owned();
         let (preview, at, sender, withheld) = last_message_activity(&message, redacted);
-        assert_eq!(preview, None, "the body must not leak what redaction removed");
+        assert_eq!(
+            preview, None,
+            "the body must not leak what redaction removed"
+        );
         assert!(withheld, "the flag explains the null preview");
         assert_eq!(at, Some(1_797_465_600), "the message still happened");
         assert_eq!(sender.as_deref(), Some("alpha"));
@@ -4771,28 +4789,30 @@ mod tests {
 
     #[test]
     fn a_dm_accepts_the_published_field_and_its_legacy_alias() {
-        let published: DmRequest =
-            serde_json::from_value(json!({"to": "helper", "message": "ping"})).unwrap_or_else(|_| {
-                DmRequest {
-                    to: String::new(),
-                    message: String::new(),
-                    kind: None,
-                    swarm_id: None,
-                    correlation_id: None,
-                    payload: None,
-                }
-            });
+        let published: DmRequest = serde_json::from_value(
+            json!({"to": "helper", "message": "ping"}),
+        )
+        .unwrap_or_else(|_| DmRequest {
+            to: String::new(),
+            message: String::new(),
+            kind: None,
+            swarm_id: None,
+            correlation_id: None,
+            payload: None,
+        });
         assert_eq!(published.to, "helper");
         assert_eq!(published.message, "ping");
-        let legacy: DmRequest = serde_json::from_value(json!({"target": "helper", "content": "ping"}))
-            .unwrap_or_else(|_| DmRequest {
-                to: String::new(),
-                message: String::new(),
-                kind: None,
-                swarm_id: None,
-                correlation_id: None,
-                payload: None,
-            });
+        let legacy: DmRequest = serde_json::from_value(
+            json!({"target": "helper", "content": "ping"}),
+        )
+        .unwrap_or_else(|_| DmRequest {
+            to: String::new(),
+            message: String::new(),
+            kind: None,
+            swarm_id: None,
+            correlation_id: None,
+            payload: None,
+        });
         assert_eq!(legacy.to, "helper");
         assert_eq!(legacy.message, "ping");
     }
@@ -4988,13 +5008,15 @@ mod tests {
         let probe = AddressedInboxProbe;
         let read = update_inbox_message(&probe, &bot, "msg-1", InboxAction::Read).await;
         assert_eq!(
-            read.map(|row| row.content).map_err(|error| error.to_string()),
+            read.map(|row| row.content)
+                .map_err(|error| error.to_string()),
             Ok("read msg-1 for bot-1".to_owned()),
             "read must address the durable id, never the path handle"
         );
         let ack = update_inbox_message(&probe, &bot, "msg-1", InboxAction::Ack).await;
         assert_eq!(
-            ack.map(|row| row.content).map_err(|error| error.to_string()),
+            ack.map(|row| row.content)
+                .map_err(|error| error.to_string()),
             Ok("ack msg-1 for bot-1".to_owned()),
             "ack must address the durable id, never the path handle"
         );

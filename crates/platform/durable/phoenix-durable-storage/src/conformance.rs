@@ -24,12 +24,6 @@ fn batch_with_entry(cid: &str, content: &str) -> CommitBatch {
     tx.into_batch().expect("batch")
 }
 
-fn batch_with_task(task: TaskRecord) -> CommitBatch {
-    let mut tx = Tx::new(0);
-    tx.upsert_task(task);
-    tx.into_batch().expect("batch")
-}
-
 fn task(id: &str, status: TaskStatus) -> TaskRecord {
     TaskRecord {
         id: id.to_string(),

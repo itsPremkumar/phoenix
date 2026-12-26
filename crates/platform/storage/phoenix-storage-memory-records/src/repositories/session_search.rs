@@ -111,9 +111,7 @@ impl SurrealSessionSearchRepository {
             let stats = stats_by_thread.get(thread_id);
             let message_count = match stats {
                 Some(row) => u64::try_from(row.count).map_err(|error| {
-                    PhoenixError::Storage(format!(
-                        "session message count is out of range: {error}"
-                    ))
+                    PhoenixError::Storage(format!("session message count is out of range: {error}"))
                 })?,
                 None => 0,
             };
@@ -570,8 +568,8 @@ mod tests {
             session_name: None,
             forked_from: None,
             forked_at_message_id: None,
-            created_at: now.clone(),
-            updated_at: now.clone(),
+            created_at: now,
+            updated_at: now,
             history_seq: 0,
         })
         .await?;
@@ -615,7 +613,7 @@ mod tests {
                     session_name: None,
                     forked_from: Some(source_id.clone()),
                     forked_at_message_id: None,
-                    created_at: now.clone(),
+                    created_at: now,
                     updated_at: now,
                     history_seq: 0,
                 },
@@ -746,7 +744,7 @@ mod tests {
                     session_name: None,
                     forked_from: None,
                     forked_at_message_id: None,
-                    created_at: now.clone(),
+                    created_at: now,
                     updated_at: now,
                     history_seq: 0,
                 })

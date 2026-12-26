@@ -17,7 +17,7 @@ pub async fn run(args: AutomationsArgs) -> Result<()> {
     };
     match args.command {
         AutomationsSubcommand::List { all, json } => list(&service, all, json).await,
-        AutomationsSubcommand::Add(add) => add_job(&service, add).await,
+        AutomationsSubcommand::Add(add) => add_job(&service, *add).await,
         AutomationsSubcommand::Show { id, json } => show(&service, &id, json).await,
         AutomationsSubcommand::Enable { id } => set_enabled(&service, &id, true).await,
         AutomationsSubcommand::Disable { id } => set_enabled(&service, &id, false).await,
@@ -67,8 +67,8 @@ async fn list(service: &AutomationService, all: bool, json: bool) -> Result<()> 
         return Ok(());
     }
     println!(
-        "{:<38} {:<28} {:<14} {:<12} {}",
-        "ID", "SCHEDULE", "PAYLOAD", "STATE", "NAME"
+        "{:<38} {:<28} {:<14} {:<12} NAME",
+        "ID", "SCHEDULE", "PAYLOAD", "STATE"
     );
     for job in &jobs {
         let state = if !job.enabled {
@@ -217,10 +217,7 @@ async fn runs(service: &AutomationService, id: &str, json: bool) -> Result<()> {
         println!("Automation {id} has not run yet.");
         return Ok(());
     }
-    println!(
-        "{:<40} {:<10} {:<12} {}",
-        "RUN", "STATUS", "STARTED", "TRIGGER"
-    );
+    println!("{:<40} {:<10} {:<12} TRIGGER", "RUN", "STATUS", "STARTED");
     for run in &rows {
         println!(
             "{:<40} {:<10} {:<12} {}",

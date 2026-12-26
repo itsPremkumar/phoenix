@@ -1644,8 +1644,13 @@ mod tests {
         let bob_read = bob.get_bot_setting("ops", "general").await?;
         assert_eq!(bob_read.value, json!({}));
         assert_eq!(bob_read.version, None);
-        bob.put_bot_setting("ops", "general", json!({ "display_name": "Bob's Ops" }), None)
-            .await?;
+        bob.put_bot_setting(
+            "ops",
+            "general",
+            json!({ "display_name": "Bob's Ops" }),
+            None,
+        )
+        .await?;
 
         let alice_read = alice.get_bot_setting("ops", "general").await?;
         assert_eq!(alice_read.value, json!({ "display_name": "Alice's Ops" }));

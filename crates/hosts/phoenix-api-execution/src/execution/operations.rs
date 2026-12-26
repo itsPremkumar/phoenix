@@ -110,9 +110,7 @@ async fn recent_run_events(
     // `list_events_after` rejects negative cursors. A run with no events or a
     // legacy negative seq must still yield an empty history, not a 500.
     let after = latest.saturating_sub(limit as i64).max(0);
-    repository
-        .list_events_after(run_id, after, limit)
-        .await
+    repository.list_events_after(run_id, after, limit).await
 }
 
 async fn usage_totals(
@@ -280,23 +278,19 @@ pub async fn store_credential_secret(
         ));
     }
     let context_provider = format!("credential-vault:{provider}");
-    let encrypted = crate::parity_compat::encrypt_channel_secret(
-        secret,
-        owner_id,
-        &context_provider,
-        &name,
-    )
-    .map_err(|error| {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({
-                "error": error,
-                "requirement": "PHOENIX_CREDENTIAL_KEY",
-                "category": "credential_encryption_unavailable",
-            })),
-        )
-            .into_response()
-    })?;
+    let encrypted =
+        crate::parity_compat::encrypt_channel_secret(secret, owner_id, &context_provider, &name)
+            .map_err(|error| {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(json!({
+                        "error": error,
+                        "requirement": "PHOENIX_CREDENTIAL_KEY",
+                        "category": "credential_encryption_unavailable",
+                    })),
+                )
+                    .into_response()
+            })?;
     let credential_ref = format!("credref_{}", phoenix_core::MemoryId::new().simple());
     ledger
         .put_and_append_event(
@@ -361,18 +355,14 @@ pub async fn resolve_credential_ref(
     })?;
     let owner_id = phoenix_api_kernel::memory_owner_for_principal(principal);
     let context_provider = format!("credential-vault:{provider}");
-    let plaintext = crate::parity_compat::decrypt_channel_secret(
-        envelope,
-        &owner_id,
-        &context_provider,
-        name,
-    )
-    .map_err(|_| {
-        api_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "credential decryption failed; verify the configured key and stored record",
-        )
-    })?;
+    let plaintext =
+        crate::parity_compat::decrypt_channel_secret(envelope, &owner_id, &context_provider, name)
+            .map_err(|_| {
+                api_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "credential decryption failed; verify the configured key and stored record",
+                )
+            })?;
     Ok(phoenix_security::Secret::new(plaintext))
 }
 
@@ -477,7 +467,10 @@ fn auth_readiness(
     } else if api_token {
         (true, "authentication is disabled; an API token is required")
     } else {
-        (false, "authentication is disabled and no API token is configured")
+        (
+            false,
+            "authentication is disabled and no API token is configured",
+        )
     }
 }
 
@@ -679,8 +672,7 @@ fn reliability_workload(run: &phoenix_storage_surrealdb::RunRow) -> Value {
 /// rows - `returned` and `truncated` say so. `success_rate` is `null` for an
 /// empty ledger: a rate over nothing is not a perfect score.
 fn reliability_matrix(runs: &[phoenix_storage_surrealdb::RunRow], ledger_truncated: bool) -> Value {
-    let mut counts: std::collections::BTreeMap<String, usize> =
-        std::collections::BTreeMap::new();
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     let mut completed = 0usize;
     let mut failed = 0usize;
     let mut cancelled = 0usize;
@@ -696,8 +688,8 @@ fn reliability_matrix(runs: &[phoenix_storage_surrealdb::RunRow], ledger_truncat
         }
     }
     let passed = counts.get("PASS").copied().unwrap_or(0);
-    let broken = counts.get("FAIL").copied().unwrap_or(0)
-        + counts.get("UNVERIFIED").copied().unwrap_or(0);
+    let broken =
+        counts.get("FAIL").copied().unwrap_or(0) + counts.get("UNVERIFIED").copied().unwrap_or(0);
     let returned = runs.len().min(RELIABILITY_WORKLOAD_ROWS);
     let workloads: Vec<Value> = runs
         .iter()
@@ -860,10 +852,10 @@ async fn connectivity_payload(recheck: bool) -> Value {
     })
     .await;
 
-    let (targets, latencies) = match probed {
-        Ok(value) => value,
-        Err(_) => (Vec::new(), Vec::new()),
-    };
+    let (targets, latencies) = probed.unwrap_or_else(|error| {
+        tracing::warn!(error = %error, "connectivity probe task failed");
+        (Vec::new(), Vec::new())
+    });
     let probed_targets = targets.len();
 
     let (state, state_detail) = match (targets.is_empty(), latencies.is_empty()) {
@@ -945,7 +937,7 @@ async fn security_audit(State(state): State<AppState>, principal: Principal) -> 
             Ok(id) => match recent_run_events(&state, &principal, id, 200).await {
                 Ok(events) => events,
                 Err(error) => {
-                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
                 }
             },
             Err(_) => continue,
@@ -1428,13 +1420,13 @@ async fn run_supervision(
         Ok(Some(_)) => {}
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
         Err(error) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
         }
     }
     let events = match recent_run_events(&state, &principal, run_id, 10_000).await {
         Ok(events) => events,
         Err(error) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
         }
     };
     let calls = phoenix_orchestrator::supervision::calls_from_events(&events);
@@ -1480,7 +1472,7 @@ async fn rsi_forecast(State(state): State<AppState>, principal: Principal) -> Re
         Err(error) => {
             return phoenix_api_kernel::api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &format!(
+                format!(
                     "the run history could not be read: {}",
                     error.public_message()
                 ),
@@ -1492,7 +1484,7 @@ async fn rsi_forecast(State(state): State<AppState>, principal: Principal) -> Re
         Ok(value) => Json(value).into_response(),
         Err(error) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("the forecast could not be read: {error}"),
+            format!("the forecast could not be read: {error}"),
         ),
     }
 }
@@ -1504,7 +1496,7 @@ async fn rsi_calibration(State(state): State<AppState>) -> Response {
         .await
     {
         Ok(recorded) => recorded,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     let predictions: Vec<phoenix_orchestrator::rsi::Prediction> = recorded
         .iter()
@@ -1518,7 +1510,7 @@ async fn rsi_calibration(State(state): State<AppState>) -> Response {
         Ok(value) => Json(value).into_response(),
         Err(error) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("the calibration could not be read: {error}"),
+            format!("the calibration could not be read: {error}"),
         ),
     }
 }
@@ -1573,7 +1565,7 @@ async fn file_write_intents(
         .await
     {
         Ok(intents) => Json(json!({ "data": intents, "count": intents.len() })).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1617,7 +1609,7 @@ async fn reconcile_file_write_intent(
             StatusCode::CONFLICT,
             "intent is not owned by this principal, is no longer active, or its lease has not expired",
         ),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1646,7 +1638,7 @@ async fn artifact_lineage(
             "data": artifacts.iter().map(artifact_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1676,7 +1668,7 @@ async fn run_artifacts(
             "data": artifacts.iter().map(artifact_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
@@ -1723,8 +1715,7 @@ fn notification_scan_limit(
     page_limit: usize,
     filter: &phoenix_contracts::NotificationFilter,
 ) -> usize {
-    let filtered =
-        filter.unread_only || !filter.kinds.is_empty() || filter.min_priority.is_some();
+    let filtered = filter.unread_only || !filter.kinds.is_empty() || filter.min_priority.is_some();
     if filtered {
         NOTIFICATION_SCAN_LIMIT.max(page_limit)
     } else {
@@ -1737,10 +1728,7 @@ fn notification_page(
     filter: &phoenix_contracts::NotificationFilter,
     page_limit: usize,
 ) -> Vec<phoenix_contracts::NotificationRecord> {
-    let records = rows
-        .iter()
-        .map(notification_contract)
-        .collect::<Vec<_>>();
+    let records = rows.iter().map(notification_contract).collect::<Vec<_>>();
     let records = phoenix_contracts::sort_newest_first(records);
     let records = phoenix_contracts::filter_notifications(records, filter);
     records.into_iter().take(page_limit).collect()
@@ -1759,7 +1747,7 @@ async fn list_notifications(
         .await
     {
         Ok(rows) => rows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     let records = notification_page(&notifications, &filter, page_limit);
     let list = phoenix_contracts::NotificationList {
@@ -1803,7 +1791,7 @@ async fn create_notification(
         .insert_notification(&notification)
         .await
     {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (
         StatusCode::CREATED,
@@ -1818,7 +1806,7 @@ async fn list_preferences(State(state): State<AppState>, principal: Principal) -
         .await
     {
         Ok(rows) => rows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     Json(json!({
         "data": preferences.iter().map(preference_json).collect::<Vec<_>>()
@@ -1845,12 +1833,12 @@ async fn set_preferences(
             .set_notification_preference(kind, enabled, channel)
             .await
         {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
         }
     }
     let preferences = match repository.list_notification_preferences().await {
         Ok(rows) => rows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     Json(json!({
         "data": preferences.iter().map(preference_json).collect::<Vec<_>>()
@@ -1864,7 +1852,7 @@ async fn unread_count(State(state): State<AppState>, principal: Principal) -> Re
         .await
     {
         Ok(count) => count as u64,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     Json(phoenix_contracts::notifications::UnreadCount {
         unread_count: Some(count),
@@ -1879,7 +1867,7 @@ async fn read_all(State(state): State<AppState>, principal: Principal) -> Respon
         .await
     {
         Ok(read) => read as u64,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     Json(phoenix_contracts::notifications::MarkedRead { marked_read: read }).into_response()
 }
@@ -1895,7 +1883,7 @@ async fn read_one(
     {
         Ok(true) => Json(json!({"id": notification_id, "read": true})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "notification not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1910,7 +1898,7 @@ async fn dismiss_notification(
     {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "notification not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -1929,7 +1917,7 @@ async fn test_notification(State(state): State<AppState>, principal: Principal) 
         .insert_notification(&notification)
         .await
     {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     (
         StatusCode::CREATED,
@@ -1945,7 +1933,7 @@ async fn benchmark_suites(State(state): State<AppState>) -> Response {
         .await
     {
         Ok(results) => results,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     let mut suites: std::collections::BTreeMap<String, (usize, f64)> =
         std::collections::BTreeMap::new();
@@ -1972,7 +1960,7 @@ async fn benchmark_results(
         .await
     {
         Ok(results) => results,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     Json(json!({
         "data": results.iter().map(benchmark_json).collect::<Vec<_>>()
@@ -2011,7 +1999,7 @@ async fn run_benchmark(
         .insert_benchmark_result(&result)
         .await
     {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
     }
     (StatusCode::CREATED, Json(benchmark_json(&result))).into_response()
 }
@@ -2030,7 +2018,7 @@ async fn pending_credentials(State(state): State<AppState>, principal: Principal
                     Json(json!({"data": legacy.iter().map(credential_json).collect::<Vec<_>>() }))
                         .into_response()
                 }
-                Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+                Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
             }
         }
         Err(response) => return response,
@@ -2054,7 +2042,7 @@ async fn pending_credentials(State(state): State<AppState>, principal: Principal
                 .into_response();
             }
             Err(error) => {
-                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
             }
         }
     }
@@ -2240,7 +2228,7 @@ async fn clear_credentials(State(state): State<AppState>, principal: Principal) 
         let requests = match repository.list_credential_requests().await {
             Ok(requests) => requests,
             Err(error) => {
-                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
             }
         };
         for request in requests
@@ -2254,7 +2242,7 @@ async fn clear_credentials(State(state): State<AppState>, principal: Principal) 
                 Ok(true) => legacy_cleared += 1,
                 Ok(false) => {}
                 Err(error) => {
-                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
                 }
             }
         }
@@ -2455,7 +2443,10 @@ mod feature_tests {
         // Neither: the listener is open, and the detail says exactly that.
         assert_eq!(
             auth_readiness(false, false, false),
-            (false, "authentication is disabled and no API token is configured")
+            (
+                false,
+                "authentication is disabled and no API token is configured"
+            )
         );
         // Registration never turns a healthy auth setup into a failure.
         assert!(auth_readiness(true, true, false).0);
@@ -2700,7 +2691,11 @@ mod tests {
             ));
         }
         for index in 0..8 {
-            rows.push(notification_row(&format!("info-{index}"), "info", &at(index)));
+            rows.push(notification_row(
+                &format!("info-{index}"),
+                "info",
+                &at(index),
+            ));
         }
         let filter = phoenix_contracts::NotificationFilter {
             kinds: vec!["info".to_string()],
@@ -2736,6 +2731,9 @@ mod tests {
             ..phoenix_contracts::NotificationFilter::default()
         };
         assert_eq!(notification_scan_limit(5, &unread), NOTIFICATION_SCAN_LIMIT);
-        assert_eq!(notification_scan_limit(5, &priority), NOTIFICATION_SCAN_LIMIT);
+        assert_eq!(
+            notification_scan_limit(5, &priority),
+            NOTIFICATION_SCAN_LIMIT
+        );
     }
 }

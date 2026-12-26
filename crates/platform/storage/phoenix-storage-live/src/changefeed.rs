@@ -36,7 +36,7 @@ pub const DEFAULT_CATCHUP_PAGE_LIMIT: usize = 500;
 
 /// Names of the catch-up metrics. This crate does not depend on
 /// `phoenix-observability`, so it cannot register them itself: a host forwards
-/// [`super::CatchUpMetricsForwarder`] samples into
+/// [`CatchUpMetricsForwarder`] samples into
 /// `phoenix_observability::Metrics` under these names (`Metrics` prefixes
 /// `phoenix_` when rendering Prometheus).
 pub mod metric_names {
@@ -287,10 +287,7 @@ impl CatchUpMetricsForwarder {
     /// differences (saturating, so a stale snapshot can never underflow) and
     /// gauges are the current absolute values.
     pub fn observe(&mut self, current: CatchUpMetrics) -> Vec<MetricSample> {
-        let previous = match self.previous.replace(current) {
-            Some(previous) => previous,
-            None => CatchUpMetrics::default(),
-        };
+        let previous = self.previous.replace(current).unwrap_or_default();
         let counter = |name: &'static str, now: u64, before: u64| MetricSample {
             name,
             value: MetricValue::Counter(now.saturating_sub(before)),
@@ -579,11 +576,7 @@ impl ChangefeedPipeline {
     /// changefeed window. Retention has silently dropped the entries between
     /// the cursor and the oldest retained one; returning "no changes" here
     /// would make a lagging consumer look caught up forever.
-    pub async fn ensure_cursor_retained(
-        &self,
-        table_name: &str,
-        cursor: u64,
-    ) -> SurrealResult<()> {
+    pub async fn ensure_cursor_retained(&self, table_name: &str, cursor: u64) -> SurrealResult<()> {
         if cursor == 0 {
             return Ok(());
         }
@@ -1245,7 +1238,10 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            pipeline.get_cursor("consumer", "memory_item").await.unwrap(),
+            pipeline
+                .get_cursor("consumer", "memory_item")
+                .await
+                .unwrap(),
             10
         );
         pipeline
@@ -1253,7 +1249,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            pipeline.get_cursor("consumer", "memory_item").await.unwrap(),
+            pipeline
+                .get_cursor("consumer", "memory_item")
+                .await
+                .unwrap(),
             11
         );
     }
@@ -1375,10 +1374,7 @@ mod tests {
             .await
             .unwrap();
 
-        let effects: Vec<Json> = engine
-            .query("SELECT * FROM effect;")
-            .await
-            .unwrap();
+        let effects: Vec<Json> = engine.query("SELECT * FROM effect;").await.unwrap();
         assert_eq!(
             effects.len(),
             1,
@@ -1792,10 +1788,7 @@ mod tests {
     fn malformed_versionstamps_are_errors_never_a_cursor_fallback() {
         let entry = |json: Json| versionstamp_of_json(&json, "memory_item");
 
-        assert_eq!(
-            entry(serde_json::json!({"versionstamp": 42})).unwrap(),
-            42
-        );
+        assert_eq!(entry(serde_json::json!({"versionstamp": 42})).unwrap(), 42);
         assert_eq!(
             entry(serde_json::json!({"versionstamp": "42"})).unwrap(),
             42
@@ -1807,10 +1800,7 @@ mod tests {
             serde_json::json!({"versionstamp": null}),
             serde_json::json!({"versionstamp": [1]}),
         ] {
-            assert!(
-                entry(malformed.clone()).is_err(),
-                "must reject {malformed}"
-            );
+            assert!(entry(malformed.clone()).is_err(), "must reject {malformed}");
         }
     }
 

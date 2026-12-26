@@ -112,7 +112,7 @@ mod tests {
     #[tokio::test]
     async fn interrupted_roots_requeue_before_their_children() {
         let store = Arc::new(InMemorySubagentStore::new());
-        let mut root = record("root", "owner", SubagentState::Running);
+        let root = record("root", "owner", SubagentState::Running);
         store.create(root.clone()).await.unwrap();
 
         let mut child = record("child", "owner", SubagentState::Ready);
@@ -148,7 +148,7 @@ mod tests {
     #[tokio::test]
     async fn finished_runs_wait_and_closed_runs_are_invisible() {
         let store = Arc::new(InMemorySubagentStore::new());
-        let mut finished = record("done", "owner", SubagentState::Completed);
+        let finished = record("done", "owner", SubagentState::Completed);
         store.create(finished.clone()).await.unwrap();
         let mut paused = record("parked", "owner", SubagentState::Paused);
         paused.attempts = 2;

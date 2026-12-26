@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
-use crate::model_catalog::pinning::{pin_catalog_models, PinnedTemplates};
 use crate::model_catalog::phoenix_inference::{
     is_joinable_bundled_phoenix_inference_model, is_private_phoenix_inference_model_id,
     PHOENIX_INFERENCE_BASE_URL_SENTINEL,
 };
+use crate::model_catalog::pinning::{pin_catalog_models, PinnedTemplates};
 use crate::model_catalog::schema::{parse_model_catalog, InvalidEntries};
 use crate::model_catalog::transports;
 use crate::model_catalog::Model;
@@ -317,8 +317,8 @@ mod tests {
         let legacy = load_bundled_models_with_base_url(&asset, &templates, RESOLVED).unwrap();
         assert!(!legacy.iter().any(|model| model.id == "pi-sentinel"));
 
-        let off = load_bundled_models_with_runtime_source(&asset, &templates, RESOLVED, false)
-            .unwrap();
+        let off =
+            load_bundled_models_with_runtime_source(&asset, &templates, RESOLVED, false).unwrap();
         assert_eq!(off.len(), legacy.len(), "V2 off preserves legacy behavior");
 
         let runtime =

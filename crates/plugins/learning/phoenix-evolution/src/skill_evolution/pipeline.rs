@@ -177,16 +177,17 @@ impl BudgetUse {
     /// unreported stream contributes zero *measured* tokens; it is never a
     /// claim that the call was free. A missing cost signal fails closed:
     /// there is no way to prove the budget was respected.
-    fn add(&mut self, usage: Option<Usage>, config: &EvolutionConfig) -> Result<(), EvolutionError> {
+    fn add(
+        &mut self,
+        usage: Option<Usage>,
+        config: &EvolutionConfig,
+    ) -> Result<(), EvolutionError> {
         self.usage.accumulate(&usage.unwrap_or_default());
         let tokens = self.usage.total_tokens();
         if tokens > config.max_tokens {
             return Err(EvolutionError::TokenBudget(config.max_tokens));
         }
-        let cost = self
-            .usage
-            .cost_usd()
-            .ok_or(EvolutionError::CostUnknown)?;
+        let cost = self.usage.cost_usd().ok_or(EvolutionError::CostUnknown)?;
         if cost > config.max_cost_usd {
             return Err(EvolutionError::CostBudget(config.max_cost_usd));
         }
@@ -291,15 +292,17 @@ pub async fn run_skill_evolution_with_executor(
     let mut budget = BudgetUse::default();
     let result = async {
         let baseline = evaluate(
-            router,
-            executor,
-            skill_name,
-            &original,
-            examples,
-            config,
-            config.repeats,
-            &cancel,
-            &gate,
+            EvaluateInput {
+                router,
+                executor,
+                skill_name,
+                skill: &original,
+                examples,
+                config,
+                repeats: config.repeats,
+                cancel: &cancel,
+                gate: &gate,
+            },
             &mut budget,
         )
         .await?;
@@ -353,15 +356,17 @@ pub async fn run_skill_evolution_with_executor(
                     continue;
                 }
                 let scores = evaluate(
-                    router,
-                    executor,
-                    skill_name,
-                    &proposal,
-                    examples,
-                    config,
-                    config.repeats,
-                    &cancel,
-                    &gate,
+                    EvaluateInput {
+                        router,
+                        executor,
+                        skill_name,
+                        skill: &proposal,
+                        examples,
+                        config,
+                        repeats: config.repeats,
+                        cancel: &cancel,
+                        gate: &gate,
+                    },
                     &mut budget,
                 )
                 .await?;
@@ -526,18 +531,33 @@ struct ExampleScore {
     feedback: String,
 }
 
-async fn evaluate(
-    router: &ModelRouter,
-    executor: &dyn SkillTaskExecutor,
-    skill_name: &str,
-    skill: &str,
-    examples: &[EvaluationExample],
-    config: &EvolutionConfig,
+struct EvaluateInput<'a> {
+    router: &'a ModelRouter,
+    executor: &'a dyn SkillTaskExecutor,
+    skill_name: &'a str,
+    skill: &'a str,
+    examples: &'a [EvaluationExample],
+    config: &'a EvolutionConfig,
     repeats: usize,
-    cancel: &CancellationToken,
-    gate: &Semaphore,
+    cancel: &'a CancellationToken,
+    gate: &'a Semaphore,
+}
+
+async fn evaluate(
+    input: EvaluateInput<'_>,
     budget: &mut BudgetUse,
 ) -> Result<Vec<ExampleScore>, EvolutionError> {
+    let EvaluateInput {
+        router,
+        executor,
+        skill_name,
+        skill,
+        examples,
+        config,
+        repeats,
+        cancel,
+        gate,
+    } = input;
     let mut scores = Vec::with_capacity(examples.len() * repeats);
     for trial in 0..repeats {
         for (example_index, example) in examples.iter().enumerate() {
@@ -589,8 +609,7 @@ async fn evaluate(
                 correctness: parsed.correctness,
                 procedure: parsed.procedure_following,
                 concise: parsed.conciseness,
-                tokens: task.usage.total_tokens()
-                    + judged.usage.unwrap_or_default().total_tokens(),
+                tokens: task.usage.total_tokens() + judged.usage.unwrap_or_default().total_tokens(),
                 latency: task.latency_ms + judged.latency_ms,
                 feedback: parsed.feedback.chars().take(600).collect(),
             });

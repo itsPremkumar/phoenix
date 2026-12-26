@@ -11,9 +11,8 @@ pub mod working_memory;
 pub mod repositories {
     pub use phoenix_storage_contracts::repositories::common;
     pub use phoenix_storage_core_repos::repositories::task_dispatch;
-    pub mod memory;
-    pub mod session_search;
     pub mod context_windows;
     pub mod cross_session;
+    pub mod memory;
+    pub mod session_search;
 }
-

@@ -63,17 +63,38 @@ impl From<u64> for JsNumber {
     }
 }
 
+/// Converts a finite whole-number `f64` strictly below `2^53` into its exact
+/// `i64` representation without `as` casts.
+fn f64_to_exact_safe_i64(value: f64) -> Option<i64> {
+    if !value.is_finite() || value.fract() != 0.0 || value.abs() >= 9_007_199_254_740_992.0 {
+        return None;
+    }
+    if value == 0.0 {
+        return Some(0);
+    }
+    let bits = value.abs().to_bits();
+    let biased_exp = u32::try_from((bits >> 52) & 0x7ff).ok()?;
+    let exp = biased_exp.checked_sub(1023)?;
+    let shift = 52_u32.checked_sub(exp)?;
+    let mantissa = (bits & 0x000f_ffff_ffff_ffff) | (1_u64 << 52);
+    let magnitude = mantissa >> shift;
+    if (magnitude << shift) != mantissa {
+        return None;
+    }
+    let signed = i64::try_from(magnitude).ok()?;
+    Some(if value.is_sign_negative() {
+        -signed
+    } else {
+        signed
+    })
+}
+
 impl Serialize for JsNumber {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let v = self.0;
-        if v.is_finite()
-            && v.fract() == 0.0
-            && v.abs() < 9.007_199_254_740_992e15
-            && let Some(whole) = serde_json::Number::from_f64(v).and_then(|n| n.as_i64())
-        {
+        if let Some(whole) = f64_to_exact_safe_i64(self.0) {
             serializer.serialize_i64(whole)
         } else {
-            serializer.serialize_f64(v)
+            serializer.serialize_f64(self.0)
         }
     }
 }
@@ -97,5 +118,47 @@ impl<'de> Deserialize<'de> for JsNumber {
             }
         }
         deserializer.deserialize_any(V)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{f64_to_exact_safe_i64, JsNumber};
+
+    #[test]
+    fn converts_exact_safe_integers_to_i64() {
+        assert_eq!(f64_to_exact_safe_i64(0.0), Some(0));
+        assert_eq!(f64_to_exact_safe_i64(-0.0), Some(0));
+        assert_eq!(f64_to_exact_safe_i64(1011.0), Some(1011));
+        assert_eq!(f64_to_exact_safe_i64(-42.0), Some(-42));
+        assert_eq!(f64_to_exact_safe_i64(1.5), None);
+        assert_eq!(
+            f64_to_exact_safe_i64(9_007_199_254_740_991.0),
+            Some(9_007_199_254_740_991)
+        );
+        assert_eq!(f64_to_exact_safe_i64(9_007_199_254_740_992.0), None);
+    }
+
+    #[test]
+    fn serializes_js_number_integers_without_decimal_suffix() -> serde_json::Result<()> {
+        assert_eq!(serde_json::to_string(&JsNumber(0.0))?, "0");
+        assert_eq!(serde_json::to_string(&JsNumber(-0.0))?, "0");
+        assert_eq!(serde_json::to_string(&JsNumber(1011.0))?, "1011");
+        assert_eq!(serde_json::to_string(&JsNumber(-42.0))?, "-42");
+        assert_eq!(serde_json::to_string(&JsNumber(1.5))?, "1.5");
+        assert_eq!(
+            serde_json::to_string(&JsNumber(9_007_199_254_740_991.0))?,
+            "9007199254740991"
+        );
+
+        let boundary = serde_json::to_value(JsNumber(9_007_199_254_740_992.0))?;
+        assert!(boundary.is_f64());
+        assert!(!boundary.is_i64());
+        assert!(!boundary.is_u64());
+        assert_eq!(
+            boundary.as_f64().map(f64::to_bits),
+            Some(9_007_199_254_740_992.0_f64.to_bits())
+        );
+        Ok(())
     }
 }

@@ -1,6 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use swiftide_core::{Transformer, indexing::TextNode};
+use swiftide_core::{indexing::TextNode, Transformer};
 
 #[swiftide_macros::indexing_transformer(
     metadata_field_name = "Title",

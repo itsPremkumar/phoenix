@@ -47,7 +47,6 @@ depends_on = [
     "phoenix-mcp",
     "phoenix-memory",
     "phoenix-models",
-    "phoenix-pipeline",
     "phoenix-plugins",
     "phoenix-recipes",
     "phoenix-runtime",
@@ -116,7 +115,6 @@ depends_on = [
 depends_on = [
     "phoenix-agent-types",
     "phoenix-provider-contracts",
-    "phoenix-provider-types",
 ]
 
 [crates.phoenix-ai-utils]
@@ -126,7 +124,6 @@ depends_on = [
 
 [crates.phoenix-api]
 depends_on = [
-    "phoenix-a2a",
     "phoenix-agent",
     "phoenix-api-cognitive",
     "phoenix-api-collaboration",
@@ -194,7 +191,6 @@ depends_on = [
     "phoenix-models",
     "phoenix-orchestrator",
     "phoenix-plugin-sdk",
-    "phoenix-plugins",
     "phoenix-security",
     "phoenix-storage-surrealdb",
     "phoenix-superagent",
@@ -267,6 +263,7 @@ depends_on = [
     "phoenix-models",
     "phoenix-orchestrator",
     "phoenix-sandbox",
+    "phoenix-scheduler-cron",
     "phoenix-security",
     "phoenix-skills",
     "phoenix-storage-surrealdb",
@@ -282,7 +279,6 @@ depends_on = [
     "phoenix-learning",
     "phoenix-models",
     "phoenix-observability",
-    "phoenix-plugins",
     "phoenix-recipes",
     "phoenix-security",
     "phoenix-storage-surrealdb",
@@ -293,6 +289,7 @@ depends_on = [
 depends_on = [
     "phoenix-agent",
     "phoenix-api-kernel",
+    "phoenix-bot",
     "phoenix-core",
     "phoenix-evolution",
     "phoenix-learning",
@@ -313,9 +310,7 @@ depends_on = [
     "phoenix-contracts",
     "phoenix-core",
     "phoenix-desktop-types",
-    "phoenix-memory",
     "phoenix-orchestrator",
-    "phoenix-plugins",
     "phoenix-research",
     "phoenix-security",
     "phoenix-storage-surrealdb",
@@ -337,7 +332,6 @@ depends_on = [
 
 [crates.phoenix-api-integrations]
 depends_on = [
-    "phoenix-a2a",
     "phoenix-agent",
     "phoenix-api-cognitive",
     "phoenix-api-collaboration",
@@ -407,7 +401,6 @@ depends_on = [
 
 [crates.phoenix-api-parity-peer]
 depends_on = [
-    "phoenix-api-kernel",
     "phoenix-config",
     "phoenix-core",
     "phoenix-security",
@@ -470,8 +463,10 @@ depends_on = []
 depends_on = [
     "phoenix-core",
     "phoenix-kanban",
+    "phoenix-learning",
     "phoenix-plugins",
     "phoenix-proactive",
+    "phoenix-security",
     "phoenix-storage-surrealdb",
     "phoenix-ticket-worker",
 ]
@@ -559,9 +554,7 @@ depends_on = [
 ]
 
 [crates.phoenix-codegraph]
-depends_on = [
-    "phoenix-core",
-]
+depends_on = []
 
 [crates.phoenix-company]
 depends_on = [
@@ -583,8 +576,12 @@ depends_on = [
 ]
 
 [crates.phoenix-computer]
+depends_on = []
+
+[crates.phoenix-computer-use]
 depends_on = [
     "phoenix-core",
+    "phoenix-plugin-sdk",
 ]
 
 [crates.phoenix-config]
@@ -636,7 +633,6 @@ depends_on = [
 
 [crates.phoenix-desktop-native]
 depends_on = [
-    "phoenix-core",
     "phoenix-desktop-types",
     "phoenix-plugin-sdk",
 ]
@@ -658,7 +654,6 @@ depends_on = [
 
 [crates.phoenix-durable-api]
 depends_on = [
-    "phoenix-durable-agent",
     "phoenix-durable-core",
 ]
 
@@ -689,15 +684,12 @@ depends_on = [
 
 [crates.phoenix-durable-storage]
 depends_on = [
-    "phoenix-config",
     "phoenix-durable-core",
     "phoenix-surreal-engine",
 ]
 
 [crates.phoenix-environments]
-depends_on = [
-    "phoenix-core",
-]
+depends_on = []
 
 [crates.phoenix-evals]
 depends_on = [
@@ -709,9 +701,7 @@ depends_on = [
 ]
 
 [crates.phoenix-events]
-depends_on = [
-    "phoenix-core",
-]
+depends_on = []
 
 [crates.phoenix-evolution]
 depends_on = [
@@ -822,10 +812,12 @@ depends_on = [
     "phoenix-channels",
     "phoenix-company",
     "phoenix-company-workspace",
+    "phoenix-computer-use",
     "phoenix-config",
     "phoenix-core",
     "phoenix-decisions",
     "phoenix-desktop-control",
+    "phoenix-desktop-hud",
     "phoenix-desktop-native",
     "phoenix-desktop-types",
     "phoenix-evolution",
@@ -833,6 +825,7 @@ depends_on = [
     "phoenix-goals-core",
     "phoenix-governance",
     "phoenix-graph-engine",
+    "phoenix-grounding",
     "phoenix-groupchat",
     "phoenix-kanban",
     "phoenix-learning",
@@ -877,7 +870,6 @@ depends_on = [
 
 [crates.phoenix-learning]
 depends_on = [
-    "phoenix-config",
     "phoenix-core",
     "phoenix-plugin-sdk",
     "phoenix-security",
@@ -917,7 +909,6 @@ depends_on = [
     "phoenix-memory-support",
     "phoenix-memory-types",
     "phoenix-models",
-    "phoenix-plugin-sdk",
     "phoenix-plugins",
     "phoenix-security",
     "phoenix-storage-surrealdb",
@@ -940,10 +931,8 @@ depends_on = [
     "phoenix-memory-types",
     "phoenix-models",
     "phoenix-plugin-sdk",
-    "phoenix-plugins",
     "phoenix-security",
     "phoenix-storage-surrealdb",
-    "phoenix-utils",
 ]
 
 [crates.phoenix-memory-cognition-engine]
@@ -963,26 +952,21 @@ depends_on = [
 depends_on = [
     "phoenix-config",
     "phoenix-core",
-    "phoenix-models",
     "phoenix-plugin-sdk",
     "phoenix-plugins",
-    "phoenix-security",
     "phoenix-storage-surrealdb",
     "phoenix-surreal-engine",
-    "phoenix-utils",
 ]
 
 [crates.phoenix-memory-retrieval]
 depends_on = [
     "phoenix-config",
     "phoenix-core",
-    "phoenix-memory-cognition",
     "phoenix-memory-cognition-engine",
     "phoenix-memory-service",
     "phoenix-memory-types",
     "phoenix-models",
     "phoenix-plugin-sdk",
-    "phoenix-plugins",
     "phoenix-security",
     "phoenix-storage-surrealdb",
     "phoenix-utils",
@@ -995,7 +979,6 @@ depends_on = [
     "phoenix-memory-types",
     "phoenix-models",
     "phoenix-plugin-sdk",
-    "phoenix-plugins",
     "phoenix-security",
     "phoenix-storage-surrealdb",
     "phoenix-utils",
@@ -1015,7 +998,6 @@ depends_on = [
     "phoenix-plugins",
     "phoenix-security",
     "phoenix-storage-surrealdb",
-    "phoenix-utils",
 ]
 
 [crates.phoenix-memory-types]
@@ -1023,11 +1005,7 @@ depends_on = [
     "phoenix-config",
     "phoenix-core",
     "phoenix-models",
-    "phoenix-plugin-sdk",
-    "phoenix-plugins",
-    "phoenix-security",
     "phoenix-storage-surrealdb",
-    "phoenix-utils",
 ]
 
 [crates.phoenix-messages]
@@ -1043,15 +1021,13 @@ depends_on = []
 
 [crates.phoenix-model-providers]
 depends_on = [
-    "phoenix-agent-types",
     "phoenix-config",
     "phoenix-core",
-    "phoenix-observability",
     "phoenix-plugin-sdk",
     "phoenix-provider-types",
     "phoenix-security",
+    "phoenix-speech",
     "phoenix-storage-surrealdb",
-    "phoenix-utils",
 ]
 
 [crates.phoenix-models]
@@ -1107,9 +1083,7 @@ depends_on = [
 ]
 
 [crates.phoenix-outbound-proxy]
-depends_on = [
-    "phoenix-core",
-]
+depends_on = []
 
 [crates.phoenix-pipeline]
 depends_on = [
@@ -1131,7 +1105,6 @@ depends_on = [
 
 [crates.phoenix-proactive]
 depends_on = [
-    "phoenix-config",
     "phoenix-contracts",
     "phoenix-core",
     "phoenix-plugin-sdk",
@@ -1161,9 +1134,7 @@ depends_on = [
 ]
 
 [crates.phoenix-python]
-depends_on = [
-    "phoenix-core",
-]
+depends_on = []
 
 [crates.phoenix-recipes]
 depends_on = [
@@ -1182,11 +1153,8 @@ depends_on = [
 [crates.phoenix-runtime]
 depends_on = [
     "phoenix-apply-patch",
-    "phoenix-config",
     "phoenix-core",
-    "phoenix-observability",
     "phoenix-runtime-install-context",
-    "phoenix-security",
     "phoenix-utils",
 ]
 
@@ -1202,10 +1170,7 @@ depends_on = [
 ]
 
 [crates.phoenix-sandbox-proxy]
-depends_on = [
-    "phoenix-core",
-    "phoenix-security",
-]
+depends_on = []
 
 [crates.phoenix-sanitization]
 depends_on = [
@@ -1243,9 +1208,7 @@ depends_on = [
 ]
 
 [crates.phoenix-skills]
-depends_on = [
-    "phoenix-core",
-]
+depends_on = []
 
 [crates.phoenix-speech]
 depends_on = []
@@ -1286,8 +1249,6 @@ depends_on = [
     "phoenix-security",
     "phoenix-storage-artifacts",
     "phoenix-storage-contracts",
-    "phoenix-storage-core-repos",
-    "phoenix-storage-persistence",
     "phoenix-storage-records",
     "phoenix-storage-schema",
     "phoenix-surreal-engine",
@@ -1345,7 +1306,6 @@ depends_on = [
     "phoenix-storage-desktop-repos",
     "phoenix-storage-evolution-repos",
     "phoenix-storage-governance-repos",
-    "phoenix-storage-live",
     "phoenix-storage-memory-graph",
     "phoenix-storage-memory-records",
     "phoenix-storage-misc-repos",
@@ -1402,7 +1362,6 @@ depends_on = [
     "phoenix-security",
     "phoenix-storage-contracts",
     "phoenix-storage-core-repos",
-    "phoenix-storage-live",
     "phoenix-storage-records",
     "phoenix-storage-schema",
     "phoenix-surreal-engine",
@@ -1416,7 +1375,6 @@ depends_on = [
     "phoenix-storage-artifacts",
     "phoenix-storage-backup",
     "phoenix-storage-contracts",
-    "phoenix-storage-core-repos",
     "phoenix-storage-records",
     "phoenix-storage-schema",
     "phoenix-surreal-engine",
@@ -1572,7 +1530,6 @@ depends_on = [
     "phoenix-office",
     "phoenix-plugin-sdk",
     "phoenix-plugins",
-    "phoenix-python",
     "phoenix-research",
     "phoenix-sandbox",
     "phoenix-scheduler",
@@ -1644,6 +1601,34 @@ depends_on = [
 
 [crates.phoenix-utils-absolute-path]
 depends_on = []
+
+[crates.phoenix-verification]
+depends_on = [
+    "phoenix-verification-counterexamples",
+    "phoenix-verification-engine",
+    "phoenix-verification-evidence",
+    "phoenix-verification-harness",
+    "phoenix-verification-specifications",
+]
+
+[crates.phoenix-verification-counterexamples]
+depends_on = []
+
+[crates.phoenix-verification-engine]
+depends_on = []
+
+[crates.phoenix-verification-evidence]
+depends_on = [
+    "phoenix-verification-engine",
+]
+
+[crates.phoenix-verification-harness]
+depends_on = []
+
+[crates.phoenix-verification-specifications]
+depends_on = [
+    "phoenix-verification-engine",
+]
 
 [crates.phoenix-vitals]
 depends_on = [

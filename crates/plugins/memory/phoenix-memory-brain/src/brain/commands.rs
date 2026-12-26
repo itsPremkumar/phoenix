@@ -6,9 +6,10 @@ pub const MAX_COMMAND_FILE_BYTES: usize = 256 * 1024;
 
 pub const MAX_COMMAND_PROMPT_CHARS: usize = 16_384;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CommandAction {
+    #[default]
     Prompt,
     System,
 }
@@ -19,12 +20,6 @@ impl CommandAction {
             CommandAction::Prompt => "prompt",
             CommandAction::System => "system",
         }
-    }
-}
-
-impl Default for CommandAction {
-    fn default() -> Self {
-        CommandAction::Prompt
     }
 }
 
@@ -262,9 +257,7 @@ impl CommandCatalog {
     pub fn load(path: &Path) -> Result<Self, CommandError> {
         let metadata = match std::fs::metadata(path) {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self::empty())
-            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Self::empty()),
             Err(error) => {
                 return Err(CommandError::Parse(format!(
                     "the command file could not be inspected: {error}"
@@ -447,9 +440,11 @@ mod tests {
         let error = CommandCatalog::load(Path::new("invalid\0commands.toml"))
             .expect_err("a failed metadata probe is not evidence of an empty catalog");
         assert!(matches!(error, CommandError::Parse(_)));
-        assert!(CommandCatalog::load(Path::new("definitely-missing-commands.toml"))
-            .unwrap()
-            .is_empty());
+        assert!(
+            CommandCatalog::load(Path::new("definitely-missing-commands.toml"))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

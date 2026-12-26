@@ -52,7 +52,9 @@ impl ToolCallWithValueArguments {
     }
 }
 
-pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<ToolResult<CallToolRequestParams>, D::Error>
+pub(super) fn deserialize<'de, D>(
+    deserializer: D,
+) -> Result<ToolResult<CallToolRequestParams>, D::Error>
 where
     D: Deserializer<'de>,
 {
@@ -111,7 +113,7 @@ where
 }
 
 pub(super) mod call_tool_result {
-    use super::{Deserialize, Serializer, ToolResult, Deserializer, ErrorData, ErrorCode, Cow};
+    use super::{Cow, Deserialize, Deserializer, ErrorCode, ErrorData, Serializer, ToolResult};
     use crate::conversation::message::sanitize_tool_result_in_place;
     use rmcp::model::{CallToolResult, ContentBlock};
 
@@ -125,7 +127,9 @@ pub(super) mod call_tool_result {
         super::serialize(value, serializer)
     }
 
-    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<ToolResult<CallToolResult>, D::Error>
+    pub(crate) fn deserialize<'de, D>(
+        deserializer: D,
+    ) -> Result<ToolResult<CallToolResult>, D::Error>
     where
         D: Deserializer<'de>,
     {

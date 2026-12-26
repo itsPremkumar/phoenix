@@ -1,5 +1,5 @@
-use phoenix_storage_surrealdb::{BotConfigRepository, BotModelConfigRow, BotRoutineRow};
 use phoenix_storage_surrealdb::runtime::SurrealRepositories;
+use phoenix_storage_surrealdb::{BotConfigRepository, BotModelConfigRow, BotRoutineRow};
 
 #[tokio::test]
 async fn bot_configs_and_routines_round_trip_with_owner_isolation() {

@@ -11,9 +11,8 @@ use serde_json::{json, Value};
 use phoenix_core::{RunId, ThreadId};
 use phoenix_storage_surrealdb::{
     ConversationRepository, EventRow, ProjectRepository, ProjectRow, RunRepository, RunRow,
-    ThreadAgentMessageRow, ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow,
-    ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow,
-    ThreadUploadRow,
+    ThreadAgentMessageRow, ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow, ThreadHistoryRow,
+    ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow,
 };
 
 use phoenix_api_kernel::{memory_owner_for_principal, AppState, Principal};
@@ -158,7 +157,10 @@ async fn existing_thread(
         Ok(id) => id,
         Err(_) => return Err(api_error(StatusCode::BAD_REQUEST, "invalid thread id")),
     };
-    match conversation_repository(state, principal).get_thread(id).await {
+    match conversation_repository(state, principal)
+        .get_thread(id)
+        .await
+    {
         Ok(Some(_)) => Ok(id),
         Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "thread not found")),
         Err(error) => Err(thread_error(error)),
@@ -387,8 +389,8 @@ async fn list_run_messages(
         .enumerate()
         .filter(|(index, _)| {
             let seq = index + 1;
-            query.after_seq.map_or(true, |after| seq > after)
-                && query.before_seq.map_or(true, |before| seq < before)
+            query.after_seq.is_none_or(|after| seq > after)
+                && query.before_seq.is_none_or(|before| seq < before)
         })
         .collect::<Vec<_>>();
     let has_more = indexed.len() > limit;
@@ -589,9 +591,9 @@ async fn search_threads(
                     .is_some_and(|workspace| workspace.to_lowercase().contains(&needle))
         })
         .map(|thread| {
-            let project = project_scopes.as_ref().map(|scopes| {
-                project_id_for_workspace(scopes, thread.workspace.as_deref())
-            });
+            let project = project_scopes
+                .as_ref()
+                .map(|scopes| project_id_for_workspace(scopes, thread.workspace.as_deref()));
             thread_json_with_project(thread, project)
         })
         .collect::<Vec<_>>();
@@ -861,7 +863,10 @@ async fn move_thread(
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
     let title = body.get("title").and_then(Value::as_str);
-    let mut workspace = body.get("workspace").and_then(Value::as_str).map(str::to_owned);
+    let mut workspace = body
+        .get("workspace")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let mut moved_project = Value::Null;
     if let Some(requested) = body.get("project_id") {
         // The chat UI sends `project_id` when the operator switches a
@@ -1240,7 +1245,7 @@ async fn export_thread(
             }))
             .into_response()
         }
-        Err(error) => api_error(StatusCode::NOT_FOUND, &error.to_string()),
+        Err(error) => api_error(StatusCode::NOT_FOUND, error.to_string()),
     }
 }
 
@@ -1883,7 +1888,10 @@ async fn upsert_feedback(
         Err(error) => return thread_error(error),
     };
     for row in &existing {
-        if let Err(error) = repository.delete_thread_feedback(&run.thread_id, &row.id).await {
+        if let Err(error) = repository
+            .delete_thread_feedback(&run.thread_id, &row.id)
+            .await
+        {
             return thread_error(error);
         }
     }
@@ -1926,7 +1934,10 @@ async fn delete_run_feedback(
         return api_error(StatusCode::NOT_FOUND, "No feedback found for this run");
     }
     for row in &existing {
-        if let Err(error) = repository.delete_thread_feedback(&run.thread_id, &row.id).await {
+        if let Err(error) = repository
+            .delete_thread_feedback(&run.thread_id, &row.id)
+            .await
+        {
             return thread_error(error);
         }
     }
@@ -1974,7 +1985,7 @@ async fn delete_feedback(
     {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "feedback not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
@@ -2380,7 +2391,7 @@ async fn set_mode(
     let Some(mode) = phoenix_security::trust::SessionMode::parse(requested) else {
         return api_error(
             StatusCode::BAD_REQUEST,
-            &format!(
+            format!(
                 "`{requested}` is not a permission mode; use one of: {}",
                 phoenix_security::trust::SessionMode::all()
                     .iter()
@@ -2511,7 +2522,10 @@ fn thread_json_with_project(
 ) -> Value {
     let mut body = thread_json(thread);
     if let (Some(project), Some(object)) = (project, body.as_object_mut()) {
-        object.insert("project_id".into(), project.map_or(Value::Null, Value::String));
+        object.insert(
+            "project_id".into(),
+            project.map_or(Value::Null, Value::String),
+        );
     }
     body
 }
@@ -2662,7 +2676,10 @@ mod project_scope_tests {
 
     #[test]
     fn only_a_non_empty_folder_is_a_project_key() {
-        assert_eq!(project_folder(&project("Demo", Some(" C:/work/demo "))), Some("C:/work/demo"));
+        assert_eq!(
+            project_folder(&project("Demo", Some(" C:/work/demo "))),
+            Some("C:/work/demo")
+        );
         assert_eq!(project_folder(&project("Demo", Some("   "))), None);
         assert_eq!(project_folder(&project("Demo", None)), None);
     }
@@ -2678,17 +2695,18 @@ mod project_scope_tests {
             project_id_for_workspace(&scopes, Some(" C:/work/demo ")),
             Some("prj_1".into())
         );
-        assert_eq!(project_id_for_workspace(&scopes, Some("C:/work/other")), None);
+        assert_eq!(
+            project_id_for_workspace(&scopes, Some("C:/work/other")),
+            None
+        );
         assert_eq!(project_id_for_workspace(&scopes, Some("")), None);
         assert_eq!(project_id_for_workspace(&scopes, None), None);
     }
 
     #[test]
     fn a_thread_row_separates_no_project_from_an_unreported_project() {
-        let body = thread_json_with_project(
-            thread(Some("C:/work/demo")),
-            Some(Some("prj_1".into())),
-        );
+        let body =
+            thread_json_with_project(thread(Some("C:/work/demo")), Some(Some("prj_1".into())));
         assert_eq!(body["project_id"], "prj_1");
         // A resolved absence is asserted, so a stale client claim is cleared.
         let body = thread_json_with_project(thread(None), Some(None));

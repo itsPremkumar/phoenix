@@ -1,4 +1,6 @@
-use docx_rs::*;
+use docx_rs::{
+    read_docx, AlignmentType, DocumentChild, Docx, Paragraph, ParagraphChild, Pic, Run, RunChild,
+};
 use image::{self, ImageFormat};
 use rmcp::model::{ContentBlock, ErrorCode, ErrorData};
 use std::borrow::Cow;
@@ -35,13 +37,22 @@ impl DocxStyle {
     fn from_json(value: &serde_json::Value) -> Option<Self> {
         let obj = value.as_object()?;
         Some(Self {
-            bold: obj.get("bold").and_then(|v| v.as_bool()).unwrap_or(false),
-            italic: obj.get("italic").and_then(|v| v.as_bool()).unwrap_or(false),
+            bold: obj
+                .get("bold")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            italic: obj
+                .get("italic")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
             underline: obj
                 .get("underline")
-                .and_then(|v| v.as_bool())
+                .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false),
-            size: obj.get("size").and_then(|v| v.as_u64()).map(|s| s as usize),
+            size: obj
+                .get("size")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|s| usize::try_from(s).ok()),
             color: obj.get("color").and_then(|v| v.as_str()).map(String::from),
             alignment: obj
                 .get("alignment")
@@ -104,9 +115,8 @@ fn invalid_params(message: impl Into<String>) -> ErrorData {
 }
 
 fn read_docx_file(path: &str) -> Result<Docx, ErrorData> {
-    let file =
-        fs::read(path).map_err(|e| docx_error(format!("Failed to read DOCX file: {}", e)))?;
-    read_docx(&file).map_err(|e| docx_error(format!("Failed to parse DOCX file: {}", e)))
+    let file = fs::read(path).map_err(|e| docx_error(format!("Failed to read DOCX file: {e}")))?;
+    read_docx(&file).map_err(|e| docx_error(format!("Failed to parse DOCX file: {e}")))
 }
 
 fn read_or_create_docx(path: &str) -> Result<Docx, ErrorData> {
@@ -121,8 +131,8 @@ fn write_docx_file(path: &str, doc: Docx) -> Result<(), ErrorData> {
     let mut buf = Vec::new();
     doc.build()
         .pack(&mut Cursor::new(&mut buf))
-        .map_err(|e| docx_error(format!("Failed to build DOCX: {}", e)))?;
-    fs::write(path, &buf).map_err(|e| docx_error(format!("Failed to write DOCX file: {}", e)))
+        .map_err(|e| docx_error(format!("Failed to build DOCX: {e}")))?;
+    fs::write(path, &buf).map_err(|e| docx_error(format!("Failed to write DOCX file: {e}")))
 }
 
 fn extract_paragraph_text(p: &Paragraph) -> String {
@@ -140,18 +150,16 @@ fn extract_paragraph_text(p: &Paragraph) -> String {
                                 None
                             }
                         })
-                        .collect::<Vec<_>>()
-                        .join(""),
+                        .collect::<String>(),
                 )
             } else {
                 None
             }
         })
-        .collect::<Vec<_>>()
-        .join("")
+        .collect::<String>()
 }
 
-fn add_styled_paragraphs(mut doc: Docx, content: &str, style: &Option<DocxStyle>) -> Docx {
+fn add_styled_paragraphs(mut doc: Docx, content: &str, style: Option<&DocxStyle>) -> Docx {
     for para in content.split('\n').filter(|p| !p.trim().is_empty()) {
         let mut run = Run::new().add_text(para);
         let mut paragraph = Paragraph::new();
@@ -202,16 +210,25 @@ fn parse_update_mode(
                 .ok_or_else(|| {
                     invalid_params("image_path parameter required for add_image mode")
                 })?;
+            let width = params
+                .get("width")
+                .and_then(serde_json::Value::as_u64)
+                .map(|w| {
+                    u32::try_from(w).map_err(|_| invalid_params("width parameter exceeds u32::MAX"))
+                })
+                .transpose()?;
+            let height = params
+                .get("height")
+                .and_then(serde_json::Value::as_u64)
+                .map(|h| {
+                    u32::try_from(h)
+                        .map_err(|_| invalid_params("height parameter exceeds u32::MAX"))
+                })
+                .transpose()?;
             UpdateMode::AddImage {
                 image_path: image_path.to_string(),
-                width: params
-                    .get("width")
-                    .and_then(|v| v.as_u64())
-                    .map(|w| w as u32),
-                height: params
-                    .get("height")
-                    .and_then(|v| v.as_u64())
-                    .map(|h| h as u32),
+                width,
+                height,
             }
         }
         _ => {
@@ -225,7 +242,7 @@ fn parse_update_mode(
 
 fn extract_text_from_docx(docx: &Docx) -> String {
     let mut text = String::new();
-    for element in docx.document.children.iter() {
+    for element in &docx.document.children {
         if let DocumentChild::Paragraph(p) = element {
             let para_text = extract_paragraph_text(p);
             if !para_text.trim().is_empty() {
@@ -241,7 +258,7 @@ fn extract_structure_from_docx(docx: &Docx) -> Vec<String> {
     let mut structure = Vec::new();
     let mut current_level = None;
 
-    for element in docx.document.children.iter() {
+    for element in &docx.document.children {
         if let DocumentChild::Paragraph(p) = element {
             if let Some(style) = p.property.style.as_ref() {
                 if style.val.starts_with("Heading") {
@@ -266,14 +283,13 @@ fn do_extract_text(path: &str) -> Result<Vec<ContentBlock>, ErrorData> {
     let text = extract_text_from_docx(&docx);
     let structure = extract_structure_from_docx(&docx);
 
-    let result = if !structure.is_empty() {
-        format!(
-            "Document Structure:\n{}\n\nFull Text:\n{}",
-            structure.join("\n"),
-            text
-        )
+    let result = if structure.is_empty() {
+        format!("Extracted Text:\n{text}")
     } else {
-        format!("Extracted Text:\n{}", text)
+        format!(
+            "Document Structure:\n{}\n\nFull Text:\n{text}",
+            structure.join("\n"),
+        )
     };
     Ok(vec![ContentBlock::text(result)])
 }
@@ -281,14 +297,13 @@ fn do_extract_text(path: &str) -> Result<Vec<ContentBlock>, ErrorData> {
 fn do_append(
     path: &str,
     content: &str,
-    style: &Option<DocxStyle>,
+    style: Option<&DocxStyle>,
 ) -> Result<Vec<ContentBlock>, ErrorData> {
     let doc = read_or_create_docx(path)?;
     let doc = add_styled_paragraphs(doc, content, style);
     write_docx_file(path, doc)?;
     Ok(vec![ContentBlock::text(format!(
-        "Successfully wrote content to {}",
-        path
+        "Successfully wrote content to {path}"
     ))])
 }
 
@@ -296,13 +311,13 @@ fn do_replace(
     path: &str,
     content: &str,
     old_text: &str,
-    style: &Option<DocxStyle>,
+    style: Option<&DocxStyle>,
 ) -> Result<Vec<ContentBlock>, ErrorData> {
     let docx = read_docx_file(path)?;
     let mut new_doc = Docx::new();
     let mut found_text = false;
 
-    for element in docx.document.children.iter() {
+    for element in &docx.document.children {
         if let DocumentChild::Paragraph(p) = element {
             let para_text = extract_paragraph_text(p);
             if para_text.contains(old_text) {
@@ -313,9 +328,9 @@ fn do_replace(
                 if let Some(s) = &p.property.style {
                     para = para.style(&s.val);
                 }
-                for child in p.children.iter() {
+                for child in &p.children {
                     if let ParagraphChild::Run(run) = child {
-                        for rc in run.children.iter() {
+                        for rc in &run.children {
                             if let RunChild::Text(t) = rc {
                                 para = para.add_run(Run::new().add_text(&t.text));
                             }
@@ -329,22 +344,20 @@ fn do_replace(
 
     if !found_text {
         return Err(docx_error(format!(
-            "Could not find text to replace: {}",
-            old_text
+            "Could not find text to replace: {old_text}"
         )));
     }
     write_docx_file(path, new_doc)?;
     Ok(vec![ContentBlock::text(format!(
-        "Successfully replaced content in {}",
-        path
+        "Successfully replaced content in {path}"
     ))])
 }
 
 fn do_insert_structured(
     path: &str,
     content: &str,
-    level: &Option<String>,
-    style: &Option<DocxStyle>,
+    level: Option<&str>,
+    style: Option<&DocxStyle>,
 ) -> Result<Vec<ContentBlock>, ErrorData> {
     let mut doc = read_or_create_docx(path)?;
 
@@ -363,14 +376,13 @@ fn do_insert_structured(
 
     write_docx_file(path, doc)?;
     Ok(vec![ContentBlock::text(format!(
-        "Successfully added structured content to {}",
-        path
+        "Successfully added structured content to {path}"
     ))])
 }
 
 fn load_image_as_png(image_path: &str) -> Result<Vec<u8>, ErrorData> {
-    let image_data = fs::read(image_path)
-        .map_err(|e| docx_error(format!("Failed to read image file: {}", e)))?;
+    let image_data =
+        fs::read(image_path).map_err(|e| docx_error(format!("Failed to read image file: {e}")))?;
 
     let extension = std::path::Path::new(image_path)
         .extension()
@@ -383,10 +395,10 @@ fn load_image_as_png(image_path: &str) -> Result<Vec<u8>, ErrorData> {
     }
 
     let img = image::load_from_memory(&image_data)
-        .map_err(|e| docx_error(format!("Failed to load image: {}", e)))?;
+        .map_err(|e| docx_error(format!("Failed to load image: {e}")))?;
     let mut png_data = Vec::new();
     img.write_to(&mut Cursor::new(&mut png_data), ImageFormat::Png)
-        .map_err(|e| docx_error(format!("Failed to convert image to PNG: {}", e)))?;
+        .map_err(|e| docx_error(format!("Failed to convert image to PNG: {e}")))?;
     Ok(png_data)
 }
 
@@ -396,7 +408,7 @@ fn do_add_image(
     image_path: &str,
     width: Option<u32>,
     height: Option<u32>,
-    style: &Option<DocxStyle>,
+    style: Option<&DocxStyle>,
 ) -> Result<Vec<ContentBlock>, ErrorData> {
     let mut doc = read_or_create_docx(path)?;
     let image_data = load_image_as_png(image_path)?;
@@ -427,12 +439,11 @@ fn do_add_image(
 
     write_docx_file(path, doc)?;
     Ok(vec![ContentBlock::text(format!(
-        "Successfully added image to {}",
-        path
+        "Successfully added image to {path}"
     ))])
 }
 
-pub async fn docx_tool(
+pub(super) fn docx_tool(
     path: &str,
     operation: &str,
     content: Option<&str>,
@@ -446,22 +457,28 @@ pub async fn docx_tool(
             let (mode, style) = parse_update_mode(params)?;
 
             match mode {
-                UpdateMode::Append => do_append(path, content, &style),
-                UpdateMode::Replace { old_text } => do_replace(path, content, &old_text, &style),
+                UpdateMode::Append => do_append(path, content, style.as_ref()),
+                UpdateMode::Replace { old_text } => {
+                    do_replace(path, content, &old_text, style.as_ref())
+                }
                 UpdateMode::InsertStructured {
                     level,
                     style: mode_style,
-                } => do_insert_structured(path, content, &level, &mode_style.or(style)),
+                } => do_insert_structured(
+                    path,
+                    content,
+                    level.as_deref(),
+                    mode_style.or(style).as_ref(),
+                ),
                 UpdateMode::AddImage {
                     image_path,
                     width,
                     height,
-                } => do_add_image(path, content, &image_path, width, height, &style),
+                } => do_add_image(path, content, &image_path, width, height, style.as_ref()),
             }
         }
         _ => Err(invalid_params(format!(
-            "Invalid operation: {}. Valid operations are: 'extract_text', 'update_doc'",
-            operation
+            "Invalid operation: {operation}. Valid operations are: 'extract_text', 'update_doc'"
         ))),
     }
 }
@@ -472,14 +489,14 @@ mod tests {
     use serde_json::json;
     use std::path::PathBuf;
 
-    #[tokio::test]
-    async fn test_docx_text_extraction() {
+    #[test]
+    fn test_docx_text_extraction() {
         let test_docx_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../../tests/fixtures/sample.docx");
 
         println!("Testing text extraction from: {}", test_docx_path.display());
 
-        let result = docx_tool(test_docx_path.to_str().unwrap(), "extract_text", None, None).await;
+        let result = docx_tool(test_docx_path.to_str().unwrap(), "extract_text", None, None);
 
         assert!(result.is_ok(), "DOCX text extraction should succeed");
         let content = result.unwrap();
@@ -492,8 +509,8 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn test_docx_update_append() {
+    #[test]
+    fn test_docx_update_append() {
         let test_output_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("src/servers/computercontroller/tests/data/test_output.docx");
 
@@ -505,8 +522,7 @@ mod tests {
             "update_doc",
             Some(test_content),
             None,
-        )
-        .await;
+        );
 
         assert!(result.is_ok(), "DOCX update should succeed");
         assert!(test_output_path.exists(), "Output file should exist");
@@ -516,8 +532,7 @@ mod tests {
             "extract_text",
             None,
             None,
-        )
-        .await;
+        );
         assert!(
             result.is_ok(),
             "Should be able to read back the written file"
@@ -536,8 +551,8 @@ mod tests {
         fs::remove_file(test_output_path).unwrap();
     }
 
-    #[tokio::test]
-    async fn test_docx_update_styled() {
+    #[test]
+    fn test_docx_update_styled() {
         let test_output_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("src/servers/computercontroller/tests/data/test_styled.docx");
 
@@ -558,8 +573,7 @@ mod tests {
             "update_doc",
             Some(test_content),
             Some(&params),
-        )
-        .await;
+        );
 
         assert!(result.is_ok(), "DOCX styled update should succeed");
         assert!(test_output_path.exists(), "Output file should exist");
@@ -567,19 +581,19 @@ mod tests {
         fs::remove_file(test_output_path).unwrap();
     }
 
-    #[tokio::test]
-    async fn test_docx_update_replace() {
+    #[test]
+    fn test_docx_update_replace() {
         let test_output_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("src/servers/computercontroller/tests/data/test_replace.docx");
 
         let initial_content = "Original content\nThis should be replaced.\nKeep this text.";
-        let _ = docx_tool(
+        assert!(docx_tool(
             test_output_path.to_str().unwrap(),
             "update_doc",
             Some(initial_content),
             None,
         )
-        .await;
+        .is_ok());
 
         let replacement = "New content here";
         let params = json!({
@@ -595,8 +609,7 @@ mod tests {
             "update_doc",
             Some(replacement),
             Some(&params),
-        )
-        .await;
+        );
 
         assert!(result.is_ok(), "DOCX replace should succeed");
 
@@ -605,8 +618,7 @@ mod tests {
             "extract_text",
             None,
             None,
-        )
-        .await;
+        );
         assert!(result.is_ok());
         let content = result.unwrap();
         let text = content[0].as_text().unwrap();
@@ -626,8 +638,8 @@ mod tests {
         fs::remove_file(test_output_path).unwrap();
     }
 
-    #[tokio::test]
-    async fn test_docx_add_image() {
+    #[test]
+    fn test_docx_add_image() {
         let test_output_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("src/servers/computercontroller/tests/data/test_image.docx");
 
@@ -635,9 +647,9 @@ mod tests {
             .join("src/servers/computercontroller/tests/data/test_image.png");
 
         let imgbuf = image::ImageBuffer::from_fn(32, 32, |x, y| {
-            let dx = x as f32 - 16.0;
-            let dy = y as f32 - 16.0;
-            if dx * dx + dy * dy < 16.0 * 16.0 {
+            let dx = x.abs_diff(16);
+            let dy = y.abs_diff(16);
+            if dx * dx + dy * dy < 16 * 16 {
                 image::Rgb([0u8, 0u8, 255u8])
             } else {
                 image::Rgb([255u8, 255u8, 255u8])
@@ -662,8 +674,7 @@ mod tests {
             "update_doc",
             Some("Image Caption"),
             Some(&params),
-        )
-        .await;
+        );
 
         assert!(result.is_ok(), "DOCX image addition should succeed");
         assert!(test_output_path.exists(), "Output file should exist");
@@ -672,14 +683,14 @@ mod tests {
         fs::remove_file(test_image_path).unwrap();
     }
 
-    #[tokio::test]
-    async fn test_docx_invalid_path() {
-        let result = docx_tool("nonexistent.docx", "extract_text", None, None).await;
+    #[test]
+    fn test_docx_invalid_path() {
+        let result = docx_tool("nonexistent.docx", "extract_text", None, None);
         assert!(result.is_err(), "Should fail with invalid path");
     }
 
-    #[tokio::test]
-    async fn test_docx_invalid_operation() {
+    #[test]
+    fn test_docx_invalid_operation() {
         let test_docx_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../../tests/fixtures/sample.docx");
 
@@ -688,24 +699,23 @@ mod tests {
             "invalid_operation",
             None,
             None,
-        )
-        .await;
+        );
 
         assert!(result.is_err(), "Should fail with invalid operation");
     }
 
-    #[tokio::test]
-    async fn test_docx_update_without_content() {
+    #[test]
+    fn test_docx_update_without_content() {
         let test_output_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("src/servers/computercontroller/tests/data/test_output.docx");
 
-        let result = docx_tool(test_output_path.to_str().unwrap(), "update_doc", None, None).await;
+        let result = docx_tool(test_output_path.to_str().unwrap(), "update_doc", None, None);
 
         assert!(result.is_err(), "Should fail without content");
     }
 
-    #[tokio::test]
-    async fn test_docx_update_preserve_content() {
+    #[test]
+    fn test_docx_update_preserve_content() {
         let test_output_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("src/servers/computercontroller/tests/data/test_preserve.docx");
 
@@ -716,8 +726,7 @@ mod tests {
             "update_doc",
             Some(initial_content),
             None,
-        )
-        .await;
+        );
         assert!(result.is_ok(), "Initial document creation should succeed");
 
         let new_content = "New content\nThis is an additional paragraph.";
@@ -733,8 +742,7 @@ mod tests {
             "update_doc",
             Some(new_content),
             Some(&params),
-        )
-        .await;
+        );
         assert!(result.is_ok(), "Content append should succeed");
 
         let result = docx_tool(
@@ -742,8 +750,7 @@ mod tests {
             "extract_text",
             None,
             None,
-        )
-        .await;
+        );
         assert!(result.is_ok());
         let content = result.unwrap();
         let text = content[0].as_text().unwrap();

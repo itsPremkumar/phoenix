@@ -98,9 +98,7 @@ impl SelfHealDetector for ToolLoopDetector {
     }
 
     fn inspect(&self, context: &SelfHealContext<'_>) -> Option<SelfHealAction> {
-        let Some(current) = context.current_tool_key else {
-            return None;
-        };
+        let current = context.current_tool_key?;
         let repeats = context
             .previous_tool_keys
             .iter()

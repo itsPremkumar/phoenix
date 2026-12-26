@@ -489,16 +489,22 @@ pub fn source_uses_crate(contents: &str, lib: &str) -> bool {
 }
 
 fn file_in_dependency_scope(relative_path: &str, section: DependencySection) -> bool {
+    let is_crate_root_source = !relative_path.contains('/') && relative_path != "build.rs";
     match section {
-        DependencySection::Normal => relative_path.starts_with("src/"),
+        DependencySection::Normal => relative_path.starts_with("src/") || is_crate_root_source,
         DependencySection::Dev => {
             relative_path.starts_with("src/")
+                || is_crate_root_source
                 || relative_path.starts_with("tests/")
                 || relative_path.starts_with("benches/")
                 || relative_path.starts_with("examples/")
         }
         DependencySection::Build => relative_path == "build.rs",
     }
+}
+
+fn is_not_nested_crate(entry: &walkdir::DirEntry) -> bool {
+    entry.depth() == 0 || !entry.file_type().is_dir() || !entry.path().join("Cargo.toml").is_file()
 }
 
 pub fn unused_workspace_deps(
@@ -524,6 +530,7 @@ pub fn unused_workspace_deps(
             let mut used = false;
             for entry in walkdir::WalkDir::new(&member_root)
                 .into_iter()
+                .filter_entry(is_not_nested_crate)
                 .filter_map(Result::ok)
             {
                 let path = entry.path();
@@ -727,7 +734,7 @@ pub struct Concern {
 pub const CONCERNS: &[Concern] = &[
     Concern {
         name: "provider wire formats",
-        owner: "phoenix-provider-types",
+        owner: "phoenix-provider-formats",
         markers: &[
             "format_messages",
             "format_tools",
@@ -780,12 +787,12 @@ pub const CONCERNS: &[Concern] = &[
     },
     Concern {
         name: "deterministic embedder",
-        owner: "phoenix-storage-surrealdb",
+        owner: "phoenix-storage-contracts",
         markers: &["HashingEmbedding", "HashingEmbedder"],
     },
     Concern {
         name: "rank fusion",
-        owner: "phoenix-memory",
+        owner: "phoenix-memory-service",
         markers: &["RRF_K", "rrf_fuse", "rrf_score", "reciprocal_rank_fusion"],
     },
     Concern {
@@ -878,19 +885,17 @@ pub fn concern_owners(
             let member_root = root.join(&member.path);
             for entry in walkdir::WalkDir::new(&member_root)
                 .into_iter()
+                .filter_entry(is_not_nested_crate)
                 .filter_map(Result::ok)
             {
                 let path = entry.path();
                 if path.extension().and_then(|value| value.to_str()) != Some("rs") {
                     continue;
                 }
-                if path
-                    .components()
-                    .any(|component| {
-                        let name = component.as_os_str();
-                        name == "target" || name == "vendor"
-                    })
-                {
+                if path.components().any(|component| {
+                    let name = component.as_os_str();
+                    name == "target" || name == "vendor"
+                }) {
                     continue;
                 }
                 let Ok(contents) = std::fs::read_to_string(path) else {
@@ -1044,17 +1049,10 @@ pub fn declared_unwired(manifest_path: &Path) -> Result<Vec<UnwiredDeclaration>,
         #[serde(default)]
         detail: String,
     }
-    let contents = std::fs::read_to_string(manifest_path).map_err(|error| {
-        GateError::Io(
-            manifest_path.display().to_string(),
-            error.to_string(),
-        )
-    })?;
+    let contents = std::fs::read_to_string(manifest_path)
+        .map_err(|error| GateError::Io(manifest_path.display().to_string(), error.to_string()))?;
     let raw: Raw = toml::from_str(&contents).map_err(|error| {
-        GateError::Parse(
-            manifest_path.display().to_string(),
-            error.to_string(),
-        )
+        GateError::Parse(manifest_path.display().to_string(), error.to_string())
     })?;
     Ok(raw
         .crates
@@ -1074,10 +1072,7 @@ pub fn undeclared_unwired_findings(
 ) -> Vec<UnreachableCrateViolation> {
     let mut found = Vec::new();
     for crate_name in current {
-        if !declared
-            .iter()
-            .any(|entry| &entry.name == crate_name)
-        {
+        if !declared.iter().any(|entry| &entry.name == crate_name) {
             found.push(UnreachableCrateViolation {
                 crate_name: crate_name.clone(),
             });
@@ -1110,10 +1105,7 @@ impl std::fmt::Display for UnresolvedShim {
     }
 }
 
-pub fn compat_shim_targets(
-    repo_root: &Path,
-    members: &[Member],
-) -> Vec<ShimTarget> {
+pub fn compat_shim_targets(repo_root: &Path, members: &[Member]) -> Vec<ShimTarget> {
     let compat = repo_root.join("crates").join("compat");
     let Ok(shim_pattern) = Regex::new(r"pub\s+use\s+([a-z0-9_]+)(?:::([a-z0-9_]+))?\s*::\*;")
     else {
@@ -1138,7 +1130,10 @@ pub fn compat_shim_targets(
         for found in shim_pattern.captures_iter(&contents) {
             targets.push(ShimTarget {
                 shim: name.clone(),
-                target_crate: found.get(1).map(|value| value.as_str().to_string()).unwrap_or_default(),
+                target_crate: found
+                    .get(1)
+                    .map(|value| value.as_str().to_string())
+                    .unwrap_or_default(),
                 module: found.get(2).map(|value| value.as_str().to_string()),
             });
         }
@@ -1157,10 +1152,7 @@ fn member_package_name(manifest: &Path) -> Option<String> {
 }
 
 #[must_use]
-pub fn unresolved_shim_findings(
-    repo_root: &Path,
-    members: &[Member],
-) -> Vec<UnresolvedShim> {
+pub fn unresolved_shim_findings(repo_root: &Path, members: &[Member]) -> Vec<UnresolvedShim> {
     let mut found = Vec::new();
     for target in compat_shim_targets(repo_root, members) {
         let Some(member) = members
@@ -1210,9 +1202,7 @@ pub const CRATE_ROLES: &[&str] = &[
     "contract", "engine", "surface", "bundle", "toolkit", "root", "zone",
 ];
 
-pub const CRATE_STATUSES: &[&str] = &[
-    "live", "wired", "wired-pending", "parked", "planned",
-];
+pub const CRATE_STATUSES: &[&str] = &["live", "wired", "wired-pending", "parked", "planned"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrateDeclaration {
@@ -1270,17 +1260,10 @@ pub fn declared_crates(manifest_path: &Path) -> Result<Vec<CrateDeclaration>, Ga
         #[serde(default)]
         reason: Option<String>,
     }
-    let contents = std::fs::read_to_string(manifest_path).map_err(|error| {
-        GateError::Io(
-            manifest_path.display().to_string(),
-            error.to_string(),
-        )
-    })?;
+    let contents = std::fs::read_to_string(manifest_path)
+        .map_err(|error| GateError::Io(manifest_path.display().to_string(), error.to_string()))?;
     let raw: Raw = toml::from_str(&contents).map_err(|error| {
-        GateError::Parse(
-            manifest_path.display().to_string(),
-            error.to_string(),
-        )
+        GateError::Parse(manifest_path.display().to_string(), error.to_string())
     })?;
     Ok(raw
         .crates
@@ -1309,13 +1292,10 @@ pub fn crates_in_the_tree(repo_root: &Path) -> Vec<String> {
             continue;
         }
         let path = entry.path();
-        if path
-            .components()
-            .any(|component| {
-                let name = component.as_os_str();
-                name == "target" || name == "vendor"
-            })
-        {
+        if path.components().any(|component| {
+            let name = component.as_os_str();
+            name == "target" || name == "vendor"
+        }) {
             continue;
         }
         if !path.join("Cargo.toml").is_file() {
@@ -1363,7 +1343,10 @@ pub fn crate_declaration_findings(
         if !CRATE_STATUSES.contains(&entry.status.as_str()) {
             found.push(CrateDeclarationViolation {
                 crate_name: entry.name.clone(),
-                reason: format!("its status `{}` is not one of the known states", entry.status),
+                reason: format!(
+                    "its status `{}` is not one of the known states",
+                    entry.status
+                ),
             });
         }
         if entry.concern.trim().is_empty() {
@@ -1483,17 +1466,10 @@ pub fn vocabulary_decisions(manifest_path: &Path) -> Result<Vec<VocabularyDecisi
         #[serde(default)]
         crates: Vec<String>,
     }
-    let contents = std::fs::read_to_string(manifest_path).map_err(|error| {
-        GateError::Io(
-            manifest_path.display().to_string(),
-            error.to_string(),
-        )
-    })?;
+    let contents = std::fs::read_to_string(manifest_path)
+        .map_err(|error| GateError::Io(manifest_path.display().to_string(), error.to_string()))?;
     let raw: Raw = toml::from_str(&contents).map_err(|error| {
-        GateError::Parse(
-            manifest_path.display().to_string(),
-            error.to_string(),
-        )
+        GateError::Parse(manifest_path.display().to_string(), error.to_string())
     })?;
     Ok(raw
         .names
@@ -1519,6 +1495,7 @@ pub fn declared_type_names(repo_root: &Path) -> BTreeMap<String, BTreeSet<String
         let member_root = repo_root.join(&member.path);
         for entry in walkdir::WalkDir::new(&member_root)
             .into_iter()
+            .filter_entry(is_not_nested_crate)
             .filter_map(Result::ok)
         {
             let path = entry.path();
@@ -1718,16 +1695,26 @@ pub fn bot_vocabulary_findings(repo_root: &Path) -> Vec<BotVocabularyViolation> 
 }
 
 pub const FABRICATED_BOT_FACTS: &[(&str, &str)] = &[
-    (r"reputation_score:\s*100", "a perfect reputation for every bot"),
+    (
+        r"reputation_score:\s*100",
+        "a perfect reputation for every bot",
+    ),
     (r#"reputation_tier:\s*"gold""#, "a gold tier for every bot"),
-    (r"success_rate_percent:\s*100\.0", "a perfect success rate for every bot"),
+    (
+        r"success_rate_percent:\s*100\.0",
+        "a perfect success rate for every bot",
+    ),
     (r"kill_switch:\s*false", "a kill switch that is always off"),
     (r"stale:\s*0,", "a fleet with no stale bots"),
     (r"dead:\s*0,", "a fleet with no dead bots"),
 ];
 
 fn bot_crate_files(repo_root: &Path) -> Vec<(String, String)> {
-    let root = repo_root.join("crates").join("plugins").join("work").join("phoenix-bot");
+    let root = repo_root
+        .join("crates")
+        .join("plugins")
+        .join("work")
+        .join("phoenix-bot");
     let mut files = Vec::new();
     for entry in walkdir::WalkDir::new(&root)
         .into_iter()
@@ -1963,9 +1950,9 @@ impl std::fmt::Display for OwnerLabelViolation {
 }
 
 pub fn owner_label_findings(repo_root: &Path) -> Vec<OwnerLabelViolation> {
-    let Ok(literal) = Regex::new(
-        r#"(?:open_isolated|store_for_owner|scoped_to)\(\s*"(local(?:-user)?)""#,
-    ) else {
+    let Ok(literal) =
+        Regex::new(r#"(?:open_isolated|store_for_owner|scoped_to)\(\s*"(local(?:-user)?)""#)
+    else {
         return Vec::new();
     };
     let mut found = Vec::new();
@@ -2020,11 +2007,7 @@ pub const CONCERN_STORES: &[(&str, &str, &[&str])] = &[
         "phoenix_project",
         &["company_id", "folder"],
     ),
-    (
-        "message thread",
-        "agent_message",
-        &["group_id", "to_bot"],
-    ),
+    ("message thread", "agent_message", &["group_id", "to_bot"]),
 ];
 
 pub const CONCERN_VOCABULARIES: &[(&str, &[&str])] = &[
@@ -2039,10 +2022,7 @@ fn schema_field(line: &str) -> Option<(String, String)> {
     Some((table.to_string(), field.to_string()))
 }
 
-fn collect_schema_fields(
-    contents: &str,
-    tables: &mut BTreeMap<String, BTreeSet<String>>,
-) {
+fn collect_schema_fields(contents: &str, tables: &mut BTreeMap<String, BTreeSet<String>>) {
     for line in contents.lines() {
         if let Some((table, field)) = schema_field(line) {
             tables.entry(table).or_default().insert(field);

@@ -1304,10 +1304,11 @@ async fn queue_health(State(state): State<AppState>, principal: Principal) -> Re
         Ok(repository) => repository,
         Err(response) => return response,
     };
-    let jobs = match phoenix_storage_surrealdb::drain_scheduled_jobs(repository.as_ref(), None).await {
-        Ok(jobs) => jobs,
-        Err(error) => return map_error(error),
-    };
+    let jobs =
+        match phoenix_storage_surrealdb::drain_scheduled_jobs(repository.as_ref(), None).await {
+            Ok(jobs) => jobs,
+            Err(error) => return map_error(error),
+        };
     let now = crate::routes::iso_now();
     let mut by_state: BTreeMap<String, usize> = BTreeMap::new();
     let mut overdue: Vec<Value> = Vec::new();

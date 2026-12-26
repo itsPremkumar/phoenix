@@ -10,9 +10,6 @@
     "phoenix-api": [
       "src/approval_tests.rs"
     ],
-    "phoenix-arch-tests": [
-      "src/gates.rs"
-    ],
     "phoenix-api-integrations": [
       "src/browser_stream.rs"
     ],
@@ -22,21 +19,26 @@
     "phoenix-api-parity-rest": [
       "src/surfaces.rs"
     ],
+    "phoenix-arch-tests": [
+      "src/gates.rs"
+    ],
     "phoenix-bot": [
+      "src/learning/mod.rs",
+      "src/learning/surrealdb.rs",
       "src/storage/mod.rs"
     ],
     "phoenix-channels": [
       "src/discord_slack.rs"
     ],
     "phoenix-cli": [
-      "src/server/serve.rs",
-      "src/workspace/backup.rs"
+      "src/server/serve.rs"
     ],
     "phoenix-company": [
       "src/storage/mod.rs"
     ],
     "phoenix-company-workspace": [
-      "src/lib.rs"
+      "src/lib.rs",
+      "src/work.rs"
     ],
     "phoenix-durable-storage": [
       "src/backend.rs"
@@ -58,6 +60,7 @@
       "src/tools.rs"
     ],
     "phoenix-kanban": [
+      "src/api/handlers.rs",
       "src/storage/mod.rs"
     ],
     "phoenix-memory-cognition-engine": [
@@ -67,7 +70,6 @@
       "src/cognition_engine/core/service.rs",
       "src/cognition_engine/core/types.rs",
       "src/cognition_engine/graph/causality.rs",
-      "src/cognition_engine/graph/graph.rs",
       "src/cognition_engine/graph/hierarchy.rs",
       "src/cognition_engine/maintenance/forgetting.rs",
       "src/cognition_engine/maintenance/prospective.rs",
@@ -98,6 +100,9 @@
       "src/attachment_store/surreal_store.rs",
       "src/bucket_store.rs"
     ],
+    "phoenix-storage-backup": [
+      "src/backup/mod.rs"
+    ],
     "phoenix-storage-company-repos": [
       "src/company_project_recall.rs",
       "src/repositories/agent_message_repository.rs",
@@ -114,10 +119,15 @@
     ],
     "phoenix-storage-core-repos": [
       "src/repositories/core.rs",
+      "src/repositories/core/provider_key_repository.rs",
       "src/repositories/references.rs",
+      "src/repositories/resume.rs",
       "src/repositories/swarm_repository.rs",
       "src/repositories/task_dispatch.rs",
       "src/repositories/unification.rs"
+    ],
+    "phoenix-storage-desktop-repos": [
+      "src/repositories/desktop_repository.rs"
     ],
     "phoenix-storage-evolution-repos": [
       "src/repositories/assessment.rs",
@@ -171,9 +181,15 @@
       "src/repositories/repair_repository.rs",
       "src/repositories/routing_repository.rs",
       "src/repositories/run_recovery.rs",
+      "src/repositories/runtime_config_repository.rs",
       "src/repositories/session_snapshot.rs",
       "src/repositories/tool_ledger.rs",
       "src/repositories/usage_repository.rs"
+    ],
+    "phoenix-storage-persistence": [
+      "src/persistence/checkpoint.rs",
+      "src/persistence/idempotency.rs",
+      "src/persistence/journal.rs"
     ],
     "phoenix-storage-schema": [
       "src/execution_schema.rs",
@@ -198,7 +214,6 @@
       "src/repositories/worktree.rs"
     ],
     "phoenix-subagents": [
-      "src/plugin.rs",
       "src/surreal_store.rs"
     ],
     "phoenix-superagent": [
@@ -208,6 +223,9 @@
       "src/realtime.rs",
       "src/storage/repository.rs",
       "src/storage/schema.rs"
+    ],
+    "phoenix-supervisor": [
+      "src/health.rs"
     ],
     "phoenix-surreal-engine": [
       "src/config.rs",

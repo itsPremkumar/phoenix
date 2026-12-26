@@ -995,9 +995,7 @@ mod tests {
         let temp_dir = tempfile::tempdir()?;
         let png_path = temp_dir.path().join("test.png");
         let png_data = [
-            0x89, 0x50, 0x4E, 0x47,
-            0x0D, 0x0A, 0x1A, 0x0A,
-            0x00, 0x00, 0x00, 0x0D,
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
         ];
         std::fs::write(&png_path, png_data)?;
         let png_path_str = png_path.to_str().unwrap();
@@ -1033,9 +1031,7 @@ mod tests {
         let temp_dir = tempfile::tempdir()?;
         let png_path = temp_dir.path().join("test.png");
         let png_data = [
-            0x89, 0x50, 0x4E, 0x47,
-            0x0D, 0x0A, 0x1A, 0x0A,
-            0x00, 0x00, 0x00, 0x0D,
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
         ];
         std::fs::write(&png_path, png_data)?;
         let png_path_str = png_path.to_str().unwrap();
@@ -1147,13 +1143,19 @@ mod tests {
             }
         });
 
-        crate::formats::test_support::assert_response_to_message_text(&response, &response_to_message)
+        crate::formats::test_support::assert_response_to_message_text(
+            &response,
+            &response_to_message,
+        )
     }
 
     #[test]
     fn test_response_to_message_valid_toolrequest() -> anyhow::Result<()> {
         let response: Value = serde_json::from_str(OPENAI_TOOL_USE_RESPONSE)?;
-        crate::formats::test_support::assert_response_to_message_valid_toolrequest(&response, &response_to_message)
+        crate::formats::test_support::assert_response_to_message_valid_toolrequest(
+            &response,
+            &response_to_message,
+        )
     }
 
     #[test]

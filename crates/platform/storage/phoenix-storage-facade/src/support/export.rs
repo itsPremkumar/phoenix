@@ -441,7 +441,8 @@ fn imported_message_parts(message: &ExportedMessage) -> (String, Option<String>)
 pub fn import_degraded_notes(export: &ThreadExport) -> Vec<String> {
     let mut notes = Vec::new();
     if export.truncated {
-        notes.push("source export was truncated; only the recorded messages can be restored".into());
+        notes
+            .push("source export was truncated; only the recorded messages can be restored".into());
     }
     if !export.runs.is_empty() {
         notes.push(format!(
@@ -628,4 +629,3 @@ mod tests {
         assert!(notes.iter().any(|note| note.contains("1 exported run(s)")));
     }
 }
-

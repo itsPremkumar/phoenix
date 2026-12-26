@@ -206,7 +206,9 @@ async fn list_blocks(
             "data": blocks.iter().map(block_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -226,8 +228,12 @@ async fn get_block(
         .await
     {
         Ok(Some(block)) => Json(json!({"data": block_json(&block)})).into_response(),
-        Ok(None) => phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "no memory block with that label"),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Ok(None) => {
+            phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "no memory block with that label")
+        }
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -271,7 +277,7 @@ async fn put_block(
 
     match blocks.put(&block).await {
         Ok(()) => Json(json!({"data": block_json(&block)})).into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, error.to_string()),
     }
 }
 
@@ -316,12 +322,11 @@ async fn edit_block(
         Err(error) => {
             let status = match error {
                 phoenix_memory::letta::LettaError::NotFound { .. } => StatusCode::NOT_FOUND,
-                phoenix_memory::letta::LettaError::Protected(_) | phoenix_memory::letta::LettaError::Limit(_) => {
-                    StatusCode::FORBIDDEN
-                }
+                phoenix_memory::letta::LettaError::Protected(_)
+                | phoenix_memory::letta::LettaError::Limit(_) => StatusCode::FORBIDDEN,
                 _ => StatusCode::BAD_REQUEST,
             };
-            phoenix_api_kernel::api_error(status, &error.to_string())
+            phoenix_api_kernel::api_error(status, error.to_string())
         }
     }
 }
@@ -356,7 +361,9 @@ async fn revisions(
                 .collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -395,7 +402,9 @@ async fn read_tree(
             }))
             .into_response()
         }
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -414,7 +423,10 @@ async fn sync_tree(
     let blocks = match service.blocks().list(&owner_of(&principal), &scope).await {
         Ok(blocks) => blocks,
         Err(error) => {
-            return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+            return phoenix_api_kernel::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                error.to_string(),
+            );
         }
     };
     let revision = phoenix_memory::letta::git::head(service.memory_root()).unwrap_or_default();
@@ -438,7 +450,9 @@ async fn sync_tree(
                 .collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -470,7 +484,9 @@ async fn commits(
                 .collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -578,7 +594,7 @@ async fn expand_command(
             }
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+        Err(error) => phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, error.to_string()),
     }
 }
 
@@ -632,7 +648,9 @@ async fn search_messages(
             }
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -668,7 +686,9 @@ async fn index_message(
             Json(json!({"data": {"message_id": entry.message_id}})),
         )
             .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -702,7 +722,9 @@ async fn list_dreams(
                 .collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -729,7 +751,9 @@ async fn start_dream(
         .collect::<Vec<_>>();
     let agent = state.agent.clone();
     tokio::spawn(async move {
-        agent.run_manual_dream(&owner, &scope, trigger, transcript).await;
+        agent
+            .run_manual_dream(&owner, &scope, trigger, transcript)
+            .await;
     });
     (
         StatusCode::ACCEPTED,
@@ -774,7 +798,9 @@ async fn list_proposals(
                 .collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -822,7 +848,9 @@ async fn decide_proposal(
     match outcome {
         Ok(()) => Json(json!({"data": {"proposal_id": proposal_id, "state": decision.as_str()}}))
             .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 
@@ -895,7 +923,9 @@ async fn set_mod_state(
         Ok(()) => {
             Json(json!({"data": {"mod_id": mod_id, "enabled": body.enabled}})).into_response()
         }
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => {
+            phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
     }
 }
 

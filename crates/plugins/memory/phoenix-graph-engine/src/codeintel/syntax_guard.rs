@@ -56,10 +56,9 @@ fn check_parsed(path: &Path, content: &str) -> Verdict {
         match crate::codegraph::syntax_errors(&display, content) {
             None => Verdict::NotChecked("no tree-sitter grammar covers this file type"),
             Some(errors) if errors.is_empty() => Verdict::Valid,
-            Some(errors) => Verdict::Invalid(format!(
-                "the content does not parse: {}",
-                errors.join("; ")
-            )),
+            Some(errors) => {
+                Verdict::Invalid(format!("the content does not parse: {}", errors.join("; ")))
+            }
         }
     }
     #[cfg(not(feature = "tree-sitter"))]
@@ -104,10 +103,7 @@ mod tests {
     #[cfg(feature = "tree-sitter")]
     #[test]
     fn a_python_file_that_does_not_parse_is_refused() {
-        let broken = check(
-            &PathBuf::from("calc.py"),
-            "def add(a, b):\nreturn a + b\n",
-        );
+        let broken = check(&PathBuf::from("calc.py"), "def add(a, b):\nreturn a + b\n");
         assert!(
             matches!(broken, Verdict::Invalid(_)),
             "an unindented body must be refused, got {broken:?}"

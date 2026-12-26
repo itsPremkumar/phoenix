@@ -1,17 +1,18 @@
+#![forbid(unsafe_code)]
 pub use phoenix_agent_eye as agent_eye;
-pub use phoenix_storage_surrealdb::artifact as artifact_verify;
-pub use phoenix_scheduler::automations::automations;
-pub use phoenix_memory::brain::brain_tools;
 pub use phoenix_browser::browser;
 pub use phoenix_graph_engine::codeintel::ast_grep;
 pub use phoenix_journal as bot_work_journal;
+pub use phoenix_memory::brain::brain_tools;
 #[cfg(feature = "multimodal")]
 pub use phoenix_multimodal::audio;
 #[cfg(feature = "multimodal")]
 pub use phoenix_multimodal::wake_word;
-pub mod capability;
+pub use phoenix_scheduler::automations::tool as automations;
+pub use phoenix_storage_surrealdb::artifact as artifact_verify;
 pub mod browser_backend;
 pub mod builtins;
+pub mod capability;
 pub use phoenix_graph_engine::codeintel::code_exec;
 #[cfg(feature = "tree-sitter")]
 pub use phoenix_graph_engine::codeintel::code_graph;
@@ -22,7 +23,6 @@ pub mod code_mode;
 pub use phoenix_computer as computer;
 #[cfg(feature = "computer")]
 pub use phoenix_computer::computer_windows;
-pub use phoenix_scheduler::cron::cron_tool;
 pub use phoenix_decisions::decisions;
 #[cfg(feature = "desktop")]
 pub use phoenix_desktop_control as desktop;
@@ -30,6 +30,7 @@ pub use phoenix_desktop_control as desktop;
 pub use phoenix_documents::documents;
 pub use phoenix_groupchat as group_chat;
 pub use phoenix_research::deep_research;
+pub use phoenix_scheduler::cron::cron_tool;
 pub mod execution_scope;
 pub mod handlers;
 pub mod invocation_guard;
@@ -60,13 +61,10 @@ pub use lifecycle::{
     ToolOutcome,
 };
 pub use phoenix_agent_eye::*;
-pub use phoenix_storage_surrealdb::artifact::*;
 pub use phoenix_bash::*;
-pub use phoenix_memory::brain::*;
 pub use phoenix_browser::*;
 #[cfg(feature = "code-mode")]
 pub use phoenix_code_mode::{CodeModeConfig, CodeModeMode, DynamicCallPolicy};
-pub use phoenix_graph_engine::codeintel::*;
 #[cfg(feature = "computer")]
 pub use phoenix_computer::*;
 pub use phoenix_decisions::*;
@@ -74,9 +72,11 @@ pub use phoenix_decisions::*;
 pub use phoenix_documents::*;
 pub use phoenix_filesystem::utility;
 pub use phoenix_filesystem::{FilesystemConfig, FilesystemPlugin as StandaloneFilesystemPlugin};
+pub use phoenix_graph_engine::codeintel::*;
 pub use phoenix_groupchat::*;
 pub use phoenix_journal::*;
 pub use phoenix_kanban::*;
+pub use phoenix_memory::brain::*;
 #[cfg(feature = "multimodal")]
 pub use phoenix_multimodal::multimodal;
 #[cfg(feature = "multimodal")]
@@ -88,6 +88,7 @@ pub use phoenix_sandbox::{
     BotSandboxPolicies, SandboxAction, SandboxPolicy, SandboxRefusal, SandboxRefusalReason,
     SandboxScope,
 };
+pub use phoenix_storage_surrealdb::artifact::*;
 pub use phoenix_web::url_policy;
 pub use phoenix_web::web;
 pub use phoenix_web::web_extract;
@@ -252,7 +253,9 @@ impl LocalSpeechHandle {
     /// Carry the host's engines into the audio tools.
     #[cfg(feature = "multimodal")]
     pub fn new(speech: Arc<audio::LocalSpeech>) -> Self {
-        Self { speech: Some(speech) }
+        Self {
+            speech: Some(speech),
+        }
     }
 
     /// The engines, when this build has the multimodal stack and the host
@@ -353,12 +356,10 @@ pub struct SandboxRuntime {
     pub env: Vec<(String, String)>,
 }
 
+pub type WrappedSandboxCommand = (String, Vec<String>, Vec<(String, String)>);
+
 impl SandboxRuntime {
-    pub fn wrap(
-        &self,
-        program: &str,
-        args: &[String],
-    ) -> Result<(String, Vec<String>, Vec<(String, String)>), String> {
+    pub fn wrap(&self, program: &str, args: &[String]) -> Result<WrappedSandboxCommand, String> {
         // Wrapping alone never checked the policy's shell allowlist: a policy
         // can permit the sandbox but forbid this program. `None` leaves shell
         // policy to the caller's existing allowlist, so legacy callers are
@@ -973,6 +974,23 @@ pub(crate) fn execute_request_permissions(
 
 const ESCALATED_SHELL_PERMISSION: &str = "escalated_shell";
 
+type BrowserSessionHandle = std::sync::Arc<std::sync::Mutex<browser::Browser>>;
+type BrowserSessionsMap = std::sync::Arc<
+    std::sync::Mutex<std::collections::HashMap<(String, String), BrowserSessionHandle>>,
+>;
+
+struct ExecuteInnerRequest<'a> {
+    name: &'a str,
+    arguments: &'a Value,
+    patch_delta: &'a mut Option<AppliedPatch>,
+    approval: ApprovalState,
+    context: InvocationContext,
+    cancellation: CancellationToken,
+    origin: Origin,
+    environment_overrides: std::collections::BTreeMap<String, String>,
+    process_start_only: bool,
+}
+
 #[derive(Clone)]
 pub struct ToolRegistry {
     jail: Option<PathJail>,
@@ -1034,21 +1052,13 @@ pub struct ToolRegistry {
     audio: audio::AudioConfig,
     code_kernel: code_exec::KernelConfig,
     browser: std::sync::Arc<std::sync::Mutex<Option<browser::Browser>>>,
-    browser_sessions: std::sync::Arc<
-        std::sync::Mutex<
-            std::collections::HashMap<
-                (String, String),
-                std::sync::Arc<std::sync::Mutex<browser::Browser>>,
-            >,
-        >,
-    >,
+    browser_sessions: BrowserSessionsMap,
     browser_config: browser::BrowserConfig,
     browser_backend: phoenix_browser::BrowserConfig,
     #[cfg(feature = "computer")]
     computer_policy: computer::ControlPolicy,
     #[cfg(feature = "computer")]
-    computer_last_capture:
-        std::sync::Arc<std::sync::Mutex<Option<computer::IssuedSnapshot>>>,
+    computer_last_capture: std::sync::Arc<std::sync::Mutex<Option<computer::IssuedSnapshot>>>,
     research_model: Option<String>,
     research_output_root: Option<PathBuf>,
     skill_write_approval: bool,
@@ -1344,11 +1354,17 @@ impl ToolRegistry {
         &self.machine_id
     }
 
-    pub async fn session_mode(&self, session_id: &str) -> Option<phoenix_security::trust::SessionMode> {
+    pub async fn session_mode(
+        &self,
+        session_id: &str,
+    ) -> Option<phoenix_security::trust::SessionMode> {
         let repository = self.conversation_repository()?;
         let thread_id = session_id.parse().ok()?;
         let raw = repository.thread_mode(thread_id).await.ok()?;
-        Some(phoenix_security::trust::SessionMode::parse(&raw).unwrap_or(phoenix_security::trust::SessionMode::Default))
+        Some(
+            phoenix_security::trust::SessionMode::parse(&raw)
+                .unwrap_or(phoenix_security::trust::SessionMode::Default),
+        )
     }
 
     pub fn with_workspace_roots(&self, roots: Vec<PathBuf>) -> Result<Self, String> {
@@ -2068,9 +2084,7 @@ impl ToolRegistry {
         } else {
             self.call_mcp_tool_untracked(name, arguments).await
         };
-        if result.is_err() {
-            return result;
-        }
+        let output = result?;
         let closed = repository
             .finish_file_write(&intent_id, true)
             .await
@@ -2085,7 +2099,7 @@ impl ToolRegistry {
                 "external MCP call returned but its SurrealDB intent was no longer active".into(),
             );
         }
-        result
+        Ok(output)
     }
 
     async fn call_mcp_tool_untracked(
@@ -2495,7 +2509,9 @@ impl ToolRegistry {
             phoenix_security::trust::DispatchOutcome::NeedsApproval { reason, .. } => {
                 ToolDecision::Ask { reason }
             }
-            phoenix_security::trust::DispatchOutcome::Deny { reason } => ToolDecision::Deny { reason },
+            phoenix_security::trust::DispatchOutcome::Deny { reason } => {
+                ToolDecision::Deny { reason }
+            }
         };
         strictest_decision(base, gated)
     }
@@ -2602,12 +2618,11 @@ impl ToolRegistry {
         match evaluation.decision {
             phoenix_security::execpolicy::Decision::Allow => ToolDecision::Allow,
             phoenix_security::execpolicy::Decision::Prompt => ToolDecision::Ask {
-                reason: phoenix_security::execpolicy::prompt_reason(&command, &evaluation).unwrap_or_else(
-                    || match &base {
+                reason: phoenix_security::execpolicy::prompt_reason(&command, &evaluation)
+                    .unwrap_or_else(|| match &base {
                         ToolDecision::Ask { reason } => reason.clone(),
                         _ => "command requires approval".to_string(),
-                    },
-                ),
+                    }),
             },
             phoenix_security::execpolicy::Decision::Forbidden => ToolDecision::Deny {
                 reason: phoenix_security::execpolicy::forbidden_reason(&command, &evaluation),
@@ -2619,7 +2634,11 @@ impl ToolRegistry {
         self.decision_in_mode(name, phoenix_security::trust::SessionMode::Default)
     }
 
-    pub fn decision_in_mode(&self, name: &str, mode: phoenix_security::trust::SessionMode) -> ToolDecision {
+    pub fn decision_in_mode(
+        &self,
+        name: &str,
+        mode: phoenix_security::trust::SessionMode,
+    ) -> ToolDecision {
         let Some(spec) = self.find_spec(name) else {
             return ToolDecision::Deny {
                 reason: "tool is not registered".into(),
@@ -2683,19 +2702,21 @@ impl ToolRegistry {
     }
 
     pub fn preflight(&self, invocation: &ToolInvocation) -> Option<ToolOutcome> {
-        self.authorize_invocation(invocation).err()
+        self.authorize_invocation(invocation)
+            .err()
+            .map(|outcome| *outcome)
     }
 
     fn authorize_invocation(
         &self,
         invocation: &ToolInvocation,
-    ) -> Result<(ToolSpec, ToolDecision), ToolOutcome> {
+    ) -> Result<(ToolSpec, ToolDecision), Box<ToolOutcome>> {
         let call_id = invocation.call_id.clone();
         let tool = invocation.tool.clone();
         let approval = invocation.approval;
         let Some(spec) = self.find_spec(&tool) else {
             let reason = "tool is not registered".to_string();
-            return Err(ToolOutcome {
+            return Err(Box::new(ToolOutcome {
                 call_id,
                 tool,
                 decision: ToolDecision::Deny {
@@ -2703,11 +2724,11 @@ impl ToolRegistry {
                 },
                 approval,
                 result: ToolCallResult::Denied { reason },
-            });
+            }));
         };
         if !self.toolset_allows(&tool) {
             let reason = format!("tool `{tool}` is not in the active toolsets");
-            return Err(ToolOutcome {
+            return Err(Box::new(ToolOutcome {
                 call_id,
                 tool,
                 decision: ToolDecision::Deny {
@@ -2715,10 +2736,10 @@ impl ToolRegistry {
                 },
                 approval,
                 result: ToolCallResult::Denied { reason },
-            });
+            }));
         }
         if let Err(reason) = self.check_host_constraints(invocation, &spec) {
-            return Err(ToolOutcome {
+            return Err(Box::new(ToolOutcome {
                 call_id,
                 tool,
                 decision: ToolDecision::Deny {
@@ -2726,7 +2747,7 @@ impl ToolRegistry {
                 },
                 approval,
                 result: ToolCallResult::Denied { reason },
-            });
+            }));
         }
         let decision = self.decision_for(
             &spec,
@@ -2735,44 +2756,44 @@ impl ToolRegistry {
             invocation.mode,
         );
         if approval == ApprovalState::Denied {
-            return Err(ToolOutcome {
+            return Err(Box::new(ToolOutcome {
                 call_id,
                 tool,
                 decision,
                 approval,
                 result: ToolCallResult::ApprovalDenied,
-            });
+            }));
         }
         match &decision {
             ToolDecision::Deny { reason } => {
                 let result = ToolCallResult::Denied {
                     reason: reason.clone(),
                 };
-                return Err(ToolOutcome {
+                return Err(Box::new(ToolOutcome {
                     call_id,
                     tool,
                     decision,
                     approval,
                     result,
-                });
+                }));
             }
             ToolDecision::Ask { reason } if approval == ApprovalState::NotRequired => {
                 let result = ToolCallResult::ApprovalRequired {
                     reason: reason.clone(),
                 };
-                return Err(ToolOutcome {
+                return Err(Box::new(ToolOutcome {
                     call_id,
                     tool,
                     decision,
                     approval,
                     result,
-                });
+                }));
             }
             ToolDecision::Allow | ToolDecision::Ask { .. } => {}
         }
         if is_shell_tool(&tool) && !self.shell_enabled {
             let reason = "shell execution is disabled because no explicitly selected supported process sandbox mode is available".to_string();
-            return Err(ToolOutcome {
+            return Err(Box::new(ToolOutcome {
                 call_id,
                 tool,
                 decision: ToolDecision::Deny {
@@ -2780,10 +2801,10 @@ impl ToolRegistry {
                 },
                 approval,
                 result: ToolCallResult::Denied { reason },
-            });
+            }));
         }
         if let Err(reason) = self.validate_arguments(&tool, &invocation.arguments) {
-            return Err(ToolOutcome {
+            return Err(Box::new(ToolOutcome {
                 call_id,
                 tool,
                 decision,
@@ -2792,7 +2813,7 @@ impl ToolRegistry {
                     output: ToolOutput::error(format!("tool arguments rejected: {reason}")),
                     patch_delta: None,
                 },
-            });
+            }));
         }
         Ok((spec, decision))
     }
@@ -2820,7 +2841,7 @@ impl ToolRegistry {
         }
         let (spec, decision) = match authorization {
             Ok(authorized) => authorized,
-            Err(outcome) => return outcome,
+            Err(outcome) => return *outcome,
         };
         let ToolInvocation {
             call_id,
@@ -2877,17 +2898,17 @@ impl ToolRegistry {
                         .execute_with_context(&arguments, &plugin_context)
                         .await
                 } else {
-                    self.execute_inner(
-                        &tool,
-                        &arguments,
-                        &mut patch_delta,
+                    self.execute_inner(ExecuteInnerRequest {
+                        name: &tool,
+                        arguments: &arguments,
+                        patch_delta: &mut patch_delta,
                         approval,
                         context,
-                        cancellation.clone(),
+                        cancellation: cancellation.clone(),
                         origin,
                         environment_overrides,
                         process_start_only,
-                    )
+                    })
                     .await
                 }
             };
@@ -2935,18 +2956,18 @@ impl ToolRegistry {
         }
     }
 
-    async fn execute_inner(
-        &self,
-        name: &str,
-        arguments: &Value,
-        patch_delta: &mut Option<AppliedPatch>,
-        approval: ApprovalState,
-        context: InvocationContext,
-        cancellation: CancellationToken,
-        origin: Origin,
-        environment_overrides: std::collections::BTreeMap<String, String>,
-        process_start_only: bool,
-    ) -> ToolOutput {
+    async fn execute_inner(&self, request: ExecuteInnerRequest<'_>) -> ToolOutput {
+        let ExecuteInnerRequest {
+            name,
+            arguments,
+            patch_delta,
+            approval,
+            context,
+            cancellation,
+            origin,
+            environment_overrides,
+            process_start_only,
+        } = request;
         if !arguments.is_object() {
             return ToolOutput::error("arguments must be a JSON object");
         }
@@ -3735,11 +3756,10 @@ impl ToolRegistry {
                     refusal.as_str()
                 )),
                 computer::DispatchDecision::Allowed { element, .. } => {
-                    let handle = handles
-                        .handles
-                        .get(element.index)
-                        .copied()
-                        .ok_or_else(|| "the element is gone from the fresh capture".to_string())?;
+                    let handle =
+                        handles.handles.get(element.index).copied().ok_or_else(|| {
+                            "the element is gone from the fresh capture".to_string()
+                        })?;
                     computer_windows::perform(&action, handle, policy.allow_paste)?;
                     let step = computer::to_step(
                         &fresh,
@@ -4566,12 +4586,14 @@ impl ToolRegistry {
             }
             _ => None,
         };
-        let mut limits = crate::code_index::IndexLimits::default();
-        limits.max_symbols = object
-            .get("limit")
-            .and_then(Value::as_u64)
-            .unwrap_or(50)
-            .clamp(1, 200) as usize;
+        let limits = crate::code_index::IndexLimits {
+            max_symbols: object
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(50)
+                .clamp(1, 200) as usize,
+            ..crate::code_index::IndexLimits::default()
+        };
         let roots = jail.roots().to_vec();
         let root = roots.first().cloned().unwrap_or_default();
         match crate::code_index::query(&root, &roots, query_text, kind, &limits) {
@@ -5135,7 +5157,7 @@ impl ToolRegistry {
         let kind = object
             .get("kind")
             .and_then(Value::as_str)
-            .map(|value| phoenix_memory::MemoryKind::parse(value));
+            .map(phoenix_memory::MemoryKind::parse);
         let fetch = (limit * 4).clamp(limit, 200);
         let hits = match memory.search(&query, scope, fetch).await {
             Ok(hits) => hits,
@@ -6076,9 +6098,10 @@ impl ToolRegistry {
             syntax_guard: self.syntax_guard,
         };
         let display_jail = jail.clone();
-        let result =
-            tokio::task::spawn_blocking(move || phoenix_apply_patch::apply_parsed(&parsed, &fs))
-                .await;
+        let result = tokio::task::spawn_blocking(move || {
+            phoenix_apply_patch::apply_parsed(&parsed, &fs).map_err(Box::new)
+        })
+        .await;
         match result {
             Ok(Ok(applied)) => {
                 if !applied.is_empty() {
@@ -6874,16 +6897,8 @@ fn coerce_to_schema(schema: &Value, value: &Value) -> Value {
 
 fn coerce_scalar(expected: &str, value: &Value) -> Option<Value> {
     match (expected, value) {
-        ("integer", Value::String(text)) => text
-            .trim()
-            .parse::<i64>()
-            .ok()
-            .map(|parsed| Value::from(parsed)),
-        ("number", Value::String(text)) => text
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .map(|parsed| Value::from(parsed)),
+        ("integer", Value::String(text)) => text.trim().parse::<i64>().ok().map(Value::from),
+        ("number", Value::String(text)) => text.trim().parse::<f64>().ok().map(Value::from),
         ("boolean", Value::String(text)) => match text.trim() {
             "true" => Some(Value::Bool(true)),
             "false" => Some(Value::Bool(false)),
@@ -7797,7 +7812,10 @@ impl PhoenixTool for WorkforceMessagingTool {
             },
             None => None,
         };
-        let hop_count = arguments.get("hop_count").and_then(Value::as_u64).unwrap_or(0);
+        let hop_count = arguments
+            .get("hop_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
         if hop_count >= 4 {
             return ToolOutput::error(
                 "loop guard: this exchange has already hopped 4 times — end the chain (reply with kind 'no_reply')",
@@ -8112,7 +8130,8 @@ mod tests {
         let ok = execute_request_permissions(&supported, ApprovalState::ApprovedOnce);
         assert!(!ok.is_error);
         assert_eq!(
-            ok.structured.and_then(|value| value.get("granted").cloned()),
+            ok.structured
+                .and_then(|value| value.get("granted").cloned()),
             Some(json!(["escalated_shell"]))
         );
         let unsupported = json!({"permissions": ["all_capabilities"]});
@@ -8283,10 +8302,22 @@ mod tests {
             &schema,
             &json!({"limit": "3", "exact": "true", "id": "thr_x", "ratio": "0.5"}),
         );
-        assert_eq!(arguments["limit"], json!(3), "a quoted integer is the integer");
-        assert_eq!(arguments["exact"], json!(true), "a spelled boolean is the boolean");
+        assert_eq!(
+            arguments["limit"],
+            json!(3),
+            "a quoted integer is the integer"
+        );
+        assert_eq!(
+            arguments["exact"],
+            json!(true),
+            "a spelled boolean is the boolean"
+        );
         assert_eq!(arguments["id"], json!("thr_x"), "a string stays a string");
-        assert_eq!(arguments["ratio"], json!(0.5), "a quoted number is the number");
+        assert_eq!(
+            arguments["ratio"],
+            json!(0.5),
+            "a quoted number is the number"
+        );
         let unchanged = coerce_to_schema(&schema, &json!({"limit": "many"}));
         assert_eq!(unchanged["limit"], json!("many"));
     }
@@ -8313,7 +8344,11 @@ mod tests {
         );
         assert_eq!(arguments["page"]["index"], json!(7));
         assert_eq!(arguments["rows"], json!([1, 2, 3]));
-        assert_eq!(arguments["kind"], json!("open"), "an enum variant is verbatim");
+        assert_eq!(
+            arguments["kind"],
+            json!("open"),
+            "an enum variant is verbatim"
+        );
     }
 
     #[test]
@@ -8330,7 +8365,11 @@ mod tests {
         let _ = dir;
         let schema = memory_recall.input_schema;
         let coerced = coerce_to_schema(&schema, &json!({"query": "pelicans", "limit": "1"}));
-        assert_eq!(coerced["limit"], json!(1), "the quoted limit becomes an integer");
+        assert_eq!(
+            coerced["limit"],
+            json!(1),
+            "the quoted limit becomes an integer"
+        );
     }
 
     #[test]
@@ -10225,7 +10264,10 @@ mod tests {
             roots: vec![dir.to_path_buf()],
             allow_shell: true,
             process_sandbox: ProcessSandboxMode::TrustedLocal,
-            shell_allowlist: shell_allowlist.iter().map(|entry| (*entry).to_string()).collect(),
+            shell_allowlist: shell_allowlist
+                .iter()
+                .map(|entry| (*entry).to_string())
+                .collect(),
             ..Default::default()
         })
         .unwrap()
@@ -10269,7 +10311,10 @@ mod tests {
         let structured = structured(&output);
         assert_eq!(structured["error"], "sandbox_refused");
         assert_eq!(structured["bot"], "alpha");
-        assert_eq!(structured["action"], format!("run shell program `{program}`"));
+        assert_eq!(
+            structured["action"],
+            format!("run shell program `{program}`")
+        );
         assert!(
             structured["reason"]
                 .as_str()
@@ -10299,7 +10344,10 @@ mod tests {
 
         let beta = bot_bound_registry(dir.path(), "beta", policies, &["cargo"]);
         let output = beta
-            .execute("shell_exec", &json!({"program": "cargo", "args": ["--version"]}))
+            .execute(
+                "shell_exec",
+                &json!({"program": "cargo", "args": ["--version"]}),
+            )
             .await;
         assert!(output.is_error, "{}", output.content);
         let structured = structured(&output);
@@ -10327,7 +10375,10 @@ mod tests {
             Some(phoenix_sandbox::BotSandboxPolicies::conservative_default()),
         );
         let output = registry
-            .execute("shell_exec", &json!({"program": "cargo", "args": ["--version"]}))
+            .execute(
+                "shell_exec",
+                &json!({"program": "cargo", "args": ["--version"]}),
+            )
             .await;
         assert!(output.is_error, "{}", output.content);
         let structured = structured(&output);
@@ -10431,9 +10482,7 @@ mod tests {
         })
         .unwrap();
         registry.specs.push(mcp_probe_spec("mcp.github.probe"));
-        registry
-            .specs
-            .push(mcp_probe_spec("mcp.github.com.probe"));
+        registry.specs.push(mcp_probe_spec("mcp.github.com.probe"));
 
         let bound =
             registry.with_mcp_grants(phoenix_mcp::grants::McpGrants::from_servers(["github"]));
@@ -10460,12 +10509,10 @@ mod tests {
         })
         .unwrap();
         registry.specs.push(mcp_probe_spec("mcp.github.probe"));
-        registry
-            .specs
-            .push(mcp_probe_spec("mcp.github.com.probe"));
+        registry.specs.push(mcp_probe_spec("mcp.github.com.probe"));
 
-        let bound = registry
-            .with_mcp_grants(phoenix_mcp::grants::McpGrants::from_servers(["github.com"]));
+        let bound =
+            registry.with_mcp_grants(phoenix_mcp::grants::McpGrants::from_servers(["github.com"]));
         let exposed: BTreeSet<String> = bound.specs().into_iter().map(|spec| spec.name).collect();
         assert!(exposed.contains("mcp.github.com.probe"), "{exposed:?}");
         assert!(
@@ -10511,10 +10558,9 @@ mod tests {
     #[tokio::test]
     async fn a_denied_network_action_is_refused_even_with_a_proxy() {
         let dir = tempfile::tempdir().unwrap();
-        let mut offline = phoenix_sandbox::SandboxPolicy::workspace_write(vec![
-            dir.path().to_path_buf(),
-        ])
-        .with_shell_allowlist(vec!["phoenix-not-installed".into()]);
+        let mut offline =
+            phoenix_sandbox::SandboxPolicy::workspace_write(vec![dir.path().to_path_buf()])
+                .with_shell_allowlist(vec!["phoenix-not-installed".into()]);
         offline.network_access = false;
         let policies = bot_policies(&[("offline", offline)]);
         let mut registry =
@@ -12120,9 +12166,11 @@ mod tests {
     #[tokio::test]
     async fn session_search_finds_a_past_message() {
         let dir = tempfile::tempdir().unwrap();
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
-            .await
-            .unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
         let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let thread = phoenix_core::ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
@@ -12160,7 +12208,7 @@ mod tests {
         let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("phoenix.db")).unwrap();
         let thread = phoenix_core::ThreadId::new();
         store
-            .create_thread(thread, Some("A session".into()), None)
+            .create_thread(thread, Some("A session"), None)
             .await
             .unwrap();
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {

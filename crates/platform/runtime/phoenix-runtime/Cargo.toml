@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-runtime"
+publish = false
 description = "Application lifecycle, wiring, supervision and recovery, plus the roaming transport, self-update, installation context and build metadata (the former phoenix-roaming, phoenix-update-core, phoenix-install-context and phoenix-build-info crates)"
 version.workspace = true
 edition.workspace = true
@@ -12,17 +13,14 @@ license.workspace = true
 # workspace opts out in the root Cargo.toml (nothing in the workspace names
 # `roaming` today). Enable with `features = ["peer"]` when needed.
 default = ["peer"]
-peer = ["dep:iroh", "dep:iroh-relay"]
+peer = ["dep:iroh", "dep:iroh-relay", "dep:fs2"]
 
 [dependencies]
 hex.workspace = true
 phoenix-utils.workspace = true
 phoenix-runtime-install-context.workspace = true
 phoenix-apply-patch.workspace = true
-phoenix-config.workspace = true
 phoenix-core.workspace = true
-phoenix-observability.workspace = true
-phoenix-security.workspace = true
 # install_context / build_info modules (former phoenix-install-context / phoenix-build-info)
 
 
@@ -35,7 +33,7 @@ semver = { version = "1", features = ["serde"] }
 anyhow = "1"
 base64.workspace = true
 futures = "0.3"
-fs2 = "0.4"
+fs2 = { version = "0.4", optional = true }
 # roaming module (former phoenix-roaming; iroh-based p2p transport)
 iroh = { version = "1", features = ["tls-ring"], optional = true }
 iroh-relay = { version = "1", optional = true }
@@ -47,3 +45,5 @@ tracing.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]

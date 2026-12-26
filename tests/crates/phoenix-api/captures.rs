@@ -161,20 +161,23 @@ async fn a_capture_is_never_missing_a_credential() {
     config.observability.capture_dir = directory.path().display().to_string();
 
     let (sink, redactor) = phoenix_models::build_capture(&config).expect("the capture is on");
+    let request_body = json!({"model": "gpt-4o", "api_key": "sk-super-secret-value"});
     let event = phoenix_models::build_event(
-        "openai",
-        "provider-transport-completion",
-        "POST",
-        "https://api.openai.com/v1/chat/completions",
-        &[(
-            "Authorization".to_string(),
-            "Bearer sk-super-secret-value".to_string(),
-        )],
-        Some(&json!({"model": "gpt-4o", "api_key": "sk-super-secret-value"})),
-        Some(200),
-        Some("{\"ok\":true}"),
-        5,
-        None,
+        phoenix_models::CaptureEventInput {
+            provider: "openai",
+            seam: "provider-transport-completion",
+            method: "POST",
+            url: "https://api.openai.com/v1/chat/completions",
+            request_headers: &[(
+                "Authorization".to_string(),
+                "Bearer sk-super-secret-value".to_string(),
+            )],
+            request_body: Some(&request_body),
+            status: Some(200),
+            response_body: Some("{\"ok\":true}"),
+            duration_ms: 5,
+            error: None,
+        },
         &redactor,
     );
     sink.record(&event);

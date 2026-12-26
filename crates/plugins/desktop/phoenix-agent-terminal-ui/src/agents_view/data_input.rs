@@ -100,10 +100,10 @@ impl AgentsViewMode {
                         continue;
                     }
                     let session_id = row.summary.get("sessionId").and_then(Value::as_str);
-                    if session_id.is_some_and(|id| wanted.iter().any(|w| w == id)) {
-                        if self.expanded_parents.insert(row.identity.clone()) {
-                            added = true;
-                        }
+                    if session_id.is_some_and(|id| wanted.iter().any(|w| w == id))
+                        && self.expanded_parents.insert(row.identity.clone())
+                    {
+                        added = true;
                     }
                 }
                 if added {

@@ -56,9 +56,7 @@ impl CredentialPool {
             .filter(|credential| {
                 cooldowns
                     .get(&credential.id)
-                    .map(|until| *until > now)
-                    .unwrap_or(false)
-                    == false
+                    .is_none_or(|until| *until <= now)
             })
             .collect()
     }

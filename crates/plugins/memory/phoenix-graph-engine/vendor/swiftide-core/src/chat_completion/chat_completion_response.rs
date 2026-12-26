@@ -60,43 +60,43 @@ impl Usage {
         let details = self.details.as_ref().map(|details| {
             let input = NormalizedInputUsageDetails {
                 cached_tokens: details
-                    .input_tokens_details
+                    .input
                     .as_ref()
                     .and_then(|input| input.cached_tokens)
                     .or_else(|| {
                         details
-                            .prompt_tokens_details
+                            .prompt
                             .as_ref()
                             .and_then(|prompt| prompt.cached_tokens)
                     }),
                 audio_tokens: details
-                    .prompt_tokens_details
+                    .prompt
                     .as_ref()
                     .and_then(|prompt| prompt.audio_tokens),
             };
             let output = NormalizedOutputUsageDetails {
-                reasoning_tokens: details
-                    .output_tokens_details
+                reasoning: details
+                    .output
                     .as_ref()
                     .and_then(|output| output.reasoning_tokens)
                     .or_else(|| {
                         details
-                            .completion_tokens_details
+                            .completion
                             .as_ref()
-                            .and_then(|completion| completion.reasoning_tokens)
+                            .and_then(|completion| completion.reasoning)
                     }),
-                audio_tokens: details
-                    .completion_tokens_details
+                audio: details
+                    .completion
                     .as_ref()
-                    .and_then(|completion| completion.audio_tokens),
-                accepted_prediction_tokens: details
-                    .completion_tokens_details
+                    .and_then(|completion| completion.audio),
+                accepted_prediction: details
+                    .completion
                     .as_ref()
-                    .and_then(|completion| completion.accepted_prediction_tokens),
-                rejected_prediction_tokens: details
-                    .completion_tokens_details
+                    .and_then(|completion| completion.accepted_prediction),
+                rejected_prediction: details
+                    .completion
                     .as_ref()
-                    .and_then(|completion| completion.rejected_prediction_tokens),
+                    .and_then(|completion| completion.rejected_prediction),
             };
 
             if input.is_empty() && output.is_empty() {
@@ -117,14 +117,26 @@ impl Usage {
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
 pub struct UsageDetails {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub prompt_tokens_details: Option<PromptTokensDetails>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub completion_tokens_details: Option<CompletionTokensDetails>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub input_tokens_details: Option<InputTokenDetails>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub output_tokens_details: Option<OutputTokenDetails>,
+    #[serde(
+        rename = "prompt_tokens_details",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub prompt: Option<PromptTokensDetails>,
+    #[serde(
+        rename = "completion_tokens_details",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub completion: Option<CompletionTokensDetails>,
+    #[serde(
+        rename = "input_tokens_details",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub input: Option<InputTokenDetails>,
+    #[serde(
+        rename = "output_tokens_details",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub output: Option<OutputTokenDetails>,
 }
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
@@ -158,22 +170,28 @@ impl NormalizedInputUsageDetails {
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
 pub struct NormalizedOutputUsageDetails {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reasoning_tokens: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub audio_tokens: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub accepted_prediction_tokens: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rejected_prediction_tokens: Option<u32>,
+    #[serde(rename = "reasoning_tokens", skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<u32>,
+    #[serde(rename = "audio_tokens", skip_serializing_if = "Option::is_none")]
+    pub audio: Option<u32>,
+    #[serde(
+        rename = "accepted_prediction_tokens",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub accepted_prediction: Option<u32>,
+    #[serde(
+        rename = "rejected_prediction_tokens",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rejected_prediction: Option<u32>,
 }
 
 impl NormalizedOutputUsageDetails {
     fn is_empty(&self) -> bool {
-        self.reasoning_tokens.is_none()
-            && self.audio_tokens.is_none()
-            && self.accepted_prediction_tokens.is_none()
-            && self.rejected_prediction_tokens.is_none()
+        self.reasoning.is_none()
+            && self.audio.is_none()
+            && self.accepted_prediction.is_none()
+            && self.rejected_prediction.is_none()
     }
 }
 
@@ -193,22 +211,28 @@ impl PromptTokensDetails {
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
 pub struct CompletionTokensDetails {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub accepted_prediction_tokens: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub audio_tokens: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reasoning_tokens: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rejected_prediction_tokens: Option<u32>,
+    #[serde(
+        rename = "accepted_prediction_tokens",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub accepted_prediction: Option<u32>,
+    #[serde(rename = "audio_tokens", skip_serializing_if = "Option::is_none")]
+    pub audio: Option<u32>,
+    #[serde(rename = "reasoning_tokens", skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<u32>,
+    #[serde(
+        rename = "rejected_prediction_tokens",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rejected_prediction: Option<u32>,
 }
 
 impl CompletionTokensDetails {
     pub fn is_empty(&self) -> bool {
-        self.accepted_prediction_tokens.is_none()
-            && self.audio_tokens.is_none()
-            && self.reasoning_tokens.is_none()
-            && self.rejected_prediction_tokens.is_none()
+        self.accepted_prediction.is_none()
+            && self.audio.is_none()
+            && self.reasoning.is_none()
+            && self.rejected_prediction.is_none()
     }
 }
 
@@ -252,10 +276,10 @@ mod openai_usage {
                 .as_ref()
                 .and_then(|details| {
                     let details = CompletionTokensDetails {
-                        accepted_prediction_tokens: details.accepted_prediction_tokens,
-                        audio_tokens: details.audio_tokens,
-                        reasoning_tokens: details.reasoning_tokens,
-                        rejected_prediction_tokens: details.rejected_prediction_tokens,
+                        accepted_prediction: details.accepted_prediction_tokens,
+                        audio: details.audio_tokens,
+                        reasoning: details.reasoning_tokens,
+                        rejected_prediction: details.rejected_prediction_tokens,
                     };
                     if details.is_empty() {
                         None
@@ -265,10 +289,10 @@ mod openai_usage {
                 });
             let details = if prompt_details.is_some() || completion_details.is_some() {
                 Some(UsageDetails {
-                    prompt_tokens_details: prompt_details,
-                    completion_tokens_details: completion_details,
-                    input_tokens_details: None,
-                    output_tokens_details: None,
+                    prompt: prompt_details,
+                    completion: completion_details,
+                    input: None,
+                    output: None,
                 })
             } else {
                 None
@@ -290,12 +314,12 @@ mod openai_usage {
                 completion_tokens: usage.output_tokens,
                 total_tokens: usage.total_tokens,
                 details: Some(UsageDetails {
-                    prompt_tokens_details: None,
-                    completion_tokens_details: None,
-                    input_tokens_details: Some(InputTokenDetails {
+                    prompt: None,
+                    completion: None,
+                    input: Some(InputTokenDetails {
                         cached_tokens: Some(usage.input_tokens_details.cached_tokens),
                     }),
-                    output_tokens_details: Some(OutputTokenDetails {
+                    output: Some(OutputTokenDetails {
                         reasoning_tokens: Some(usage.output_tokens_details.reasoning_tokens),
                     }),
                 }),

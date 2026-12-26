@@ -189,7 +189,10 @@ fn every_test_file_is_registered() {
 #[test]
 fn the_affected_area_planner_classifies_the_workspace() {
     let planner = workspace_planner().expect("the workspace planner");
-    let plan = affected::plan(&planner, &["crates/kernel/phoenix-core/src/lib.rs".to_string()]);
+    let plan = affected::plan(
+        &planner,
+        &["crates/kernel/phoenix-core/src/lib.rs".to_string()],
+    );
     assert!(plan.is_actionable());
     assert!(plan.packages.contains("phoenix-core"));
 }

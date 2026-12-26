@@ -1,7 +1,8 @@
 {
   "requirements": {
-    "=4.0.1": [
+    "=4.1.5": [
       "phoenix-api",
+      "phoenix-bot",
       "phoenix-cli",
       "phoenix-evolution",
       "phoenix-graph-engine",
@@ -12,12 +13,14 @@
       "phoenix-memory-retrieval",
       "phoenix-memory-service",
       "phoenix-memory-support",
+      "phoenix-memory-types",
       "phoenix-storage-attachments",
       "phoenix-storage-backup",
       "phoenix-storage-company-repos",
       "phoenix-storage-continuity",
       "phoenix-storage-contracts",
       "phoenix-storage-core-repos",
+      "phoenix-storage-desktop-repos",
       "phoenix-storage-evolution-repos",
       "phoenix-storage-facade",
       "phoenix-storage-governance-repos",

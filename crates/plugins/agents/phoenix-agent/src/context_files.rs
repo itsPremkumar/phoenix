@@ -183,7 +183,7 @@ pub fn load_context_files(cwd: &Path, config: &ContextFileConfig) -> ContextFile
             continue;
         }
         let read = read_with_timeout(&path, config.read_timeout_ms);
-        absorb_context_file(*name, path, read, config, &mut budget, &mut result);
+        absorb_context_file(name, path, read, config, &mut budget, &mut result);
     }
     result
 }
@@ -208,7 +208,7 @@ pub async fn load_context_files_async(cwd: &Path, config: &ContextFileConfig) ->
             continue;
         }
         let read = read_with_timeout_async(&path, config.read_timeout_ms).await;
-        absorb_context_file(*name, path, read, config, &mut budget, &mut result);
+        absorb_context_file(name, path, read, config, &mut budget, &mut result);
     }
     result
 }

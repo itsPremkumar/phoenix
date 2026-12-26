@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-recipes"
+publish = false
 description = "Declarative, parameterized agent recipes: the reusable workflow source for Phoenix"
 version.workspace = true
 edition.workspace = true
@@ -18,7 +19,8 @@ serde_yaml = "0.9"
 sha2.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-walkdir.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[lints]

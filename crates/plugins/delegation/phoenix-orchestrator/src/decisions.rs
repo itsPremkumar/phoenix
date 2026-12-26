@@ -3,13 +3,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DecisionModel {
-    Choice {
-        options: Vec<String>,
-    },
-    Score {
-        min: f64,
-        max: f64,
-    },
+    Choice { options: Vec<String> },
+    Score { min: f64, max: f64 },
     Noul,
 }
 
@@ -45,25 +40,12 @@ impl DecisionAnswer {
 #[serde(tag = "reason", rename_all = "snake_case")]
 pub enum DecisionRefusal {
     EmptyChoice,
-    UnknownOption {
-        option: String,
-    },
-    ScoreOutOfRange {
-        score: f64,
-        min: f64,
-        max: f64,
-    },
-    ModelMismatch {
-        expected: String,
-        got: String,
-    },
+    UnknownOption { option: String },
+    ScoreOutOfRange { score: f64, min: f64, max: f64 },
+    ModelMismatch { expected: String, got: String },
     AbstainedWithAnswer,
-    InvalidConfidence {
-        confidence: f64,
-    },
-    InvalidThreshold {
-        threshold: f64,
-    },
+    InvalidConfidence { confidence: f64 },
+    InvalidThreshold { threshold: f64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

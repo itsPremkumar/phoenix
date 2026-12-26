@@ -1,5 +1,6 @@
 [package]
 name = "phoenix-durable-plugin"
+publish = false
 description = "The Phoenix plugin bridge for Phoenix Durable: activates the durable harness as a linked PhoenixPlugin"
 version.workspace = true
 edition.workspace = true
@@ -21,3 +22,6 @@ serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+
+[lints]
+workspace = true

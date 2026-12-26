@@ -53,16 +53,16 @@ pub use hybrid_rag::{
     HybridSeed, RankedEvidence, RawEvidenceCandidate, StagedHybridGraphRag, StagedRetrievalResult,
 };
 pub use pcst::{PcstEdge, PcstNode, PcstPruner, PrunedSubgraph};
+pub use phoenix_storage_surrealdb::GraphScope;
+pub use plugin::GraphPlugin;
 pub use proactive::{
     ChangefeedEvent, ProactiveChangefeedWatcher, ProactiveSuggestion, ProactiveTriggerType,
 };
 pub use resolution::{EntityResolutionEngine, MatchTier, ResolutionCandidate};
-pub use workflow_dag::{DurableWorkflowManager, WorkerLease};
-pub use phoenix_storage_surrealdb::GraphScope;
-pub use plugin::GraphPlugin;
 pub use service::{GraphEngine, GraphEngineConfig};
 pub use tools::{GraphComputeTool, GraphIngestTool, GraphOfThoughtsTool, GraphQueryTool};
 pub use types::{
     AnalysisReport, ChunkHit, ClaimHit, CommunityHit, EntityHit, GraphContextBundle, GraphIngest,
     GraphQuery, IngestReport, RelationHit, SearchMode, TraceSummary,
 };
+pub use workflow_dag::{DurableWorkflowManager, WorkerLease};
