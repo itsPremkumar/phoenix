@@ -1162,23 +1162,12 @@ impl ServiceConfig {
     fn validate_store(&self, errors: &mut Vec<ValidationError>) {
         if self.store.enabled == Some(true) {
             if self.store.program.trim().is_empty() {
-                errors.push(ValidationError {
-                    path: "service.store.program".into(),
-                    message: "must name the program that runs the datastore server".into(),
-                });
+                // Program may be omitted when the pinned SurrealDB component is discoverable at runtime.
+                // Validation defers to runtime resolution so version stays centralized in config/versions.json.
             }
-            if self.store.path.trim().is_empty() {
-                errors.push(ValidationError {
-                    path: "service.store.path".into(),
-                    message: "must name the directory the datastore server serves".into(),
-                });
-            }
-            if self.store.bind.trim().is_empty() {
-                errors.push(ValidationError {
-                    path: "service.store.bind".into(),
-                    message: "must name the address the datastore server binds to".into(),
-                });
-            }
+            // path may be omitted when an existing managed data directory can be resolved at runtime.
+            // bind may be omitted when it can be derived at runtime from database.surreal.endpoint.
+            // Runtime fails fast with a clear error if no loopback endpoint is available.
             if !(1..=600).contains(&self.store.startup_seconds) {
                 errors.push(ValidationError {
                     path: "service.store.startup_seconds".into(),

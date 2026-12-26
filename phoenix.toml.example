@@ -1139,18 +1139,20 @@ vacuum_interval_seconds = 3600
 # supervises a store.
 # [service.store]
 # enabled = true
-# The SurrealDB executable. Empty resolves the pinned component from
-# config/versions.json.
-# program = "C:/Users/you/.surrealdb/components/db/4.1.5/surreal-db.exe"
-# The data directory the server opens. With the managed default it must
-# already exist; an explicit enabled = true may name a new directory.
-# path = "C:/Users/you/AppData/Roaming/phoenix/surreal-data"
-# The loopback authority the server binds. Defaults to config/endpoints.json.
-# bind = "127.0.0.1:8000"
+# The SurrealDB executable. Omit/leave empty to resolve the pinned component
+# from config/versions.json (single source of truth; do not hardcode a version).
+# # program = ""
+# The data directory the server opens. Omit to resolve the existing managed
+# data directory (%APPDATA%/phoenix/surreal-data on Windows).
+# # path = ""
+# The loopback authority the server binds. Omit to derive from
+# database.surreal.endpoint / config/endpoints.json.
+# # bind = ""
 # Credentials for the store; env:/file: references are resolved like every
-# other secret, so no literal password belongs in this file.
-# username = "root"
-# password = "env:PHOENIX_SURREAL_PASSWORD"
+# other secret, so no literal password belongs in this file. Omit to fall back
+# to database.surreal username/password.
+# # username = ""
+# # password = "env:PHOENIX_SURREAL_PASSWORD"
 # How long a start may take, and how often readiness is probed, in seconds.
 # startup_seconds = 120
 # check_interval_seconds = 15

@@ -108,11 +108,20 @@ impl StoreServer {
                 } else {
                     config.database.surreal.password.clone().unwrap_or_default()
                 };
+                let paths = service_paths(config);
+                let configured_path =
+                    (!store.path.trim().is_empty()).then(|| resolve_path(store.path.trim(), base));
+                let path = managed_data_path(configured_path, &paths.home, appdata_dir().as_deref())
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "service.store is enabled but no store path was configured and no existing managed SurrealDB data directory was found"
+                        )
+                    })?;
                 Ok(Some(Self::build(
                     config,
                     StoreParts {
                         program,
-                        path: resolve_path(store.path.trim(), base),
+                        path,
                         bind,
                         username,
                         password,
