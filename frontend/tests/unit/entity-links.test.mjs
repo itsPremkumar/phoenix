@@ -34,8 +34,12 @@ function load(relative, requireMap = {}) {
 
 // workspace-view.ts imports lucide icons; the URL helpers under test never
 // touch them, so an empty icon module is enough.
+const dummyUrl = load("../../src/lib/dummy-url.ts");
 const view = load("../../src/lib/workspace-view.ts", { "lucide-react": {} });
-const entityRef = load("../../src/lib/entity-ref.ts", { "./workspace-view": view });
+const entityRef = load("../../src/lib/entity-ref.ts", {
+  "./workspace-view": view,
+  "./dummy-url": dummyUrl,
+});
 
 const searchParams = (url) => new URL(url, "http://phoenix.invalid").searchParams;
 

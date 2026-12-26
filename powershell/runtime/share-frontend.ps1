@@ -85,9 +85,9 @@ if (-not $PSCmdlet.ShouldProcess("http://$($script:PhoenixHost):$Port", 'Cloudfl
 
 # Only processes started by this run are stopped afterwards.
 $existing = @(Get-CimInstance Win32_Process -Filter "Name='cloudflared.exe'" | ForEach-Object { $_.ProcessId })
-$job = Start-Job -ArgumentList $cloudflared, $script:PhoenixHost, $Port -ScriptBlock {
-    param([string]$exe, [string]$bindHost, [int]$port)
-    & $exe tunnel --url "http://${bindHost}:$port" --no-autoupdate 2>&1
+$bindHost = $script:PhoenixHost
+$job = Start-Job -ScriptBlock {
+    & $using:cloudflared tunnel --url "http://${using:bindHost}:$using:Port" --no-autoupdate 2>&1
 }
 try {
     $url = $null

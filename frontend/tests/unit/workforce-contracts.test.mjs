@@ -50,10 +50,17 @@ export async function send(path, method, body) {
 }
 `;
 const httpUrl = toDataUrl(httpStub);
+const endpointsUrl = toDataUrl(transpile(read("../../src/lib/phoenix/endpoints.ts")));
 
 let workforceCode = transpile(read("../../src/lib/workforce.ts"));
 workforceCode = workforceCode.replace(/from\s+"\.\/http"/g, `from "${httpUrl}"`);
+workforceCode = workforceCode.replace(/from\s+"\.\/phoenix\/endpoints"/g, `from "${endpointsUrl}"`);
 assert.equal(workforceCode.includes('"./http"'), false, "workforce.ts http specifier survived");
+assert.equal(
+  workforceCode.includes('"./phoenix/endpoints"'),
+  false,
+  "workforce.ts endpoints specifier survived",
+);
 
 const workforce = await import(toDataUrl(workforceCode));
 const http = await import(httpUrl);

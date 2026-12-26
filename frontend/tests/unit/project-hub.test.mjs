@@ -119,6 +119,7 @@ function loadHub(handlers = {}) {
   const exports = {};
   const stubs = {
     "./api-envelope": stubModuleExports("./api-envelope"),
+    "./dummy-url": stubModuleExports("./dummy-url"),
     "./http": http,
     "./comm": comm,
     "./groups-profile": groupsProfile,

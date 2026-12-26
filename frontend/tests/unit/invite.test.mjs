@@ -8,15 +8,21 @@ const transpile = (file) =>
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
 
-function load(source) {
+function load(source, requireMap = {}) {
   const exports = {};
-  new Function("exports", "require", source)(exports, () => {
-    throw new Error("invite must not depend on anything");
+  new Function("exports", "require", source)(exports, (id) => {
+    if (Object.hasOwn(requireMap, id)) return requireMap[id];
+    throw new Error(`invite must not depend on ${id}`);
   });
   return exports;
 }
 
-const invite = load(transpile("invite.ts"));
+const dummyUrl = load(transpile("dummy-url.ts"));
+const protocol = load(transpile("generated/protocol.ts"));
+const invite = load(transpile("invite.ts"), {
+  "./dummy-url": dummyUrl,
+  "./generated/protocol": protocol,
+});
 
 const FULL = "alpha://connect?v=1&a=alpha-7f3a2b&u=http%3A%2F%2F192.168.1.20%3A8001&w=ws%3A%2F%2F192.168.1.20%3A8001%2Fws&n=Priya%27s+laptop&e=1700000900&ep=3&k=s3cret-value";
 

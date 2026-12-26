@@ -921,10 +921,7 @@ mod tests {
     #[test]
     fn runtime_endpoint_brackets_ipv6_hosts() {
         assert_eq!(super::format_runtime_addr("::1", 8_181), TEST_ENDPOINT_V6);
-        assert_eq!(
-            super::format_runtime_addr("[::1]", 8_181),
-            TEST_ENDPOINT_V6
-        );
+        assert_eq!(super::format_runtime_addr("[::1]", 8_181), TEST_ENDPOINT_V6);
         assert_eq!(
             super::format_runtime_addr("127.0.0.1", 8_181),
             TEST_ENDPOINT_V4
