@@ -126,7 +126,7 @@ export function assertRustRoutes(required, { files, parityFiles, mounts, read = 
   }
 }
 
-export const coreMount = (contribution) => ({ file: "lib.rs", operation: "router_with_extras", contribution, family: ({
+export const coreMount = (contribution) => ({ file: "lib.rs", operation: "router_with_extras_and_frontend_dir", contribution, family: ({
   "routes::core::router()": "core",
   "routes::execution::router()": "execution",
 })[contribution] });
@@ -158,7 +158,7 @@ export function assertParityWired(read = (file) => readFileSync(file, "utf8")) {
   assert.ok(mergeAt < layerAt, "the parity router must compose BEFORE the auth middleware layer");
 }
 
-export function assertHostFamilyWired({ file = "lib.rs", operation = "router_with_extras", family, contribution }, read = (path) => readFileSync(path, "utf8")) {
+export function assertHostFamilyWired({ file = "lib.rs", operation = "router_with_extras_and_frontend_dir", family, contribution }, read = (path) => readFileSync(path, "utf8")) {
   const raw = routerBody(file, operation, read);
   // The family name is a string literal, blanked by the mask, so the call is
   // located in the raw source and accepted only where the mask proves the same

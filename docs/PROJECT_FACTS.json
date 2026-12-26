@@ -13,9 +13,9 @@
     "namespace": "phoenix",
     "database": "phoenix",
     "schema": {
-      "migration_files": 56,
-      "latest_migration_version": 126,
-      "unique_table_names": 301,
+      "migration_files": 57,
+      "latest_migration_version": 127,
+      "unique_table_names": 302,
       "hnsw_indexes": 9,
       "diskann_indexes": 5,
       "fulltext_indexes": 26,
@@ -97,7 +97,7 @@
   "release_gates_open": 7,
   "status_source": "docs/STATUS.md",
   "last_verified_commit": "daa237501f6c94e1d8637856b45e6bf735ee7dfc",
-  "generated_at": "2026-12-24",
+  "generated_at": "2026-12-26",
   "count_semantics": {
     "crate_manifests_under_crates": "Every Cargo.toml found under crates/, including vendored Swiftide crates and the excluded phoenix-workflow crate.",
     "phoenix_crates": "crate_manifests_under_crates minus the 2 vendored Swiftide crates.",
