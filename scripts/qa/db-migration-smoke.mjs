@@ -28,6 +28,14 @@ const DEFAULT_ENDPOINT = process.env.PHOENIX_SURREAL_ENDPOINT || readDefaultSurr
 const DEFAULT_NS = process.env.PHOENIX_SURREAL_NAMESPACE || "phoenix_test";
 const DEFAULT_MIGRATIONS_DIR = "crates/platform/storage/phoenix-storage-schema/migrations";
 
+function readSurrealCredential(env, key) {
+  // Accept both PHOENIX_SURREAL_* and legacy-style *_USERNAME/*_PASSWORD names.
+  const direct = env[`PHOENIX_SURREAL_${key}`];
+  if (direct) return direct;
+  const legacy = key === "USER" ? env.PHOENIX_SURREAL_USERNAME : env.PHOENIX_SURREAL_PASSWORD;
+  return legacy ?? "";
+}
+
 const DESTRUCTIVE_RULES = [
   { rule: "DROP_TABLE", re: /^\s*DROP\s+TABLE\b/i },
   { rule: "DROP_FIELD", re: /^\s*DROP\s+FIELD\b/i },
@@ -59,8 +67,8 @@ export function parseArgs(argv) {
   const args = {
     mode: "lint",
     endpoint: DEFAULT_ENDPOINT,
-    username: process.env.PHOENIX_SURREAL_USER ?? process.env.PHOENIX_SURREAL_USERNAME ?? "",
-    password: process.env.PHOENIX_SURREAL_PASS ?? process.env.PHOENIX_SURREAL_PASSWORD ?? "",
+    username: readSurrealCredential(process.env, "USER"),
+    password: readSurrealCredential(process.env, "PASS"),
     namespace: DEFAULT_NS,
     database: randomIdent("mig_smoke"),
     migrationsDir: DEFAULT_MIGRATIONS_DIR,
@@ -410,7 +418,7 @@ Options:
   --endpoint <url>       SurrealDB endpoint (default: env PHOENIX_SURREAL_ENDPOINT or config/endpoints.json)
   --username <name>      DB username (required for --smoke; default: env PHOENIX_SURREAL_USER/USERNAME)
   --password <pass>      DB password (required for --smoke; default: env PHOENIX_SURREAL_PASS/PASSWORD)
-  --namespace <ns>       Namespace (default: env PHOENIX_SURREAL_NAMESPACE or phoenix_test)
+  --namespace <ns>       Namespace (default: env PHOENIX_SURREAL_NAMESPACE or ${DEFAULT_NS})
   --database <db>        Database (default: random isolated name)
   --migrations-dir <dir> Migration .surql directory
   --allowlist <path>     JSON allowlist for destructive-lint findings

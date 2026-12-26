@@ -14,6 +14,16 @@ export { verificationFrontendArtifact } from "./packaging/frontend-artifact.mjs"
 import { modelRequestObservation, scriptedReply, writeScriptedResponse } from "./scripted-provider.mjs";
 import { requireVerificationBinary } from "./verification-binary.mjs";
 
+function readHost() {
+  try {
+    const endpoints = JSON.parse(readFileSync(join(ROOT, "config", "endpoints.json"), "utf8"));
+    if (typeof endpoints.host === "string" && endpoints.host) return endpoints.host;
+  } catch { /* Fall back to loopback default. */ }
+  return "127.0.0.1";
+}
+
+const HOST = readHost();
+
 export function fixtureEnvironment(inherited, { home, temporary, plugins, configPath, token, frontendUrl, dist, frontendDirectory, surrealPassword }) {
   const environment = { ...inherited };
   // Configuration aliases and credential-shaped variables must not steer this fixture.
@@ -29,7 +39,7 @@ export function fixtureEnvironment(inherited, { home, temporary, plugins, config
     ...(surrealPassword ? { PHOENIX_FIXTURE_SURREAL_PASSWORD: surrealPassword, SURREAL_USER: "root", SURREAL_PASS: surrealPassword } : {}),
     PHOENIX_FIXTURE_MODEL_KEY: "fixture-only-no-external-provider", PHOENIX_FRONTEND_URL: frontendUrl,
     PHOENIX_FRONTEND_VERIFY_DIST: dist, PHOENIX_FRONTEND_DIR: frontendDirectory, RUST_BACKTRACE: "0", NO_COLOR: "1",
-    NO_PROXY: "127.0.0.1,localhost,::1" };
+    NO_PROXY: `${HOST},localhost,::1` };
 }
 
 /** Deterministic fixture configuration. Exported so the wire address is testable. */
@@ -39,7 +49,7 @@ export function fixtureConfig({ apiPort, modelPort, frontendUrl, surrealPort, wo
   }
   return `default_model = "fixture-model"
 [server]
-bind = "127.0.0.1"
+bind = "${HOST}"
 port = ${apiPort}
 api_token = "env:PHOENIX_FIXTURE_TOKEN"
 cors_origins = ["${frontendUrl}"]
@@ -63,7 +73,7 @@ request_timeout_seconds = 60
 [database]
 engine = "surreal"
 [database.surreal]
-endpoint = "ws://127.0.0.1:${surrealPort}"
+endpoint = "ws://${HOST}:${surrealPort}"
 username = "root"
 password = "env:PHOENIX_FIXTURE_SURREAL_PASSWORD"
 namespace = "isolated_runtime"
@@ -80,7 +90,7 @@ enabled = false
 id = "fixture"
 enabled = true
 kind = "open_ai_compatible"
-base_url = "http://127.0.0.1:${modelPort}"
+base_url = "http://${HOST}:${modelPort}"
 api_key = "env:PHOENIX_FIXTURE_MODEL_KEY"
 [[models]]
 id = "fixture-model"
@@ -155,7 +165,7 @@ mkdirSync(workspace);
 
 async function freePort() {
   const server = createSocketServer();
-  await new Promise((done, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", done); });
+  await new Promise((done, reject) => { server.once("error", reject); server.listen(0, HOST, done); });
   const port = server.address().port;
   await new Promise((done) => server.close(done));
   return port;
@@ -233,9 +243,9 @@ const model = createServer(async (request, response) => {
     response.end();
   }
 });
-await new Promise((done, reject) => { model.once("error", reject); model.listen(0, "127.0.0.1", done); });
+await new Promise((done, reject) => { model.once("error", reject); model.listen(0, HOST, done); });
 const modelPort = model.address().port;
-const apiUrl = `http://127.0.0.1:${apiPort}`;
+const apiUrl = `http://${HOST}:${apiPort}`;
 const frontendUrl = apiUrl;
 const configPath = join(directory, "phoenix.toml");
 writeFileSync(configPath, fixtureConfig({
@@ -311,16 +321,16 @@ process.once("SIGINT", close);
 process.once("SIGTERM", close);
 
 try {
-  surrealServer = start(surrealBinary, [...surrealPrefix, "start", "--bind", `127.0.0.1:${surrealPort}`,
+  surrealServer = start(surrealBinary, [...surrealPrefix, "start", "--bind", `${HOST}:${surrealPort}`,
     `surrealkv://${join(directory, "surreal-data")}`],
   directory, environment, "surrealdb");
-  await ready(`http://127.0.0.1:${surrealPort}/health`, surrealServer);
+  await ready(`http://${HOST}:${surrealPort}/health`, surrealServer);
   await startBackend();
   const index = await fetch(frontendUrl, { signal: AbortSignal.timeout(10000) });
   if (!index.ok || !/\/assets\/.+\.js/.test(await index.text())) throw new Error("The owned Rust backend did not serve the verified Vite frontend");
   receipt = { schema_version: 2, directory, api_url: apiUrl, frontend_url: frontendUrl,
-    control_url: `http://127.0.0.1:${modelPort}/__fixture`, control_token: controlToken, api_token: token,
-    datastore: `ws://127.0.0.1:${surrealPort}/isolated_runtime/fixture`, surreal_pid: surrealServer.pid,
+    control_url: `http://${HOST}:${modelPort}/__fixture`, control_token: controlToken, api_token: token,
+    datastore: `ws://${HOST}:${surrealPort}/isolated_runtime/fixture`, surreal_pid: surrealServer.pid,
     surreal_version: installedSurrealVersion, workspace, binary, controller_pid: process.pid, account,
     frontend_artifact: frontendArtifact, started_at: new Date().toISOString(),
     model: "deterministic fixture, not a real provider", operator_datastore_used: false };
