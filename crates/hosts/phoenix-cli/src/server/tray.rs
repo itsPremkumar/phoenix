@@ -439,8 +439,8 @@ pub(crate) fn launcher_path() -> PathBuf {
 }
 
 /// Returns true when `exe` points inside an ephemeral Cargo/build output tree
-/// (such as `target/debug` or `C:\phx-t\debug`) that may be cleaned or moved
-/// after `phoenix tray --install`.
+/// (such as `target/debug` or a temporary Cargo target directory) that may be
+/// cleaned or moved after `phoenix tray --install`.
 fn looks_like_ephemeral_build_exe(exe: &std::path::Path) -> bool {
     exe.parent().is_some_and(|parent| {
         parent.components().any(|component| {
