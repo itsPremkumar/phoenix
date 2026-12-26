@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { buildSteps, canReuseCheckout, cargoProcessProblem, collectPushedChanges, formatElapsed, frontendGateProblem, packageFromManifest, parsePushInput, planRustChecks, shouldStreamProgressLine } from "./pre-push-gate.mjs";
+import { buildSteps, canReuseCheckout, cargoProcessProblem, classifyStepOutcome, collectPushedChanges, formatElapsed, frontendGateProblem, packageFromManifest, parsePushInput, planRustChecks, resolveSherpaLibDir, shouldStreamProgressLine } from "./pre-push-gate.mjs";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "phoenix-pre-push-test-"));
@@ -132,6 +132,30 @@ test("progress formatting and line filtering surface real-time Cargo and test ac
   assert.equal(shouldStreamProgressLine("just some verbose noise"), false);
 });
 
+test("step outcome classification distinguishes build failure from zero-test discovery", () => {
+  const testStep = { id: "rust-workspace-tests", kind: "test" };
+  assert.deepEqual(
+    classifyStepOutcome(testStep, { status: "failed", test_totals: null }),
+    { ok: false, noTests: false, status: "failed" },
+  );
+  assert.deepEqual(
+    classifyStepOutcome(testStep, { status: "passed", test_totals: { passed: 0, failed: 0, skipped: 0 } }),
+    { ok: false, noTests: true, status: "no-tests-discovered" },
+  );
+  assert.deepEqual(
+    classifyStepOutcome(testStep, { status: "passed", test_totals: { passed: 5, failed: 0, skipped: 0 } }),
+    { ok: true, noTests: false, status: "passed" },
+  );
+});
+
+test("sherpa library resolver preserves explicit overrides and skips non-Windows hosts", () => {
+  assert.equal(
+    resolveSherpaLibDir({ platform: "win32", env: { SHERPA_ONNX_LIB_DIR: " C:\\custom\\lib " } }),
+    "C:\\custom\\lib",
+  );
+  assert.equal(resolveSherpaLibDir({ platform: "linux", env: {} }), null);
+});
+
 test("installed pre-push config consumes Git refs and keeps backend checks one-shot", () => {
   const root = new URL("../../", import.meta.url);
   const path = (file) => new URL(file, root);
@@ -160,5 +184,6 @@ test("installed pre-push config consumes Git refs and keeps backend checks one-s
   assert.match(hardcodeWorkflow, /Check generated model config artifacts \(blocking\)/);
   assert.doesNotMatch(docsWorkflow, /paths:/);
   assert.match(workflow, /scripts\/qa\/pre-push-gate\.test\.mjs/);
+  assert.match(workflow, /Get-SherpaNativeLib\.ps1/);
   assert.match(workflow, /run: bun run verify/);
 });

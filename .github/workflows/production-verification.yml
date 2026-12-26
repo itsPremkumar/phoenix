@@ -136,6 +136,14 @@ jobs:
 
       - name: Verification and packaging contracts
         run: node --test --test-concurrency=1 scripts/inventory/production-inventory.test.mjs scripts/verification-runner.test.mjs scripts/qa/pre-push-gate.test.mjs scripts/docs/tracked-files.test.mjs scripts/model-config/generate-model-rules.test.mjs scripts/storage-architecture.test.mjs scripts/inventory/surrealdb-audit.test.mjs scripts/packaging/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs scripts/scripted-provider.test.mjs scripts/packaging/package-production.test.mjs scripts/packaging/production-build.test.mjs scripts/voice-catalog.test.mjs
+      - name: Configure pinned sherpa-onnx MD native library (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $global:LASTEXITCODE = 0
+          $libDir = @(& ./powershell/speech/Get-SherpaNativeLib.ps1 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) | Select-Object -Last 1
+          if (($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) -or [string]::IsNullOrWhiteSpace($libDir) -or -not (Test-Path -LiteralPath $libDir -PathType Container)) { throw "Get-SherpaNativeLib.ps1 failed" }
+          "SHERPA_ONNX_LIB_DIR=$libDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Complete declared workspace check with warnings denied
         env:
           CARGO_BUILD_WARNINGS: deny
@@ -393,6 +401,13 @@ jobs:
         run: |
           rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
           rustup default $env:RUSTUP_TOOLCHAIN
+      - name: Configure pinned sherpa-onnx MD native library (Windows)
+        shell: pwsh
+        run: |
+          $global:LASTEXITCODE = 0
+          $libDir = @(& ./powershell/speech/Get-SherpaNativeLib.ps1 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) | Select-Object -Last 1
+          if (($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) -or [string]::IsNullOrWhiteSpace($libDir) -or -not (Test-Path -LiteralPath $libDir -PathType Container)) { throw "Get-SherpaNativeLib.ps1 failed" }
+          "SHERPA_ONNX_LIB_DIR=$libDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Build a new checksummed package (no installation/deployment)
         shell: pwsh
         run: ./powershell/build/build-production.ps1 -Release

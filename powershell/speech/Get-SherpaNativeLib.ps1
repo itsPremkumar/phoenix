@@ -11,6 +11,10 @@
 # not signed):
 #   $env:SHERPA_ONNX_LIB_DIR = powershell -NoProfile -ExecutionPolicy Bypass -File ./powershell/speech/Get-SherpaNativeLib.ps1
 
+param(
+    [switch]$Offline
+)
+
 $ErrorActionPreference = 'Stop'
 
 $Version = 'v2.0.4'
@@ -47,6 +51,9 @@ $LibDir = Join-Path $Extracted 'lib'
 New-Item -ItemType Directory -Force -Path $CacheRoot | Out-Null
 
 if (-not (Test-Path $Target)) {
+    if ($Offline) {
+        throw "Offline build requires cached sherpa-onnx archive at '$Target' or explicit SHERPA_ONNX_LIB_DIR."
+    }
     $Url = "$BaseUrl/$Archive"
     # Progress goes to stderr so the caller captures only the lib directory.
     [Console]::Error.WriteLine("downloading $Url")

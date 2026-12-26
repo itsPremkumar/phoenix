@@ -7,8 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
-[target.'cfg(windows)'.dependencies]
-# Needed by the Windows proxy auto-detection backend (WinHttp + Foundation).
+[target.'cfg(windows)'.dev-dependencies]
+# Needed by the Windows proxy auto-detection test module (WinHttp + Foundation).
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Networking_WinHttp"] }
 
 [lints]

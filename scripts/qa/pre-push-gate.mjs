@@ -310,6 +310,37 @@ export function shouldStreamProgressLine(line) {
   return PROGRESS_LINE_PATTERN.test(line);
 }
 
+/**
+ * Windows MSVC builds link against the dynamic CRT (`/MD`), so `sherpa-onnx-sys`
+ * must use the pinned MD archive returned by `powershell/speech/Get-SherpaNativeLib.ps1`
+ * instead of falling back to its default `/MT` archive.
+ */
+export function resolveSherpaLibDir({ root = ROOT, platform = process.platform, env = process.env } = {}) {
+  if (env.SHERPA_ONNX_LIB_DIR && env.SHERPA_ONNX_LIB_DIR.trim()) {
+    return env.SHERPA_ONNX_LIB_DIR.trim();
+  }
+  if (platform !== "win32") return null;
+  const script = join(root, "powershell", "speech", "Get-SherpaNativeLib.ps1");
+  if (!existsSync(script)) return null;
+  const output = execFileSync(
+    powerShellProgram(),
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script],
+    { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 1024 * 1024 },
+  );
+  const lines = String(output).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return lines.at(-1) ?? null;
+}
+
+/** Classifies a completed gate step; only reports zero-test discovery when the command itself exited cleanly. */
+export function classifyStepOutcome(step, result) {
+  const total = result.test_totals;
+  const acceptedStatus = result.status === "passed" || result.status === "passed_with_skips";
+  const noTests = acceptedStatus && step.kind === "test" && (!total || total.passed + total.failed === 0);
+  if (!acceptedStatus) return { ok: false, noTests: false, status: result.status };
+  if (noTests) return { ok: false, noTests: true, status: "no-tests-discovered" };
+  return { ok: true, noTests: false, status: result.status };
+}
+
 function targetDirectory() {
   const selected = process.env.PHOENIX_TARGET_DIR
     ?? process.env.CARGO_TARGET_DIR
@@ -474,12 +505,15 @@ async function runGate({ refsInput, remoteName }) {
         const logDirectory = join(tmpdir(), `phoenix-pre-push-logs-${randomUUID()}`);
         mkdirSync(logDirectory, { recursive: true });
         console.log(`[pre-push] Live step logs directory: ${logDirectory}`);
+        const sherpaLibDir = resolveSherpaLibDir({ root: worktree });
         const environment = {
           ...process.env,
           CARGO_TARGET_DIR: target,
           CARGO_BUILD_JOBS: "1",
           CARGO_BUILD_WARNINGS: "deny",
+          ...(sherpaLibDir ? { SHERPA_ONNX_LIB_DIR: sherpaLibDir } : {}),
         };
+        if (sherpaLibDir) console.log(`[pre-push] Using Windows MD sherpa-onnx native library: ${sherpaLibDir}`);
         let fmtDone = 0;
         let majorIndex = 0;
         const heartbeatMs = Number(process.env.PHOENIX_PRE_PUSH_HEARTBEAT_SECONDS ?? 30) * 1000;
@@ -519,13 +553,12 @@ async function runGate({ refsInput, remoteName }) {
               },
           });
           const total = result.test_totals;
-          const noTests = step.kind === "test" && (!total || total.passed + total.failed === 0);
-          const acceptedStatus = result.status === "passed" || result.status === "passed_with_skips";
-          if (!acceptedStatus || noTests) {
+          const outcome = classifyStepOutcome(step, result);
+          if (!outcome.ok) {
             exitCode = 1;
-            console.error(`[pre-push] ${step.id} failed after ${formatElapsed(result.duration_ms)}: status=${noTests ? "no-tests-discovered" : result.status}, exit=${result.exit_code ?? "none"}.`);
+            console.error(`[pre-push] ${step.id} failed after ${formatElapsed(result.duration_ms)}: status=${outcome.status}, exit=${result.exit_code ?? "none"}.`);
             console.error(`[pre-push] Logs: ${result.stdout_log} and ${result.stderr_log}`);
-            if (noTests) console.error("[pre-push] A targeted test command ran zero tests; add or select a real regression test before pushing.");
+            if (outcome.noTests) console.error("[pre-push] A targeted test command ran zero tests; add or select a real regression test before pushing.");
             break;
           }
           if (isRustfmt) {

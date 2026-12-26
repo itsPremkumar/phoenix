@@ -49,16 +49,45 @@ function Get-PhoenixCargoTarget {
     return $path
 }
 
+function Resolve-PhoenixSherpaNativeLib {
+    param([switch]$Offline)
+    if (-not [string]::IsNullOrWhiteSpace($env:SHERPA_ONNX_LIB_DIR)) {
+        return $env:SHERPA_ONNX_LIB_DIR.Trim()
+    }
+    $onWindows = ($env:OS -eq 'Windows_NT') -or $IsWindows
+    if (-not $onWindows) { return $null }
+    $scriptPath = Join-Path $script:RepoRoot 'powershell\speech\Get-SherpaNativeLib.ps1'
+    if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) { return $null }
+    $global:LASTEXITCODE = 0
+    $output = & $scriptPath -Offline:$Offline
+    if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) {
+        throw "Get-SherpaNativeLib.ps1 failed (exit $LASTEXITCODE)."
+    }
+    $libDir = @($output | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) | Select-Object -Last 1
+    if ([string]::IsNullOrWhiteSpace($libDir)) {
+        throw 'Get-SherpaNativeLib.ps1 did not return a library directory.'
+    }
+    return $libDir.Trim()
+}
+
 function Invoke-PhoenixCliBuild {
     param([switch]$Release, [switch]$Offline)
     $arguments = @('build', '-p', 'phoenix-cli', '--bin', 'phoenix', '--locked', '-j', '1')
     if ($Release) { $arguments += '--release' }
     if ($Offline) { $arguments += '--offline' }
+    $previousSherpa = $env:SHERPA_ONNX_LIB_DIR
+    $sherpaLibDir = Resolve-PhoenixSherpaNativeLib -Offline:$Offline
     Push-Location -LiteralPath $script:RepoRoot
     try {
+        if (-not [string]::IsNullOrWhiteSpace($sherpaLibDir)) {
+            $env:SHERPA_ONNX_LIB_DIR = $sherpaLibDir
+        }
         & cargo @arguments
         if ($LASTEXITCODE -ne 0) { throw "Phoenix CLI build failed (exit $LASTEXITCODE)." }
-    } finally { Pop-Location }
+    } finally {
+        $env:SHERPA_ONNX_LIB_DIR = $previousSherpa
+        Pop-Location
+    }
 }
 
 # How many crates may be compiled at the same time. The release profile uses
