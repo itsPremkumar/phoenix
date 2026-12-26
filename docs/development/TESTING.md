@@ -30,6 +30,25 @@ The script starts a second SurrealDB on `127.0.0.1:18000`, stores data under
 everything down in a `finally` block. Tests fail hard when the endpoint is
 missing rather than silently skipping.
 
+### Multi-worktree Cargo serialization & pre-push slot locking
+
+- Only one Cargo build/test tree may run at a time on a low-RAM Windows host.
+  `scripts/qa/pre-push-gate.mjs` and `powershell/shared/Phoenix.Build.ps1`
+  (`Invoke-PhoenixCargoSerialized`) coordinate through the shared
+  `<targetDir>/.cargo-slot/owner.json` directory lock (re-entrant via
+  `PHOENIX_CARGO_SLOT_HELD`) and automatically reclaim locks whose recorded PID
+  has exited.
+- Secondary git worktrees should set a dedicated short, space-free
+  `PHOENIX_TARGET_DIR` (or `CARGO_TARGET_DIR`) and keep `CARGO_BUILD_JOBS=1`
+  (and on Windows, `SHERPA_ONNX_LIB_DIR` from
+  `powershell/speech/Get-SherpaNativeLib.ps1`) so worktree builds do not poison
+  the main checkout's fingerprints or switch `sherpa-onnx-sys` between `/MT` and
+  `/MD`.
+- Tuning knobs for `scripts/qa/pre-push-gate.mjs`:
+  `PHOENIX_PRE_PUSH_SLOT_WAIT_SECONDS` (0..3600, default 60),
+  `PHOENIX_PRE_PUSH_TIMEOUT_SECONDS` (1..7200, default 3600), and
+  `PHOENIX_PRE_PUSH_HEARTBEAT_SECONDS` (default 30).
+
 Doctests:
 
 ```powershell

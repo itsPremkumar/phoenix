@@ -62,5 +62,43 @@ if (-not $refused) { throw 'Smoke context accepted the normal server.' }
 $refused = $false
 try { & (Join-Path $root 'qa/smoke/qa-crud-smoke.ps1') } catch { $refused = $_.Exception.Message -match 'Pass -Base' }
 if (-not $refused) { throw 'CRUD smoke accepted an implicit gateway.' }
+
+# Verify cooperative Cargo slot serialization: stale dead-PID reclamation,
+# re-entrancy when PHOENIX_CARGO_SLOT_HELD matches, and refusal while a live
+# PID holds the slot.
+$slotTestRoot = Join-Path $env:TEMP ('phoenix-slot-test-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $slotTestRoot -Force | Out-Null
+try {
+    $lockDir = Join-Path $slotTestRoot '.cargo-slot'
+    New-Item -ItemType Directory -Path $lockDir -Force | Out-Null
+    '{"token":"dead-slot-token","pid":999999,"started_at":"2026-01-01T00:00:00Z"}' | Set-Content -LiteralPath (Join-Path $lockDir 'owner.json') -Encoding UTF8
+
+    $ranInner = $false
+    Invoke-PhoenixCargoSerialized -TargetDir $slotTestRoot -SkipSherpa -Action {
+        $script:ranInner = $true
+        # Nested call with the inherited PHOENIX_CARGO_SLOT_HELD token must re-enter cleanly.
+        Invoke-PhoenixCargoSerialized -TargetDir $slotTestRoot -SkipSherpa -WaitSeconds 0 -Action {
+            $script:ranNested = $true
+        }
+    }
+    if (-not $ranInner -or -not $script:ranNested) { throw 'Cargo slot did not reclaim stale lock or allow re-entrant execution.' }
+    if (Test-Path -LiteralPath $lockDir) { throw 'Cargo slot directory was not released after execution.' }
+
+    # Live PID lock without a matching token must block and fail after WaitSeconds=0.
+    New-Item -ItemType Directory -Path $lockDir -Force | Out-Null
+    ("{`"token`":`"other-live-token`",`"pid`":$PID,`"started_at`":`"2026-01-01T00:00:00Z`"}") | Set-Content -LiteralPath (Join-Path $lockDir 'owner.json') -Encoding UTF8
+    $blocked = $false
+    try {
+        Invoke-PhoenixCargoSerialized -TargetDir $slotTestRoot -SkipSherpa -WaitSeconds 0 -Action { }
+    } catch {
+        $blocked = $_.Exception.Message -match 'Cargo slot is busy'
+    }
+    if (-not $blocked) { throw 'Cargo slot did not block while held by a live PID.' }
+} finally {
+    if (Test-Path -LiteralPath $slotTestRoot) {
+        Remove-Item -LiteralPath $slotTestRoot -Recurse -Force
+    }
+}
+
 Write-Host 'Phoenix.Workflow tests passed'
 exit 0

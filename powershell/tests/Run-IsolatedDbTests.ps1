@@ -54,13 +54,10 @@ if ($Port -le 0) { $Port = Get-TestStorePort }
 
 $store = $null
 $savedEnvironment = $null
-$previousSherpa = $env:SHERPA_ONNX_LIB_DIR
+$cargoSlot = $null
 $exitCode = 1
 try {
-    $sherpaLibDir = Resolve-PhoenixSherpaNativeLib
-    if (-not [string]::IsNullOrWhiteSpace($sherpaLibDir)) {
-        $env:SHERPA_ONNX_LIB_DIR = $sherpaLibDir
-    }
+    $cargoSlot = Enter-PhoenixCargoSlot
     $store = Start-TestStore -Port $Port
     if (-not $SkipDatabaseCleanup) {
         [void](Remove-StaleTestDatabases -Endpoint $store.Endpoint -Username $store.Username -Password $store.Password)
@@ -81,7 +78,6 @@ catch {
     $exitCode = 1
 }
 finally {
-    $env:SHERPA_ONNX_LIB_DIR = $previousSherpa
     if ($null -ne $savedEnvironment) { Restore-TestStoreEnvironment -Saved $savedEnvironment }
     if ($KeepStore) {
         if ($null -ne $store -and $store.Started) {
@@ -91,6 +87,7 @@ finally {
     else {
         Stop-TestStore -Store $store
     }
+    Exit-PhoenixCargoSlot -Slot $cargoSlot
 }
 
 exit $exitCode

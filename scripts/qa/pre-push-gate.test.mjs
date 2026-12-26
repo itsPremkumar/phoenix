@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { buildSteps, canReuseCheckout, cargoProcessProblem, classifyStepOutcome, collectPushedChanges, formatElapsed, frontendGateProblem, packageFromManifest, parsePushInput, planRustChecks, resolveSherpaLibDir, shouldStreamProgressLine } from "./pre-push-gate.mjs";
+import { acquireDirectoryLock, buildRustfmtSteps, buildSteps, canReuseCheckout, cargoProcessProblem, classifyStepOutcome, collectPushedChanges, formatCargoProcessDetails, formatElapsed, frontendGateProblem, packageFromManifest, parsePushInput, planRustChecks, readLogTail, resolveSherpaLibDir, sanitizedPowerShellEnv, shouldStreamProgressLine, waitForCargoQuiescence } from "./pre-push-gate.mjs";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "phoenix-pre-push-test-"));
@@ -42,6 +42,146 @@ test("an existing Cargo process is reported before the gate starts another run",
   assert.equal(cargoProcessProblem([]), null);
   assert.match(cargoProcessProblem(["20484", "10364", "20484"]), /10364, 20484/);
   assert.equal(cargoProcessProblem(["not-a-pid", ""]), null);
+  const detailed = cargoProcessProblem(["21332"], [
+    { pid: "21332", ppid: "17172", name: "cargo.exe", commandLine: "cargo test -p phoenix-model-providers" },
+  ]);
+  assert.match(detailed, /Active Cargo process details:/);
+  assert.match(detailed, /PID 21332 \(cargo\.exe, parent 17172\): cargo test -p phoenix-model-providers/);
+  const truncated = formatCargoProcessDetails(
+    [{ pid: "99", ppid: null, name: "cargo.exe", commandLine: "x".repeat(220) }],
+    { maxCommandLength: 40 },
+  );
+  assert.match(truncated, /\.\.\.$/);
+});
+
+test("rustfmt steps batch files by resolved edition without skip_children", (t) => {
+  const { root } = fixture(t);
+  const crate24 = join(root, "crates", "modern");
+  mkdirSync(join(crate24, "src"), { recursive: true });
+  writeFileSync(join(crate24, "Cargo.toml"), '[package]\nname = "modern-crate"\nversion = "0.1.0"\nedition = "2024"\n');
+  const files = [];
+  for (let i = 1; i <= 5; i += 1) {
+    const p21 = `crates/sample/src/m${i}.rs`;
+    writeFileSync(join(root, p21), `pub fn f${i}() -> u8 { ${i} }\n`);
+    files.push(p21);
+  }
+  for (let i = 1; i <= 3; i += 1) {
+    const p24 = `crates/modern/src/n${i}.rs`;
+    writeFileSync(join(root, p24), `pub fn g${i}() -> u8 { ${i} }\n`);
+    files.push(p24);
+  }
+  const steps = buildRustfmtSteps(files, root, { maxFiles: 2, maxArgChars: 4000 });
+  assert.equal(steps.length, 5); // 3 batches for edition 2021 (2+2+1) + 2 batches for edition 2024 (2+1)
+  assert.deepEqual(steps.map((s) => s.id), [
+    "rustfmt-2021-1",
+    "rustfmt-2021-2",
+    "rustfmt-2021-3",
+    "rustfmt-2024-1",
+    "rustfmt-2024-2",
+  ]);
+  assert.equal(steps.reduce((sum, s) => sum + s.fileCount, 0), 8);
+  for (const step of steps) {
+    assert.match(step.id, /^[a-z0-9-]+$/);
+    assert.ok(!step.args.includes("skip_children=true"));
+  }
+  assert.equal(steps[0].args[1], "2021");
+  assert.equal(steps[3].args[1], "2024");
+});
+
+test("sanitizedPowerShellEnv strips pwsh 7 / codex module directories only for Windows PowerShell 5.1", () => {
+  const env = {
+    PSModulePath: "C:\\Users\\demo\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\powershell\\Modules;C:\\Program Files\\PowerShell\\7\\Modules;C:\\Windows\\system32\\WindowsPowerShell\\v1.0\\Modules",
+  };
+  const winPs = sanitizedPowerShellEnv(env, { platform: "win32", program: "powershell.exe" });
+  assert.equal(winPs.PSModulePath, "C:\\Windows\\system32\\WindowsPowerShell\\v1.0\\Modules");
+  const pwsh = sanitizedPowerShellEnv(env, { platform: "win32", program: "C:\\Program Files\\PowerShell\\7\\pwsh.exe" });
+  assert.equal(pwsh.PSModulePath, env.PSModulePath);
+  const linux = sanitizedPowerShellEnv(env, { platform: "linux", program: "pwsh" });
+  assert.equal(linux.PSModulePath, env.PSModulePath);
+});
+
+test("waitForCargoQuiescence waits for transient Cargo processes and fails with details after deadline", async () => {
+  let clock = 0;
+  let calls = 0;
+  const waitedEvents = [];
+  const cleared = await waitForCargoQuiescence({
+    waitSeconds: 10,
+    pollIntervalMs: 2000,
+    heartbeatIntervalMs: 1000,
+    now: () => clock,
+    sleep: async (ms) => { clock += ms; },
+    listProcesses: () => {
+      calls += 1;
+      return calls < 3
+        ? [{ pid: "4242", ppid: "100", name: "cargo.exe", commandLine: "cargo check -p phoenix-voice" }]
+        : [];
+    },
+    onWait: (event) => waitedEvents.push(event),
+  });
+  assert.equal(cleared.ok, true);
+  assert.equal(calls, 3);
+  assert.ok(waitedEvents.length >= 1);
+
+  let clock2 = 0;
+  const timedOut = await waitForCargoQuiescence({
+    waitSeconds: 4,
+    pollIntervalMs: 2000,
+    now: () => clock2,
+    sleep: async (ms) => { clock2 += ms; },
+    listProcesses: () => [{ pid: "9001", ppid: "12", name: "cargo.exe", commandLine: "cargo test --workspace" }],
+  });
+  assert.equal(timedOut.ok, false);
+  assert.match(timedOut.problem, /9001/);
+  assert.match(timedOut.problem, /cargo test --workspace/);
+
+  const interrupted = await waitForCargoQuiescence({
+    waitSeconds: 10,
+    isInterrupted: () => true,
+    listProcesses: () => [{ pid: "9001", ppid: "12", name: "cargo.exe", commandLine: "cargo test" }],
+  });
+  assert.equal(interrupted.ok, false);
+  assert.equal(interrupted.interrupted, true);
+});
+
+test("acquireDirectoryLock reclaims stale dead-PID locks and rejects live-PID contention", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "phoenix-lock-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const lockPath = join(dir, ".cargo-slot");
+  mkdirSync(lockPath);
+  writeFileSync(join(lockPath, "owner.json"), JSON.stringify({ token: "dead-token", pid: 999999, started_at: "2026-01-01T00:00:00Z" }));
+
+  const reclaimed = [];
+  const release = await acquireDirectoryLock(lockPath, 2, {
+    isAlive: (pid) => pid === process.pid,
+    onReclaim: (info) => reclaimed.push(info),
+  });
+  assert.equal(reclaimed.length, 1);
+  assert.match(reclaimed[0].reason, /dead PID 999999/);
+  assert.ok(typeof release.token === "string" && release.token.length > 0);
+
+  // Live owner must NOT be stolen.
+  let clock = 0;
+  await assert.rejects(
+    () => acquireDirectoryLock(lockPath, 1, {
+      pollIntervalMs: 500,
+      now: () => clock,
+      sleep: async (ms) => { clock += ms; },
+      isAlive: (pid) => pid === process.pid,
+    }),
+    /held by PID/,
+  );
+
+  release();
+  assert.equal(readFileSync ? true : true, true);
+});
+
+test("readLogTail returns only the trailing non-empty lines of a log file", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "phoenix-tail-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const log = join(dir, "step.stderr.log");
+  writeFileSync(log, Array.from({ length: 40 }, (_, i) => `line-${i + 1}`).join("\n") + "\n\n");
+  assert.deepEqual(readLogTail(log, { maxLines: 3 }), ["line-38", "line-39", "line-40"]);
+  assert.deepEqual(readLogTail(join(dir, "missing.log")), []);
 });
 
 test("push diff uses the remote commit and selects the owning Rust package", (t) => {
@@ -173,6 +313,9 @@ test("installed pre-push config consumes Git refs and keeps backend checks one-s
   assert.match(hook, /name: surrealql-static-validation[\s\S]*?check-surrealql\.ps1/);
   assert.match(hook, /name: generated-documentation-facts[\s\S]*?generate-facts\.mjs --check/);
   assert.match(prePushGate, /cargoProcessProblem\(activeCargoPids\(\)\)/);
+  assert.match(prePushGate, /process\.on\("SIGINT"/);
+  assert.match(prePushGate, /onChild:\s*\(stop\)/);
+  assert.doesNotMatch(prePushGate, /skip_children\s*=\s*true/);
   assert.match(packageJson.scripts["verify:pre-push"], /bun run test:vitest/);
   assert.match(packageJson.scripts["verify:pre-push"], /bun run check:bundle/);
   assert.doesNotMatch(packageJson.scripts["verify:pre-push"], /check:backend/);

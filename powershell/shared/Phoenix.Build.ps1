@@ -70,23 +70,277 @@ function Resolve-PhoenixSherpaNativeLib {
     return $libDir.Trim()
 }
 
+function Test-PhoenixProcessAlive {
+    param([int]$ProcessId)
+    if ($ProcessId -le 0) { return $false }
+    try {
+        $proc = [System.Diagnostics.Process]::GetProcessById($ProcessId)
+        return (-not $proc.HasExited)
+    } catch [System.ArgumentException] {
+        return $false
+    } catch {
+        # Fail safe on permission or transient OS errors by treating the owner as alive.
+        return $true
+    }
+}
+
+function Resolve-PhoenixCargoSlotRoot {
+    param([string]$TargetDir = '')
+    $candidate = if (-not [string]::IsNullOrWhiteSpace($TargetDir)) {
+        $TargetDir
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_TARGET_DIR)) {
+        $env:PHOENIX_TARGET_DIR
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:CARGO_TARGET_DIR)) {
+        $env:CARGO_TARGET_DIR
+    } else {
+        $script:TargetDir
+    }
+    if ([string]::IsNullOrWhiteSpace($candidate)) {
+        throw 'Missing Cargo slot target directory.'
+    }
+    if (-not [IO.Path]::IsPathRooted($candidate)) {
+        $candidate = Join-Path $script:RepoRoot $candidate
+    }
+    return [IO.Path]::GetFullPath($candidate)
+}
+
+function Invoke-PhoenixStaleSlotReclaim {
+    param(
+        [Parameter(Mandatory = $true)][string]$LockDir,
+        [Parameter(Mandatory = $true)][string]$OwnerPath,
+        [int]$StaleGraceMs = 5000
+    )
+    $owner = $null
+    if (Test-Path -LiteralPath $OwnerPath -PathType Leaf) {
+        try {
+            $owner = Get-Content -LiteralPath $OwnerPath -Raw | ConvertFrom-Json
+        } catch {
+            $owner = $null
+        }
+    }
+
+    $reason = $null
+    $ownerPid = 0
+    if ($null -ne $owner -and $null -ne $owner.PSObject.Properties['pid']) {
+        $ownerPid = [int]$owner.pid
+    }
+    if ($ownerPid -gt 0) {
+        if (Test-PhoenixProcessAlive -ProcessId $ownerPid) {
+            return [pscustomobject]@{ Reclaimed = $false; Owner = $owner }
+        }
+        $reason = "dead PID $ownerPid"
+    } else {
+        try {
+            $dirInfo = Get-Item -LiteralPath $LockDir -ErrorAction Stop
+            $ageMs = ([DateTime]::UtcNow - $dirInfo.LastWriteTimeUtc).TotalMilliseconds
+            if ($ageMs -ge $StaleGraceMs) {
+                $reason = 'missing or corrupt owner metadata'
+            }
+        } catch {
+            if (-not (Test-Path -LiteralPath $LockDir)) {
+                return [pscustomobject]@{ Reclaimed = $true; Owner = $null }
+            }
+        }
+    }
+    if (-not $reason) {
+        return [pscustomobject]@{ Reclaimed = $false; Owner = $owner }
+    }
+
+    $quarantine = "$LockDir.reclaiming-$([guid]::NewGuid().ToString('N'))"
+    try {
+        [IO.Directory]::Move($LockDir, $quarantine)
+    } catch {
+        if (-not (Test-Path -LiteralPath $LockDir)) {
+            return [pscustomobject]@{ Reclaimed = $true; Owner = $null }
+        }
+        return [pscustomobject]@{ Reclaimed = $false; Owner = $owner }
+    }
+
+    try {
+        $movedOwnerPath = Join-Path $quarantine 'owner.json'
+        if (Test-Path -LiteralPath $movedOwnerPath -PathType Leaf) {
+            $movedOwner = Get-Content -LiteralPath $movedOwnerPath -Raw | ConvertFrom-Json
+            $movedToken = if ($null -ne $movedOwner.PSObject.Properties['token']) { [string]$movedOwner.token } else { '' }
+            $priorToken = if ($null -ne $owner -and $null -ne $owner.PSObject.Properties['token']) { [string]$owner.token } else { '' }
+            $movedPid = if ($null -ne $movedOwner.PSObject.Properties['pid']) { [int]$movedOwner.pid } else { 0 }
+            if ($movedToken -and ($movedToken -ne $priorToken) -and $movedPid -gt 0 -and (Test-PhoenixProcessAlive -ProcessId $movedPid)) {
+                try { [IO.Directory]::Move($quarantine, $LockDir) } catch { $null = $_ }
+                return [pscustomobject]@{ Reclaimed = $false; Owner = $movedOwner }
+            }
+        }
+    } catch {
+        $null = $_
+    }
+
+    try { Remove-Item -LiteralPath $quarantine -Recurse -Force -ErrorAction Stop } catch { $null = $_ }
+    Write-Warning "Reclaimed stale Cargo slot lock at '$LockDir' ($reason)."
+    return [pscustomobject]@{ Reclaimed = $true; Owner = $owner }
+}
+
+# Acquires `<targetDir>\.cargo-slot\owner.json` (matching scripts/qa/pre-push-gate.mjs)
+# unless the caller already holds the matching PHOENIX_CARGO_SLOT_HELD token.
+function Enter-PhoenixCargoSlot {
+    param(
+        [string]$TargetDir = '',
+        [int]$WaitSeconds = 60,
+        [switch]$SkipSherpa,
+        [switch]$Offline
+    )
+    $slotRoot = Resolve-PhoenixCargoSlotRoot -TargetDir $TargetDir
+    [void][IO.Directory]::CreateDirectory($slotRoot)
+    $lockDir = Join-Path $slotRoot '.cargo-slot'
+    $ownerPath = Join-Path $lockDir 'owner.json'
+
+    $reentrant = $false
+    if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_CARGO_SLOT_HELD) -and (Test-Path -LiteralPath $ownerPath -PathType Leaf)) {
+        try {
+            $existing = Get-Content -LiteralPath $ownerPath -Raw | ConvertFrom-Json
+            if ([string]$existing.token -eq $env:PHOENIX_CARGO_SLOT_HELD) {
+                $reentrant = $true
+            }
+        } catch {
+            $reentrant = $false
+        }
+    }
+
+    $token = $null
+    $acquired = $false
+    $saved = @{
+        CARGO_TARGET_DIR        = [Environment]::GetEnvironmentVariable('CARGO_TARGET_DIR')
+        CARGO_BUILD_JOBS        = [Environment]::GetEnvironmentVariable('CARGO_BUILD_JOBS')
+        PHOENIX_CARGO_SLOT_HELD = [Environment]::GetEnvironmentVariable('PHOENIX_CARGO_SLOT_HELD')
+        SHERPA_ONNX_LIB_DIR     = [Environment]::GetEnvironmentVariable('SHERPA_ONNX_LIB_DIR')
+    }
+
+    try {
+        if (-not $reentrant) {
+            $token = [guid]::NewGuid().ToString()
+            $deadline = [DateTime]::UtcNow.AddSeconds([Math]::Max(0, $WaitSeconds))
+            while (-not $acquired) {
+                try {
+                    [void](New-Item -ItemType Directory -Path $lockDir -ErrorAction Stop)
+                    $acquired = $true
+                } catch {
+                    if (-not (Test-Path -LiteralPath $lockDir -PathType Container)) {
+                        throw
+                    }
+                    $reclaim = Invoke-PhoenixStaleSlotReclaim -LockDir $lockDir -OwnerPath $ownerPath
+                    if ($reclaim.Reclaimed) { continue }
+                    if ([DateTime]::UtcNow -ge $deadline) {
+                        $holder = if ($null -ne $reclaim.Owner -and $null -ne $reclaim.Owner.PSObject.Properties['pid']) {
+                            " (held by PID $($reclaim.Owner.pid))"
+                        } else {
+                            ''
+                        }
+                        throw "Cargo slot is busy at '$lockDir'$holder. Wait for the active Cargo command to finish, then retry."
+                    }
+                    Start-Sleep -Milliseconds 1000
+                }
+            }
+
+            $payload = ([ordered]@{
+                token      = $token
+                pid        = $PID
+                started_at = [DateTime]::UtcNow.ToString('o')
+            } | ConvertTo-Json -Compress)
+            $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
+            $stream = [IO.File]::Open($ownerPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+            try { $stream.Write($bytes, 0, $bytes.Length) }
+            finally { $stream.Dispose() }
+            $env:PHOENIX_CARGO_SLOT_HELD = $token
+        }
+
+        if ($slotRoot -notmatch '\s') {
+            $env:CARGO_TARGET_DIR = $slotRoot
+        }
+        if ([string]::IsNullOrWhiteSpace($env:CARGO_BUILD_JOBS)) {
+            $env:CARGO_BUILD_JOBS = '1'
+        }
+        if (-not $SkipSherpa -and [string]::IsNullOrWhiteSpace($env:SHERPA_ONNX_LIB_DIR)) {
+            $sherpaLibDir = Resolve-PhoenixSherpaNativeLib -Offline:$Offline
+            if (-not [string]::IsNullOrWhiteSpace($sherpaLibDir)) {
+                $env:SHERPA_ONNX_LIB_DIR = $sherpaLibDir
+            }
+        }
+
+        return [pscustomobject]@{
+            LockDir   = $lockDir
+            OwnerPath = $ownerPath
+            Token     = $token
+            Acquired  = $acquired
+            Saved     = $saved
+        }
+    } catch {
+        Exit-PhoenixCargoSlot -Slot ([pscustomobject]@{
+            LockDir   = $lockDir
+            OwnerPath = $ownerPath
+            Token     = $token
+            Acquired  = $acquired
+            Saved     = $saved
+        })
+        throw
+    }
+}
+
+function Exit-PhoenixCargoSlot {
+    param($Slot)
+    if ($null -eq $Slot) { return }
+    foreach ($key in $Slot.Saved.Keys) {
+        if ($null -eq $Slot.Saved[$key]) {
+            [Environment]::SetEnvironmentVariable($key, $null)
+        } else {
+            Set-Item "Env:$key" $Slot.Saved[$key]
+        }
+    }
+    if ($Slot.Acquired -and $Slot.Token) {
+        try {
+            if (Test-Path -LiteralPath $Slot.OwnerPath -PathType Leaf) {
+                $owner = Get-Content -LiteralPath $Slot.OwnerPath -Raw | ConvertFrom-Json
+                if ([string]$owner.token -eq $Slot.Token) {
+                    [IO.File]::Delete($Slot.OwnerPath)
+                    [IO.Directory]::Delete($Slot.LockDir, $false)
+                }
+            } elseif (Test-Path -LiteralPath $Slot.LockDir -PathType Container) {
+                [IO.Directory]::Delete($Slot.LockDir, $false)
+            }
+        } catch {
+            $null = $_
+        }
+    }
+}
+
+# Cooperative Cargo slot serialization matching scripts/qa/pre-push-gate.mjs
+# (`<targetDir>\.cargo-slot\owner.json`). Re-entrant when the caller already
+# holds the matching PHOENIX_CARGO_SLOT_HELD token.
+function Invoke-PhoenixCargoSerialized {
+    param(
+        [Parameter(Mandatory = $true)][scriptblock]$Action,
+        [string]$TargetDir = '',
+        [int]$WaitSeconds = 60,
+        [switch]$SkipSherpa,
+        [switch]$Offline
+    )
+    $slot = Enter-PhoenixCargoSlot -TargetDir $TargetDir -WaitSeconds $WaitSeconds -SkipSherpa:$SkipSherpa -Offline:$Offline
+    try {
+        & $Action
+    } finally {
+        Exit-PhoenixCargoSlot -Slot $slot
+    }
+}
+
 function Invoke-PhoenixCliBuild {
     param([switch]$Release, [switch]$Offline)
     $arguments = @('build', '-p', 'phoenix-cli', '--bin', 'phoenix', '--locked', '-j', '1')
     if ($Release) { $arguments += '--release' }
     if ($Offline) { $arguments += '--offline' }
-    $previousSherpa = $env:SHERPA_ONNX_LIB_DIR
-    $sherpaLibDir = Resolve-PhoenixSherpaNativeLib -Offline:$Offline
-    Push-Location -LiteralPath $script:RepoRoot
-    try {
-        if (-not [string]::IsNullOrWhiteSpace($sherpaLibDir)) {
-            $env:SHERPA_ONNX_LIB_DIR = $sherpaLibDir
+    Invoke-PhoenixCargoSerialized -Offline:$Offline -Action {
+        Push-Location -LiteralPath $script:RepoRoot
+        try {
+            & cargo @arguments
+            if ($LASTEXITCODE -ne 0) { throw "Phoenix CLI build failed (exit $LASTEXITCODE)." }
+        } finally {
+            Pop-Location
         }
-        & cargo @arguments
-        if ($LASTEXITCODE -ne 0) { throw "Phoenix CLI build failed (exit $LASTEXITCODE)." }
-    } finally {
-        $env:SHERPA_ONNX_LIB_DIR = $previousSherpa
-        Pop-Location
     }
 }
 
