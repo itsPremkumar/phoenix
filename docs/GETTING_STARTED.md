@@ -38,7 +38,9 @@ pass `--allow-mutating-probes`; use it only against disposable staging.
 
 ## 4. Open the interfaces
 
-- Web UI: `http://127.0.0.1:8181`
+Endpoint/port defaults are defined in `config/endpoints.json` (source of truth).
+
+- Web UI: the `phoenix` port from `config/endpoints.json`
 - CLI: `phoenix --help`
 - TUI: `phoenix tui`
 

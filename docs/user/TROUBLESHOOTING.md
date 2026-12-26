@@ -24,7 +24,7 @@ profile.
 
 **Connection refused / timeout to SurrealDB**
 The external server is not running. Start it (`phoenix service start`, or the
-managed sidecar) and check `config/endpoints.json` (default `ws://127.0.0.1:8000`).
+managed sidecar) and check the configured endpoint in [`../../config/endpoints.json`](../../config/endpoints.json) (source of truth).
 
 **"schema migration required" and the server refuses to start**
 `PHOENIX_SCHEMA_MIGRATE_ON_START=validate` refuses pending migrations. Run

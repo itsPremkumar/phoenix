@@ -3,13 +3,13 @@
 ## Overview and purpose
 
 SurrealDB is Phoenix's only durable store. It runs as an **external server**
-(by default `ws://127.0.0.1:8000`) and is accessed through the Rust client SDK.
+(default endpoint in `config/endpoints.json`) and is accessed through the Rust client SDK.
 No storage engine is embedded in the Phoenix process: `mem://`, `kv-mem`,
 `kv-surrealkv` and `embedded-db` are forbidden and absent from every manifest.
 
-- Client pin: `surrealdb = "=4.1.0"` with `default-features = false`,
-  features `protocol-ws`, `protocol-http`, `rustls` (`Cargo.toml:492`).
-- Version authority: `config/versions.json` → `"surrealdb": "4.1.0"`.
+- Client pin: `surrealdb = "=4.1.5"` with `default-features = false`,
+  features `protocol-ws`, `protocol-http`, `rustls` (see `Cargo.toml`; keep in sync with `config/versions.json`).
+- Version authority: `config/versions.json` → `"surrealdb": "4.1.5"`.
 - The `protocol-http` feature exists only because the pinned WebSocket engine
   does not implement the export/import RPCs used by backup; backup opens a
   short-lived HTTP connection to the same external server.

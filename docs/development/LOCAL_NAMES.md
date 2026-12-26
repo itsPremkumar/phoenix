@@ -10,7 +10,7 @@ behave exactly as before.
 
 ## The URLs Phoenix uses
 
-Ports come from `config/endpoints.json` (`crates/kernel/phoenix-config/src/ports.rs`).
+Endpoint values come from `config/endpoints.json` (authoritative; read by `crates/kernel/phoenix-config/src/ports.rs`). The table below reflects that config.
 
 | URL | Default | Required? |
 |---|---|---|

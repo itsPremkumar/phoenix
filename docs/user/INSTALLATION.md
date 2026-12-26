@@ -37,7 +37,7 @@ The setup script verifies the toolchain, copies `.env.example` and
 SurrealDB, builds and installs `phoenix-cli`, runs `phoenix doctor`, and starts
 the always-on service. Use `-NoLaunch` to skip starting the service.
 
-When it finishes, open `http://127.0.0.1:8181`.
+When it finishes, open the Phoenix UI (default `phoenix` address from `config/endpoints.json`).
 
 ## Two things you must do yourself
 
@@ -109,8 +109,8 @@ phoenix db status
 phoenix db migrate
 ```
 
-The connection is configured in `phoenix.toml` under `[database.surreal]`
-(endpoint `ws://127.0.0.1:8000`, namespace/database `phoenix` by default).
+The connection is configured in `phoenix.toml` under `[database.surreal]`.
+Default endpoint/port values are defined in [`../../config/endpoints.json`](../../config/endpoints.json) and the pinned SurrealDB version in [`../../config/versions.json`](../../config/versions.json) (namespace/database default: `phoenix`).
 
 ## Upgrading
 

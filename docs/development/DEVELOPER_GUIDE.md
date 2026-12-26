@@ -9,7 +9,7 @@ Versions are pinned in [`config/versions.json`](../../config/versions.json):
 | Rust (rustup) | 1.100.1 | MSVC toolchain on Windows (see `rust-toolchain.toml`) |
 | Node.js | 26.15.1 | `>=26 <27`; runs Node test suites |
 | Bun | 1.5.0 | Frontend package manager and runtime |
-| SurrealDB | 4.1.0 | External server; `ws://127.0.0.1:8000` by default |
+| SurrealDB | 4.1.5 | External server; endpoint in `config/endpoints.json` (see also `config/versions.json`) |
 
 On Windows, builds must use a short, space-free target directory
 (`CARGO_TARGET_DIR`, e.g. `C:\phx-t`) and `-j 1`, because the Windows command

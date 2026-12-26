@@ -90,7 +90,7 @@ workspace inventory.
 ## 4. Data
 
 SurrealDB is the only durable store. It runs as an external server
-(`ws://127.0.0.1:8000` by default); no storage engine is embedded in the
+(default endpoint in `config/endpoints.json`); no storage engine is embedded in the
 Phoenix process. Schema is owned by `phoenix-storage-schema` migrations and
 applied by the migration runner in `phoenix-surreal-engine`. See
 [`architecture/SURREALDB_ARCHITECTURE.md`](architecture/SURREALDB_ARCHITECTURE.md).

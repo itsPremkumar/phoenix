@@ -104,7 +104,7 @@ It exports `PHOENIX_CONFIG`, `PHOENIX_FRONTEND_DIR` and `PHOENIX_HOME`, changes 
 the installation root and runs `phoenix serve` in the foreground. It never
 discovers or stops a global Phoenix process.
 
-Open `http://127.0.0.1:8181/` and create the first owner account. Session
+Open the Phoenix UI (default `phoenix` address from `config/endpoints.json`) and create the first owner account. Session
 authentication uses an HttpOnly cookie. The reference profile disables public
 registration, binds only to loopback, and starts read-only with shell disabled.
 

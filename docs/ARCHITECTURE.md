@@ -181,7 +181,7 @@ Earlier consolidation stages map onto these: Stage 0 baseline/guardrails; Stage 
 
 **Never delete:** `config/versions.json`, plugin manifests, plugin-format ledger, historical docs (now canonical ARCHITECTURE.md + appendices), intentional fixtures listed in §12.
 
-**Cost corrections (G3 corpus, approved before enabling):** `gpt-4o-mini` −94% (old substring matcher billed 16.7× too high: 2.5/10.0/1.25 vs canonical 0.15/0.60/0.075); `o3`/`o4` −87% (15/60 vs 2/8 and 1.1/4.4); `gemini-flash` −76% (1.25/5 vs 0.3/2.5); `claude-opus` −67% (15/75 vs 5/25); `gpt-5-pro` +1100% (correction of a 12× undercharge: 1.25/10 vs 15/120). One math owner: `phoenix-provider-contracts::cost` + `canonical::Pricing`, with adapters in `phoenix-core` and `phoenix-ai-types`; "unknown stays unknown" is preserved. `phoenix-ai-types::cache_pricing.rs` duplicate is **not yet deleted** (canonical owner is `phoenix-provider-contracts::cost`; the ai-types module remains). Tool-version pins (`config/versions.json`: node 26.15.1, rust 1.100.1, bun 1.4.4, surrealdb 4.1.0) are already clean and untouched.
+**Cost corrections (G3 corpus, approved before enabling):** `gpt-4o-mini` −94% (old substring matcher billed 16.7× too high: 2.5/10.0/1.25 vs canonical 0.15/0.60/0.075); `o3`/`o4` −87% (15/60 vs 2/8 and 1.1/4.4); `gemini-flash` −76% (1.25/5 vs 0.3/2.5); `claude-opus` −67% (15/75 vs 5/25); `gpt-5-pro` +1100% (correction of a 12× undercharge: 1.25/10 vs 15/120). One math owner: `phoenix-provider-contracts::cost` + `canonical::Pricing`, with adapters in `phoenix-core` and `phoenix-ai-types`; "unknown stays unknown" is preserved. `phoenix-ai-types::cache_pricing.rs` duplicate is **not yet deleted** (canonical owner is `phoenix-provider-contracts::cost`; the ai-types module remains). Tool-version pins are single-sourced in `config/versions.json` (see that file for current node/bun/rust/surrealdb values) and were already clean and untouched in this snapshot.
 
 ## 10. Operator UX — where to change a value
 
@@ -215,7 +215,7 @@ Error templates include exact `file:line` and a fix hint: `E_MODEL_DUP_ID`, `E_A
 | A default timeout/budget/limit | `config/defaults/*.toml` (201 values), then operator profile; built-in Rust literals are last-resort fallbacks |
 | A database table definition | `crates/platform/storage/phoenix-storage-schema/migrations/*.surql` — single source of truth; runtime tracks checksums in `schema_version` |
 
-Shared PowerShell helpers: all build/dev/service scripts dot-source the canonical `powershell/shared/Phoenix.Config.ps1` (legacy `scripts/config.ps1` is a forwarding shim) (`Get-PhoenixHealthUrl`, `Get-SurrealUrl`, `$script:TargetDir`), removing repeated `8181`, `8000`, `4.1.0` and machine paths from 25+ scripts.
+Shared PowerShell helpers: all build/dev/service scripts dot-source the canonical `powershell/shared/Phoenix.Config.ps1` (legacy `scripts/config.ps1` is a forwarding shim) (`Get-PhoenixHealthUrl`, `Get-SurrealUrl`, `$script:TargetDir`), removing repeated endpoint/version literals (see `config/endpoints.json` and `config/versions.json`) and machine paths from 25+ scripts.
 
 Validation / checks:
 
@@ -337,7 +337,7 @@ $surreal = Get-SurrealUrl               # ws://<host>:<surreal port>
 $env:CARGO_TARGET_DIR = $script:TargetDir
 ```
 
-This removes repeated `8181`, `8000`, `4.1.0`, and machine-specific paths from
+This removes repeated endpoint/version literals (see `config/endpoints.json` and `config/versions.json`) and machine-specific paths from
 25+ scripts.
 
 ### Validation / checks
@@ -647,7 +647,7 @@ Model configuration has **no single source of truth**. Duplication is proven in 
 
 ### 4. CLEAN AREA (no action)
 
-Tool-version pins are single-sourced: `config/versions.json` (node 26.15.1, rust 1.100.1, bun 1.4.4, surrealdb 4.1.0) agrees with `rust-toolchain.toml`, the `surrealdb` pin in `Cargo.toml`, and `frontend/package.json`, with enforcement in `check-endpoint-drift.ps1` and the Rust `versions.rs` tests.
+Tool-version pins are single-sourced in `config/versions.json` (node, bun, rust, surrealdb) and must agree with `rust-toolchain.toml`, the `surrealdb` pin in `Cargo.toml`, and `frontend/package.json`, with enforcement in `check-endpoint-drift.ps1` and the Rust `versions.rs` tests.
 
 ---
 

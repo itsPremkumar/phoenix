@@ -8,7 +8,7 @@ Date: 2026-11-20. This file exists to be straight with the operator.
 
 ## What IS working right now (verified live)
 - `phoenix serve` running; `/api/health` → `{"status":"ok","version":"0.1.0"}`
-- External SurrealDB on 127.0.0.1:8000 with ns/db `phoenix`
+- External SurrealDB on the configured endpoint (see `config/endpoints.json`) with ns/db `phoenix`
 - UI (built frontend on :8181) renders correctly with seeded data — verified by
   screenshots: full nav, Gateway online, Bots (23, health 1.00), Projects (16),
   Companies (2 rich workspaces), Messages rooms, Notifications, presets.

@@ -124,7 +124,7 @@ cd phoenix
 `powershell/entrypoints/setup.ps1` verifies the toolchain, copies `.env.example`/`phoenix.toml.example`
 when missing, builds the frontend, installs the SurrealDB version pinned in
 `config/versions.json`, builds and installs `phoenix-cli`, runs `phoenix doctor`
-and starts the always-on service. Open `http://127.0.0.1:8181` when it finishes.
+and starts the always-on service. Open the Phoenix UI (address from `config/endpoints.json`) when it finishes.
 
 On Linux/macOS (or Git Bash on Windows): `bash setup.sh`.
 
@@ -304,9 +304,9 @@ The shipped catalog lists 9,049 model entries (9,023 enabled) from 260 providers
 
 ### What database does Phoenix use?
 
-An external SurrealDB server (pinned 4.1.5, `ws://127.0.0.1:8000` by
-default) is Phoenix's only durable store. Phoenix never embeds a database
-engine in-process.
+An external SurrealDB server (pinned version in `config/versions.json`,
+default endpoint in `config/endpoints.json`) is Phoenix's only durable store.
+Phoenix never embeds a database engine in-process.
 
 ### Does Phoenix work without internet?
 

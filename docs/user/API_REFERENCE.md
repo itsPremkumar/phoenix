@@ -8,7 +8,7 @@ router source; the surface is large (1,346 unique host paths), so treat
 
 ## Base URL and auth
 
-- Default: `http://127.0.0.1:8181/api` (port from `config/endpoints.json`).
+- Default: the `phoenix` endpoint from `config/endpoints.json`, with the `/api` prefix.
 - Authentication: `Authorization: Bearer <token>` or an HttpOnly session
   cookie. Cookie-authenticated mutations require a valid Origin.
 - Authorization: RBAC permissions plus per-resource ownership.
