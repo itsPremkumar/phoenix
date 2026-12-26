@@ -17,7 +17,7 @@ async fn isolated_repository() -> (
     String,
 ) {
     let mut settings = DatabaseSettings {
-        namespace: "phoenix_test".into(),
+        namespace: phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE.into(),
         database: format!("bot_roster_{}", uuid::Uuid::new_v4().simple()),
         ..DatabaseSettings::default()
     };

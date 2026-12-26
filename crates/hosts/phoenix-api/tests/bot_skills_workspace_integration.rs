@@ -47,7 +47,7 @@ async fn fixture() -> Fixture {
 
     let workspace = TempDir::new().expect("workspace temp dir");
     let mut settings = DatabaseSettings {
-        namespace: "phoenix_test".into(),
+        namespace: phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE.into(),
         database: format!("bot_skills_workspace_{}", uuid::Uuid::new_v4().simple()),
         ..Default::default()
     };

@@ -16,7 +16,7 @@ async fn a_surreal_kv_backup_restores_records_into_a_new_store() {
     let directory = tempfile::tempdir().expect("temporary backup directory");
     let backup_path = directory.path().join("backup");
     let settings = DatabaseSettings {
-        namespace: "phoenix_test".to_string(),
+        namespace: phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE.to_string(),
         database: format!("backup_{}", Uuid::new_v4().simple()),
         ..DatabaseSettings::default()
     };
@@ -50,7 +50,10 @@ async fn a_surreal_kv_backup_restores_records_into_a_new_store() {
     let manifest: phoenix_storage_surrealdb::backup::BackupManifest =
         serde_json::from_slice(&std::fs::read(&backup.manifest).expect("read backup manifest"))
             .expect("parse versioned backup manifest");
-    assert_eq!(manifest.namespace, "phoenix_test");
+    assert_eq!(
+        manifest.namespace,
+        phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE
+    );
     assert_eq!(manifest.database, settings.database);
     assert_eq!(manifest.snapshot, "phoenix.surreal.dump");
     assert_eq!(
@@ -68,7 +71,7 @@ async fn a_surreal_kv_backup_restores_records_into_a_new_store() {
         .await
         .expect("remove isolated source database before restore");
     let restore_settings = DatabaseSettings {
-        namespace: "phoenix_test".to_string(),
+        namespace: phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE.to_string(),
         database: settings.database.clone(),
         ..DatabaseSettings::default()
     };

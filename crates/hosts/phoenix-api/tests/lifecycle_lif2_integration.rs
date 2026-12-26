@@ -21,7 +21,7 @@ async fn external_app() -> (Router, SurrealRepositories, String) {
     use phoenix_storage_surrealdb::config::DatabaseSettings;
 
     let mut settings = DatabaseSettings {
-        namespace: "phoenix_test".into(),
+        namespace: phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE.into(),
         database: format!("api_lifecycle_{}", uuid::Uuid::new_v4().simple()),
         ..Default::default()
     };

@@ -1041,7 +1041,10 @@ mod tests {
         );
         SurrealConfig {
             endpoint: crate::config::SurrealEndpoint::Remote { url },
-            namespace: format!("phoenix_test_{namespace}"),
+            namespace: format!(
+                "{}_{namespace}",
+                phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE
+            ),
             database: "test".to_string(),
             username: std::env::var("PHOENIX_SURREAL_USERNAME").ok(),
             password: std::env::var("PHOENIX_SURREAL_PASSWORD").ok(),

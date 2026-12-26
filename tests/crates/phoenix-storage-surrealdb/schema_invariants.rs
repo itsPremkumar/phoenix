@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 fn test_config() -> SurrealConfig {
     let settings = DatabaseSettings {
-        namespace: "phoenix_test".to_string(),
+        namespace: phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE.to_string(),
         database: format!("schema_invariants_{}", Uuid::new_v4().simple()),
         ..DatabaseSettings::default()
     };

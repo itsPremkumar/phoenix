@@ -692,7 +692,11 @@ mod tests {
             }
             _ => panic!("durable storage tests require the external SurrealDB service"),
         };
-        let database = format!("phoenix_test_{}", uuid::Uuid::new_v4().simple());
+        let database = format!(
+            "{}_{}",
+            phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE,
+            uuid::Uuid::new_v4().simple()
+        );
         let storage = SurrealStorage::open_with_credentials(
             endpoint,
             &surreal.namespace,
@@ -706,7 +710,10 @@ mod tests {
     }
 
     async fn remove_test_database(storage: &SurrealStorage, database: &str) {
-        assert!(database.starts_with("phoenix_test_"));
+        assert!(database.starts_with(&format!(
+            "{}_",
+            phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE
+        )));
         storage
             .db
             .query(format!("REMOVE DATABASE {database};"))

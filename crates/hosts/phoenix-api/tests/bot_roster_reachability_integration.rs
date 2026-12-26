@@ -37,7 +37,7 @@ async fn external_app(auth: bool) -> Fixture {
     use phoenix_storage_surrealdb::config::DatabaseSettings;
 
     let mut settings = DatabaseSettings {
-        namespace: "phoenix_test".into(),
+        namespace: phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE.into(),
         database: format!("api_bot_roster_reach_{}", uuid::Uuid::new_v4().simple()),
         ..Default::default()
     };

@@ -958,7 +958,11 @@ mod tests {
 
     async fn isolated_engine() -> (SurrealEngine, String) {
         let mut settings = DatabaseSettings {
-            database: format!("phoenix_test_{}", Uuid::new_v4().simple()),
+            database: format!(
+                "{}_{}",
+                phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE,
+                Uuid::new_v4().simple()
+            ),
             ..Default::default()
         };
         if settings.endpoint.is_none() && settings.path.is_none() {

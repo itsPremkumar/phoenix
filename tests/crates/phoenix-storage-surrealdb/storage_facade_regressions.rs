@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 async fn owner_store() -> (Store, SurrealEngine, String) {
     let settings = DatabaseSettings {
-        namespace: "phoenix_test".to_string(),
+        namespace: phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE.to_string(),
         database: format!("regressions_{}", Uuid::new_v4().simple()),
         ..DatabaseSettings::default()
     };
@@ -360,7 +360,7 @@ mod tests {
     ) -> (phoenix_storage_surrealdb::SurrealRepositories, String) {
         use phoenix_surreal_engine::{config::DatabaseSettings, SurrealConfig};
         let settings = DatabaseSettings {
-            namespace: "phoenix_test".into(),
+            namespace: phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE.into(),
             database: format!("cross_session_{}", uuid::Uuid::new_v4().simple()),
             ..DatabaseSettings::default()
         };
