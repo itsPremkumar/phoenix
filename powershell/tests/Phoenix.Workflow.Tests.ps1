@@ -17,15 +17,29 @@ function cargo {
     $global:LASTEXITCODE = $script:simulatedExit
 }
 $before = (Get-Location).Path
-$script:simulatedExit = 0
-Invoke-PhoenixCliBuild -Release -Offline
-if (($script:observed -join ' ') -ne 'build -p phoenix-cli --bin phoenix --locked -j 1 --release --offline') {
-    throw "Unexpected CLI build arguments: $script:observed"
+$previousSherpa = $env:SHERPA_ONNX_LIB_DIR
+$testSherpaLibDir = Join-Path $env:TEMP ("phoenix-workflow-sherpa-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $testSherpaLibDir -Force | Out-Null
+try {
+    # The cargo function is stubbed below, so an empty isolated directory is
+    # enough to exercise explicit native-library configuration without relying
+    # on a developer or CI runner cache.
+    $env:SHERPA_ONNX_LIB_DIR = $testSherpaLibDir
+    $script:simulatedExit = 0
+    Invoke-PhoenixCliBuild -Release -Offline
+    if (($script:observed -join ' ') -ne 'build -p phoenix-cli --bin phoenix --locked -j 1 --release --offline') {
+        throw "Unexpected CLI build arguments: $script:observed"
+    }
+    $script:simulatedExit = 19
+    $rejected = $false
+    try { Invoke-PhoenixCliBuild } catch { $rejected = $_.Exception.Message -match 'exit 19' }
+    if (-not $rejected -or (Get-Location).Path -ne $before) { throw 'Build failure was lost or changed location' }
+} finally {
+    $env:SHERPA_ONNX_LIB_DIR = $previousSherpa
+    if (Test-Path -LiteralPath $testSherpaLibDir -PathType Container) {
+        Remove-Item -LiteralPath $testSherpaLibDir -Recurse -Force
+    }
 }
-$script:simulatedExit = 19
-$rejected = $false
-try { Invoke-PhoenixCliBuild } catch { $rejected = $_.Exception.Message -match 'exit 19' }
-if (-not $rejected -or (Get-Location).Path -ne $before) { throw 'Build failure was lost or changed location' }
 
 $deploy = Join-Path $root 'build/deploy-production.ps1'
 $rejected = $false
