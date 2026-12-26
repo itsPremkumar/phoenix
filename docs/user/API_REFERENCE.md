@@ -6,9 +6,14 @@ the conventions and the main families. Route names are verified against the
 router source; the surface is large (1,346 unique host paths), so treat
 `phoenix-api-*/src` as the authoritative list.
 
+> **Config sources:** default host/port come from
+> [`config/endpoints.json`](../../config/endpoints.json); the product version
+> comes from [`config/versions.json`](../../config/versions.json). Examples below
+> reflect those files.
+
 ## Base URL and auth
 
-- Default: the `phoenix` endpoint from `config/endpoints.json`, with the `/api` prefix.
+- Default: the `phoenix` endpoint from [`config/endpoints.json`](../../config/endpoints.json), with the `/api` prefix.
 - Authentication: `Authorization: Bearer <token>` or an HttpOnly session
   cookie. Cookie-authenticated mutations require a valid Origin.
 - Authorization: RBAC permissions plus per-resource ownership.
@@ -36,7 +41,7 @@ Every response carries or echoes `x-request-id` for correlation.
 GET /api/health
 ```
 
-Returns `{"status":"ok","version":"0.1.0"}` when healthy.
+Returns `{"status":"ok","version":"<phoenix version from config/versions.json>"}` when healthy (for example `0.1.0` when `config/versions.json` sets `phoenix` to `0.1.0`).
 
 ## Agent and thread endpoints (examples)
 

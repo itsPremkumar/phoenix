@@ -2,7 +2,7 @@
 
 Optional friendly local domain names for Phoenix endpoints, so a container is
 reached as `http://phoenix.kiri.localhost` instead of
-`http://127.0.0.1:8181`.
+`http://127.0.0.1:<phoenix port>` (see [`config/endpoints.json`](../../config/endpoints.json) for the default).
 
 Nothing here is a default. When the feature is not used, `phoenix.toml`,
 `config/endpoints.json`, `deploy/docker-compose.yml` and the application code
@@ -10,19 +10,19 @@ behave exactly as before.
 
 ## The URLs Phoenix uses
 
-Endpoint values come from `config/endpoints.json` (authoritative; read by `crates/kernel/phoenix-config/src/ports.rs`). The table below reflects that config.
+Endpoint values come from [`config/endpoints.json`](../../config/endpoints.json) (authoritative; read by `crates/kernel/phoenix-config/src/ports.rs`). The table below shows the **current defaults from that file** for convenience; do not treat the literals here as an independent source of truth.
 
-| URL | Default | Required? |
+| URL | Default (from `config/endpoints.json`) | Required? |
 |---|---|---|
-| Phoenix gateway / API / web UI | `http://127.0.0.1:8181` | **Yes.** It also serves the production frontend and the WebSocket routes. |
-| SurrealDB | `ws://127.0.0.1:8000` | **Yes, for the backend.** The only durable store. |
-| Dev UI (Vite) | `http://127.0.0.1:3000` | No. Development only; it proxies `/api` to the gateway. |
-| Isolated test SurrealDB | `127.0.0.1:18000` | No. DB-backed tests only. |
-| OTLP collector | `http://127.0.0.1:4318` | No. Trace export when configured. |
-| Ollama | `http://127.0.0.1:11434` | No. Local models only. |
-| LM Studio | `http://127.0.0.1:1234/v1` | No. Local models only. |
-| vLLM | `http://127.0.0.1:8000/v1` | No. Local models only. Shares the default SurrealDB port, so both cannot run on 8000. |
-| Peer gateway (example) | `http://host:8001` | No. Entered when pairing peers. |
+| Phoenix gateway / API / web UI | `http://<host>:<phoenix>` | **Yes.** It also serves the production frontend and the WebSocket routes. |
+| SurrealDB | `ws://<host>:<surreal>` | **Yes, for the backend.** The only durable store. |
+| Dev UI (Vite) | `http://<host>:<dev_ui>` | No. Development only; it proxies `/api` to the gateway. |
+| Isolated test SurrealDB | `<host>:<test_surreal>` | No. DB-backed tests only. |
+| OTLP collector | `http://<host>:<otlp>` | No. Trace export when configured. |
+| Ollama | `http://<host>:<ollama>` | No. Local models only. |
+| LM Studio | `http://<host>:<lm_studio>/v1` | No. Local models only. |
+| vLLM | `http://<host>:<vllm>/v1` | No. Local models only. Shares the default SurrealDB port in the stock config, so both cannot run on the same port at the same time. |
+| Peer gateway (example) | `http://host:<peer_hints>` | No. Entered when pairing peers. |
 | `server.public_url` | unset | No. Needed for voice WebSockets, peer agent cards and origin checks. |
 | OAuth callbacks | `http://localhost:1455/auth/callback` (Codex), `http://localhost:53692/callback` (Anthropic) | Transient, during sign-in only. |
 
@@ -96,7 +96,7 @@ name, add one line to the hosts file (elevated):
 127.0.0.1 phoenix.local
 ```
 
-Then open `http://phoenix.local:8181` - the port remains. Port-less names on
+Then open `http://phoenix.local:<phoenix port>` (default from `config/endpoints.json`) - the port remains. Port-less names on
 non-Kiri engines need a reverse proxy, which this feature does not install.
 
 ## Verify

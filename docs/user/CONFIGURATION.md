@@ -1,5 +1,11 @@
 # Configuration
 
+Canonical repo-owned defaults live in `config/` (especially
+[`config/versions.json`](../../config/versions.json),
+[`config/endpoints.json`](../../config/endpoints.json), `config/models.toml`,
+`config/providers.toml`, and `config/defaults/*.toml`). This page describes how
+operator files and overrides layer on top; it does not redefine those values.
+
 ## Files and precedence
 
 | File | Owner | Purpose |
