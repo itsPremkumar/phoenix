@@ -25,7 +25,7 @@ function readDefaultSurrealEndpoint() {
 }
 
 const DEFAULT_ENDPOINT = process.env.PHOENIX_SURREAL_ENDPOINT || readDefaultSurrealEndpoint();
-const DEFAULT_NS = process.env.PHOENIX_SURREAL_NAMESPACE || "phoenix_test";
+export const DEFAULT_NS = process.env.PHOENIX_SURREAL_NAMESPACE || "phoenix_test";
 const DEFAULT_MIGRATIONS_DIR = "crates/platform/storage/phoenix-storage-schema/migrations";
 
 function readSurrealCredential(env, key) {

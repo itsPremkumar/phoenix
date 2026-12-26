@@ -6,6 +6,7 @@ import path from "node:path";
 
 import {
   buildSurrealSqlHeaders,
+  DEFAULT_NS,
   isDestructiveStatement,
   loadAllowlist,
   parseArgs,
@@ -42,7 +43,7 @@ test("parseArgs defaults to lint mode", () => {
   const args = parseArgs([]);
   assert.equal(args.mode, "lint");
   assert.equal(args.endpoint, DEFAULT_WS_ENDPOINT);
-  assert.equal(args.namespace, "phoenix_test");
+  assert.equal(args.namespace, DEFAULT_NS);
   assert.match(args.database, /^mig_smoke_/);
 });
 
@@ -111,9 +112,9 @@ test("scanMigrationDir can limit to selected files (new-files mode)", () => {
 });
 
 test("buildSurrealSqlHeaders includes namespace/database/auth", () => {
-  const headers = buildSurrealSqlHeaders({ ns: "phoenix_test", db: "mig_1", username: "root", password: "secret" });
+  const headers = buildSurrealSqlHeaders({ ns: DEFAULT_NS, db: "mig_1", username: "root", password: "secret" });
   assert.equal(headers.Accept, "application/json");
-  assert.equal(headers.NS, "phoenix_test");
+  assert.equal(headers.NS, DEFAULT_NS);
   assert.equal(headers.DB, "mig_1");
   assert.match(headers.Authorization, /^Basic /);
 });
