@@ -7,9 +7,9 @@ SurrealDB is Phoenix's only durable store. It runs as an **external server**
 No storage engine is embedded in the Phoenix process: `mem://`, `kv-mem`,
 `kv-surrealkv` and `embedded-db` are forbidden and absent from every manifest.
 
-- Client pin: `surrealdb = "=4.1.5"` with `default-features = false`,
-  features `protocol-ws`, `protocol-http`, `rustls` (see `Cargo.toml`; keep in sync with `config/versions.json`).
-- Version authority: `config/versions.json` → `"surrealdb": "4.1.5"`.
+- Client pin: `surrealdb` (pinned; see `config/versions.json` for the version and `Cargo.toml` for the feature set) with `default-features = false`,
+  features `protocol-ws`, `protocol-http`, `rustls`.
+- Version authority: `config/versions.json` (`surrealdb` key).
 - The `protocol-http` feature exists only because the pinned WebSocket engine
   does not implement the export/import RPCs used by backup; backup opens a
   short-lived HTTP connection to the same external server.

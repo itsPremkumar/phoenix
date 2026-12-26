@@ -6,10 +6,10 @@ Versions are pinned in [`config/versions.json`](../../config/versions.json):
 
 | Tool | Version | Notes |
 |---|---|---|
-| Rust (rustup) | 1.100.1 | MSVC toolchain on Windows (see `rust-toolchain.toml`) |
-| Node.js | 26.15.1 | `>=26 <27`; runs Node test suites |
-| Bun | 1.5.0 | Frontend package manager and runtime |
-| SurrealDB | 4.1.5 | External server; endpoint in `config/endpoints.json` (see also `config/versions.json`) |
+| Rust (rustup) | see `config/versions.json` (`rust`) | MSVC toolchain on Windows (see `rust-toolchain.toml`) |
+| Node.js | see `config/versions.json` (`node`) | `>=26 <27`; runs Node test suites |
+| Bun | see `config/versions.json` (`bun`) | Frontend package manager and runtime |
+| SurrealDB | see `config/versions.json` (`surrealdb`) | External server; endpoint in `config/endpoints.json` |
 
 On Windows, builds must use a short, space-free target directory
 (`CARGO_TARGET_DIR`, e.g. `C:\phx-t`) and `-j 1`, because the Windows command

@@ -10,7 +10,7 @@ crate through `tracing`.
 ## Responsibilities
 
 - Initialize `tracing`/`tracing-subscriber` (compact or JSON, env filter).
-- Export OTLP traces/metrics when configured (default collector port 4318).
+- Export OTLP traces/metrics when configured (collector port from `config/endpoints.json`, `otlp`).
 - Fan out plugin/runtime events.
 - Provide request correlation (`x-request-id`) and span context.
 - Keep secrets and prompt content out of logs.
@@ -31,7 +31,7 @@ crate through `tracing`.
 flowchart LR
   CODE[tracing spans/events] --> SUB[tracing-subscriber]
   SUB --> LOGS[stdout / rotating server log]
-  SUB --> OTLP[OTLP exporter :4318]
+  SUB --> OTLP[OTLP exporter (otlp port from config/endpoints.json)]
   API[x-request-id middleware] --> CODE
   VITALS[phoenix-vitals] --> METRICS[metrics]
   METRICS --> OTLP

@@ -17,7 +17,7 @@
 ## Logs and tracing
 
 - Set `RUST_LOG` (e.g. `RUST_LOG=phoenix_agent=debug,tower_http=info`).
-- OTLP export goes to `http://127.0.0.1:4318` when configured.
+- OTLP export goes to the configured collector endpoint (default OTLP port from `config/endpoints.json`, `otlp`).
 - Every API request carries `x-request-id`, which appears in logs and error
   envelopes.
 - Avoid `RUST_LOG=trace` globally: it is extremely noisy and can contain

@@ -41,7 +41,7 @@ URL once this is done.
 
 ```powershell
 ./powershell/runtime/delegated-access.ps1 -EnableServe
-# equivalent to:
+# equivalent to (use the phoenix port from config/endpoints.json; default 8181):
 tailscale serve --bg 8181
 ```
 

@@ -6,10 +6,10 @@ Pinned in [`config/versions.json`](../../config/versions.json):
 
 | Tool | Version | Notes |
 |---|---|---|
-| Rust (rustup) | 1.100.1 | MSVC toolchain on Windows |
-| Node.js | 26.15.1 | `>=26 <27` |
-| Bun | 1.5.0 | Frontend tooling |
-| SurrealDB | 4.1.5 | External server; installed by setup |
+| Rust (rustup) | see `config/versions.json` (`rust`) | MSVC toolchain on Windows |
+| Node.js | see `config/versions.json` (`node`) | `>=26 <27` |
+| Bun | see `config/versions.json` (`bun`) | Frontend tooling |
+| SurrealDB | see `config/versions.json` (`surrealdb`) | External server; installed by setup |
 
 You also need a model provider API key (OpenRouter by default:
 `OPENROUTER_API_KEY`).
@@ -62,16 +62,16 @@ On Windows keep the target directory short: the command line is limited to
 
 ## Ports
 
-From [`config/endpoints.json`](../../config/endpoints.json):
+From [`config/endpoints.json`](../../config/endpoints.json) (authoritative):
 
-| Service | Port |
+| Service | Config key |
 |---|---|
-| Gateway / API / web UI | 8181 |
-| Dev UI (Vite) | 3000 |
-| SurrealDB | 8000 |
-| OTLP | 4318 |
+| Gateway / API / web UI | `phoenix` |
+| Dev UI (Vite) | `dev_ui` |
+| SurrealDB | `surreal` |
+| OTLP | `otlp` |
 
-Everything binds `127.0.0.1` by default.
+Everything binds the configured host (`host` in `config/endpoints.json`, loopback by default).
 
 ## Verify
 

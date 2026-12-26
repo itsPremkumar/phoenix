@@ -129,8 +129,8 @@ Manual equivalent:
 ```powershell
 kiri share login
 kiri share status
-kiri share 8181 --auth <passcode>
-kiri share 8181 phoenix          # ask for phoenix.runkiri.cloud
+kiri share 8181 --auth <passcode>   # default phoenix port; see config/endpoints.json
+kiri share 8181 phoenix             # ask for phoenix.runkiri.cloud
 ```
 
 On Windows the CLI takes a port or `host:port`; containers can be shared from
@@ -140,7 +140,7 @@ Anyone with the address can open a share. Use `--auth`, keep Phoenix's
 `[server] api_token` set, and treat internet exposure as the separate
 threat-reviewed gate described in `docs/implementation/PRODUCTION_PACKAGING.md`.
 For a one-off link with no account at all, Cloudflare's Quick Tunnel is the
-free alternative: `cloudflared tunnel --url http://127.0.0.1:8181`.
+free alternative: `cloudflared tunnel --url http://127.0.0.1:8181` (default phoenix port from `config/endpoints.json`).
 
 `powershell/runtime/public-access.ps1` diagnoses whether a public link is
 possible (public IPv4, CGNAT evidence, IPv6, firewall, router, UPnP) and can run

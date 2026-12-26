@@ -804,12 +804,12 @@ defaults:
       wire_protocol: openai_compatible   # endpoint derived; no base_url here
       api_key_env: [OPENROUTER_API_KEY]  # names only; values live in .env
       headers:
-        HTTP-Referer: "http://127.0.0.1:8181"
+        HTTP-Referer: "http://127.0.0.1:8181"   # default phoenix port from config/endpoints.json
         X-Title: "Phoenix"
     ollama:
       canonical_provider: ollama
       wire_protocol: ollama
-      base_url_override: "http://127.0.0.1:11434"   # explicit local override, allowed
+      base_url_override: "http://127.0.0.1:11434"   # explicit local override; default ollama port from config/endpoints.json
       api_key_env: []                               # keyless
     ovh:
       canonical_provider: ovhcloud
@@ -1985,7 +1985,7 @@ wire_protocol = "anthropic"
 
 [[providers]]
 id = "ollama"
-base_url = "http://127.0.0.1:11434"
+base_url = "http://127.0.0.1:11434"  # default ollama port from config/endpoints.json
 api_key_env = "ollama"              # omitted => keyless
 wire_protocol = "ollama"
 auth_type = "none"

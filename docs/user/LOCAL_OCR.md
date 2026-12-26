@@ -110,6 +110,7 @@ Expected SHA-256 values are the ones in the model table above.
 With the server running, check the capability rows:
 
 ```powershell
+# Default phoenix port from config/endpoints.json (8181):
 Invoke-RestMethod http://127.0.0.1:8181/api/multimodal/capabilities
 ```
 
