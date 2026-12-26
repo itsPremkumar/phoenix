@@ -104,7 +104,7 @@ if ($authEnabled -ne 'true') { Write-Host '  3. Enable [auth] in phoenix.toml an
 if ($delegatedUrl -and ($publicUrl.TrimEnd('/').ToLowerInvariant() -ne $delegatedUrl.TrimEnd('/').ToLowerInvariant())) { Write-Host "  4. Set [server] public_url = `"$delegatedUrl`" in phoenix.toml, then restart phoenix serve" -ForegroundColor DarkGray }
 
 if ($EnableServe) {
-    if ($PSCmdlet.ShouldProcess("127.0.0.1:$Port", 'tailscale serve --bg')) {
+    if ($PSCmdlet.ShouldProcess("$($script:PhoenixHost):$Port", 'tailscale serve --bg')) {
         if (-not $tailscale) { throw 'Tailscale is not installed. Install it from https://tailscale.com/download/windows first.' }
         & $tailscale serve --bg $Port
         if ($LASTEXITCODE -ne 0) { throw "tailscale serve exited with $LASTEXITCODE." }

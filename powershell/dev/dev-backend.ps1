@@ -8,9 +8,9 @@
     Cargo.lock, rebuilds `phoenix-cli` on change and restarts ONLY the gateway
     process it started itself (tracked by PID). It never touches another Phoenix
     instance: it binds its own port (default 8281) while the supervised service
-    keeps 8181.
+    keeps the configured service port.
 
-    Pair it with `./powershell/dev/dev-web.ps1 -PhoenixUrl http://127.0.0.1:<Port>`
+    Pair it with `./powershell/dev/dev-web.ps1 -PhoenixUrl http://<host>:<Port>`
     for hot UI plus auto-rebuilt backend.
 
 .PARAMETER Port

@@ -42,8 +42,12 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$versions = Get-Content (Join-Path $repoRoot 'config/versions.json') -Raw | ConvertFrom-Json
-$endpoints = Get-Content (Join-Path $repoRoot 'config/endpoints.json') -Raw | ConvertFrom-Json
+. (Join-Path $PSScriptRoot '..\shared\Phoenix.Config.ps1')
+. (Join-Path $PSScriptRoot '..\shared\Phoenix.DotEnv.ps1')
+. (Join-Path $PSScriptRoot '..\shared\Phoenix.Console.ps1')
+. (Join-Path $PSScriptRoot '..\shared\Phoenix.Surreal.ps1')
+$versions = $script:Versions
+$endpoints = $script:Endpoints
 $required = New-Object System.Collections.ArrayList
 $advanced = New-Object System.Collections.ArrayList
 
@@ -86,22 +90,13 @@ try {
 } catch { $dbReachable = $false }
 if (-not $dbReachable -and $StartDatabase -and $componentOk) {
     $envFile = Join-Path $repoRoot '.env'
-    $password = $null
-    if (Test-Path $envFile) {
-        foreach ($line in Get-Content $envFile) {
-            if ($line -match '^\s*PHOENIX_SURREAL_PASSWORD\s*=\s*(.+)$') { $password = $matches[1].Trim().Trim('"') }
-        }
-    }
+    $password = Get-DotEnvValue -Name 'PHOENIX_SURREAL_PASSWORD' -Path $envFile
     if (-not $password) { Write-Host 'Cannot start SurrealDB: PHOENIX_SURREAL_PASSWORD missing from .env' -ForegroundColor Red }
     else {
         $dataDir = Join-Path $env:LOCALAPPDATA 'Temp/opencode/phoenix-surreal'
         New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
-        Start-Process -FilePath $component -ArgumentList @('start', '--bind', "$($endpoints.host):$($endpoints.surreal)", '--user', 'root', '--pass', $password, '--log', 'warn', "surrealkv://$($dataDir -replace '\\','/')") -WindowStyle Hidden
-        $deadline = (Get-Date).AddSeconds(30)
-        while (-not $dbReachable -and (Get-Date) -lt $deadline) {
-            Start-Sleep -Seconds 1
-            try { $client = New-Object System.Net.Sockets.TcpClient; $dbReachable = $client.ConnectAsync($endpoints.host, [int]$endpoints.surreal).Wait(1000) -and $client.Connected; $client.Close() } catch { }
-        }
+        $authority = "$($script:PhoenixHost):$($script:SurrealPort)"
+        $dbReachable = Start-SurrealServer -SurrealExe $component -Authority $authority -Username 'root' -Password $password -DataPath $dataDir
     }
 }
 Add-Check $required 'external SurrealDB' $dbReachable "ws://$($endpoints.host):$($endpoints.surreal) (start it with -StartDatabase or `surreal start`)"

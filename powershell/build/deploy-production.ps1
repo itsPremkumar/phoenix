@@ -9,7 +9,7 @@
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact='High')]
 param(
     [string]$BaseUrl = '',
-    [string]$TaskName = 'com.phoenix.agent',
+    [string]$TaskName = '',
     [ValidateRange(1,3600)][int]$TimeoutSeconds = 180,
     [string]$PackageDirectory,
     [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ManifestSha256
@@ -18,6 +18,14 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../shared/Phoenix.Config.ps1')
 . (Join-Path $PSScriptRoot '../shared/Phoenix.Process.ps1')
+if ([string]::IsNullOrWhiteSpace($TaskName)) { $TaskName = $script:PhoenixScheduledTaskName }
+
+# Deployment layout constants (service install layout).
+$PhoenixInstallRoot = Join-Path $env:APPDATA 'phoenix'
+$PhoenixInstalledBinaryRelativePath = 'bin/phoenix.exe'
+$PhoenixFrontendDistPrefix = 'frontend/dist/'
+$PhoenixFrontendEntryPoint = 'frontend/dist/index.html'
+
 if (-not $PackageDirectory -or -not $ManifestSha256) {
     throw 'Supply -PackageDirectory and the reviewed -ManifestSha256. A debug build cannot be deployed.'
 }
@@ -39,8 +47,8 @@ if ($manifest.platform -ne 'win32' -or $manifest.profile -ne 'release') {
 & node (Join-Path $script:RepoRoot 'scripts/packaging/package-production.mjs') --verify $package
 if ($LASTEXITCODE -ne 0) { throw "Package verification failed (exit $LASTEXITCODE)." }
 $binary = @($manifest.files | Where-Object { $_.path -eq 'phoenix.exe' })
-$assets = @($manifest.files | Where-Object { $_.path -like 'frontend/dist/*' })
-if ($binary.Count -ne 1 -or 'frontend/dist/index.html' -notin $assets.path) {
+$assets = @($manifest.files | Where-Object { $_.path -like "$PhoenixFrontendDistPrefix*" })
+if ($binary.Count -ne 1 -or $PhoenixFrontendEntryPoint -notin $assets.path) {
     throw 'Missing release binary or frontend entry point.'
 }
 foreach ($asset in $assets) {
@@ -49,8 +57,8 @@ foreach ($asset in $assets) {
         throw "Repository frontend differs from the package at $($asset.path)."
     }
 }
-$installRoot = Join-Path $env:APPDATA 'phoenix'
-$installed = Join-Path $installRoot 'bin/phoenix.exe'
+$installRoot = $PhoenixInstallRoot
+$installed = Join-Path $installRoot $PhoenixInstalledBinaryRelativePath
 if (Test-Path -LiteralPath (Join-Path $installRoot 'frontend/dist')) {
     throw 'A legacy duplicate frontend exists. Resolve the deployment layout before upgrading.'
 }
@@ -99,7 +107,7 @@ $stage = "$installed.$id.new"
 $backup = "$installed.$id.bak"
 $replaced = $false
 try {
-    [IO.File]::Copy((Join-Path $package 'phoenix.exe'), $stage, $false)
+    [IO.File]::Copy((Join-Path $package $binary[0].path), $stage, $false)
     if ((Get-FileHash -LiteralPath $stage -Algorithm SHA256).Hash -ne $binary[0].sha256) {
         throw 'Staged executable digest mismatch.'
     }

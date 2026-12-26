@@ -123,7 +123,7 @@ $handler.UseProxy = $false
 $script:httpClient = [System.Net.Http.HttpClient]::new($handler)
 $script:httpClient.Timeout = [TimeSpan]::FromSeconds(2)
 $script:Port = $fixture.Port
-$script:TrayHost = '127.0.0.1'
+$script:TrayHost = $script:PhoenixHost
 $script:healthTask = $null
 $script:nextProbe = [DateTime]::MinValue
 . ([scriptblock]::Create($healthFunction.Extent.Text))

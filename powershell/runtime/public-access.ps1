@@ -311,7 +311,7 @@ if ($LiveTest) {
         $rule = Add-TestFirewallRule -Port $Port
         Write-Host "Temporary firewall rule added: $($rule.DisplayName)" -ForegroundColor Yellow
         $listenerJob = Start-TestListener -Port $Port -TimeoutSeconds $TimeoutSeconds
-        $localReachable = Test-LocalTcp -TargetHost '127.0.0.1' -TargetPort $Port -TimeoutSeconds $TimeoutSeconds
+        $localReachable = Test-LocalTcp -TargetHost $script:PhoenixHost -TargetPort $Port -TimeoutSeconds $TimeoutSeconds
         $external = $null
         if (-not $SkipExternalCheck) {
             $external = Test-ExternalTcp -TargetHost $publicIpv4 -TargetPort $Port -TimeoutSeconds $TimeoutSeconds

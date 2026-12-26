@@ -108,3 +108,14 @@ $script:TargetDir = if ($env:PHOENIX_TARGET_DIR) {
 } else {
     Join-Path $tempRoot 'phoenix-target'
 }
+
+# Scheduled-task name for the Windows service install.
+$script:PhoenixScheduledTaskName = 'com.phoenix.agent'
+
+# Default path to the SurrealDB store password file used by local scripts.
+function Get-PhoenixStorePassPath {
+    if ($env:APPDATA) {
+        return (Join-Path $env:APPDATA 'phoenix\store.pass')
+    }
+    return (Join-Path $HOME '.config/phoenix/store.pass')
+}

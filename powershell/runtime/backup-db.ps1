@@ -59,11 +59,7 @@ if ([string]::IsNullOrWhiteSpace($Endpoint)) { $Endpoint = Get-SurrealUrl }
 $exportEndpoint = ConvertTo-SurrealHttpEndpoint -Endpoint $Endpoint
 
 if ([string]::IsNullOrWhiteSpace($PassFile)) {
-  if ($env:APPDATA) {
-    $PassFile = Join-Path $env:APPDATA "phoenix\store.pass"
-  } else {
-    $PassFile = Join-Path $HOME ".config\phoenix\store.pass"
-  }
+  $PassFile = Get-PhoenixStorePassPath
 }
 
 # Resolve the pinned component, never the newest directory or whatever is on
