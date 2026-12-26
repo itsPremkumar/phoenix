@@ -1,7 +1,7 @@
 {
   "generated_from": {
-    "commit": "02bd5d47a4d75c32231ca553fdb177b8486d6778",
-    "generated_utc": "2026-12-25T05:48:39.743Z"
+    "commit": "c809cdc3b91095fac7a1190a4211bc85b3f56621",
+    "generated_utc": "2026-12-26T10:49:50.555Z"
   },
   "endpoints": [
     {
@@ -20,7 +20,7 @@
       "method": "GET",
       "path": "/alpha",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 1263
+      "source_line": 1289
     },
     {
       "method": "GET",
@@ -116,7 +116,7 @@
       "method": "GET",
       "path": "/api/agents",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 444
+      "source_line": 464
     },
     {
       "method": "POST",
@@ -434,7 +434,7 @@
       "method": "GET",
       "path": "/api/approvals",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 474
+      "source_line": 494
     },
     {
       "method": "GET",
@@ -446,19 +446,19 @@
       "method": "POST",
       "path": "/api/approvals/{approval_id}/decision",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 476
+      "source_line": 496
     },
     {
       "method": "POST",
       "path": "/api/approvals/{approval_id}/expire",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 488
+      "source_line": 508
     },
     {
       "method": "POST",
       "path": "/api/approvals/{approval_id}/resume",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 480
+      "source_line": 500
     },
     {
       "method": "POST",
@@ -470,13 +470,13 @@
       "method": "POST",
       "path": "/api/approvals/{approval_id}/revoke",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 484
+      "source_line": 504
     },
     {
       "method": "GET",
       "path": "/api/approvals/review",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 475
+      "source_line": 495
     },
     {
       "method": "GET",
@@ -2774,7 +2774,7 @@
       "method": "GET",
       "path": "/api/diagnostics/evals",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 434
+      "source_line": 454
     },
     {
       "method": "POST",
@@ -3350,25 +3350,25 @@
       "method": "GET",
       "path": "/api/goals",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 499
+      "source_line": 519
     },
     {
       "method": "POST",
       "path": "/api/goals",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 499
+      "source_line": 519
     },
     {
       "method": "GET",
       "path": "/api/goals/{goal_id}",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 500
+      "source_line": 520
     },
     {
       "method": "PATCH",
       "path": "/api/goals/{goal_id}",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 500
+      "source_line": 520
     },
     {
       "method": "GET",
@@ -3410,85 +3410,85 @@
       "method": "POST",
       "path": "/api/goals/{goal_id}/plan",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 508
+      "source_line": 528
     },
     {
       "method": "GET",
       "path": "/api/goals/{goal_id}/plan/analysis",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 520
+      "source_line": 540
     },
     {
       "method": "POST",
       "path": "/api/goals/{goal_id}/plan/flow",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 512
+      "source_line": 532
     },
     {
       "method": "POST",
       "path": "/api/goals/{goal_id}/plan/generate",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 524
+      "source_line": 544
     },
     {
       "method": "GET",
       "path": "/api/goals/{goal_id}/plan/hierarchical",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 516
+      "source_line": 536
     },
     {
       "method": "POST",
       "path": "/api/goals/{goal_id}/plan/hierarchical",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 516
+      "source_line": 536
     },
     {
       "method": "GET",
       "path": "/api/goals/{goal_id}/projection",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 528
+      "source_line": 548
     },
     {
       "method": "GET",
       "path": "/api/goals/{goal_id}/tasks",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 504
+      "source_line": 524
     },
     {
       "method": "POST",
       "path": "/api/goals/{goal_id}/tasks",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 504
+      "source_line": 524
     },
     {
       "method": "DELETE",
       "path": "/api/goals/{goal_id}/tasks/{task_id}",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 549
+      "source_line": 569
     },
     {
       "method": "POST",
       "path": "/api/goals/{goal_id}/tasks/{task_id}/cancel",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 533
+      "source_line": 553
     },
     {
       "method": "GET",
       "path": "/api/goals/{goal_id}/tasks/{task_id}/dependencies",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 541
+      "source_line": 561
     },
     {
       "method": "PUT",
       "path": "/api/goals/{goal_id}/tasks/{task_id}/dependencies",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 541
+      "source_line": 561
     },
     {
       "method": "GET",
       "path": "/api/goals/{goal_id}/tasks/{task_id}/events",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 545
+      "source_line": 565
     },
     {
       "method": "GET",
@@ -3500,13 +3500,13 @@
       "method": "POST",
       "path": "/api/goals/{goal_id}/tasks/{task_id}/resolve",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 537
+      "source_line": 557
     },
     {
       "method": "PATCH",
       "path": "/api/goals/{goal_id}/tasks/{task_id}/state",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 529
+      "source_line": 549
     },
     {
       "method": "GET",
@@ -4358,7 +4358,7 @@
       "method": "GET",
       "path": "/api/health",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 420
+      "source_line": 440
     },
     {
       "method": "POST",
@@ -4616,7 +4616,7 @@
       "method": "GET",
       "path": "/api/learning/graph",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 432
+      "source_line": 452
     },
     {
       "method": "GET",
@@ -4748,19 +4748,19 @@
       "method": "GET",
       "path": "/api/live",
       "source_file": "crates/hosts/phoenix-api/src/frontend.rs",
-      "source_line": 179
+      "source_line": 176
     },
     {
       "method": "GET",
       "path": "/api/live",
       "source_file": "crates/hosts/phoenix-api/src/frontend.rs",
-      "source_line": 318
+      "source_line": 315
     },
     {
       "method": "GET",
       "path": "/api/live",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 423
+      "source_line": 443
     },
     {
       "method": "GET",
@@ -4838,19 +4838,19 @@
       "method": "GET",
       "path": "/api/memory",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 355
+      "source_line": 375
     },
     {
       "method": "POST",
       "path": "/api/memory",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 355
+      "source_line": 375
     },
     {
       "method": "DELETE",
       "path": "/api/memory/{memory_id}",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 356
+      "source_line": 376
     },
     {
       "method": "POST",
@@ -5516,13 +5516,13 @@
       "method": "GET",
       "path": "/api/models",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 427
+      "source_line": 447
     },
     {
       "method": "GET",
       "path": "/api/models/{model_id}",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 428
+      "source_line": 448
     },
     {
       "method": "GET",
@@ -6218,7 +6218,7 @@
       "method": "GET",
       "path": "/api/plugins",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 445
+      "source_line": 465
     },
     {
       "method": "GET",
@@ -7070,7 +7070,7 @@
       "method": "GET",
       "path": "/api/providers/diagnostics",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 422
+      "source_line": 442
     },
     {
       "method": "POST",
@@ -7106,7 +7106,7 @@
       "method": "GET",
       "path": "/api/ready",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 424
+      "source_line": 444
     },
     {
       "method": "GET",
@@ -7226,7 +7226,7 @@
       "method": "GET",
       "path": "/api/routing/decisions",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 493
+      "source_line": 513
     },
     {
       "method": "GET",
@@ -7244,13 +7244,13 @@
       "method": "GET",
       "path": "/api/runs",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 446
+      "source_line": 466
     },
     {
       "method": "GET",
       "path": "/api/runs/{run_id}",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 448
+      "source_line": 468
     },
     {
       "method": "GET",
@@ -7262,7 +7262,7 @@
       "method": "POST",
       "path": "/api/runs/{run_id}/cancel",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 451
+      "source_line": 471
     },
     {
       "method": "GET",
@@ -7274,7 +7274,7 @@
       "method": "GET",
       "path": "/api/runs/{run_id}/children",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 450
+      "source_line": 470
     },
     {
       "method": "GET",
@@ -7298,13 +7298,13 @@
       "method": "GET",
       "path": "/api/runs/{run_id}/events",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 468
+      "source_line": 488
     },
     {
       "method": "GET",
       "path": "/api/runs/{run_id}/events/stream",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 469
+      "source_line": 489
     },
     {
       "method": "GET",
@@ -7322,13 +7322,13 @@
       "method": "GET",
       "path": "/api/runs/{run_id}/messages",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 449
+      "source_line": 469
     },
     {
       "method": "POST",
       "path": "/api/runs/{run_id}/resume",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 464
+      "source_line": 484
     },
     {
       "method": "GET",
@@ -7340,25 +7340,25 @@
       "method": "GET",
       "path": "/api/runs/{run_id}/tools",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 494
+      "source_line": 514
     },
     {
       "method": "GET",
       "path": "/api/runs/{run_id}/tools/{call_id}/reconciliations",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 495
+      "source_line": 515
     },
     {
       "method": "POST",
       "path": "/api/runs/{run_id}/tools/{call_id}/reconciliations",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 495
+      "source_line": 515
     },
     {
       "method": "GET",
       "path": "/api/runs/recovery",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 447
+      "source_line": 467
     },
     {
       "method": "POST",
@@ -7376,19 +7376,19 @@
       "method": "GET",
       "path": "/api/scheduled-jobs",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 435
+      "source_line": 455
     },
     {
       "method": "POST",
       "path": "/api/scheduled-jobs",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 435
+      "source_line": 455
     },
     {
       "method": "GET",
       "path": "/api/scheduled-jobs/{job_id}/runs",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 436
+      "source_line": 456
     },
     {
       "method": "GET",
@@ -7568,7 +7568,7 @@
       "method": "GET",
       "path": "/api/sessions/search",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 433
+      "source_line": 453
     },
     {
       "method": "GET",
@@ -8330,7 +8330,7 @@
       "method": "GET",
       "path": "/api/tasks",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 553
+      "source_line": 573
     },
     {
       "method": "GET",
@@ -8372,25 +8372,25 @@
       "method": "GET",
       "path": "/api/threads",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 575
+      "source_line": 595
     },
     {
       "method": "POST",
       "path": "/api/threads",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 575
+      "source_line": 595
     },
     {
       "method": "GET",
       "path": "/api/threads/{id}/goals",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 440
+      "source_line": 460
     },
     {
       "method": "POST",
       "path": "/api/threads/{id}/goals",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 440
+      "source_line": 460
     },
     {
       "method": "DELETE",
@@ -8576,13 +8576,13 @@
       "method": "GET",
       "path": "/api/threads/{thread_id}/messages",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 576
+      "source_line": 596
     },
     {
       "method": "POST",
       "path": "/api/threads/{thread_id}/messages",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 576
+      "source_line": 596
     },
     {
       "method": "GET",
@@ -8630,13 +8630,13 @@
       "method": "GET",
       "path": "/api/threads/{thread_id}/runs",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 580
+      "source_line": 600
     },
     {
       "method": "POST",
       "path": "/api/threads/{thread_id}/runs",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 580
+      "source_line": 600
     },
     {
       "method": "GET",
@@ -8660,7 +8660,7 @@
       "method": "POST",
       "path": "/api/threads/{thread_id}/runs/{run_id}/cancel",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 452
+      "source_line": 472
     },
     {
       "method": "GET",
@@ -8714,7 +8714,7 @@
       "method": "GET",
       "path": "/api/threads/{thread_id}/runs/{run_id}/join",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 470
+      "source_line": 490
     },
     {
       "method": "GET",
@@ -8726,19 +8726,19 @@
       "method": "POST",
       "path": "/api/threads/{thread_id}/runs/{run_id}/resume",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 456
+      "source_line": 476
     },
     {
       "method": "GET",
       "path": "/api/threads/{thread_id}/runs/{run_id}/stream",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 460
+      "source_line": 480
     },
     {
       "method": "POST",
       "path": "/api/threads/{thread_id}/runs/{run_id}/stream",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 460
+      "source_line": 480
     },
     {
       "method": "GET",
@@ -8786,13 +8786,13 @@
       "method": "POST",
       "path": "/api/threads/{thread_id}/runs/stream",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 588
+      "source_line": 608
     },
     {
       "method": "POST",
       "path": "/api/threads/{thread_id}/runs/wait",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 584
+      "source_line": 604
     },
     {
       "method": "GET",
@@ -8948,7 +8948,7 @@
       "method": "GET",
       "path": "/api/tools",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 429
+      "source_line": 449
     },
     {
       "method": "GET",
@@ -8972,13 +8972,13 @@
       "method": "GET",
       "path": "/api/tools/visible",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 430
+      "source_line": 450
     },
     {
       "method": "GET",
       "path": "/api/toolsets",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 431
+      "source_line": 451
     },
     {
       "method": "GET",
@@ -8990,7 +8990,7 @@
       "method": "GET",
       "path": "/api/usage",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 492
+      "source_line": 512
     },
     {
       "method": "GET",
@@ -9110,7 +9110,7 @@
       "method": "GET",
       "path": "/api/vitals",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 426
+      "source_line": 446
     },
     {
       "method": "GET",
@@ -9188,43 +9188,43 @@
       "method": "POST",
       "path": "/api/workers/claim",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 554
+      "source_line": 574
     },
     {
       "method": "GET",
       "path": "/api/workers/leases/{task_id}/cancellation",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 567
+      "source_line": 587
     },
     {
       "method": "POST",
       "path": "/api/workers/leases/{task_id}/cancellation",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 567
+      "source_line": 587
     },
     {
       "method": "POST",
       "path": "/api/workers/leases/{task_id}/complete",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 559
+      "source_line": 579
     },
     {
       "method": "POST",
       "path": "/api/workers/leases/{task_id}/fail",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 563
+      "source_line": 583
     },
     {
       "method": "POST",
       "path": "/api/workers/leases/{task_id}/renew",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 555
+      "source_line": 575
     },
     {
       "method": "POST",
       "path": "/api/workers/recover-expired",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 571
+      "source_line": 591
     },
     {
       "method": "PUT",
@@ -9590,37 +9590,37 @@
       "method": "GET",
       "path": "/beta",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 1269
+      "source_line": 1295
     },
     {
       "method": "GET",
       "path": "/boom",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 7629
+      "source_line": 7654
     },
     {
       "method": "GET",
       "path": "/health",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 421
+      "source_line": 441
     },
     {
       "method": "GET",
       "path": "/health/ready",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 425
+      "source_line": 445
     },
     {
       "method": "GET",
       "path": "/missing",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 1463
+      "source_line": 1489
     },
     {
       "method": "GET",
       "path": "/probe",
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 1091
+      "source_line": 1117
     },
     {
       "method": "GET",
@@ -9755,9 +9755,9 @@
         "method": "GET",
         "path": "/api/live",
         "sites": [
-          "crates/hosts/phoenix-api/src/frontend.rs:179",
-          "crates/hosts/phoenix-api/src/frontend.rs:318",
-          "crates/hosts/phoenix-api/src/lib.rs:423"
+          "crates/hosts/phoenix-api/src/frontend.rs:176",
+          "crates/hosts/phoenix-api/src/frontend.rs:315",
+          "crates/hosts/phoenix-api/src/lib.rs:443"
         ]
       },
       {
@@ -9789,19 +9789,19 @@
   "unresolved": [
     {
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 912,
+      "source_line": 938,
       "reason": "dynamic nest prefix",
       "expression": "&contribution.namespace"
     },
     {
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 1096,
+      "source_line": 1122,
       "reason": "nest target is not statically resolvable",
       "expression": "router"
     },
     {
       "source_file": "crates/hosts/phoenix-api/src/lib.rs",
-      "source_line": 1343,
+      "source_line": 1369,
       "reason": "nest target is not statically resolvable",
       "expression": "router"
     },
