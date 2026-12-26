@@ -8,11 +8,19 @@ const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "PhoenixTray";
 
 /// Hidden helper processes must never flash a console window; the tray itself
-/// may run without a console.
+/// may run without a console. Detaching with `CREATE_BREAKAWAY_FROM_JOB` keeps
+/// the tray host alive when the parent shell or IDE terminal closes its job
+/// object, while falling back cleanly when a restricted job forbids breakaway.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+#[cfg(windows)]
+const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+#[cfg(windows)]
+const DETACHED_CREATION_FLAGS: u32 = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
+#[cfg(windows)]
+const BREAKAWAY_CREATION_FLAGS: u32 = DETACHED_CREATION_FLAGS | CREATE_BREAKAWAY_FROM_JOB;
 
 /// How long the tray host may go without a heartbeat before it counts as
 /// wedged. The host writes one every few seconds; a minute tolerates a
@@ -159,6 +167,40 @@ pub(crate) fn spawn_detached(
     spawn_detached_with_env(program, args, working_dir, &[])
 }
 
+#[cfg(windows)]
+fn should_retry_without_breakaway(error: &std::io::Error) -> bool {
+    // ERROR_ACCESS_DENIED (5) is returned when the parent Job Object does not
+    // grant JOB_OBJECT_LIMIT_BREAKAWAY_OK; ERROR_INVALID_PARAMETER (87) is a
+    // defensive fallback for environments that reject the breakaway flag.
+    error.kind() == std::io::ErrorKind::PermissionDenied
+        || matches!(error.raw_os_error(), Some(5 | 87))
+}
+
+#[cfg(windows)]
+fn spawn_powershell_hidden(
+    command_line: &str,
+    creation_flags: u32,
+) -> std::io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+
+    let mut cmd = Command::new("powershell");
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        command_line,
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+    cmd.creation_flags(creation_flags);
+    cmd.spawn()
+}
+
 pub(crate) fn spawn_detached_with_env(
     program: &str,
     args: &[String],
@@ -181,23 +223,17 @@ pub(crate) fn spawn_detached_with_env(
             ps_quote(program),
             ps_quote(&working_dir.to_string_lossy()),
         );
-        let mut cmd = Command::new("powershell");
-        cmd.args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            &command_line,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-        cmd.spawn()
+        match spawn_powershell_hidden(&command_line, BREAKAWAY_CREATION_FLAGS) {
+            Ok(child) => Ok(child),
+            Err(error) if should_retry_without_breakaway(&error) => {
+                tracing::debug!(
+                    %error,
+                    "detached spawn with CREATE_BREAKAWAY_FROM_JOB was refused by the parent job object; retrying without breakaway"
+                );
+                spawn_powershell_hidden(&command_line, DETACHED_CREATION_FLAGS)
+            }
+            Err(error) => Err(error),
+        }
     }
     #[cfg(not(windows))]
     {
@@ -402,7 +438,57 @@ pub(crate) fn launcher_path() -> PathBuf {
     tray_dir().join("phoenix-tray.ps1")
 }
 
+/// Returns true when `exe` points inside an ephemeral Cargo/build output tree
+/// (such as `target/debug` or `C:\phx-t\debug`) that may be cleaned or moved
+/// after `phoenix tray --install`.
+fn looks_like_ephemeral_build_exe(exe: &std::path::Path) -> bool {
+    exe.parent().is_some_and(|parent| {
+        parent.components().any(|component| {
+            component.as_os_str().to_str().is_some_and(|segment| {
+                segment.eq_ignore_ascii_case("debug")
+                    || segment.eq_ignore_ascii_case("release")
+                    || segment.eq_ignore_ascii_case("target")
+                    || segment.eq_ignore_ascii_case("phx-t")
+                    || segment.eq_ignore_ascii_case("deps")
+                    || segment.eq_ignore_ascii_case("temp")
+                    || segment.eq_ignore_ascii_case("tmp")
+            })
+        })
+    })
+}
+
+/// Prefer a permanent installed `phoenix.exe` when autostart is registered from
+/// a transient Cargo build directory so subsequent builds or cleans never break
+/// login tray startup.
+fn resolve_autostart_exe(
+    exe: &std::path::Path,
+    program_data: Option<&std::path::Path>,
+    local_app_data: Option<&std::path::Path>,
+) -> PathBuf {
+    if !looks_like_ephemeral_build_exe(exe) {
+        return exe.to_path_buf();
+    }
+    for root in [program_data, local_app_data].into_iter().flatten() {
+        let candidate = root.join("phoenix").join("bin").join("phoenix.exe");
+        if candidate.is_file() {
+            tracing::info!(
+                ephemeral = %exe.display(),
+                installed = %candidate.display(),
+                "registering permanent installed phoenix.exe for tray autostart"
+            );
+            return candidate;
+        }
+    }
+    exe.to_path_buf()
+}
+
 fn launcher_contents(exe: &std::path::Path) -> Result<String> {
+    let program_data = std::env::var_os("ProgramData").map(PathBuf::from);
+    let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let primary_exe =
+        resolve_autostart_exe(exe, program_data.as_deref(), local_app_data.as_deref());
+    let stdout_log = tray_dir().join("stdout.log");
+    let stderr_log = tray_dir().join("stderr.log");
     let mut script = String::from("# Generated by `phoenix tray --install`: do not edit.\n");
     if let Ok(path) = phoenix_config::Config::discover_path() {
         let absolute = std::path::absolute(&path).unwrap_or(path);
@@ -418,10 +504,26 @@ fn launcher_contents(exe: &std::path::Path) -> Result<String> {
         ps_quote(&workspace.to_string_lossy())
     ));
     script.push_str(&format!(
-        "& {} tray >> {} 2>> {}\n",
-        ps_quote(&exe.to_string_lossy()),
-        ps_quote(&tray_dir().join("stdout.log").to_string_lossy()),
-        ps_quote(&tray_dir().join("stderr.log").to_string_lossy())
+        "$phoenixCandidates = @({})\n",
+        ps_quote(&primary_exe.to_string_lossy())
+    ));
+    script.push_str(
+        "if ($env:ProgramData) { $phoenixCandidates += (Join-Path $env:ProgramData 'phoenix\\bin\\phoenix.exe') }\n",
+    );
+    script.push_str(
+        "if ($env:LOCALAPPDATA) { $phoenixCandidates += (Join-Path $env:LOCALAPPDATA 'phoenix\\bin\\phoenix.exe') }\n",
+    );
+    script.push_str(
+        "$phoenixExe = $phoenixCandidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1\n",
+    );
+    script.push_str(&format!(
+        "if (-not $phoenixExe) {{ 'No installed phoenix.exe was found for tray startup.' >> {}; exit 1 }}\n",
+        ps_quote(&stderr_log.to_string_lossy())
+    ));
+    script.push_str(&format!(
+        "& $phoenixExe tray >> {} 2>> {}\n",
+        ps_quote(&stdout_log.to_string_lossy()),
+        ps_quote(&stderr_log.to_string_lossy())
     ));
     script.push_str("exit $LASTEXITCODE\n");
     Ok(script)
@@ -850,8 +952,65 @@ mod tests {
         assert!(contents.contains("stdout.log"));
         assert!(contents.contains("stderr.log"));
         assert!(contents.contains("2>>"));
+        assert!(contents.contains("Test-Path -LiteralPath $_ -PathType Leaf"));
         assert!(contents.contains("exit $LASTEXITCODE"));
         Ok(())
+    }
+
+    #[test]
+    fn autostart_prefers_installed_binary_over_ephemeral_build_paths(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let program_data = dir.path().join("ProgramData");
+        let installed = program_data.join("phoenix").join("bin").join("phoenix.exe");
+        let installed_dir = installed
+            .parent()
+            .ok_or_else(|| std::io::Error::other("installed binary has no parent"))?;
+        std::fs::create_dir_all(installed_dir)?;
+        std::fs::write(&installed, b"installed")?;
+
+        let ephemeral = dir.path().join("phx-t").join("debug").join("phoenix.exe");
+        assert!(looks_like_ephemeral_build_exe(&ephemeral));
+        assert_eq!(
+            resolve_autostart_exe(&ephemeral, Some(&program_data), None),
+            installed
+        );
+
+        let temp_exe = dir.path().join("phoenix.exe");
+        assert!(looks_like_ephemeral_build_exe(&temp_exe));
+        assert_eq!(
+            resolve_autostart_exe(&temp_exe, Some(&program_data), None),
+            installed
+        );
+
+        let permanent = PathBuf::from("custom").join("bin").join("phoenix.exe");
+        assert!(!looks_like_ephemeral_build_exe(&permanent));
+        assert_eq!(
+            resolve_autostart_exe(&permanent, Some(&program_data), None),
+            permanent
+        );
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn detached_spawn_breakaway_flags_and_retry_predicate_match_win32_contract() {
+        assert_eq!(
+            BREAKAWAY_CREATION_FLAGS,
+            CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB
+        );
+        assert!(should_retry_without_breakaway(&std::io::Error::from(
+            std::io::ErrorKind::PermissionDenied
+        )));
+        assert!(should_retry_without_breakaway(
+            &std::io::Error::from_raw_os_error(5)
+        ));
+        assert!(should_retry_without_breakaway(
+            &std::io::Error::from_raw_os_error(87)
+        ));
+        assert!(!should_retry_without_breakaway(&std::io::Error::from(
+            std::io::ErrorKind::NotFound
+        )));
     }
 
     #[test]

@@ -1,7 +1,6 @@
 /** Changed-push Rust gates. Frontend gates remain in lefthook.yml. */
 import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { runStep } from "../verify-production.mjs";
@@ -855,7 +854,7 @@ async function runGate({ refsInput, remoteName }) {
           const fmtFileTotal = fmtSteps.reduce((sum, step) => sum + (step.fileCount ?? 1), 0);
           const majorSteps = steps.filter((step) => !step.id.startsWith("rustfmt-"));
           console.log(`[pre-push] ${candidate.head.slice(0, 12)}: ${plan.reason}; ${fmtFileTotal} rustfmt file(s) (${fmtSteps.length} batch(es)) + ${majorSteps.length} build/test stage(s) (${plan.workspaceWide ? "workspace tests" : `tests for ${plan.packages.map((item) => item.name).join(", ")}`})${reuseCheckout ? " [reusing clean checkout]" : ""}.`);
-          const logDirectory = join(tmpdir(), `phoenix-pre-push-logs-${randomUUID()}`);
+          const logDirectory = join(target, "pre-push-logs", `run-${randomUUID()}`);
           mkdirSync(logDirectory, { recursive: true });
           console.log(`[pre-push] Live step logs directory: ${logDirectory}`);
           const sherpaLibDir = resolveSherpaLibDir({ root: worktree });
@@ -931,6 +930,9 @@ async function runGate({ refsInput, remoteName }) {
               console.error(`[pre-push] ${step.id} failed after ${formatElapsed(result.duration_ms)}: status=${outcome.status}, exit=${result.exit_code ?? "none"}.`);
               console.error(`[pre-push] Logs: ${result.stdout_log} and ${result.stderr_log}`);
               logFailureTail(step, result);
+              if (reuseCheckout && !canReuseCheckout(candidate.head)) {
+                console.error(`[pre-push] Working tree changed while reusing checkout for ${candidate.head.slice(0, 12)}. Another editor or agent may have edited files mid-gate; inspect \`git status --short\` and retry.`);
+              }
               if (outcome.noTests) console.error("[pre-push] A targeted test command ran zero tests; add or select a real regression test before pushing.");
               break;
             }

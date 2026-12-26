@@ -64,25 +64,66 @@ impl StoreServer {
         match store.enabled {
             // Explicit opt-out: never supervise a store.
             Some(false) => Ok(None),
-            // Explicit opt-in: every field comes from `[service.store]`
-            // (config validation already requires program/path/bind).
-            Some(true) => Ok(Some(Self::build(
-                config,
-                StoreParts {
-                    program: PathBuf::from(phoenix_security::expand_env_placeholders(
-                        store.program.trim(),
-                    )),
-                    path: resolve_path(store.path.trim(), base),
-                    bind: store.bind.trim().to_string(),
-                    username: store.username.trim().to_string(),
-                    password: store.password.trim().to_string(),
-                    seed_import: resolve_seed_import(
-                        seed_env_override(),
-                        base,
-                        current_exe_dir().as_deref(),
-                    ),
-                },
-            ))),
+            // Explicit opt-in: values come from `[service.store]`, with centralized fallbacks.
+            // Program/bind may be derived (pinned version / loopback endpoint) to avoid duplication.
+            Some(true) => {
+                let configured_program = store.program.trim();
+                let program = if configured_program.is_empty() {
+                    crate::server::surreal_sidecar::find_surreal_executable(
+                        phoenix_config::versions::surrealdb_version(),
+                    )
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "service.store is enabled but no store program was configured and no pinned SurrealDB {} binary was found",
+                            phoenix_config::versions::surrealdb_version()
+                        )
+                    })?
+                } else {
+                    resolve_versioned_store_program(PathBuf::from(
+                        phoenix_security::expand_env_placeholders(configured_program),
+                    ))?
+                };
+                let env_endpoint = std::env::var("PHOENIX_SURREAL_ENDPOINT")
+                    .ok()
+                    .filter(|value| !value.trim().is_empty());
+                let bind = if store.bind.trim().is_empty() {
+                    effective_endpoint(config, env_endpoint.as_deref())
+                        .as_deref()
+                        .and_then(loopback_bind)
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "service.store is enabled but bind is empty and no loopback database.surreal.endpoint was available to derive it"
+                            )
+                        })?
+                } else {
+                    store.bind.trim().to_string()
+                };
+                let username = if !store.username.trim().is_empty() {
+                    store.username.trim().to_string()
+                } else {
+                    config.database.surreal.username.clone().unwrap_or_default()
+                };
+                let password = if !store.password.trim().is_empty() {
+                    store.password.trim().to_string()
+                } else {
+                    config.database.surreal.password.clone().unwrap_or_default()
+                };
+                Ok(Some(Self::build(
+                    config,
+                    StoreParts {
+                        program,
+                        path: resolve_path(store.path.trim(), base),
+                        bind,
+                        username,
+                        password,
+                        seed_import: resolve_seed_import(
+                            seed_env_override(),
+                            base,
+                            current_exe_dir().as_deref(),
+                        ),
+                    },
+                )))
+            }
             // No `[service.store]` opt-in or opt-out (P0): when the
             // configured endpoint is loopback ws://, supervise the managed
             // external store by default so a dead SurrealDB is restarted by
@@ -106,7 +147,7 @@ impl StoreServer {
                     appdata_dir().as_deref(),
                     env_endpoint.as_deref(),
                     discovered,
-                ) {
+                )? {
                     Some(mut parts) => {
                         parts.seed_import = resolve_seed_import(
                             seed_env_override(),
@@ -403,6 +444,63 @@ fn password_source(password: &str) -> Option<PasswordSource> {
     }
 }
 
+/// If `program` is a versioned SurrealDB component binary
+/// (`.../components/db/<version>/surreal-db.exe`) whose version differs from the pinned runtime
+/// version, prefer the installed pinned binary. The pinned version (`config/versions.json`) is the
+/// single source of truth; a stale versioned path in config must not pin the service to an old
+/// server (health checks already reject non-pinned versions, which would otherwise loop forever).
+/// Non-component/custom paths are returned unchanged.
+fn resolve_versioned_store_program(program: PathBuf) -> Result<PathBuf> {
+    let pinned = phoenix_config::versions::surrealdb_version();
+    let Some(file_name) = program.file_name().and_then(|name| name.to_str()) else {
+        return Ok(program);
+    };
+    if !file_name.eq_ignore_ascii_case("surreal-db.exe")
+        && !file_name.eq_ignore_ascii_case("surreal-db")
+    {
+        return Ok(program);
+    }
+    let Some(version_dir) = program.parent() else {
+        return Ok(program);
+    };
+    let Some(version_name) = version_dir.file_name().and_then(|name| name.to_str()) else {
+        return Ok(program);
+    };
+    let Some(db_dir) = version_dir.parent() else {
+        return Ok(program);
+    };
+    let is_component_layout = db_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("db"))
+        && db_dir
+            .parent()
+            .and_then(|name| name.file_name())
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("components"));
+    if !is_component_layout {
+        return Ok(program);
+    }
+    if version_name == pinned {
+        return Ok(program);
+    }
+    let pinned_program = db_dir.join(pinned).join(file_name);
+    if pinned_program.is_file() {
+        tracing::warn!(
+            configured = %program.display(),
+            pinned,
+            resolved = %pinned_program.display(),
+            "configured SurrealDB component version differs from pinned version; using pinned installed binary"
+        );
+        return Ok(pinned_program);
+    }
+    anyhow::bail!(
+        "configured SurrealDB component {} uses version {version_name}, but this Phoenix build pins {pinned} and the pinned binary {} was not found; install the pinned SurrealDB version or update the store program path",
+        program.display(),
+        pinned_program.display()
+    );
+}
+
 fn resolve_path(path: &str, base: &Path) -> PathBuf {
     let candidate = PathBuf::from(path);
     if candidate.is_absolute() {
@@ -505,20 +603,29 @@ fn managed_parts(
     appdata: Option<&Path>,
     env_endpoint: Option<&str>,
     discovered_program: Option<PathBuf>,
-) -> Option<StoreParts> {
+) -> Result<Option<StoreParts>> {
     let store = &config.service.store;
-    let endpoint = effective_endpoint(config, env_endpoint)?;
-    let bind = loopback_bind(&endpoint)?;
+    let Some(endpoint) = effective_endpoint(config, env_endpoint) else {
+        return Ok(None);
+    };
+    let Some(bind) = loopback_bind(&endpoint) else {
+        return Ok(None);
+    };
     let program = if !store.program.trim().is_empty() {
-        PathBuf::from(phoenix_security::expand_env_placeholders(
+        resolve_versioned_store_program(PathBuf::from(phoenix_security::expand_env_placeholders(
             store.program.trim(),
-        ))
+        )))?
     } else {
-        discovered_program?
+        let Some(discovered_program) = discovered_program else {
+            return Ok(None);
+        };
+        discovered_program
     };
     let configured_path =
         (!store.path.trim().is_empty()).then(|| resolve_path(store.path.trim(), base));
-    let path = managed_data_path(configured_path, home, appdata)?;
+    let Some(path) = managed_data_path(configured_path, home, appdata) else {
+        return Ok(None);
+    };
     let username = if !store.username.trim().is_empty() {
         store.username.trim().to_string()
     } else {
@@ -529,14 +636,14 @@ fn managed_parts(
     } else {
         config.database.surreal.password.clone().unwrap_or_default()
     };
-    Some(StoreParts {
+    Ok(Some(StoreParts {
         program,
         path,
         bind,
         username,
         password,
         seed_import: None,
-    })
+    }))
 }
 
 fn seed_env_override() -> Option<PathBuf> {
@@ -650,7 +757,8 @@ mod tests {
             None,
             None,
             Some(home.path().join("surreal-db.exe")),
-        );
+        )
+        .expect("managed parts lookup");
         assert!(
             parts.is_none(),
             "no configured loopback endpoint means no managed store"
@@ -757,6 +865,7 @@ mod tests {
             None,
             Some(program.clone()),
         )
+        .expect("managed parts lookup")
         .expect("managed parts for a loopback endpoint");
         assert_eq!(parts.path, home.path().join("surreal-data"));
         assert_eq!(parts.bind, "127.0.0.1:8000");
@@ -780,6 +889,7 @@ mod tests {
             None,
             Some(home.path().join("surreal-db.exe")),
         )
+        .expect("managed parts lookup")
         .expect("managed parts via the roaming data dir");
         assert_eq!(
             parts.path, roaming,
@@ -808,7 +918,8 @@ mod tests {
             None,
             None,
             Some(home.path().join("surreal-db.exe")),
-        );
+        )
+        .expect("managed parts lookup");
         assert!(parts.is_none(), "a remote endpoint runs its own store");
     }
 
@@ -830,6 +941,7 @@ mod tests {
             None,
             Some(home.path().join("discovered.exe")),
         )
+        .expect("managed parts lookup")
         .expect("managed parts with explicit program/path");
         assert_eq!(parts.program, PathBuf::from(r"C:\explicit\surreal-db.exe"));
         assert_eq!(
@@ -865,6 +977,7 @@ mod tests {
             None,
             Some(home.path().join("surreal-db.exe")),
         )
+        .expect("managed parts lookup")
         .expect("managed parts via the roaming data dir");
         assert_eq!(parts.path, roaming);
     }
@@ -885,6 +998,7 @@ mod tests {
             None,
             Some(home.path().join("surreal-db.exe")),
         )
+        .expect("managed parts lookup")
         .expect("managed parts with both data dirs present");
         assert_eq!(
             parts.path, roaming,
@@ -906,7 +1020,8 @@ mod tests {
             Some(appdata.path()),
             None,
             Some(home.path().join("surreal-db.exe")),
-        );
+        )
+        .expect("managed parts lookup");
         assert!(
             parts.is_none(),
             "no existing data directory resolves to no managed store"
@@ -918,11 +1033,61 @@ mod tests {
         let home = tempfile::tempdir().expect("state home");
         std::fs::create_dir_all(home.path().join("surreal-data")).expect("existing data dir");
         let config = config_with_endpoint(Some("ws://127.0.0.1:8000"));
-        let parts = managed_parts(&config, home.path(), home.path(), None, None, None);
+        let parts = managed_parts(&config, home.path(), home.path(), None, None, None)
+            .expect("managed parts lookup");
         assert!(
             parts.is_none(),
             "an unresolvable program cannot be supervised"
         );
+    }
+
+    #[test]
+    fn stale_versioned_component_path_resolves_to_installed_pinned_binary(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let pinned = phoenix_config::versions::surrealdb_version();
+        let db_root = dir.path().join(".surrealdb").join("components").join("db");
+        let stale_dir = db_root.join("0.0.0-stale");
+        let pinned_dir = db_root.join(pinned);
+        std::fs::create_dir_all(&stale_dir)?;
+        std::fs::create_dir_all(&pinned_dir)?;
+        let stale_bin = stale_dir.join("surreal-db.exe");
+        let pinned_bin = pinned_dir.join("surreal-db.exe");
+        std::fs::write(&stale_bin, b"stale")?;
+        std::fs::write(&pinned_bin, b"pinned")?;
+
+        let resolved = resolve_versioned_store_program(stale_bin)?;
+        assert_eq!(resolved, pinned_bin);
+
+        let unchanged = resolve_versioned_store_program(pinned_bin.clone())?;
+        assert_eq!(unchanged, pinned_bin);
+
+        let custom = dir.path().join("custom").join("surreal-db.exe");
+        assert_eq!(resolve_versioned_store_program(custom.clone())?, custom);
+        Ok(())
+    }
+
+    #[test]
+    fn stale_versioned_component_path_fails_fast_when_pinned_binary_is_missing(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let pinned = phoenix_config::versions::surrealdb_version();
+        let stale_bin = dir
+            .path()
+            .join(".surrealdb")
+            .join("components")
+            .join("db")
+            .join("0.0.0-stale")
+            .join("surreal-db.exe");
+        let Err(error) = resolve_versioned_store_program(stale_bin) else {
+            return Err("expected stale component without installed pinned binary to fail".into());
+        };
+        let message = error.to_string();
+        assert!(
+            message.contains("0.0.0-stale") && message.contains(pinned),
+            "error should name both configured and pinned versions: {message}"
+        );
+        Ok(())
     }
 
     #[test]

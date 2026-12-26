@@ -135,6 +135,24 @@ test("runStep streams live progress lines and periodic heartbeats when onProgres
   assert.ok(events.some((event) => event.type === "heartbeat"));
 });
 
+test("a missing step log marks log_write_failed and fails cleanly instead of throwing ENOENT", async (t) => {
+  const path = directory(t);
+  const removed = join(path, "vanishing-log.stdout.log");
+  const result = await runStep(
+    {
+      id: "vanishing-log",
+      program: process.execPath,
+      args: ["-e", `const fs = require('node:fs'); try { fs.unlinkSync(${JSON.stringify(removed)}); } catch {} console.error('step failed'); process.exitCode = 1;`],
+      cwd: path,
+    },
+    path,
+  );
+  assert.equal(result.status, "failed");
+  assert.equal(result.exit_code, 1);
+  assert.equal(result.log_write_failed, true);
+  assert.equal(result.log_summaries_inspected, false);
+});
+
 test("an exited child PID is never reused as a tree-termination target", () => {
   let killed = false;
   const child = { pid: 123, exitCode: 0, signalCode: null, kill: () => { killed = true; } };

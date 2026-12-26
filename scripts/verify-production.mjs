@@ -197,12 +197,18 @@ export async function runStep(step, directory, { timeoutSeconds = 3600, environm
     onChild(() => stop("cancelled"));
   });
   const streams = await written;
-  const logWriteFailed = streams.some((item) => item.status === "rejected");
+  let logWriteFailed = streams.some((item) => item.status === "rejected");
   let totals = null;
   let logSummariesInspected = false;
-  if (!logWriteFailed && statSync(stdoutPath).size + statSync(stderrPath).size <= MAX_SUMMARY_LOG_BYTES) {
-    totals = testTotals(readFileSync(stdoutPath, "utf8") + "\n" + readFileSync(stderrPath, "utf8"));
-    logSummariesInspected = true;
+  if (!logWriteFailed) {
+    try {
+      if (statSync(stdoutPath).size + statSync(stderrPath).size <= MAX_SUMMARY_LOG_BYTES) {
+        totals = testTotals(readFileSync(stdoutPath, "utf8") + "\n" + readFileSync(stderrPath, "utf8"));
+        logSummariesInspected = true;
+      }
+    } catch {
+      logWriteFailed = true;
+    }
   }
   let status = "passed";
   if (result.cancelled) status = "cancelled";
