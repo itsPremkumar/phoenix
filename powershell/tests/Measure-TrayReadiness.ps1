@@ -5,6 +5,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '..\shared\Phoenix.Config.ps1')
 Add-Type -AssemblyName System.Net.Http
 Add-Type -AssemblyName System.Windows.Forms
 
@@ -171,7 +172,7 @@ try {
 
     $script:Exe = 'phoenix.exe'
     $script:WorkingDir = '.'
-    $script:UiUrl = 'http://127.0.0.1:8181'
+    $script:UiUrl = Get-PhoenixUrl
     $script:healthy = $true
     $script:EnsureFrontend = $false
     $script:lastOpenRequestTicks = 0

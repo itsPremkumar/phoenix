@@ -5,27 +5,34 @@
 #
 #   . (Join-Path $PSScriptRoot 'TestStore.ps1')
 #
-# The test store is a SECOND SurrealDB process bound to loopback on a test-only
-# port, with its data under %TEMP%\phoenix-test-store. It never touches the
+# The test store is a SECOND SurrealDB process bound to the configured host on a
+# test-only port, with its data under %TEMP%\phoenix-test-store. It never touches the
 # production store (its port comes from config/endpoints.json, its data lives
 # under %APPDATA%\phoenix\surreal-data).
 
+$script:TestStorePortEnv = 'PHOENIX_TEST_SURREAL_PORT'
+$script:TestStoreUserEnv = 'PHOENIX_TEST_SURREAL_USER'
+$script:TestStorePassEnv = 'PHOENIX_TEST_SURREAL_PASS'
+$script:TestStoreEndpointEnv = 'PHOENIX_TEST_SURREAL_ENDPOINT'
+$script:TestStoreDefaultPort = 18000
+
 function Get-TestStorePort {
-    if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_TEST_SURREAL_PORT)) {
-        return [int]$env:PHOENIX_TEST_SURREAL_PORT
+    $configuredPort = [Environment]::GetEnvironmentVariable($script:TestStorePortEnv)
+    if (-not [string]::IsNullOrWhiteSpace($configuredPort)) {
+        return [int]$configuredPort
     }
     $endpoints = $ExecutionContext.SessionState.PSVariable.Get('Endpoints')
     if ($null -ne $endpoints -and $null -ne $endpoints.Value -and
         $endpoints.Value.PSObject.Properties['test_surreal']) {
         return [int]$endpoints.Value.test_surreal
     }
-    return 18000
+    return $script:TestStoreDefaultPort
 }
 
 function Get-TestStoreAuthority {
     param([int]$Port = 0)
     if ($Port -le 0) { $Port = Get-TestStorePort }
-    return "127.0.0.1:$Port"
+    return "$($script:PhoenixHost):$Port"
 }
 
 # Tests read the ws:// form (PHOENIX_SURREAL_ENDPOINT and
@@ -55,13 +62,13 @@ function Get-TestStoreDataDirectory {
 # Test-only credentials are optional. Both or neither: with neither, the store
 # runs unauthenticated on loopback (it is never bound to a non-loopback host).
 function Get-TestStoreCredentials {
-    $username = $env:PHOENIX_TEST_SURREAL_USER
-    $password = $env:PHOENIX_TEST_SURREAL_PASS
+    $username = [Environment]::GetEnvironmentVariable($script:TestStoreUserEnv)
+    $password = [Environment]::GetEnvironmentVariable($script:TestStorePassEnv)
     if ([string]::IsNullOrWhiteSpace($username) -and [string]::IsNullOrWhiteSpace($password)) {
         return $null
     }
     if ([string]::IsNullOrWhiteSpace($username) -or [string]::IsNullOrWhiteSpace($password)) {
-        throw 'Set both PHOENIX_TEST_SURREAL_USER and PHOENIX_TEST_SURREAL_PASS, or neither for an unauthenticated loopback store.'
+        throw "Set both $($script:TestStoreUserEnv) and $($script:TestStorePassEnv), or neither for an unauthenticated loopback store."
     }
     return [pscustomobject]@{ Username = $username; Password = $password }
 }
@@ -118,11 +125,10 @@ function Assert-TestStoreServerIdentity {
 # isolated run.
 function Get-TestStoreEnvironment {
     param([Parameter(Mandatory = $true)]$Store)
-    $values = [ordered]@{
-        PHOENIX_SURREAL_ENDPOINT      = $Store.Endpoint
-        PHOENIX_TEST_SURREAL_ENDPOINT = $Store.Endpoint
-        PHOENIX_SURREAL_PATH         = $null
-    }
+    $values = [ordered]@{}
+    $values['PHOENIX_SURREAL_ENDPOINT'] = $Store.Endpoint
+    $values[$script:TestStoreEndpointEnv] = $Store.Endpoint
+    $values['PHOENIX_SURREAL_PATH'] = $null
     if ($Store.Username) {
         $values.PHOENIX_SURREAL_USERNAME = $Store.Username
         $values.PHOENIX_SURREAL_PASSWORD = $Store.Password

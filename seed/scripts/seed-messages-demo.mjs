@@ -10,10 +10,29 @@
  * marker message is already in the operator inbox.
  *
  * Usage: node seed/scripts/seed-messages-demo.mjs
- * Env: PHOENIX_API_URL (default http://127.0.0.1:8181/api),
+ * Env: PHOENIX_API_URL (default derived from config/endpoints.json),
  *      PHOENIX_API_TOKEN (optional bearer/static token header value).
  */
-const BASE = (process.env.PHOENIX_API_URL || "http://127.0.0.1:8181/api").replace(/\/$/, "");
+import { readFileSync } from "node:fs";
+
+function defaultApiUrl() {
+  let endpoints;
+  try {
+    endpoints = JSON.parse(
+      readFileSync(new URL("../../config/endpoints.json", import.meta.url), "utf8"),
+    );
+  } catch (error) {
+    throw new Error(`Cannot read config/endpoints.json: ${error.message}`);
+  }
+  const host = process.env.PHOENIX_HOST || endpoints.host;
+  const port = Number(process.env.PHOENIX_PORT || endpoints.phoenix);
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("Invalid Phoenix host/port; check config/endpoints.json and PHOENIX_* overrides");
+  }
+  return `http://${host}:${port}/api`;
+}
+
+const BASE = (process.env.PHOENIX_API_URL || defaultApiUrl()).replace(/\/$/, "");
 const TOKEN = process.env.PHOENIX_API_TOKEN || "";
 
 let failures = 0;

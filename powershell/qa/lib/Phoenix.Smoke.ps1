@@ -10,7 +10,7 @@ function New-PhoenixSmokeContext {
     param([int]$Port = 0, [switch]$Authentication, [switch]$Service)
     $endpoint = $env:PHOENIX_TEST_SURREAL_ENDPOINT
     if (-not $endpoint -or $endpoint -ne $env:PHOENIX_SURREAL_ENDPOINT -or
-        $endpoint -notmatch '^ws://127\.0\.0\.1:(\d+)$' -or $env:PHOENIX_SURREAL_PATH) {
+        $endpoint -notmatch "^ws://$([regex]::Escape($script:PhoenixHost)):(\d+)$" -or $env:PHOENIX_SURREAL_PATH) {
         throw 'Use powershell/tests/Run-IsolatedDbTests.ps1 with a dedicated loopback test store.'
     }
     $storePort = ([uri]$endpoint).Port
@@ -33,11 +33,11 @@ function New-PhoenixSmokeContext {
     $values = @{
         PHOENIX_CONFIG = $config
         PHOENIX_HOME = $work
-        PHOENIX_HOST = '127.0.0.1'
+        PHOENIX_HOST = $script:PhoenixHost
         PHOENIX_PORT = "$Port"
         PHOENIX_SURREAL_NAMESPACE = $script:TestStoreNamespace
         PHOENIX_SURREAL_DATABASE = $database
-        PHOENIX_URL = "http://127.0.0.1:$Port"
+        PHOENIX_URL = "http://$($script:PhoenixHost):$Port"
         PHOENIX_SMOKE_KEY = [guid]::NewGuid().ToString('N')
     }
     $saved = @{}
@@ -48,7 +48,7 @@ function New-PhoenixSmokeContext {
         $text = @"
 default_model = "smoke-chat"
 [server]
-bind = "127.0.0.1"
+bind = "$($script:PhoenixHost)"
 port = $Port
 [auth]
 enabled = $($Authentication.IsPresent.ToString().ToLowerInvariant())

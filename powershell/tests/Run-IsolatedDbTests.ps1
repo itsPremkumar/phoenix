@@ -3,13 +3,14 @@
     Runs a DB-backed command against an isolated SurrealDB test store.
 
 .DESCRIPTION
-    Starts (or reuses) a SECOND SurrealDB instance on 127.0.0.1:18000 with its
-    data under %TEMP%\phoenix-test-store, removes age-bounded test_* databases
-    left in the isolated phoenix_test namespace by earlier runs, exports the
-    endpoint variables the tests read, runs -Command, and always tears the
-    store down in a finally block. The production store (config/endpoints.json
-    port, data under %APPDATA%\phoenix\surreal-data) is never a test host and
-    is never stopped.
+    Starts (or reuses) a SECOND SurrealDB instance on the configured test-store
+    endpoint (host from config/endpoints.json, port from PHOENIX_TEST_SURREAL_PORT
+    or config/endpoints.json test_surreal) with its data under %TEMP%\phoenix-test-store,
+    removes age-bounded test_* databases left in the isolated phoenix_test namespace
+    by earlier runs, exports the endpoint variables the tests read, runs -Command, and
+    always tears the store down in a finally block. The production store
+    (config/endpoints.json port, data under %APPDATA%\phoenix\surreal-data) is never
+    a test host and is never stopped.
 
     This wrapper does not take the shared build lock itself: the -Command it
     runs (normally cargo) is responsible for whatever locking it needs.
@@ -20,7 +21,7 @@
 
 .PARAMETER Port
     Test-store port. Defaults to PHOENIX_TEST_SURREAL_PORT, then the
-    test_surreal entry in config/endpoints.json, then 18000.
+    test_surreal entry in config/endpoints.json.
 
 .PARAMETER KeepStore
     Leave a store started by this run alive for a follow-up command. The next

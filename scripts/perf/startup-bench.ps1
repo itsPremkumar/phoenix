@@ -349,7 +349,9 @@ try {
     Write-Step "Starting the isolated SurrealDB test store on port $StorePort"
     $store = Start-TestStore -Port $StorePort
     # Hard guard: the bench must never point Phoenix at the production store.
-    if ($store.Endpoint -match ':8000($|/)' -or $store.Endpoint -match '127\.0\.0\.1:8000') {
+    $configuredSurrealPort = $script:SurrealPort
+    $configuredSurrealHost = [regex]::Escape($script:PhoenixHost)
+    if ($store.Endpoint -match ":$configuredSurrealPort($|/)" -or $store.Endpoint -match "${configuredSurrealHost}:$configuredSurrealPort") {
         throw "the bench must never target the production store"
     }
     Write-Ok "test store: $($store.Endpoint) (started: $($store.Started))"

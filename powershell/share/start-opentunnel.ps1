@@ -14,7 +14,7 @@
     Route name (default: OPENTUNNEL_ROUTE_NAME or 'phoenix'). Use 'random' for random.
 
 .PARAMETER Api
-    OpenTunnel API URL (default: OPENTUNNEL_API or https://opentunnel.xyz).
+    OpenTunnel API URL (default: OPENTUNNEL_API or shared default from opentunnel.defaults.json).
 
 .EXAMPLE
     ./powershell/share/start-opentunnel.ps1
@@ -30,6 +30,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot '..\shared\Phoenix.Config.ps1')
+. (Join-Path $PSScriptRoot 'OpenTunnel.Defaults.ps1')
 
 function Get-OptionalEnv([string]$Name) {
     $v = [Environment]::GetEnvironmentVariable($Name)
@@ -48,6 +49,7 @@ if ([string]::IsNullOrWhiteSpace($LocalHost)) {
 }
 if ([string]::IsNullOrWhiteSpace($RouteName)) { $RouteName = Get-OptionalEnv 'OPENTUNNEL_ROUTE_NAME'; if (-not $RouteName) { $RouteName = 'phoenix' } }
 if ([string]::IsNullOrWhiteSpace($Api)) { $Api = Get-OptionalEnv 'OPENTUNNEL_API' }
+if ([string]::IsNullOrWhiteSpace($Api)) { $Api = $script:OpenTunnelDefaultApi }
 
 $node = try { Get-Command node -ErrorAction Stop } catch { $null }
 if (-not $node) { throw 'Node.js is required for the Windows OpenTunnel SDK helper. Install Node or use cloudflared provider.' }
@@ -83,12 +85,12 @@ if (-not (Test-Path $scriptPath)) { throw "Missing helper script: $scriptPath" }
 $env:PHOENIX_SHARE_PORT = "$Port"
 $env:PHOENIX_SHARE_HOST = $LocalHost
 $env:OPENTUNNEL_ROUTE_NAME = $RouteName
-if ($Api) { $env:OPENTUNNEL_API = $Api } else { [Environment]::SetEnvironmentVariable('OPENTUNNEL_API', $null) }
+$env:OPENTUNNEL_API = $Api
 
 Write-Host "=== OpenTunnel (anomalyco) full setup ===" -ForegroundColor Cyan
 Write-Host "Local target: http://${LocalHost}:$Port"
 Write-Host "Route name:   $RouteName (dynamic; set OPENTUNNEL_ROUTE_NAME or -RouteName)"
-Write-Host "API:          $(if($Api){$Api}else{'https://opentunnel.xyz (default)'})"
+Write-Host "API:          $Api"
 Write-Host "Optional:     set OPENTUNNEL_API for self-hosted server"
 Write-Host ""
 

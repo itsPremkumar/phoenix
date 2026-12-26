@@ -31,12 +31,13 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $PSScriptRoot '../shared/Phoenix.Config.ps1')
 . (Join-Path $PSScriptRoot '../shared/Phoenix.Build.ps1')
 $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR }
     elseif ($env:PHOENIX_TARGET_DIR) { $env:PHOENIX_TARGET_DIR }
     else { Join-Path $repoRoot 'target' }
 $binary = Join-Path $targetDir (Join-Path 'debug' $(if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'phoenix.exe' } else { 'phoenix' }))
-$healthUrl = "http://127.0.0.1:$Port/health"
+$healthUrl = "http://$($script:PhoenixHost):$Port/health"
 
 $ownedGateway = $null
 function Stop-OwnedGateway {
@@ -57,7 +58,7 @@ function Start-OwnedGateway {
     $savedHost = $env:PHOENIX_HOST
     try {
         $env:PHOENIX_PORT = "$Port"
-        $env:PHOENIX_HOST = '127.0.0.1'
+        $env:PHOENIX_HOST = $script:PhoenixHost
         $script:ownedGateway = Start-Process -FilePath $binary -ArgumentList 'serve' -WorkingDirectory $repoRoot -PassThru -WindowStyle Hidden
     } finally {
         $env:PHOENIX_PORT = $savedPort

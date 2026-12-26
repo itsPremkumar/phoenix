@@ -4,8 +4,8 @@
 
 .DESCRIPTION
     Optional helper that exposes the local Phoenix HTTP port through
-    anomalyco/opentunnel (https://opentunnel.xyz). It does not change Phoenix
-    code or runtime behavior; it only runs the external opentunnel CLI.
+    anomalyco/opentunnel. It does not change Phoenix code or runtime behavior;
+    it only runs the external opentunnel CLI.
 
     Everything is configurable via parameters or environment variables.
     Defaults are read from config/endpoints.json (same source as other scripts).
@@ -63,6 +63,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot '..\shared\Phoenix.Config.ps1')
+. (Join-Path $PSScriptRoot 'OpenTunnel.Defaults.ps1')
 
 function Get-OptionalEnv([string]$Name) {
     $v = [Environment]::GetEnvironmentVariable($Name)
