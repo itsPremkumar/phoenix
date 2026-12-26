@@ -38,6 +38,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 Set-Location $root
+. (Join-Path $root 'powershell\shared\Phoenix.Config.ps1')
 
 $node = $null
 try {
@@ -53,8 +54,7 @@ if (-not (Test-Path -LiteralPath $script)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($Endpoint)) {
-    $endpoints = Get-Content -LiteralPath (Join-Path $root 'config/endpoints.json') -Raw | ConvertFrom-Json
-    $Endpoint = "ws://$($endpoints.host):$($endpoints.surreal)"
+    $Endpoint = Get-SurrealUrl
 }
 if ([string]::IsNullOrWhiteSpace($Namespace)) { $Namespace = 'phoenix_test' }
 if ([string]::IsNullOrWhiteSpace($MigrationsDir)) { $MigrationsDir = 'crates/platform/storage/phoenix-storage-schema/migrations' }

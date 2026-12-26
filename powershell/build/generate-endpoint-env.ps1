@@ -21,7 +21,7 @@ $lines = @(
   "VLLM_PORT=$($script:VllmPort)",
   "PEER_HINTS_PORT=$($script:PeerHintsPort)",
   "OTLP_PORT=$($script:OtlpPort)",
-  "PHOENIX_TEST_SURREAL_PORT=$(if ($script:Endpoints.PSObject.Properties['test_surreal']) { [int]$script:Endpoints.test_surreal } else { 18000 })"
+  "PHOENIX_TEST_SURREAL_PORT=$(Get-TestSurrealPort)"
 )
 [System.IO.File]::WriteAllLines($Output, $lines, [System.Text.UTF8Encoding]::new($false))
 Write-Output "Wrote $Output"

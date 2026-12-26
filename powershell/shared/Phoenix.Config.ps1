@@ -119,3 +119,17 @@ function Get-PhoenixStorePassPath {
     }
     return (Join-Path $HOME '.config/phoenix/store.pass')
 }
+
+# Test-only SurrealDB port: env override, then config/endpoints.json, then the
+# canonical default (18000). Kept here so build/test scripts do not duplicate
+# the fallback literal.
+function Get-TestSurrealPort {
+    $configuredPort = [Environment]::GetEnvironmentVariable('PHOENIX_TEST_SURREAL_PORT')
+    if (-not [string]::IsNullOrWhiteSpace($configuredPort)) {
+        return [int]$configuredPort
+    }
+    if ($null -ne $script:Endpoints -and $script:Endpoints.PSObject.Properties['test_surreal']) {
+        return [int]$script:Endpoints.test_surreal
+    }
+    return 18000
+}

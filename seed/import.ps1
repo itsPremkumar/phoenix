@@ -132,11 +132,7 @@ if ($WaitOnly) {
 # Resolve operator-specific locations only when imports are actually needed.
 # Explicit parameters and environment overrides win over the discovered paths.
 if ([string]::IsNullOrWhiteSpace($PassFile)) {
-  if ($env:APPDATA) {
-    $PassFile = Join-Path $env:APPDATA "phoenix\store.pass"
-  } else {
-    $PassFile = Join-Path $HOME ".config\phoenix\store.pass"
-  }
+  $PassFile = Get-PhoenixStorePassPath
 }
 # Resolve the pinned component, never the newest directory or whatever is on
 # PATH: seeds written by a different SurrealDB version may not import cleanly.
