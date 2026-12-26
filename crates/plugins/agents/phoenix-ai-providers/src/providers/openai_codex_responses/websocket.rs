@@ -755,6 +755,7 @@ mod ws_wire_tests {
     }
 
     async fn request_terminal_error(action: MockAction) -> CodexStreamError {
+        phoenix_utils::rustls_provider::ensure_rustls_crypto_provider();
         let url = spawn_ws_mock(action).await;
         let connection = acquire_websocket(&url, &[], None, None)
             .await
@@ -917,6 +918,7 @@ mod ws_wire_tests {
 
     #[tokio::test]
     async fn wss_to_plain_tls_text() {
+        phoenix_utils::rustls_provider::ensure_rustls_crypto_provider();
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("mock bind");
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move {

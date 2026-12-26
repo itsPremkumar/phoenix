@@ -536,7 +536,7 @@ fn login_recovery_merges_the_exact_daemon_error_wording() {
                 Span::raw(crate::osc133::ZONE_END_PREFIX),
                 Span::raw(" "),
                 Span::styled(merged, error_style),
-                Span::raw(" ".repeat(3)),
+                Span::raw(" "),
             ],
         ]
     );
@@ -564,10 +564,7 @@ fn login_recovery_merges_the_exact_daemon_error_wording() {
     assert_eq!(
         flat[1..],
         vec![
-            format!(
-                " Authentication failed for \"phoenix-inference\". Credentials{}",
-                " ".repeat(3)
-            ),
+            " Authentication failed for \"phoenix-inference\". Credentials ".to_string(),
             " may have expired or network is unavailable. · Run /login to".to_string(),
             format!(" update credentials.{}", " ".repeat(40)),
         ]

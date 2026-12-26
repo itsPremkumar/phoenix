@@ -205,9 +205,29 @@ pub fn router_with_extras(
     store: Store,
     config: Config,
     model_router: ModelRouter,
+    tools: ToolRegistry,
+    plugin_statuses: Vec<PluginStatus>,
+    extras: Extras,
+) -> Router {
+    router_with_extras_and_frontend_dir(
+        store,
+        config,
+        model_router,
+        tools,
+        plugin_statuses,
+        extras,
+        None,
+    )
+}
+
+fn router_with_extras_and_frontend_dir(
+    store: Store,
+    config: Config,
+    model_router: ModelRouter,
     mut tools: ToolRegistry,
     plugin_statuses: Vec<PluginStatus>,
     mut extras: Extras,
+    frontend_dir: Option<&std::path::Path>,
 ) -> Router {
     let subagent_batch_recovery_notify = std::sync::Arc::new(tokio::sync::Notify::new());
     let _peer_agent_turn_capacity = config.peer_network.max_agent_turns_in_flight.clamp(1, 64);
@@ -840,8 +860,14 @@ pub fn router_with_extras(
             .layer(auth_middleware.clone()),
     );
     tracing::info!("API startup phase: evolution routes merged");
-    let frontend_dir = frontend_directory();
-    let frontend_path = std::path::Path::new(&frontend_dir);
+    let owned_frontend_dir;
+    let frontend_path = match frontend_dir {
+        Some(path) => path,
+        None => {
+            owned_frontend_dir = frontend_directory();
+            std::path::Path::new(&owned_frontend_dir)
+        }
+    };
     let app = if frontend_path.join("index.html").exists() {
         frontend::attach(app, frontend_path)
     } else {
@@ -1370,13 +1396,13 @@ mod plugin_route_seam_e2e_tests {
 mod fe13_api_fallback_auth_tests {
     use super::*;
     use axum::{http::StatusCode, Router};
-    use std::path::Path;
     use tower::ServiceExt;
 
     const API_TOKEN: &str = "fe13-fallback-token";
 
-    /// Build the router the way the host does: static shell attached AFTER
-    /// the auth layer, so the shell owns the fallback for unknown routes.
+    /// Build the router the way the host does: static shell attached inside
+    /// assembly before the fallback auth guard so unknown `/api/*` paths are
+    /// auth-gated while the shell stays unauthenticated.
     async fn application(auth_enabled: bool, extras: Extras) -> (Router, tempfile::TempDir) {
         let mut config = phoenix_config::Config::default();
         config.auth.enabled = auth_enabled;
@@ -1389,7 +1415,9 @@ mod fe13_api_fallback_auth_tests {
         let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let models = phoenix_models::build_router(&config, None, None).unwrap();
         let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).unwrap();
-        let app = crate::router_with_extras(
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "<html>phoenix shell</html>").unwrap();
+        let app = crate::router_with_extras_and_frontend_dir(
             store,
             config,
             models,
@@ -1401,10 +1429,8 @@ mod fe13_api_fallback_auth_tests {
                 health_repository: Some(repositories.health),
                 ..extras
             },
+            Some(dir.path()),
         );
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("index.html"), "<html>phoenix shell</html>").unwrap();
-        let app = frontend::attach(app, Path::new(dir.path()));
         (app, dir)
     }
 
@@ -7588,8 +7614,7 @@ mod tests {
         // before this subscriber existed; force interest to re-evaluate.
         tracing::callsite::rebuild_interest_cache();
 
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -7711,8 +7736,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_router_is_built_without_a_route_collision() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -7721,8 +7745,7 @@ mod tests {
 
     #[tokio::test]
     async fn auth_probes_answer_without_a_credential() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let mut config = Config::default();
         config.server.api_token = Some(phoenix_security::Secret::new("phoenix-test-token-123456"));
         let models = build_router(&config, None, None).unwrap();
@@ -7761,8 +7784,7 @@ mod tests {
 
     #[tokio::test]
     async fn auth_off_without_a_token_keeps_the_local_operator_principal() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         assert!(config.server.api_token.is_none());
         assert!(!config.auth.enabled);
@@ -7789,8 +7811,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_command_catalog_lists_every_family_and_dispatches_the_new_ones() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let mut config = Config::default();
         config.commands.enabled = true;
         let models = build_router(&config, None, None).unwrap();
@@ -7901,8 +7922,7 @@ mod tests {
 
     #[tokio::test]
     async fn auth_bearer_token_protects_api_and_rejects_invalid_credentials() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let mut config = Config::default();
         config.server.api_token = Some(phoenix_security::Secret::new("phoenix-test-token-123456"));
         let models = build_router(&config, None, None).unwrap();
@@ -8042,8 +8062,7 @@ mod tests {
             identity_repository: Some(identity_repository),
             ..Default::default()
         };
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
         let app = router_with_extras(store, config, models, tools, Vec::new(), extras);
@@ -8501,8 +8520,7 @@ mod tests {
 
     #[tokio::test]
     async fn approval_api_lists_redacted_requests_and_records_operator_decisions() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let thread = ThreadId::new();
         let run = RunId::new();
         store.create_thread(thread, None, None).await.unwrap();
@@ -8623,8 +8641,7 @@ mod tests {
 
     #[tokio::test]
     async fn specialist_catalog_and_task_role_use_allowlisted_focus_profiles() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let goal_id = GoalId::new();
         store
             .insert_goal(&GoalRow {
@@ -8691,8 +8708,7 @@ mod tests {
 
     #[tokio::test]
     async fn swarm_plan_route_persists_bounded_role_tasks_and_dependencies() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let goal_id = GoalId::new();
         store
             .insert_goal(&GoalRow {
@@ -8773,8 +8789,7 @@ mod tests {
 
     #[tokio::test]
     async fn flow_plan_compiles_and_persists_through_existing_goal_plan_gates() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let goal_id = GoalId::new();
         store
             .insert_goal(&GoalRow {
@@ -8921,8 +8936,7 @@ mod tests {
 
     #[tokio::test]
     async fn generated_swarm_plan_uses_model_and_persists_only_validated_dag() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let goal_id = GoalId::new();
         store
             .insert_goal(&GoalRow {
@@ -9040,8 +9054,7 @@ mod tests {
 
     #[tokio::test]
     async fn sse_endpoint_emits_provider_deltas_and_persists_final_turn() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let thread_id = ThreadId::new();
         store.create_thread(thread_id, None, None).await.unwrap();
         let config = Config {
@@ -9845,8 +9858,7 @@ mod tests {
     /// must be exactly one terminal `error` carrying the reason.
     #[tokio::test]
     async fn sse_stream_ends_a_failed_run_with_one_terminal_error_event() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let thread_id = ThreadId::new();
         store.create_thread(thread_id, None, None).await.unwrap();
         let config = Config {
@@ -10104,8 +10116,7 @@ mod tests {
 
     #[tokio::test]
     async fn synchronous_thread_run_honors_a_validated_per_run_model_override() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let thread_id = ThreadId::new();
         store.create_thread(thread_id, None, None).await.unwrap();
         let config = Config {
@@ -10188,8 +10199,7 @@ mod tests {
 
     #[tokio::test]
     async fn streaming_run_route_validates_thread_and_message_before_starting_work() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -10222,8 +10232,7 @@ mod tests {
 
     #[tokio::test]
     async fn plugin_status_endpoint_reports_inventory_and_live_plugin_health() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -10298,7 +10307,7 @@ mod tests {
         assert_eq!(body["health_available"], true);
 
         let no_health_app = router_with_plugin_status(
-            Store::new(&directory.path().join("no-health.db")).unwrap(),
+            isolated_store().await,
             config.clone(),
             build_router(&config, None, None).unwrap(),
             ToolRegistry::new(&[], true, &[]).unwrap(),
@@ -10335,8 +10344,7 @@ mod tests {
 
     #[tokio::test]
     async fn graph_api_uses_the_host_shared_graph_engine() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -10391,8 +10399,7 @@ mod tests {
 
     #[tokio::test]
     async fn memory_api_creates_searches_and_deletes_workspace_memories() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -10452,8 +10459,7 @@ mod tests {
 
     #[tokio::test]
     async fn run_api_lists_active_runs_and_persists_cancel_requests() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let thread_id = ThreadId::new();
         let run_id = RunId::new();
         store.create_thread(thread_id, None, None).await.unwrap();
@@ -10593,8 +10599,7 @@ mod tests {
 
     #[tokio::test]
     async fn child_run_roster_includes_latest_persisted_progress() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let thread_id = ThreadId::new();
         let parent_id = RunId::new();
         let child_id = RunId::new();
@@ -10637,8 +10642,7 @@ mod tests {
 
     #[tokio::test]
     async fn run_event_stream_replays_after_cursor_and_rejects_future_cursor() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let thread_id = ThreadId::new();
         let run_id = RunId::new();
         store.create_thread(thread_id, None, None).await.unwrap();
@@ -10725,8 +10729,7 @@ mod tests {
 
     #[tokio::test]
     async fn run_event_stream_enforces_the_runs_read_policy() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let thread_id = ThreadId::new();
         let run_id = RunId::new();
         store.create_thread(thread_id, None, None).await.unwrap();
@@ -10753,8 +10756,7 @@ mod tests {
 
     #[tokio::test]
     async fn task_cancel_api_enforces_goal_scope_and_reports_actual_state() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -10895,8 +10897,7 @@ mod tests {
 
     #[tokio::test]
     async fn task_review_api_accepts_and_rejects_only_parked_tasks() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -11117,7 +11118,7 @@ mod tests {
     #[tokio::test]
     async fn goal_and_task_api_persists_and_validates_state_changes() {
         let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[PathBuf::from(directory.path())], true, &[]).unwrap();
@@ -11277,8 +11278,7 @@ mod tests {
 
     #[tokio::test]
     async fn usage_and_thread_run_routes_report_persisted_accounting() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -11372,8 +11372,7 @@ mod tests {
 
     #[tokio::test]
     async fn usage_route_reports_unpriced_cost_as_null_with_an_explicit_flag() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -11785,8 +11784,7 @@ mod tests {
 
     #[tokio::test]
     async fn workflow_graph_and_orchestration_telemetry_endpoints_report_persisted_state() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -12030,8 +12028,7 @@ mod tests {
 
     #[tokio::test]
     async fn bot_routes_lifecycle_state_and_kill_switch() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -12368,8 +12365,7 @@ mod tests {
 
     #[tokio::test]
     async fn bot_messaging_routes_deliver_inbox_ack_and_refuse_unknown_recipients() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -12491,8 +12487,7 @@ mod tests {
 
     #[tokio::test]
     async fn swarm_routes_create_start_assign_pause_and_message() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -12790,8 +12785,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_inventory_reports_every_registry_and_never_claims_a_zero_it_did_not_read() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -12839,8 +12833,7 @@ mod tests {
     async fn the_github_webhook_verifies_its_signature_and_narrows_its_events() {
         use hmac::{Hmac, KeyInit, Mac};
         use sha2::Sha256;
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let mut config = Config::default();
         config.webhooks.secret = Some(phoenix_security::Secret::new("shared-secret"));
         config.webhooks.events = vec!["pull_request".to_string()];
@@ -12943,7 +12936,7 @@ mod tests {
     #[tokio::test]
     async fn the_projection_measures_the_plan_and_the_lint_refuses_an_unusable_one() {
         let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[PathBuf::from(directory.path())], true, &[]).unwrap();
@@ -13006,8 +12999,7 @@ mod tests {
 
     #[tokio::test]
     async fn subagent_batches_are_created_observed_and_completed() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -13084,8 +13076,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_war_room_records_contributions_until_the_quorum_is_met() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = isolated_store().await;
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();

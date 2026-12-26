@@ -36,6 +36,7 @@ http = "1"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 
 [dev-dependencies]
+phoenix-utils.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "net", "process", "io-util", "test-util"] }
 sha1 = "0.10"
 tempfile = "3"

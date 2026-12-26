@@ -396,10 +396,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_managed_catalog_shares_mutations_across_service_clones() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Arc::new(
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("experts.db")).unwrap(),
-        );
+        let store = Arc::new(crate::tests::open_isolated_store().await);
         let service = ExpertPanelService::new(store);
         service.initialize(default_panel()).await.unwrap();
         let clone = service.clone();
@@ -426,9 +423,7 @@ mod tests {
 
     #[tokio::test]
     async fn initializing_an_existing_catalog_never_overwrites_operator_edits() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = directory.path().join("expert-restart.db");
-        let store = Arc::new(phoenix_storage_surrealdb::Store::new(&database).unwrap());
+        let store = Arc::new(crate::tests::open_isolated_store().await);
         let first_process = ExpertPanelService::new(store.clone());
         first_process.initialize(default_panel()).await.unwrap();
         first_process
@@ -450,10 +445,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_operator_can_remove_every_expert_without_startup_reseeding_them() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Arc::new(
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("empty.db")).unwrap(),
-        );
+        let store = Arc::new(crate::tests::open_isolated_store().await);
         let service = ExpertPanelService::new(store.clone());
         service.initialize(default_panel()).await.unwrap();
         for expert in service.snapshot().await.unwrap().experts {

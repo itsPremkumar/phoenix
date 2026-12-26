@@ -613,7 +613,12 @@ impl RunRepository for SurrealRunRepository {
         let payload = serde_json::json!({ "note": note }).to_string();
         self.core
             .engine()
-            .transaction(move |transaction| {
+            .transaction_with_retry(move || {
+                let owner = owner.clone();
+                let run_id = run_id.clone();
+                let event_id = event_id.clone();
+                let payload = payload.clone();
+                move |transaction| {
                 Box::pin(async move {
                     let run_record = RecordId::new("run", run_id.clone());
                     let mut run_response = transaction
@@ -696,6 +701,7 @@ impl RunRepository for SurrealRunRepository {
                         .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
                     Ok(true)
                 })
+                }
             })
             .await
             .map_err(storage_error)
@@ -716,7 +722,12 @@ impl RunRepository for SurrealRunRepository {
         let payload = serde_json::json!({"note": note}).to_string();
         self.core
             .engine()
-            .transaction(move |transaction| {
+            .transaction_with_retry(move || {
+                let owner = owner.clone();
+                let run_id = run_id.clone();
+                let event_id = event_id.clone();
+                let payload = payload.clone();
+                move |transaction| {
                 Box::pin(async move {
                     let run_record = RecordId::new("run", run_id.clone());
                     let mut run_response = transaction
@@ -799,6 +810,7 @@ impl RunRepository for SurrealRunRepository {
                         .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
                     Ok(true)
                 })
+                }
             })
             .await
             .map_err(storage_error)

@@ -233,6 +233,17 @@ impl SurrealConversationRepository {
         }
     }
 
+    fn thread_branch_row(row: ThreadBranchRecord) -> ThreadBranchRow {
+        ThreadBranchRow {
+            id: row.record_id,
+            thread_id: Self::record_key(&row.thread_id.key),
+            name: row.name,
+            parent_id: row.parent_id,
+            state: row.state,
+            created_at: row.created_at.to_string(),
+        }
+    }
+
     fn thread_artifact_row(row: ThreadArtifactRecord) -> ThreadArtifactRow {
         ThreadArtifactRow {
             id: row.record_id,
@@ -835,6 +846,31 @@ impl ConversationRepository for SurrealConversationRepository {
             .await
             .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
+    }
+
+    async fn list_thread_branches(&self, id: ThreadId) -> Result<Vec<ThreadBranchRow>> {
+        if self.get_thread(id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "thread",
+                id: id.to_string(),
+            });
+        }
+        let rows: Vec<ThreadBranchRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM thread_branch WHERE owner_id = $owner AND thread_id = $thread ORDER BY created_at ASC;",
+                vec![
+                    ("owner", crate::engine::value(self.owner_id.clone())),
+                    (
+                        "thread",
+                        crate::engine::value(RecordId::new("thread", id.to_string())),
+                    ),
+                ],
+            )
+            .await
+            .map_err(storage_error)?;
+        Ok(rows.into_iter().map(Self::thread_branch_row).collect())
     }
 
     async fn insert_thread_artifact(&self, row: &ThreadArtifactRow) -> Result<()> {

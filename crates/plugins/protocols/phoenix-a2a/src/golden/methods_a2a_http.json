@@ -1,8 +1,8 @@
 {
   "ping": {"result": "pong"},
-  "nope": {"error": {"code": -32601}},
-  "session/load": {"error": {"code": -32000}},
-  "session/prompt": {"error": {"code": -32002}},
-  "terminal/create": {"error": {"code": -32602}},
-  "elicitation/create": {"error": {"code": -32602}}
+  "nope": {"error": {"code": -32601, "message": "`nope` is not a method this agent answers"}},
+  "session/load": {"error": {"code": -32000, "message": "`sessionId` is required"}},
+  "session/prompt": {"error": {"code": -32002, "message": "no session named `nope`"}},
+  "terminal/create": {"error": {"code": -32602, "message": "`terminal/create` is not supported by this agent"}},
+  "elicitation/create": {"error": {"code": -32602, "message": "elicitation is sent by the agent, not requested by the client"}}
 }

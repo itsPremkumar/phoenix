@@ -7551,6 +7551,7 @@ dependencies = [
  "url",
  "uuid",
  "vt100",
+ "winapi-util",
 ]
 
 [[package]]
@@ -7623,6 +7624,7 @@ dependencies = [
  "phoenix-ai-utils",
  "phoenix-provider-types",
  "phoenix-security",
+ "phoenix-utils",
  "rand 0.8.8",
  "regex",
  "reqwest",

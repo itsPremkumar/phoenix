@@ -174,6 +174,10 @@ mod tests {
         ));
         assert!(usage_has_any_field(
             &json!({"totalTokenCount": 0}),
+            GOOGLE_FIELDS
+        ));
+        assert!(usage_has_any_field(
+            &json!({"totalTokens": 0}),
             BEDROCK_FIELDS
         ));
         assert!(usage_has_any_field(

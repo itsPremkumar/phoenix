@@ -1228,8 +1228,9 @@ async fn alpha_company_portfolio_routes_create_and_read_surreal_documents() {
     assert_eq!(indexed["added"], 1);
     assert_eq!(indexed["company"]["projects"].as_array().unwrap().len(), 2);
 
-    // Hiring assigns an existing bot profile; the router's store owns it.
-    legacy_store
+    // Hiring assigns an existing bot profile; the injected bot repository owns it.
+    repositories
+        .bots
         .create_bot(phoenix_storage_surrealdb::BotSpec {
             name: "parity-worker",
             display_name: Some("Parity Worker"),
@@ -1367,6 +1368,25 @@ async fn alpha_company_portfolio_routes_create_and_read_surreal_documents() {
         .unwrap()
         .is_empty());
 
+    repositories
+        .bots
+        .create_bot(phoenix_storage_surrealdb::BotSpec {
+            name: "operations-lead",
+            display_name: Some("Operations Lead"),
+            role: "general",
+            soul: None,
+            model: None,
+            department: Some("Operations"),
+            capabilities: &[],
+            toolsets: &[],
+            skills: &[],
+            budget: None,
+            max_concurrency: 1,
+            metadata: None,
+            actor: "test",
+        })
+        .await
+        .unwrap();
     let (status, hired) = request(
         app.clone(),
         Request::post(format!("/api/companies/{company_id}/employees"))
@@ -1545,11 +1565,16 @@ async fn thread_attachments_feedback_and_agent_inbox_use_surreal_repository() {
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
     let engine = SurrealEngine::open_isolated().await.unwrap();
-    let conversations =
-        SurrealConversationRepository::new(SurrealCoreStore::new(engine), "local-user");
+    let core = SurrealCoreStore::new(engine);
+    let conversations = SurrealConversationRepository::new(core.clone(), "local-user");
+    let runs = SurrealRunRepository::new(core, "local-user");
     let thread_id = phoenix_core::ThreadId::new();
     conversations
         .create_thread(thread_id, Some("surreal extras"), None)
+        .await
+        .unwrap();
+    let run_id = phoenix_core::RunId::new();
+    runs.create_run_with_parent(run_id, thread_id, "surreal extras run", None)
         .await
         .unwrap();
     // The artifact routes resolve the thread through the router's store.
@@ -1565,6 +1590,7 @@ async fn thread_attachments_feedback_and_agent_inbox_use_surreal_repository() {
         Vec::new(),
         phoenix_api::Extras {
             conversation_repository: Some(std::sync::Arc::new(conversations)),
+            run_repository: Some(std::sync::Arc::new(runs)),
             ..Default::default()
         },
     );
@@ -1597,25 +1623,21 @@ async fn thread_attachments_feedback_and_agent_inbox_use_surreal_repository() {
 
     let (status, feedback) = request(
         app.clone(),
-        Request::post(format!(
-            "/api/threads/{thread_id}/runs/external-run/feedback"
-        ))
-        .header("content-type", "application/json")
-        .body(Body::from(
-            json!({"category":"useful","rating":1}).to_string(),
-        ))
-        .unwrap(),
+        Request::post(format!("/api/threads/{thread_id}/runs/{run_id}/feedback"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"category":"useful","rating":1}).to_string(),
+            ))
+            .unwrap(),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{feedback}");
     let feedback_id = feedback["id"].as_str().unwrap();
     let (status, feedback_rows) = request(
         app.clone(),
-        Request::get(format!(
-            "/api/threads/{thread_id}/runs/external-run/feedback"
-        ))
-        .body(Body::empty())
-        .unwrap(),
+        Request::get(format!("/api/threads/{thread_id}/runs/{run_id}/feedback"))
+            .body(Body::empty())
+            .unwrap(),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{feedback_rows}");
@@ -1623,7 +1645,7 @@ async fn thread_attachments_feedback_and_agent_inbox_use_surreal_repository() {
     let (status, _) = request(
         app.clone(),
         Request::delete(format!(
-            "/api/threads/{thread_id}/runs/external-run/feedback/{feedback_id}"
+            "/api/threads/{thread_id}/runs/{run_id}/feedback/{feedback_id}"
         ))
         .body(Body::empty())
         .unwrap(),

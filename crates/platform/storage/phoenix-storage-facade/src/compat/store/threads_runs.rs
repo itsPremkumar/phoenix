@@ -689,9 +689,12 @@ impl Store {
 
     pub async fn list_thread_branches(
         &self,
-        _thread_id: &str,
+        thread_id: &str,
     ) -> phoenix_core::Result<Vec<crate::threads::ThreadBranchRow>> {
-        unavailable("list_thread_branches")
+        self.repositories
+            .conversations
+            .list_thread_branches(parse_key(thread_id)?)
+            .await
     }
 
     pub async fn insert_thread_feedback(

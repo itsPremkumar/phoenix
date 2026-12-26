@@ -67,6 +67,7 @@ pub trait ConversationRepository: Send + Sync {
     ) -> Result<Vec<ThreadHistoryRow>>;
     async fn append_thread_history(&self, row: &ThreadHistoryRow) -> Result<i64>;
     async fn insert_thread_branch(&self, row: &ThreadBranchRow) -> Result<()>;
+    async fn list_thread_branches(&self, id: ThreadId) -> Result<Vec<ThreadBranchRow>>;
     async fn insert_thread_artifact(&self, row: &ThreadArtifactRow) -> Result<()>;
     async fn list_thread_artifacts(
         &self,

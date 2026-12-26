@@ -368,8 +368,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_canonical_plugin_registers_the_real_runner() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let store = crate::tests::open_isolated_store().await;
         let config = phoenix_config::Config::default();
         let registry = phoenix_models::ModelRegistry::build(&config.models, &config.providers);
         let models = phoenix_models::ModelRouter::new(Vec::new(), registry, None, None);

@@ -854,6 +854,15 @@ impl crate::ConversationRepository for Store {
             .insert_thread_branch(row)
             .await
     }
+    async fn list_thread_branches(
+        &self,
+        id: phoenix_core::ThreadId,
+    ) -> phoenix_core::Result<Vec<crate::ThreadBranchRow>> {
+        self.repositories
+            .conversations
+            .list_thread_branches(id)
+            .await
+    }
     async fn insert_thread_artifact(
         &self,
         row: &crate::ThreadArtifactRow,

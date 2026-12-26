@@ -746,6 +746,12 @@ const MIGRATION_FILES: &[MigrationFile] = &[
         content: include_str!("../migrations/0126_bot_learning.surql"),
         kind: MigrationKind::Base,
     },
+    MigrationFile {
+        version: 127,
+        name: "0127_provider_key",
+        content: include_str!("../migrations/0127_provider_key.surql"),
+        kind: MigrationKind::Base,
+    },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -1456,7 +1462,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 263);
+        assert_eq!(migration_statements().len(), 264);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1671,7 +1677,7 @@ mod tests {
             (1..=REBASELINE_MIGRATION_VERSION)
                 .chain([
                     99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114,
-                    115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126
+                    115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127
                 ])
                 .collect::<Vec<_>>()
         );
@@ -1729,11 +1735,11 @@ mod tests {
             3,
             "one group per reissued source group"
         );
-        assert_eq!(latest_base_migration_version(), 126);
+        assert_eq!(latest_base_migration_version(), 127);
         assert_eq!(
             versions.last().copied(),
-            Some(126),
-            "0126 is the highest boot migration; 0117 stays embedded"
+            Some(127),
+            "0127 is the highest boot migration; 0117 stays embedded"
         );
         assert!(
             versions.contains(&99),
@@ -3279,7 +3285,7 @@ mod tests {
         // reviewed exceptions so the exact-count guarantee stays, and require
         // an explicit NONE posture for each: nothing may keep SurrealDB's
         // implicit FULL default.
-        const NOT_RESTATED_BY_0109: [&str; 24] = [
+        const NOT_RESTATED_BY_0109: [&str; 25] = [
             "bot_learning_active",
             "bot_learning_proposal",
             "bot_learning_revision",
@@ -3304,6 +3310,7 @@ mod tests {
             "phoenix_swarm_proposal",
             "phoenix_swarm_schema_version",
             "plan_revision_guard",
+            "provider_key",
         ];
         assert_eq!(
             definitions.len(),

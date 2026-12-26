@@ -537,7 +537,7 @@ async fn existing_bot_profile(state: &AppState, planned: &Planned) -> Result<(),
             false,
         ));
     }
-    match state.store.get_bot_by_name(&handle).await {
+    match state.bots().get_bot_by_name(&handle).await {
         Ok(Some(bot)) if bot.state != "archived" => Ok(()),
         Ok(Some(_)) => Err(hire_outcome(
             &handle,
@@ -672,10 +672,11 @@ async fn hire_into(state: &AppState, doc: &mut CompanyDoc, planned: &Planned) ->
 }
 
 async fn workforce_drift(state: &AppState, doc: &CompanyDoc) -> Result<Value, RouteError> {
+    let bots_repo = state.bots();
     let mut missing_profiles: Vec<String> = Vec::new();
     let mut status_counts = Map::new();
     for employment in &doc.employments {
-        match state.store.get_bot_by_name(&employment.agent_handle).await {
+        match bots_repo.get_bot_by_name(&employment.agent_handle).await {
             Ok(Some(bot)) => {
                 let entry = status_counts
                     .entry(bot.state.clone())
@@ -698,8 +699,7 @@ async fn workforce_drift(state: &AppState, doc: &CompanyDoc) -> Result<Value, Ro
         .iter()
         .map(|employment| employment.agent_handle.trim().to_lowercase())
         .collect();
-    let bots = state
-        .store
+    let bots = bots_repo
         .list_bots(None, None, 500)
         .await
         .map_err(|error| {
@@ -763,7 +763,7 @@ async fn employee_detail(
             format!("'{handle}' is not an employee of this company."),
         ));
     };
-    let profile = match state.store.get_bot_by_name(&employment.agent_handle).await {
+    let profile = match state.bots().get_bot_by_name(&employment.agent_handle).await {
         Ok(bot) => bot.as_ref().map(bot_profile),
         Err(error) => {
             return respond(fail(

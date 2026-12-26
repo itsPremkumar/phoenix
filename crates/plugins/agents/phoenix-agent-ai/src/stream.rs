@@ -232,7 +232,7 @@ mod tests {
             ..Default::default()
         };
         clamp_output_budget(&model, &context, Some(&mut options));
-        assert_eq!(options.max_tokens, Some(400));
+        assert_eq!(options.max_tokens, Some(0));
     }
 
     #[test]

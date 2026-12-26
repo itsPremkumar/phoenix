@@ -114,20 +114,17 @@ pub(crate) fn attach_missing<S: Clone + Send + Sync + 'static>(
         let body = body.clone();
         async move {
             let path = request.uri().path();
-            let mut response = if path == "/api" || path.starts_with("/api/") {
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "{\"error\":\"frontend build missing\"}",
-                )
-                    .into_response()
-            } else {
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-                    body,
-                )
-                    .into_response()
-            };
+            if path == "/api" || path.starts_with("/api/") || path.starts_with("/.well-known/") {
+                return Ok::<Response, std::convert::Infallible>(
+                    StatusCode::NOT_FOUND.into_response(),
+                );
+            }
+            let mut response = (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                body,
+            )
+                .into_response();
             response
                 .headers_mut()
                 .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
@@ -344,11 +341,14 @@ mod tests {
             to_bytes(response.into_body(), 4096).await.unwrap(),
             "native-api"
         );
-        let response = app
-            .oneshot(Request::get("/api/missing").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        for path in ["/api/missing", "/api", "/.well-known/missing"] {
+            let response = app
+                .clone()
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        }
     }
 
     #[test]

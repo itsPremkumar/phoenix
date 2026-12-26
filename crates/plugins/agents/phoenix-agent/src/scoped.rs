@@ -441,7 +441,8 @@ mod tests {
             _spec: &ToolSpec,
         ) -> std::result::Result<(), String> {
             if self.deny
-                || invocation.owner_id.as_deref() != Some("local")
+                || invocation.owner_id.as_deref()
+                    != Some(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
                 || invocation.run_id.is_none()
                 || invocation.thread_id.is_none()
             {

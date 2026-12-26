@@ -444,7 +444,7 @@ pub struct Usage {
     /// Serde defaults this to `false` (unknown / not reported). Only real
     /// provider parsing sites should set it to `true`; synthesized zeros must
     /// never be presented as measurements.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[expect(
         clippy::struct_field_names,
         reason = "public wire type read across the workspace; the rename is tracked as a follow-up"

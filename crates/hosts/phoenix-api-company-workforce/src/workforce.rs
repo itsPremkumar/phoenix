@@ -1093,8 +1093,10 @@ async fn auto_forge_bot(
 
 async fn create_bot(
     State(state): State<AppState>,
+    principal: Principal,
     Json(input): Json<CreateBotRequest>,
 ) -> Response {
+    let owner = crate::memory_owner_for_principal(&principal);
     let request = phoenix_bot::ForgeRequest {
         name: input.name.clone(),
         display_name: input.display_name.clone(),
@@ -1110,7 +1112,7 @@ async fn create_bot(
         max_concurrency: input.max_concurrency,
         metadata: input.metadata.clone(),
     };
-    let result = match state.bot_service().forge(request, ACTOR).await {
+    let result = match state.bot_service_for(&owner).forge(request, ACTOR).await {
         Ok(result) => result,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
     };
@@ -1893,8 +1895,10 @@ async fn bot_inbox(
         Ok(b) => b,
         Err(response) => return response,
     };
+    let owner = crate::memory_owner_for_principal(&principal);
     let rows = match state
         .agent_messages()
+        .scoped_to(&owner)
         .bot_inbox(
             &bot.id,
             query.unread_only.unwrap_or(true),
@@ -1905,7 +1909,12 @@ async fn bot_inbox(
         Ok(rows) => rows,
         Err(error) => return phoenix_error(error),
     };
-    let unread = match state.bots().bot_inbox_unread_count(&bot.id).await {
+    let unread = match state
+        .bots()
+        .scoped_to(&owner)
+        .bot_inbox_unread_count(&bot.id)
+        .await
+    {
         Ok(count) => count,
         Err(error) => return phoenix_error(error),
     };
@@ -1957,7 +1966,9 @@ async fn inbox_message_action(
         Ok(bot) => bot,
         Err(response) => return response,
     };
-    match update_inbox_message(state.agent_messages().as_ref(), &bot, message_id, action).await {
+    let owner = crate::memory_owner_for_principal(principal);
+    let messages = state.agent_messages().scoped_to(&owner);
+    match update_inbox_message(messages.as_ref(), &bot, message_id, action).await {
         Ok(row) => Json(json!({"data": message_json(&row)})).into_response(),
         Err(error) => phoenix_error(error),
     }

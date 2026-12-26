@@ -246,7 +246,7 @@ fn read_incident_log_lines(
 ) -> Option<IncidentLogChunk> {
     let mut file = std::fs::File::open(log_path).ok()?;
     let stats = file.metadata().ok()?;
-    let file_id = file_identity(&stats);
+    let file_id = file_identity(&file, &stats);
     let rotated =
         previous_file_id.is_some_and(|id| file_id.as_deref().is_some_and(|current| current != id));
     let retailed = previous_offset.is_none()
@@ -324,13 +324,23 @@ fn read_incident_log_lines(
 }
 
 #[cfg(unix)]
-fn file_identity(stats: &std::fs::Metadata) -> Option<String> {
+fn file_identity(_file: &std::fs::File, stats: &std::fs::Metadata) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     Some(format!("{}:{}", stats.dev(), stats.ino()))
 }
 
-#[cfg(not(unix))]
-fn file_identity(_stats: &std::fs::Metadata) -> Option<String> {
+#[cfg(windows)]
+fn file_identity(file: &std::fs::File, _stats: &std::fs::Metadata) -> Option<String> {
+    let info = winapi_util::file::information(file).ok()?;
+    Some(format!(
+        "{}:{}",
+        info.volume_serial_number(),
+        info.file_index()
+    ))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn file_identity(_file: &std::fs::File, _stats: &std::fs::Metadata) -> Option<String> {
     None
 }
 
@@ -380,7 +390,10 @@ pub fn refresh_incident_notice_state(
         let chunk_id = chunk.file_id.clone();
         if first_read {
             let rotated = read_incident_log_lines(&rotated_path(log_path), None, None, true);
-            if let Some(rotated) = rotated.filter(|rotated| rotated.file_id != chunk_id) {
+            if let Some(rotated) = rotated.filter(|rotated| match (&rotated.file_id, &chunk_id) {
+                (Some(a), Some(b)) => a != b,
+                _ => true,
+            }) {
                 parsed = parse_windowed_lines(&rotated.lines);
             }
         } else if state
