@@ -18,6 +18,8 @@ const VERSION_CACHE_FILE: &str = "surrealdb-version-cache.json";
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+pub(crate) const DEFAULT_SURREAL_DATA_PATH: &str = "phoenix.surrealdb";
+
 /// SL-12: the managed sidecar owns a PID marker in the canonical state home so
 /// the supervisor can tell a live database from a lock left behind by a forced
 /// kill. The path comes from the supervisor's shared constant; this module is
@@ -295,7 +297,7 @@ pub async fn start(
         .as_deref()
         .filter(|value| !value.trim().is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("phoenix.surrealdb"));
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_SURREAL_DATA_PATH));
     if settings.username.is_some() || settings.password.is_some() {
         return Err("managed local SurrealDB runs unauthenticated on loopback; remove database.surreal credentials or configure database.surreal.endpoint to use an external authenticated server".into());
     }

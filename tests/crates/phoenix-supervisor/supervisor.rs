@@ -7,7 +7,7 @@ use chrono::Utc;
 use phoenix_config::{RestartPolicy, ServiceScope};
 use phoenix_supervisor::journal::{ExitRecord, SupervisorJournal};
 use phoenix_supervisor::logs::RotatingLog;
-use phoenix_supervisor::service::{render, ServiceManager, ServiceSpec};
+use phoenix_supervisor::service::{render, ServiceManager, ServiceSpec, SUPERVISOR_TASK};
 use phoenix_supervisor::state::{InstanceLock, PidRecord, ServicePaths};
 
 fn a_record(at: chrono::DateTime<Utc>, attempt: u32, code: Option<i32>) -> ExitRecord {
@@ -161,7 +161,7 @@ fn a_spec() -> ServiceSpec {
         restart_policy: RestartPolicy::Always,
         restart_seconds: 5,
         user: None,
-        label: "com.phoenix.agent".to_string(),
+        label: SUPERVISOR_TASK.to_string(),
         log_dir: Some(PathBuf::from("/var/log/phoenix")),
         launcher: None,
     }
@@ -198,7 +198,7 @@ fn a_launchd_plist_is_well_formed() {
     assert!(registration.contents.starts_with("<?xml version=\"1.0\""));
     assert!(registration.contents.contains("<key>KeepAlive</key>"));
     assert!(registration.contents.contains("<key>RunAtLoad</key>"));
-    assert!(registration.contents.contains("com.phoenix.agent"));
+    assert!(registration.contents.contains(SUPERVISOR_TASK));
     assert!(registration.contents.contains("</plist>"));
 }
 

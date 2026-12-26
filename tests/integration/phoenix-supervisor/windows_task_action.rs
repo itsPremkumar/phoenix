@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use phoenix_config::RestartPolicy;
-use phoenix_supervisor::service::{windows_task_command, windows_task_launcher, ServiceSpec};
+use phoenix_supervisor::service::{
+    windows_task_command, windows_task_launcher, ServiceSpec, WINDOWS_WATCHDOG_TASK,
+};
 
 fn enabled() -> bool {
     std::env::var("PHOENIX_SCHEDULED_TASK_TESTS")
@@ -162,7 +164,7 @@ fn the_launcher_carries_the_workspace_and_the_configuration() {
         restart_policy: RestartPolicy::Always,
         restart_seconds: 5,
         user: None,
-        label: "com.phoenix.watchdog".to_string(),
+        label: WINDOWS_WATCHDOG_TASK.to_string(),
         log_dir: None,
         launcher: Some(PathBuf::from(r"C:\phoenix\service\launcher.cmd")),
     };

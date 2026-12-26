@@ -25,6 +25,7 @@ pub mod live_frame;
 #[cfg(feature = "live-websocket")]
 pub mod live_transport_websocket;
 pub mod live_voice_provider;
+pub mod llama_cpp_omni;
 pub mod ollama;
 pub mod openai;
 pub mod openai_compatible;

@@ -9,6 +9,7 @@ use crate::server::service::service_paths;
 pub(crate) const STORE_TASK: &str = "com.phoenix.store";
 
 const SERVER_PASSWORD_VARIABLE: &str = "SURREAL_PASS";
+const STORE_DATA_DIR_NAME: &str = "surreal-data";
 
 /// How many SurrealDB runs the launcher allows before it exits non-zero.
 /// The cap keeps a permanently broken store surfacing as a failed task
@@ -20,6 +21,10 @@ const STORE_RESTART_ATTEMPTS: u32 = 5;
 /// is the console-safe sleep: unlike `timeout`, it does not need a console,
 /// so it also works when the task runs without one.
 const STORE_RESTART_DELAY_SECONDS: u32 = 2;
+
+/// How long a store health probe waits for each HTTP request before treating
+/// the store as unhealthy.
+const STORE_HEALTH_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PasswordSource {
@@ -222,7 +227,7 @@ impl StoreServer {
     }
     pub(crate) async fn is_healthy(&self) -> bool {
         let Ok(client) = reqwest::Client::builder()
-            .timeout(Duration::from_secs(3))
+            .timeout(STORE_HEALTH_PROBE_TIMEOUT)
             .build()
         else {
             return false;
@@ -567,7 +572,10 @@ fn loopback_bind(endpoint: &str) -> Option<String> {
     if !is_loopback {
         return None;
     }
-    Some(format!("{host}:{}", port.unwrap_or(8000)))
+    Some(format!(
+        "{host}:{}",
+        port.unwrap_or(phoenix_config::ports::surreal_port())
+    ))
 }
 
 fn appdata_dir() -> Option<PathBuf> {
@@ -590,12 +598,12 @@ fn managed_data_path(
         return Some(existing);
     }
     if let Some(existing) = appdata
-        .map(|base| base.join("phoenix").join("surreal-data"))
+        .map(|base| base.join("phoenix").join(STORE_DATA_DIR_NAME))
         .filter(|candidate| candidate.is_dir())
     {
         return Some(existing);
     }
-    let home_data = home.join("surreal-data");
+    let home_data = home.join(STORE_DATA_DIR_NAME);
     home_data.is_dir().then_some(home_data)
 }
 
@@ -1051,7 +1059,44 @@ mod tests {
     }
 
     #[test]
-    fn stale_versioned_component_path_resolves_to_installed_pinned_binary(
+    fn resolve_versioned_store_program_keeps_non_component_path_unchanged(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let custom = dir.path().join("custom").join("surreal-db.exe");
+        std::fs::create_dir_all(custom.parent().ok_or("custom path should have a parent")?)?;
+        std::fs::write(&custom, b"custom")?;
+
+        let resolved = resolve_versioned_store_program(custom.clone())?;
+        assert_eq!(resolved, custom);
+        Ok(())
+    }
+
+    #[test]
+    fn resolve_versioned_store_program_keeps_pinned_component_path_unchanged(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let pinned = phoenix_config::versions::surrealdb_version();
+        let pinned_bin = dir
+            .path()
+            .join(".surrealdb")
+            .join("components")
+            .join("db")
+            .join(pinned)
+            .join("surreal-db.exe");
+        std::fs::create_dir_all(
+            pinned_bin
+                .parent()
+                .ok_or("pinned path should have a parent")?,
+        )?;
+        std::fs::write(&pinned_bin, b"pinned")?;
+
+        let resolved = resolve_versioned_store_program(pinned_bin.clone())?;
+        assert_eq!(resolved, pinned_bin);
+        Ok(())
+    }
+
+    #[test]
+    fn resolve_versioned_store_program_resolves_stale_component_path_to_pinned(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let pinned = phoenix_config::versions::surrealdb_version();
@@ -1067,12 +1112,6 @@ mod tests {
 
         let resolved = resolve_versioned_store_program(stale_bin)?;
         assert_eq!(resolved, pinned_bin);
-
-        let unchanged = resolve_versioned_store_program(pinned_bin.clone())?;
-        assert_eq!(unchanged, pinned_bin);
-
-        let custom = dir.path().join("custom").join("surreal-db.exe");
-        assert_eq!(resolve_versioned_store_program(custom.clone())?, custom);
         Ok(())
     }
 

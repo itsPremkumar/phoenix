@@ -1293,7 +1293,7 @@ mod tests {
         config.providers.push(phoenix_config::ProviderConfig {
             id: "local-ollama".into(),
             kind: phoenix_core::ProviderKind::Ollama,
-            base_url: "http://127.0.0.1:11434".into(),
+            base_url: phoenix_config::ports::ollama_base_url(),
             ..phoenix_config::ProviderConfig::default()
         });
         config

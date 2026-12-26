@@ -7741,6 +7741,7 @@ dependencies = [
  "phoenix-skills",
  "phoenix-storage-surrealdb",
  "phoenix-superagent",
+ "phoenix-surreal-engine",
  "phoenix-swarm",
  "phoenix-tools",
  "phoenix-vitals",

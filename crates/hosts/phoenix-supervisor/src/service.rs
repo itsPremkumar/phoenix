@@ -329,6 +329,7 @@ fn cmd_literal(value: &str) -> String {
     value.replace('%', "%%")
 }
 
+pub const SUPERVISOR_TASK: &str = "com.phoenix.agent";
 pub const WINDOWS_WATCHDOG_TASK: &str = "com.phoenix.watchdog";
 
 /// PowerShell that makes a Task Scheduler registration durable for an
@@ -514,7 +515,7 @@ mod tests {
 
     #[test]
     fn the_windows_task_runs_one_launcher_script() {
-        let command = windows_task_command(&spec(vec!["service", "run"], "com.phoenix.agent"));
+        let command = windows_task_command(&spec(vec!["service", "run"], SUPERVISOR_TASK));
         assert_eq!(
             command, r#"cmd /d /c "C:\phoenix\service\launcher.cmd""#,
             "the action must be a single path Task Scheduler can store"
@@ -523,7 +524,7 @@ mod tests {
 
     #[test]
     fn the_launcher_pins_the_workspace_and_config() {
-        let launcher = windows_task_launcher(&spec(vec!["service", "run"], "com.phoenix.agent"));
+        let launcher = windows_task_launcher(&spec(vec!["service", "run"], SUPERVISOR_TASK));
         assert!(
             launcher.contains("set \"PHOENIX_CONFIG=C:\\phoenix\\phoenix.toml\""),
             "the config path must be set by the launcher: {launcher}"
@@ -540,7 +541,7 @@ mod tests {
 
     #[test]
     fn a_launcher_without_a_launcher_runs_the_program_directly() {
-        let mut plain = spec(vec!["service", "run"], "com.phoenix.agent");
+        let mut plain = spec(vec!["service", "run"], SUPERVISOR_TASK);
         plain.launcher = None;
         assert_eq!(
             windows_task_command(&plain),
@@ -550,8 +551,7 @@ mod tests {
 
     #[test]
     fn the_user_task_states_its_interactive_logon_prerequisite() {
-        let registration =
-            render_task_scheduler(&spec(vec!["service", "run"], "com.phoenix.agent"));
+        let registration = render_task_scheduler(&spec(vec!["service", "run"], SUPERVISOR_TASK));
         assert!(
             registration.contents.contains("ONLOGON"),
             "the user task still uses ONLOGON: {}",
@@ -566,7 +566,7 @@ mod tests {
 
     #[test]
     fn the_system_scope_renders_a_session_zero_onstart_task() {
-        let mut system = spec(vec!["service", "run"], "com.phoenix.agent");
+        let mut system = spec(vec!["service", "run"], SUPERVISOR_TASK);
         system.scope = ServiceScope::System;
         let registration = render(ServiceManager::WindowsOnStartTask, &system);
         assert_eq!(registration.manager, ServiceManager::WindowsOnStartTask);
@@ -586,8 +586,8 @@ mod tests {
 
     #[test]
     fn the_durable_settings_script_unlimits_the_named_task() {
-        let script = durable_task_settings_script("com.phoenix.agent");
-        assert!(script.contains("com.phoenix.agent"));
+        let script = durable_task_settings_script(SUPERVISOR_TASK);
+        assert!(script.contains(SUPERVISOR_TASK));
         assert!(script.contains("ExecutionTimeLimit = 'PT0S'"));
         assert!(script.contains("StartWhenAvailable = $true"));
         assert!(

@@ -520,8 +520,12 @@ async fn verify(candidate: &Candidate) -> Result<()> {
     let config = build_config(candidate)?;
     let router = phoenix_models::build_router(&config, None, None)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    let model_id = config
+        .default_model
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("onboard config is missing default_model"))?;
     let mut request = phoenix_models::ChatRequest::new(
-        "default-chat",
+        model_id,
         vec![Message::user("Reply with the single word: ready")],
     );
     request.max_tokens = Some(16);

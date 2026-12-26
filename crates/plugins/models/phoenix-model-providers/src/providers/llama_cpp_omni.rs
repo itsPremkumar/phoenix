@@ -191,7 +191,10 @@ impl LlamaCppOmniProvider {
         if let Some(cost) = get_cost(usage_json) {
             usage = usage.with_cost(cost, CostSource::ProviderReported);
         }
-        let _ = log;
+        let logged_message = serde_json::to_value(&message).map_err(|e| {
+            ProviderError::ExecutionError(format!("Failed to serialize ASR response for log: {e}"))
+        })?;
+        log.write(&logged_message, Some(&usage.usage))?;
 
         Ok(message.as_concat_text())
     }

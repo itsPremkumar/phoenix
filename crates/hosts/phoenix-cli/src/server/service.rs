@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cli::{ServiceArgs, ServiceSubcommand};
 
-pub(crate) const SUPERVISOR_TASK: &str = "com.phoenix.agent";
+pub(crate) const SUPERVISOR_TASK: &str = phoenix_supervisor::service::SUPERVISOR_TASK;
 
 /// SL-11: explicit escape hatch for a single command when `service.enabled`
 /// is false. There is no CLI flag in `ServiceArgs`, so the override is an
@@ -42,7 +42,7 @@ fn activation_allowed(config: &Config, command: &str) -> bool {
         return true;
     }
     eprintln!(
-        "service.enabled is false in phoenix.toml; `phoenix service {command}` is disabled; set service.enabled=true (and service.autostart=true) to enable the always-on service, or run `PHOENIX_SERVICE_FORCE=1 phoenix service {command}` to override this once"
+        "service.enabled is false in phoenix.toml; `phoenix service {command}` is disabled; set service.enabled=true (and service.autostart=true) to enable the always-on service, or run `{SERVICE_FORCE_ENV}=1 phoenix service {command}` to override this once"
     );
     false
 }
@@ -168,7 +168,7 @@ fn supervisor_config(config: &Config, program: PathBuf) -> SupervisorConfig {
                 None => {
                     let trimmed = config.service.store.path.trim();
                     PathBuf::from(if trimmed.is_empty() {
-                        "phoenix.surrealdb"
+                        crate::server::surreal_sidecar::DEFAULT_SURREAL_DATA_PATH
                     } else {
                         trimmed
                     })
@@ -427,7 +427,7 @@ fn persisted_system(config: &Config, paths: &ServicePaths) -> bool {
 }
 
 /// A supervisor still running from a service home other than the one being
-/// installed. Windows has a single `com.phoenix.agent` task name, but the tray
+/// installed. Windows has a single `SUPERVISOR_TASK` task name, but the tray
 /// fallback can start a supervisor from the per-user home beside a SYSTEM one;
 /// activating an install while that process lives leaves two servers fighting
 /// for the same port.
@@ -1189,10 +1189,9 @@ async fn status(json: bool) -> Result<i32> {
         }
     }
     if !config.service.enabled {
-        report.notes.push(
-            "service.enabled is false; the watchdog stands down and install/start/ensure are disabled (override one command with PHOENIX_SERVICE_FORCE=1); stop/status/logs/health remain available"
-                .to_string(),
-        );
+        report.notes.push(format!(
+            "service.enabled is false; the watchdog stands down and install/start/ensure are disabled (override one command with {SERVICE_FORCE_ENV}=1); stop/status/logs/health remain available"
+        ));
     }
     match health_probe(&config) {
         Ok(probe) => report.health = Some(probe.probe().await),
@@ -1811,7 +1810,7 @@ fn stop_registration(registration: &Registration) -> Result<()> {
     match registration.manager {
         ServiceManager::SystemdUser => run_tool("systemctl", &["--user", "stop", "phoenix"]),
         ServiceManager::SystemdSystem => run_tool("systemctl", &["stop", "phoenix"]),
-        ServiceManager::Launchd => run_tool("launchctl", &["stop", "com.phoenix.agent"]),
+        ServiceManager::Launchd => run_tool("launchctl", &["stop", SUPERVISOR_TASK]),
         ServiceManager::WindowsTaskScheduler | ServiceManager::WindowsOnStartTask => {
             run_tool("schtasks", &["/End", "/TN", SUPERVISOR_TASK])
         }
