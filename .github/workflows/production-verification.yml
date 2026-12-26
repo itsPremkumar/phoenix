@@ -208,6 +208,7 @@ jobs:
           $listener.Start()
           $port = $listener.LocalEndpoint.Port
           $listener.Stop()
+          $httpEndpoint = "http://127.0.0.1:$port"
           $saved = @{ SURREAL_USER = $env:SURREAL_USER; SURREAL_PASS = $env:SURREAL_PASS }
           $process = $null
           try {
@@ -227,12 +228,12 @@ jobs:
             $deadline = (Get-Date).AddSeconds(90)
             $ready = $false
             while ((Get-Date) -lt $deadline) {
-              & $exe @prefix is-ready --endpoint "http://127.0.0.1:$port" 2>$null | Out-Null
+              & $exe @prefix is-ready --endpoint $httpEndpoint 2>$null | Out-Null
               if ($LASTEXITCODE -eq 0) { $ready = $true; break }
               Start-Sleep -Seconds 1
             }
-            if (-not $ready) { throw "SurrealDB $version did not become ready on 127.0.0.1:$port; see $work/stderr.log" }
-            Write-Host "SurrealDB $version is ready on 127.0.0.1:$port"
+            if (-not $ready) { throw "SurrealDB $version did not become ready on $httpEndpoint; see $work/stderr.log" }
+            Write-Host "SurrealDB $version is ready on $httpEndpoint"
           }
           finally {
             if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
@@ -266,6 +267,8 @@ jobs:
           $listener.Start()
           $port = $listener.LocalEndpoint.Port
           $listener.Stop()
+          $httpEndpoint = "http://127.0.0.1:$port"
+          $wsEndpoint = "ws://127.0.0.1:$port"
           $process = $null
           $exitCode = 1
           try {
@@ -275,13 +278,13 @@ jobs:
             $deadline = (Get-Date).AddSeconds(90)
             $ready = $false
             while ((Get-Date) -lt $deadline) {
-              & $exe @prefix is-ready --endpoint "http://127.0.0.1:$port" 2>$null | Out-Null
+              & $exe @prefix is-ready --endpoint $httpEndpoint 2>$null | Out-Null
               if ($LASTEXITCODE -eq 0) { $ready = $true; break }
               Start-Sleep -Seconds 1
             }
-            if (-not $ready) { throw "SurrealDB $version did not become ready on 127.0.0.1:$port; see $work/stderr.log" }
-            $env:PHOENIX_SURREAL_ENDPOINT = "ws://127.0.0.1:$port"
-            $env:PHOENIX_TEST_SURREAL_ENDPOINT = $env:PHOENIX_SURREAL_ENDPOINT
+            if (-not $ready) { throw "SurrealDB $version did not become ready on $httpEndpoint; see $work/stderr.log" }
+            $env:PHOENIX_SURREAL_ENDPOINT = $wsEndpoint
+            $env:PHOENIX_TEST_SURREAL_ENDPOINT = $wsEndpoint
             cargo nextest run --profile ci --workspace --locked -j 1
             $exitCode = [int]$LASTEXITCODE
           }
@@ -486,8 +489,8 @@ jobs:
         env:
           PHOENIX_API_KEY: validation-only
           PHOENIX_SURREAL_ENDPOINT: ${{ steps.versions.outputs.surreal_endpoint }}
-          PHOENIX_SURREAL_USERNAME: root
-          PHOENIX_SURREAL_PASSWORD: root
+          PHOENIX_SURREAL_USERNAME: ci-validation
+          PHOENIX_SURREAL_PASSWORD: ci-validation
           BUN_VERSION: ${{ steps.versions.outputs.bun }}
           RUST_VERSION: ${{ steps.versions.outputs.rust }}
           PHOENIX_PORT: ${{ steps.versions.outputs.phoenix_port }}

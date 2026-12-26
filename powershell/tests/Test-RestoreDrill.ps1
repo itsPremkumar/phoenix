@@ -61,7 +61,7 @@ function Assert-DrillPort {
     if ($Candidate -lt 1 -or $Candidate -gt 65535) {
         throw "The $Role port must be in 1..65535, got $Candidate."
     }
-    if ($Candidate -eq 8000 -or $Candidate -eq $script:SurrealPort) {
+    if ($Candidate -eq $script:SurrealPort) {
         throw "The $Role port ($Candidate) is the production SurrealDB port; the restore drill never touches it."
     }
 }

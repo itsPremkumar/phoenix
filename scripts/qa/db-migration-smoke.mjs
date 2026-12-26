@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /**
  * SurrealDB migration integrity gate.
  *
@@ -59,8 +59,8 @@ export function parseArgs(argv) {
   const args = {
     mode: "lint",
     endpoint: DEFAULT_ENDPOINT,
-    username: process.env.PHOENIX_SURREAL_USER ?? process.env.PHOENIX_SURREAL_USERNAME ?? "root",
-    password: process.env.PHOENIX_SURREAL_PASS ?? process.env.PHOENIX_SURREAL_PASSWORD ?? "root",
+    username: process.env.PHOENIX_SURREAL_USER ?? process.env.PHOENIX_SURREAL_USERNAME ?? "",
+    password: process.env.PHOENIX_SURREAL_PASS ?? process.env.PHOENIX_SURREAL_PASSWORD ?? "",
     namespace: DEFAULT_NS,
     database: randomIdent("mig_smoke"),
     migrationsDir: DEFAULT_MIGRATIONS_DIR,
@@ -324,6 +324,11 @@ async function runCommandSmoke({ command, endpoint, ns, db, username, password }
 
 async function smoke(args) {
   const { endpoint, username, password, namespace, database, migrationsDir, command, timeoutMs, dryRun, noCleanup } = args;
+  if (!username || !password) {
+    throw new Error(
+      "Smoke mode requires explicit credentials. Pass --username/--password or set PHOENIX_SURREAL_USER/PHOENIX_SURREAL_PASS (or PHOENIX_SURREAL_USERNAME/PASSWORD).",
+    );
+  }
   const httpEndpoint = toHttpEndpoint(endpoint);
   console.log(`DB migration smoke`);
   console.log(`  endpoint:  ${endpoint} (${httpEndpoint})`);
@@ -403,8 +408,8 @@ Modes:
 
 Options:
   --endpoint <url>       SurrealDB endpoint (default: env PHOENIX_SURREAL_ENDPOINT or config/endpoints.json)
-  --username <name>      DB username (default: env PHOENIX_SURREAL_USER/USERNAME or root)
-  --password <pass>      DB password (default: env PHOENIX_SURREAL_PASS/PASSWORD or root)
+  --username <name>      DB username (required for --smoke; default: env PHOENIX_SURREAL_USER/USERNAME)
+  --password <pass>      DB password (required for --smoke; default: env PHOENIX_SURREAL_PASS/PASSWORD)
   --namespace <ns>       Namespace (default: env PHOENIX_SURREAL_NAMESPACE or phoenix_test)
   --database <db>        Database (default: random isolated name)
   --migrations-dir <dir> Migration .surql directory

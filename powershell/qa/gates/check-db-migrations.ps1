@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
 Runs the SurrealDB migration integrity gate (lint and/or smoke).
 
@@ -56,10 +56,12 @@ if ([string]::IsNullOrWhiteSpace($Endpoint)) {
     $endpoints = Get-Content -LiteralPath (Join-Path $root 'config/endpoints.json') -Raw | ConvertFrom-Json
     $Endpoint = "ws://$($endpoints.host):$($endpoints.surreal)"
 }
-if ([string]::IsNullOrWhiteSpace($Username)) { $Username = 'root' }
-if ([string]::IsNullOrWhiteSpace($SurrealSecret)) { $SurrealSecret = 'root' }
 if ([string]::IsNullOrWhiteSpace($Namespace)) { $Namespace = 'phoenix_test' }
 if ([string]::IsNullOrWhiteSpace($MigrationsDir)) { $MigrationsDir = 'crates/platform/storage/phoenix-storage-schema/migrations' }
+
+if ($Mode -eq 'smoke' -and ([string]::IsNullOrWhiteSpace($Username) -or [string]::IsNullOrWhiteSpace($SurrealSecret))) {
+    throw "Smoke mode requires explicit credentials. Pass -Username/-SurrealSecret or set PHOENIX_SURREAL_USER/PHOENIX_SURREAL_PASS (or PHOENIX_SURREAL_USERNAME/PASSWORD)."
+}
 
 $argsList = @($script, "--$Mode", '--endpoint', $Endpoint, '--username', $Username, '--password', $SurrealSecret, '--namespace', $Namespace, '--migrations-dir', $MigrationsDir)
 if (-not [string]::IsNullOrWhiteSpace($Database)) { $argsList += @('--database', $Database) }
