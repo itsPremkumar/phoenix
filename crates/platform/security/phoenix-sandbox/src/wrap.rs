@@ -2,7 +2,9 @@ use std::path::PathBuf;
 
 use crate::policy::SandboxPolicy;
 use crate::proxy::env::proxy_env;
-use crate::{SandboxError, SANDBOX_POLICY_ENV};
+use crate::SandboxError;
+#[cfg(windows)]
+use crate::SANDBOX_POLICY_ENV;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxCommand {
@@ -36,10 +38,11 @@ pub fn wrap_command(
             "the policy grants full access; there is nothing to contain".into(),
         ));
     }
-    let mut env = proxy_environment(policy);
+    let env = proxy_environment(policy);
 
     #[cfg(windows)]
     {
+        let mut env = env;
         if !policy.network_access {
             return Err(SandboxError::Unenforceable(
                 "the Windows restricted-token sandbox cannot enforce deny-network or proxy-only policies; refusing to run without the requested network boundary".into(),

@@ -478,8 +478,8 @@ jobs:
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
             {
               echo '### Linux Container & Binary Footprint'
-              printf -- '- **Binary (`/usr/local/bin/phoenix`)**: **%s MiB** (%s bytes)\n' "${bin_mib}" "${bin_bytes}"
-              printf -- '- **Container Image (`phoenix:verification`)**: **%s MiB** (%s bytes)\n' "${img_mib}" "${img_bytes}"
+              printf -- "- **Binary (\`/usr/local/bin/phoenix\`)**: **%s MiB** (%s bytes)\n" "${bin_mib}" "${bin_bytes}"
+              printf -- "- **Container Image (\`phoenix:verification\`)**: **%s MiB** (%s bytes)\n" "${img_mib}" "${img_bytes}"
             } >> "${GITHUB_STEP_SUMMARY}"
           fi
       - name: Validate the compose profile
