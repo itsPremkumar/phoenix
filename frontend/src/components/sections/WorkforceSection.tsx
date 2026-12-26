@@ -8,7 +8,7 @@ import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "
 import { errMsg } from "@/lib/http";
 import { optStr } from "@/lib/api-envelope";
 import { useAsyncRead } from "@/lib/use-async-read";
-import { ollamaOriginUrl } from "@/lib/phoenix/endpoints";
+import { endpoints, ollamaOriginUrl } from "@/lib/phoenix/endpoints";
 import { absoluteStamp, relTime } from "@/lib/time";
 import { listProjects } from "@/lib/projects";
 import {
@@ -783,7 +783,7 @@ function WarRoomTab(props: {
   const handleProbeCanary = async () => {
     setCanaryBusy(true);
     try {
-      const res = await probeCanary(selectedProject, 3000, false);
+      const res = await probeCanary(selectedProject, endpoints.dev_ui, false);
       setApprovalNotice(`Canary probe completed: ${res.status.toUpperCase()} (Latency: ${res.latency_ms}ms)`);
       warRoom.reload();
     } catch (e) {

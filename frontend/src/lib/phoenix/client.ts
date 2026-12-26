@@ -8,7 +8,7 @@
  * invents data; it is the same code path, just invoked from the client.
  */
 import { relay } from "./proxy";
-import { apiUrl } from "../api-client";
+import { apiUrl, GATEWAY_BASE } from "../api-client";
 import { debugLog } from "../debug-log";
 import { REQUEST_ID_FALLBACK_HEADER, REQUEST_ID_HEADER } from "./http-headers";
 
@@ -86,8 +86,8 @@ function recordApiFailure(level: "warn" | "error", summary: ApiFailureSummary): 
 export async function phoenixFetch(path: string, init: RequestInit = {}): Promise<Response> {
   // The envelope is never fetched. Validate/normalize the UI path, then pass
   // only the part below /api to the rule table; the backend adds /api once.
-  const url = new URL(apiUrl(path, "http://phoenix-relay.local/api"));
-  const runtimePath = url.pathname.slice("/api".length) || "/";
+  const url = new URL(apiUrl(path, `http://phoenix-relay.local${GATEWAY_BASE}`));
+  const runtimePath = url.pathname.slice(GATEWAY_BASE.length) || "/";
   const method = (init.method || "GET").toUpperCase();
   const request = new Request(url, {
     ...init,

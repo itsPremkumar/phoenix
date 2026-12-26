@@ -886,6 +886,9 @@ mod tests {
     use std::sync::{Arc, Barrier, Mutex};
     use std::time::{Duration, Instant};
 
+    const TEST_ENDPOINT_V4: &str = "127.0.0.1:8181";
+    const TEST_ENDPOINT_V6: &str = "[::1]:8181";
+
     struct TestDirectory(PathBuf);
 
     impl TestDirectory {
@@ -917,11 +920,14 @@ mod tests {
 
     #[test]
     fn runtime_endpoint_brackets_ipv6_hosts() {
-        assert_eq!(super::format_runtime_addr("::1", 8_181), "[::1]:8181");
-        assert_eq!(super::format_runtime_addr("[::1]", 8_181), "[::1]:8181");
+        assert_eq!(super::format_runtime_addr("::1", 8_181), TEST_ENDPOINT_V6);
+        assert_eq!(
+            super::format_runtime_addr("[::1]", 8_181),
+            TEST_ENDPOINT_V6
+        );
         assert_eq!(
             super::format_runtime_addr("127.0.0.1", 8_181),
-            "127.0.0.1:8181"
+            TEST_ENDPOINT_V4
         );
     }
 
@@ -1031,7 +1037,7 @@ mod tests {
                 .join()
                 .map_err(|_| std::io::Error::other("a gateway reservation worker panicked"))?;
             let token = result
-                .map_err(|failure| std::io::Error::other(failure.describe("127.0.0.1:8181")))?;
+                .map_err(|failure| std::io::Error::other(failure.describe(TEST_ENDPOINT_V4)))?;
             if let Some(token) = token {
                 tokens.push(token);
             }
@@ -1043,7 +1049,7 @@ mod tests {
             .ok_or_else(|| std::io::Error::other("the startup token was not retained"))?;
         release_start(&state, &first_token);
         let replacement = reserve_start(&state)
-            .map_err(|failure| std::io::Error::other(failure.describe("127.0.0.1:8181")))?
+            .map_err(|failure| std::io::Error::other(failure.describe(TEST_ENDPOINT_V4)))?
             .ok_or_else(|| std::io::Error::other("the released startup slot stayed occupied"))?;
         assert!(!Arc::ptr_eq(&first_token, &replacement));
         release_start(&state, &replacement);
@@ -1055,13 +1061,13 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let state = Arc::new(Mutex::new(ManagedGateway::None));
         let old_token = reserve_start(&state)
-            .map_err(|failure| std::io::Error::other(failure.describe("127.0.0.1:8181")))?
+            .map_err(|failure| std::io::Error::other(failure.describe(TEST_ENDPOINT_V4)))?
             .ok_or_else(|| std::io::Error::other("startup was not reserved"))?;
         assert_eq!(restart_backend(&state), ShutdownOutcome::Nothing);
         assert!(!startup_is_current(&state, &old_token));
 
         let new_token = reserve_start(&state)
-            .map_err(|failure| std::io::Error::other(failure.describe("127.0.0.1:8181")))?
+            .map_err(|failure| std::io::Error::other(failure.describe(TEST_ENDPOINT_V4)))?
             .ok_or_else(|| std::io::Error::other("new startup was not reserved"))?;
         assert!(!record_adopted(&state, &old_token));
         release_start(&state, &old_token);

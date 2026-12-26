@@ -19,8 +19,10 @@
 //    check are server verdicts; a client-side guess would let the UI promise a
 //    connection the Gateway then refuses.
 
+import { INVITE_URI_SCHEME } from "./generated/protocol";
+
 const INVITE_VERSION = "1";
-export const INVITE_PREFIX = "alpha://connect";
+export const INVITE_PREFIX = INVITE_URI_SCHEME;
 export const CLOCK_SKEW_TOLERANCE_SECONDS = 300;
 
 export interface ParsedInvite {

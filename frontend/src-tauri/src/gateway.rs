@@ -647,17 +647,19 @@ mod tests {
     use std::net::{TcpListener, TcpStream};
     use std::time::Duration;
 
+    const TEST_ENDPOINT: &str = "127.0.0.1:8181";
+
     fn expected() -> ExpectedIdentity {
         ExpectedIdentity {
             version: env!("CARGO_PKG_VERSION").to_string(),
-            endpoint: "127.0.0.1:8181".to_string(),
+            endpoint: TEST_ENDPOINT.to_string(),
         }
     }
 
     fn identified(version: &str) -> ProbeOutcome {
         ProbeOutcome::Identified(GatewayIdentity {
             version: version.to_string(),
-            endpoint: "127.0.0.1:8181".to_string(),
+            endpoint: TEST_ENDPOINT.to_string(),
         })
     }
 
@@ -667,7 +669,7 @@ mod tests {
             decide_adoption(identified(env!("CARGO_PKG_VERSION")), &expected()),
             super::Adoption::Adopt(GatewayIdentity {
                 version: env!("CARGO_PKG_VERSION").to_string(),
-                endpoint: "127.0.0.1:8181".to_string(),
+                endpoint: TEST_ENDPOINT.to_string(),
             })
         );
     }
@@ -692,7 +694,7 @@ mod tests {
         assert_eq!(
             decide_adoption(probe, &expected()),
             super::Adoption::Reject(IdentityMismatch::Endpoint {
-                expected: "127.0.0.1:8181".to_string(),
+                expected: TEST_ENDPOINT.to_string(),
                 found: "127.0.0.1:9999".to_string(),
             })
         );
@@ -701,7 +703,7 @@ mod tests {
     #[test]
     fn a_listener_without_a_phoenix_identity_is_rejected() {
         let probe = ProbeOutcome::Unidentified {
-            detail: "the listener at 127.0.0.1:8181 answered HTTP 404".to_string(),
+            detail: format!("the listener at {TEST_ENDPOINT} answered HTTP 404"),
         };
         assert!(matches!(
             decide_adoption(probe, &expected()),
@@ -895,7 +897,7 @@ mod tests {
             "{\"hello\":\"world\"}"
         );
         assert!(matches!(
-            super::classify_response(raw.as_bytes(), "127.0.0.1:8181"),
+            super::classify_response(raw.as_bytes(), TEST_ENDPOINT),
             ProbeOutcome::Unidentified { .. }
         ));
     }
@@ -904,7 +906,7 @@ mod tests {
     fn a_non_200_response_is_not_identified() {
         let raw = "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n";
         assert!(matches!(
-            super::classify_response(raw.as_bytes(), "127.0.0.1:8181"),
+            super::classify_response(raw.as_bytes(), TEST_ENDPOINT),
             ProbeOutcome::Unidentified { .. }
         ));
     }
@@ -917,9 +919,9 @@ mod tests {
             body.len()
         );
         assert_eq!(
-            super::classify_response(raw.as_bytes(), "127.0.0.1:8181"),
+            super::classify_response(raw.as_bytes(), TEST_ENDPOINT),
             ProbeOutcome::Starting {
-                detail: "the Phoenix gateway at 127.0.0.1:8181 is still starting".to_string()
+                detail: format!("the Phoenix gateway at {TEST_ENDPOINT} is still starting")
             }
         );
     }
@@ -975,14 +977,14 @@ mod tests {
         assert_eq!(
             classify_connection_error(
                 std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "closed"),
-                "127.0.0.1:8181"
+                TEST_ENDPOINT
             ),
             ProbeOutcome::NoListener
         );
         assert!(matches!(
             classify_connection_error(
                 std::io::Error::new(std::io::ErrorKind::TimedOut, "network timeout"),
-                "127.0.0.1:8181"
+                TEST_ENDPOINT
             ),
             ProbeOutcome::Unidentified { .. }
         ));
@@ -1017,7 +1019,7 @@ mod tests {
         ];
         for response in responses {
             assert!(matches!(
-                classify_response(response, "127.0.0.1:8181"),
+                classify_response(response, TEST_ENDPOINT),
                 ProbeOutcome::Unidentified { .. }
             ));
         }
@@ -1091,4 +1093,8 @@ mod tests {
         assert_eq!(version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
         Ok(())
     }
+}
+  }
+}
+  }
 }

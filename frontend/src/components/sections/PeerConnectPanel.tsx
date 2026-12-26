@@ -50,6 +50,7 @@ import { canDecodeQr } from "@/lib/qr-decode-support";
 import { isQrScanFrameDue } from "@/lib/qr-scan-loop";
 import { useCopyButton } from "@/lib/use-copy-button";
 import { errMsg } from "@/lib/http";
+import { endpoints } from "@/lib/phoenix/endpoints";
 
 type Tab = "share" | "join";
 
@@ -484,12 +485,12 @@ function JoinInvite({ enabled, onConnected }: { enabled: boolean; onConnected: (
           <details className="rounded-lg border border-border/70 bg-muted/30 px-2.5 py-2">
             <summary className="cursor-pointer text-[11px] font-semibold">Enter the address and code by hand</summary>
             <div className="mt-2 space-y-2">
-              <Field label="Gateway endpoint" hint="For example http://host:8001">
+              <Field label="Gateway endpoint" hint={`For example http://host:${endpoints.peer_hints}`}>
                 <input
                   className={inputCls}
                   value={manualEndpoint}
                   onChange={(event) => setManualEndpoint(event.target.value)}
-                  placeholder="http://host:8001"
+                  placeholder={`http://host:${endpoints.peer_hints}`}
                   spellCheck={false}
                 />
               </Field>

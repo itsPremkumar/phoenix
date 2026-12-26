@@ -63,7 +63,12 @@ export function apiUrl(path: string, base = GATEWAY_BASE): string {
   if (!root || (!/^https?:\/\//.test(root) && (!root.startsWith("/") || root.startsWith("//")))) {
     throw new ApiClientError("route");
   }
-  const suffix = path === "/api" ? "" : path.startsWith("/api/") ? path.slice(4) : path;
+  const suffix =
+    path === GATEWAY_BASE
+      ? ""
+      : path.startsWith(`${GATEWAY_BASE}/`)
+        ? path.slice(GATEWAY_BASE.length)
+        : path;
   return `${root}${suffix}`;
 }
 

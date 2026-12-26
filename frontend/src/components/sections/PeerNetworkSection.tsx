@@ -46,6 +46,7 @@ import {
 } from "@/lib/peer-network";
 import { errMsg } from "@/lib/http";
 import { optStr } from "@/lib/api-envelope";
+import { endpoints } from "@/lib/phoenix/endpoints";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { PeerConnectPanel } from "@/components/sections/PeerConnectPanel";
 
@@ -559,8 +560,8 @@ export function PeerNetworkSection() {
             description="Use a direct Gateway URL, share the remote Phoenix pairing code out of band, then pair. The code is never placed in discovery or the Agent Card."
           >
             <div className="space-y-3 py-3">
-              <Field label="Gateway endpoint" hint="For example http://host:8001">
-                <input className={inputCls} value={pairForm.endpoint} onChange={(event) => setPairForm({ ...pairForm, endpoint: event.target.value })} placeholder="http://host:8001" />
+              <Field label="Gateway endpoint" hint={`For example http://host:${endpoints.peer_hints}`}>
+                <input className={inputCls} value={pairForm.endpoint} onChange={(event) => setPairForm({ ...pairForm, endpoint: event.target.value })} placeholder={`http://host:${endpoints.peer_hints}`} />
               </Field>
               <Field label="Remote pairing code">
                 <input className={inputCls} type="password" value={pairForm.pairing_code} onChange={(event) => setPairForm({ ...pairForm, pairing_code: event.target.value })} />

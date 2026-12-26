@@ -1494,7 +1494,7 @@ export function SettingsSection({
                   }}
                   className="px-2 py-0.5 rounded-md border border-border bg-muted/40 hover:bg-muted text-xs"
                 >
-                  ⚡ vLLM Server (8000)
+                  ⚡ vLLM Server ({endpoints.vllm})
                 </button>
               </div>
 

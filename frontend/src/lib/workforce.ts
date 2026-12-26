@@ -1,4 +1,5 @@
 import { get, send, asList } from "./http";
+import { endpoints } from "./phoenix/endpoints";
 import type {
   ProjectStateDigest,
   WarRoomCanaryResult,
@@ -447,7 +448,7 @@ export async function restoreCheckpoint(projectId: string, checkpointId: string)
   return send(`/projects/${enc(projectId)}/checkpoints/${enc(checkpointId)}/restore`, "POST", {});
 }
 
-export async function probeCanary(projectId: string, port = 3000, mockSuccess = false): Promise<WarRoomCanaryResult> {
+export async function probeCanary(projectId: string, port = endpoints.dev_ui, mockSuccess = false): Promise<WarRoomCanaryResult> {
   return send(`/projects/${enc(projectId)}/canary/probe`, "POST", { port, mock_success: mockSuccess });
 }
 

@@ -22,6 +22,7 @@ import {
   workspaceViewParamsFor,
   workspaceViewUrl,
 } from "./workspace-view";
+import { DUMMY_URL_ORIGIN } from "./dummy-url";
 
 export type EntityKind = "agent" | "project" | "company" | "board" | "room";
 
@@ -60,7 +61,7 @@ const CONTEXT_KEYS: readonly (keyof EntityContext)[] = [
 ];
 
 /** Only used to parse the relative URLs the builders return. */
-const URL_BASE = "http://phoenix.invalid";
+const URL_BASE = DUMMY_URL_ORIGIN;
 
 /** The canonical builder for a kind - the single spelling of its URL. */
 function canonicalUrl(ref: EntityRef): string {

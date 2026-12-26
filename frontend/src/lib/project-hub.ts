@@ -27,6 +27,7 @@ import { errMsg, get } from "./http";
 import { text } from "./api-envelope";
 import { listKanbanTasks, listPluginKanbanCards } from "./kanban";
 import { type Card, COLUMNS, hydrateKanbanCards, loadCards, mergeServerCards } from "./kanban-board";
+import { DUMMY_URL_ORIGIN } from "./dummy-url";
 
 // ---------------------------------------------------------------- rooms
 
@@ -448,7 +449,7 @@ export function parseProjectPanel(value: string | null | undefined): ProjectPane
  * and `?project=` and must never drop them.
  */
 export function projectPanelUrl(href: string, panel: ProjectPanel | null): string {
-  const url = new URL(href, "http://phoenix.invalid");
+  const url = new URL(href, DUMMY_URL_ORIGIN);
   if (panel) url.searchParams.set(PROJECT_PANEL_PARAM, panel);
   else url.searchParams.delete(PROJECT_PANEL_PARAM);
   return `${url.pathname}${url.search}${url.hash}`;
