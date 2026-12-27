@@ -75,8 +75,9 @@ documentation change:
      GitHub with exit code `0`.
 4. **Preserve safety and serialization rules during commit and push.**
    - Never commit secrets, credentials, live operator files (`phoenix.toml`,
-     `.env`, `operator.toml` remain read-only to tooling), or untracked local
-     scratch notes containing machine paths or PII.
+     `.env`, `operator.toml`), or untracked local scratch notes containing
+     machine paths or PII. Live operator files may be edited locally when
+     explicitly authorized by the user, with a backup taken first.
    - Serialize Cargo commands across agents (`-j 1` and a short space-free
      `CARGO_TARGET_DIR`) and ensure Cargo quiescence before pushing.
    - Report the exact pushed commit SHA, remote branch/PR, and verification
@@ -210,7 +211,8 @@ action and unresolved risks. Keep generated status files under their generator.
 - Never weaken or delete tests or gates to make them pass. If a test premise is
   stale, update it to the canonical behavior and say so explicitly.
 - Do not commit secrets or live operator configuration. `phoenix.toml`, `.env`,
-  and `operator.toml` are read-only to tooling; propose patches instead.
+  and `operator.toml` may be edited locally when explicitly authorized by the
+  user (take a backup first); propose patches when editing is not authorized.
 
 ## Strict Rust build integrity
 
