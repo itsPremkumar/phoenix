@@ -15,13 +15,15 @@
 //
 // node --test tests/unit/chat-layout-hardening.test.mjs - no server, no browser.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+import {
+  chatInspectorBlock,
+  createChatTsxLoader,
+  forbiddenFindings,
+  read,
+  stripComments,
+} from "./chat-test-helpers.mjs";
 
 const INSPECTOR = "../../src/components/chat/ChatInspector.tsx";
 const HEADER = "../../src/components/chat/ChatHeader.tsx";
@@ -36,11 +38,6 @@ const SHEET = "../../src/components/primitives/overlays/Sheet.tsx";
 const A11Y = "../../src/lib/a11y.ts";
 const TOP_BAR = "../../src/components/chat-shell/WorkspaceTopBar.tsx";
 const PALETTE_HOST = "../../src/components/shell/CommandPaletteHost.tsx";
-
-/** Comments quote the anti-patterns they explain; scan only real code. */
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
-}
 
 // ---------------------------------------------------------------------------
 // 1. The responsive matrix: four layouts, each driven at its breakpoint
@@ -408,52 +405,9 @@ test("every panel and control from C2, C3 and C5 is still reachable", () => {
   assert.match(stripComments(read(COMPOSER_FOOTER)), /swarmPreflight|<SwarmPreflight/);
 });
 
-/** The `const chatInspector = ( ... );` element in ChatView. */
-function chatInspectorBlock(chat) {
-  const start = chat.indexOf("const chatInspector = (");
-  assert.notEqual(start, -1, "ChatView must declare the inspector element");
-  const end = chat.indexOf("\n  );", start);
-  assert.notEqual(end, -1, "the inspector element must be terminated");
-  return chat.slice(start, end);
-}
-
 // ---------------------------------------------------------------------------
 // 8. No forbidden construct in any hardened module
 // ---------------------------------------------------------------------------
-
-const COLOUR_PREFIXES = [
-  "bg", "text", "border", "ring", "ring-offset", "divide", "outline", "fill",
-  "stroke", "from", "via", "to", "placeholder", "accent", "caret", "decoration",
-  "shadow",
-];
-const COLOUR_FAMILIES = [
-  "slate", "gray", "zinc", "neutral", "stone", "red", "orange", "amber",
-  "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue",
-  "indigo", "violet", "purple", "fuchsia", "pink", "rose",
-];
-const RAW_PALETTE = new RegExp(
-  `\\b(?:${COLOUR_PREFIXES.join("|")})-(?:${COLOUR_FAMILIES.join("|")})(?:-\\d{2,3})?\\b|` +
-    `\\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\\b`,
-  "g",
-);
-
-function forbiddenFindings(source) {
-  const body = stripComments(source);
-  const findings = [
-    ["raw palette class", [...body.matchAll(RAW_PALETTE)].map((match) => match[0])],
-    ["10px type", body.match(/text-\[10px\]/g) ?? []],
-    ["window.confirm", body.match(/window\.confirm/g) ?? []],
-    ["suppressed check", source.match(/@ts-ignore|@ts-expect-error|eslint-disable/g) ?? []],
-    ["any cast", body.match(/\bas\s+any\b|\bas\s+unknown\s+as\b/g) ?? []],
-    [
-      "non-null assertion",
-      [...body.matchAll(/[A-Za-z0-9_)\]]!(?=[.;,)(\s[]|$)/g)].map((match) => match[0]),
-    ],
-  ];
-  return findings
-    .filter(([, hits]) => hits.length > 0)
-    .map(([label, hits]) => `${label}: ${hits.join(", ")}`);
-}
 
 test("no forbidden construct in the hardened modules", () => {
   const entries = [
@@ -488,6 +442,8 @@ function touchedSidebarBlocks(source) {
 // Helpers: render the real inspector, with the real module graph
 // ---------------------------------------------------------------------------
 
+const require = createRequire(import.meta.url);
+
 function renderInspector(ChatInspector, activeTab) {
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
@@ -509,71 +465,12 @@ function renderInspector(ChatInspector, activeTab) {
   );
 }
 
-const require = createRequire(import.meta.url);
-
-/**
- * The real lucide-react bundle is a large ESM module that takes many seconds to
- * evaluate here. The icons are decorative in these assertions, so every name
- * the loaded graph imports resolves to the same null-rendering component. A new
- * icon import fails loudly at module load instead of silently rendering
- * nothing.
- */
-const lucideStub = (() => {
-  const names = [
+const { moduleUrl } = createChatTsxLoader({
+  lucideNames: [
     "Brain", "FileText", "ListTodo", "MessageSquare", "SlidersHorizontal",
     "X", "Loader2", "Bot",
-  ];
-  const source = `const Icon = () => null;\n${names.map((name) => `export const ${name} = Icon;`).join("\n")}\n`;
-  return `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
-})();
-
-const packageUrl = (name) =>
-  name === "lucide-react" ? lucideStub : pathToFileURL(require.resolve(name)).href;
-const srcRoot = new URL("../../src/", import.meta.url);
-const moduleUrls = new Map();
-
-function moduleUrl(file) {
-  let target = file;
-  if (!/\.(ts|tsx)$/.test(target.pathname)) {
-    target = [".ts", ".tsx"]
-      .map((extension) => new URL(`${file.href}${extension}`))
-      .find((candidate) => existsSync(fileURLToPath(candidate)));
-    assert.ok(target, "every local value import must resolve to real source");
-  }
-  if (moduleUrls.has(target.href)) return moduleUrls.get(target.href);
-  let code = ts.transpileModule(readFileSync(target, "utf8"), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      jsx: ts.JsxEmit.ReactJSX,
-    },
-  }).outputText;
-  const compiled = ts.createSourceFile("test-module.js", code, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
-  const imports = compiled.statements.filter(
-    (statement) =>
-      ts.isImportDeclaration(statement) ||
-      (ts.isExportDeclaration(statement) && statement.moduleSpecifier),
-  );
-  const rewrites = imports.map((statement) => {
-    const name = statement.moduleSpecifier.text;
-    const resolved = name.startsWith("@/")
-      ? moduleUrl(new URL(name.slice(2), srcRoot))
-      : name.startsWith(".")
-        ? moduleUrl(new URL(name, target))
-        : packageUrl(name);
-    return {
-      start: statement.moduleSpecifier.getStart(compiled),
-      end: statement.moduleSpecifier.getEnd(),
-      resolved,
-    };
-  });
-  for (const { start, end, resolved } of rewrites.reverse()) {
-    code = `${code.slice(0, start)}${JSON.stringify(resolved)}${code.slice(end)}`;
-  }
-  const url = `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
-  moduleUrls.set(target.href, url);
-  return url;
-}
+  ],
+});
 
 async function loadInspector() {
   return import(moduleUrl(new URL(INSPECTOR, import.meta.url)));
