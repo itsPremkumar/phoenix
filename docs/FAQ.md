@@ -54,7 +54,7 @@ Clone the repository and run `./powershell/entrypoints/setup.ps1` (Windows) or `
 
 ### How can I contribute?
 
-See [`../CONTRIBUTING.md`](../CONTRIBUTING.md) and [`development/CONTRIBUTION_WORKFLOW.md`](development/CONTRIBUTION_WORKFLOW.md). Security issues go through [`../SECURITY.md`](../SECURITY.md).
+See [`../CONTRIBUTING.md`](plans/CONTRIBUTING.md) and [`development/CONTRIBUTION_WORKFLOW.md`](development/CONTRIBUTION_WORKFLOW.md). Security issues go through [`../SECURITY.md`](security/SECURITY.md).
 
 ### What can agents do without me prompting?
 

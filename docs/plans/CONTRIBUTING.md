@@ -8,7 +8,7 @@ cd phoenix
 ./powershell/entrypoints/setup.ps1 -NoLaunch     # everything except the always-on service
 ```
 
-Prerequisites and versions: [`config/versions.json`](config/versions.json)
+Prerequisites and versions: [`config/versions.json`](../../config/versions.json)
 (Rust 1.100.1 MSVC, Node 26 for Node test suites, Bun 1.5.0 for frontend tooling, SurrealDB 4.1.0).
 `bash setup.sh` covers Git Bash/Linux.
 
@@ -19,7 +19,7 @@ Prerequisites and versions: [`config/versions.json`](config/versions.json)
    `powershell/qa/gates/qa-delete-gate.ps1` (canonical; `scripts/qa/qa-delete-gate.ps1` is a forwarding shim).
 2. **No plugin surface is removed silently.** Any removed plugin ID, route,
    tool, service key or health endpoint needs a row in
-   [`docs/PLUGIN_MIGRATIONS.md`](docs/PLUGIN_MIGRATIONS.md) naming the
+   [`docs/PLUGIN_MIGRATIONS.md`](../PLUGIN_MIGRATIONS.md) naming the
    replacement and evidence.
 3. **`docs/STATUS.md` is generated.** Regenerate with
    `node scripts/inventory/production-inventory.mjs`; never hand-edit it.
@@ -79,10 +79,10 @@ commits ("hv", "kjjg") — do not add more; no history rewrite of shared main.
 
 ## Where things live
 
-- Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-- Generated status: [`docs/STATUS.md`](docs/STATUS.md)
+- Architecture: [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md)
+- Generated status: [`docs/STATUS.md`](../STATUS.md)
 - Model-config invariants spec: `config/spec/model-config-invariants.json`
-- Ports/endpoints: [`config/endpoints.json`](config/endpoints.json)
+- Ports/endpoints: [`config/endpoints.json`](../../config/endpoints.json)
 - Audit backlog: `docs/reviews/01-audit-config.md` through
   `docs/reviews/06-critical-review-2026-11-30.md`, execution plan
   `docs/reviews/05-production-ready-plan.md`

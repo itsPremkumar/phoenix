@@ -65,7 +65,7 @@ Useful flags: `-m <model>`, `--json`, `--permission-mode`,
 - [`ARCHITECTURE_OVERVIEW.md`](ARCHITECTURE_OVERVIEW.md) — how the system fits together.
 - [`FEATURES.md`](FEATURES.md) and [`FEATURE_MATRIX.md`](FEATURE_MATRIX.md) — what works, what is experimental.
 - [`FAQ.md`](FAQ.md) — common questions.
-- [`../CONTRIBUTING.md`](../CONTRIBUTING.md) and [`development/DEVELOPER_GUIDE.md`](development/DEVELOPER_GUIDE.md) — contributing.
+- [`../CONTRIBUTING.md`](plans/CONTRIBUTING.md) and [`development/DEVELOPER_GUIDE.md`](development/DEVELOPER_GUIDE.md) — contributing.
 
 ## Troubleshooting
 

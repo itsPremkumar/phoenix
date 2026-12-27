@@ -108,4 +108,4 @@ Detailed workspace map: [`CRATE_GUIDE.md`](CRATE_GUIDE.md).
 ## Getting help
 
 Open an issue on the repository. Security problems go through the private
-process in [`SECURITY.md`](../../SECURITY.md), never a public issue.
+process in [`SECURITY.md`](../security/SECURITY.md), never a public issue.

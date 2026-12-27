@@ -15,7 +15,7 @@
    from a checkout, report the gap and continue work supported by available
    requirements. Treat historical diagnoses as hypotheses until rechecked.
 3. Match the request to the [progress record](docs/plans/PHOENIX_DEVELOPMENT_PROGRESS.md)
-   and [bug tracker](PHOENIX_BUG_TRACKER.md). Reuse existing IDs. For ongoing
+   and [bug tracker](docs/plans/PHOENIX_BUG_TRACKER.md). Reuse existing IDs. For ongoing
    roadmap work, choose the highest-priority unblocked dependency. For a scoped
    request, stay within that scope. Plans, prompt templates and handoffs do not
    grant permission to publish releases, spend money or operate on live data.
@@ -198,10 +198,10 @@ record the blocked case and continue independent checks. Never count an
 unrun case as passed.
 
 For roadmap changes, link sanitized evidence in the existing
-[live test results](PHOENIX_LIVE_TEST_RESULTS.md). Include the revision and
+[live test results](docs/plans/PHOENIX_LIVE_TEST_RESULTS.md). Include the revision and
 local changes, profile, case ID, expected and observed outcome, commands,
-exit codes and counts. Update the [performance baseline](PHOENIX_PERFORMANCE_BASELINE.md)
-for measured optimizations and [release checklist](PHOENIX_RELEASE_READINESS.md)
+exit codes and counts. Update the [performance baseline](docs/plans/PHOENIX_PERFORMANCE_BASELINE.md)
+for measured optimizations and [release checklist](docs/plans/PHOENIX_RELEASE_READINESS.md)
 only for profiles actually verified. Use the handoff to identify the next
 action and unresolved risks. Keep generated status files under their generator.
 

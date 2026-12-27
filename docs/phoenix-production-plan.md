@@ -2,7 +2,7 @@
 
 14 December 2026 | HEAD 7127c1bb753a5ebc0d1d190ac7f7b410c3500269 plus local changes | **Release blocked**
 
-Start with [the acceptance workbook](phoenix-feature-tests.md). Use [the existing design roadmap](../PHOENIX_ADVANCED_IMPLEMENTATION_PLAN.md) for product scope and [AGENTS.md](../AGENTS.md) for binding engineering rules. This plan orders the work, assigns ownership and defines evidence. The roadmap predates this checkout. Eight Rust files already differed from HEAD at intake, across web, core, agent, research, browser and tools. Capture those diffs separately. Do not overwrite them or attribute a result to clean HEAD.
+Start with [the acceptance workbook](phoenix-feature-tests.md). Use [the existing design roadmap](plans/PHOENIX_ADVANCED_IMPLEMENTATION_PLAN.md) for product scope and [AGENTS.md](../AGENTS.md) for binding engineering rules. This plan orders the work, assigns ownership and defines evidence. The roadmap predates this checkout. Eight Rust files already differed from HEAD at intake, across web, core, agent, research, browser and tools. Capture those diffs separately. Do not overwrite them or attribute a result to clean HEAD.
 
 ## 1. What the audit established
 

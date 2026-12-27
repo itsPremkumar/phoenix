@@ -96,7 +96,7 @@ not to hide a bug.
 - Search existing issues on the repository.
 - Open a new issue with: version, OS, command, expected/actual behavior and logs
   (redact secrets).
-- Security issues: follow [`SECURITY.md`](../../SECURITY.md), never a public
+- Security issues: follow [`SECURITY.md`](../security/SECURITY.md), never a public
   issue.
 
 ## Related documentation

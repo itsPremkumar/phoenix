@@ -3,7 +3,7 @@
 Living record. Updated 2026-12-24 for integration candidate `6f360f3`; Cargo and integrated runtime gates remain pending.
 Authorities: [PHOENIX_PRODUCTION_MASTER_PLAN.md](PHOENIX_PRODUCTION_MASTER_PLAN.md) (roadmap),
 [PHOENIX_ADVANCED_IMPLEMENTATION_PLAN.md](PHOENIX_ADVANCED_IMPLEMENTATION_PLAN.md) (architecture),
-[AGENTS.md](AGENTS.md) (policy), [docs/STATUS.md](docs/STATUS.md) (generated inventory).
+[AGENTS.md](../../AGENTS.md) (policy), [docs/STATUS.md](../STATUS.md) (generated inventory).
 
 ## Phase progress (evidence-based)
 

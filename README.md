@@ -333,7 +333,7 @@ macOS (`setup.sh`), and Git Bash on Windows.
 
 ### Is Phoenix production-ready?
 
-Not yet. Check the [release checklist](docs/release/PHOENIX_RELEASE_READINESS.md) for
+Not yet. Check the [release checklist](docs/plans/PHOENIX_RELEASE_READINESS.md) for
 the deployment profile you intend to use. The [generated status](docs/STATUS.md)
 tracks inventory and verification coverage. A listed capability still needs
 evidence from the release candidate for that profile.

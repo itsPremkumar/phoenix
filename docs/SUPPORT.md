@@ -6,8 +6,8 @@
 |---|---|
 | Bug report or feature request | GitHub issue on `itsPremkumar/phoenix` |
 | Question or usage help | GitHub issue labelled `question` |
-| Security vulnerability | Private process in [`SECURITY.md`](../SECURITY.md) — never a public issue |
-| Contribution guidance | [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`development/CONTRIBUTION_WORKFLOW.md`](development/CONTRIBUTION_WORKFLOW.md) |
+| Security vulnerability | Private process in [`SECURITY.md`](security/SECURITY.md) — never a public issue |
+| Contribution guidance | [`CONTRIBUTING.md`](plans/CONTRIBUTING.md) and [`development/CONTRIBUTION_WORKFLOW.md`](development/CONTRIBUTION_WORKFLOW.md) |
 | Documentation | [`../README.md`](../README.md), [`ARCHITECTURE_OVERVIEW.md`](ARCHITECTURE_OVERVIEW.md), [`user/`](user/) |
 | Community expectations | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) |
 

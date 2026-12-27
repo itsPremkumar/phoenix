@@ -16,7 +16,7 @@ Maintainers:
 - Review and merge pull requests.
 - Keep CI gates meaningful (no weakening without approved evidence).
 - Regenerate `docs/STATUS.md`; never hand-edit it.
-- Triage issues and security reports (see [`SECURITY.md`](../../SECURITY.md)).
+- Triage issues and security reports (see [`SECURITY.md`](../security/SECURITY.md)).
 - Cut releases following [`RELEASE_PROCESS.md`](../development/RELEASE_PROCESS.md).
 - Enforce the [`CODE_OF_CONDUCT.md`](../CODE_OF_CONDUCT.md).
 

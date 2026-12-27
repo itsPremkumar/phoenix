@@ -106,4 +106,4 @@ live behind a tested safe API.
 - [`TOOL_EXECUTION.md`](TOOL_EXECUTION.md)
 - [`PLUGIN_SYSTEM.md`](PLUGIN_SYSTEM.md)
 - [`SURREALDB_ARCHITECTURE.md`](SURREALDB_ARCHITECTURE.md)
-- [`../../SECURITY.md`](../../SECURITY.md)
+- [`../../SECURITY.md`](../security/SECURITY.md)
