@@ -11,22 +11,18 @@
 //
 // node --test tests/unit/messages-identity-unread.test.mjs
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import test from "node:test";
+import {
+  MESSAGES_MODULES,
+  compile as compileTsx,
+  forbiddenFindings,
+  moduleSource,
+  read,
+  stripComments,
+  ts,
+} from "./messages-test-helpers.mjs";
 
-const requireFromHere = createRequire(import.meta.url);
-const ts = requireFromHere("@typescript/typescript6");
-
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-
-const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
-const MODULES = readdirSync(MESSAGES_DIR)
-  .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
-  .sort()
-  .map((file) => [file, readFileSync(new URL(file, MESSAGES_DIR), "utf8")]);
-const moduleSource = (name) =>
-  MODULES.find(([file]) => file === name)?.[1] ?? "";
+const MODULES = MESSAGES_MODULES;
 // The workspace hook and the hooks it composes: a source pin follows the code
 // it pins when a block moves into one of the extracted hooks.
 const WORKSPACE = [
@@ -42,33 +38,8 @@ const WORKSPACE = [
 
 /* -- load the shipped pure modules ---------------------------------------- */
 
-/**
- * Transpile one TS/TSX module to CommonJS and evaluate it with a require that
- * only resolves the modules it is allowed to depend on. A dependency the module
- * should not have throws, so an accidental import is a test failure rather than
- * a second implementation drifting beside this one.
- */
-function compile(source, dependencies) {
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-      jsx: ts.JsxEmit.React,
-    },
-  }).outputText;
-  const shim = { exports: {} };
-  const requireThatResolves = (name) => {
-    const dependency = dependencies[name];
-    if (dependency) return dependency;
-    throw new Error(`${name} must not be imported by this module`);
-  };
-  new Function("require", "module", "exports", compiled)(
-    requireThatResolves,
-    shim,
-    shim.exports,
-  );
-  return shim.exports;
-}
+const compile = (source, dependencies) =>
+  compileTsx(source, dependencies, { jsx: ts.JsxEmit.React });
 
 // The real sender hash lives in @/lib/comm, which owns the network imports
 // this suite must not load; the resolver is handed the same function shape.
@@ -283,43 +254,6 @@ test("the existing fallbacks are retained", () => {
 });
 
 /* -- 5. house rules ------------------------------------------------------- */
-
-/** Blank out comments before class-name and banned-construct scanning. */
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
-}
-
-// The full Tailwind default palette, plus white/black, under every utility that
-// paints a colour. Agent tokens are not in this set (`agent` is not a family),
-// so any hit is a class that bypasses the semantic layer.
-const RAW_PALETTE =
-  /\b(?:bg|text|border|ring|ring-offset|divide|outline|fill|stroke|from|via|to|placeholder|accent|caret|decoration|shadow)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d{2,3})?\b|\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\b/;
-
-/**
- * A postfix non-null assertion: `bot!`, `rows![0]`, `value!;`, `value!()`.
- * The prefix logical NOT (`!bot`) and inequality (`!==`) do not match.
- */
-const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)(\s[]|$)/;
-
-/**
- * Every banned construct in `source`, by label.
- *
- * Suppressions only take effect inside comments, so that probe reads the RAW
- * source; the class-name and cast checks read the comment-stripped body
- * because a comment may legitimately name the thing it forbids.
- */
-function forbiddenFindings(source) {
-  const body = stripComments(source);
-  const findings = [
-    ["raw palette class", RAW_PALETTE.test(body)],
-    ["10px type", /text-\[10px\]/.test(body)],
-    ["window.confirm", /window\.confirm/.test(body)],
-    ["suppressed check", /@ts-ignore|@ts-expect-error|eslint-disable/.test(source)],
-    ["any cast", /\bas\s+any\b|\bas\s+unknown\s+as\b/.test(body)],
-    ["non-null assertion", NON_NULL_ASSERTION.test(body)],
-  ];
-  return findings.filter(([, hit]) => hit).map(([label]) => label);
-}
 
 const NEW_OR_MODIFIED = [
   "identity.ts",

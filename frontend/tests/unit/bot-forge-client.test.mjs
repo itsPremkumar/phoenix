@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { requireStub } from "../support/transitive-import-stubs.mjs";
+import { makeBotsClient, response } from "./bot-client-test-support.mjs";
 
 /**
  * The create dialog's client (`lib/bots.ts` → `forgeBot` / `fetchBotTemplates`)
@@ -22,51 +20,6 @@ import { requireStub } from "../support/transitive-import-stubs.mjs";
  *  - a failed template read rejects: `[]` must mean "the server listed none".
  */
 
-const compiled = new Map(
-  ["api-client", "bots"].map((name) => [
-    name,
-    ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText,
-  ]),
-);
-
-function load(name, dependencies = {}) {
-  const exports = {};
-  new Function("exports", "require", "process", "console", "fetch", compiled.get(name))(
-    exports,
-    requireStub(dependencies),
-    { env: {} },
-    { error: () => {} },
-    () => {
-      throw new Error("Raw fetch must not be used");
-    },
-  );
-  return exports;
-}
-
-/** The bodies a queued stub answers with, in order. Mirrors apiFetch: non-2xx throws. */
-function client(responses) {
-  const queue = [...responses];
-  const calls = [];
-  const bots = load("bots", {
-    "./api-client": {
-      apiFetch: async (path, init = {}) => {
-        calls.push({ path, method: init.method || "GET", body: init.body ? JSON.parse(init.body) : undefined });
-        const r = queue.shift();
-        assert.ok(r, `no canned response queued for ${path}`);
-        if (r.status && (r.status < 200 || r.status >= 300)) {
-          throw new Error(`Request failed (HTTP ${r.status}).${r.detail ? ` ${r.detail}` : ""}`);
-        }
-        return { json: async () => r.body };
-      },
-    },
-  });
-  return { calls, bots };
-}
-
-const response = (body, status = 200) => ({ body, status });
-
 const FORGE_OK = {
   ok: true,
   name: "quill",
@@ -82,7 +35,7 @@ const FORGE_OK = {
 };
 
 test("forgeBot POSTs the forge route with a snake_case body and omits fields it was not given", async () => {
-  const { calls, bots } = client([response(FORGE_OK)]);
+  const { calls, bots } = makeBotsClient([response(FORGE_OK)]);
   await bots.forgeBot({ name: "quill", role: "write scheduled posts" });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].path, "/bots");
@@ -91,7 +44,7 @@ test("forgeBot POSTs the forge route with a snake_case body and omits fields it 
 });
 
 test("every optional field travels under the server's own key", async () => {
-  const { calls, bots } = client([response(FORGE_OK)]);
+  const { calls, bots } = makeBotsClient([response(FORGE_OK)]);
   await bots.forgeBot({
     name: "quill",
     role: "posts",
@@ -113,7 +66,7 @@ test("every optional field travels under the server's own key", async () => {
 });
 
 test("a forge refusal RESOLVES with ok:false and keeps the reason, steps and rollback report", async () => {
-  const { bots } = client([
+  const { bots } = makeBotsClient([
     response({
       ok: false,
       name: "quill",
@@ -135,7 +88,7 @@ test("a forge refusal RESOLVES with ok:false and keeps the reason, steps and rol
 });
 
 test("a rolled-back refusal keeps the rollback report instead of dropping it into an exception", async () => {
-  const { bots } = client([
+  const { bots } = makeBotsClient([
     response({
       ok: false,
       name: "quill",
@@ -158,7 +111,7 @@ test("a rolled-back refusal keeps the rollback report instead of dropping it int
 });
 
 test("a build with no smoke probe is ok:true but NEVER alive", async () => {
-  const { bots } = client([response(FORGE_OK)]);
+  const { bots } = makeBotsClient([response(FORGE_OK)]);
   const result = await bots.forgeBot({ name: "quill", role: "posts" });
   assert.equal(result.ok, true);
   assert.equal(result.smokeTested, false);
@@ -167,20 +120,20 @@ test("a build with no smoke probe is ok:true but NEVER alive", async () => {
 });
 
 test("alive is true only when the server reported the smoke test passed", async () => {
-  const { bots } = client([response({ ...FORGE_OK, alive: true, smoke_tested: true })]);
+  const { bots } = makeBotsClient([response({ ...FORGE_OK, alive: true, smoke_tested: true })]);
   const result = await bots.forgeBot({ name: "quill", role: "posts" });
   assert.equal(result.alive, true);
   assert.equal(result.smokeTested, true);
 });
 
 test("a non-admin create rejects with the Gateway's own refusal text, not a forge result", async () => {
-  const { bots } = client([{ status: 403, detail: "Admin privileges are required to manage bots." }]);
+  const { bots } = makeBotsClient([{ status: 403, detail: "Admin privileges are required to manage bots." }]);
   await assert.rejects(() => bots.forgeBot({ name: "quill", role: "posts" }), /Admin privileges are required/);
 });
 
 test("fetchBotTemplates reads the catalog's slug handle instead of leaving name undefined", async () => {
   // Verbatim shape from `list_templates()` (alpha/bots/templates.py:265-267).
-  const { calls, bots } = client([
+  const { calls, bots } = makeBotsClient([
     response({
       templates: [
         {
@@ -206,7 +159,7 @@ test("fetchBotTemplates reads the catalog's slug handle instead of leaving name 
 });
 
 test("a sparse template row yields empty lists, never undefined that renders as blank", async () => {
-  const { bots } = client([response({ templates: [{ slug: "minimal" }] })]);
+  const { bots } = makeBotsClient([response({ templates: [{ slug: "minimal" }] })]);
   const [t] = await bots.fetchBotTemplates();
   assert.equal(t.name, "minimal");
   assert.deepEqual(t.responsibilities, []);
@@ -215,12 +168,12 @@ test("a sparse template row yields empty lists, never undefined that renders as 
 });
 
 test("a failed template read rejects — [] must mean the server listed none", async () => {
-  const { bots } = client([{ status: 503, detail: "templates unavailable" }]);
+  const { bots } = makeBotsClient([{ status: 503, detail: "templates unavailable" }]);
   await assert.rejects(() => bots.fetchBotTemplates(), /HTTP 503/);
 });
 
 test("an object-keyed catalog (older shape) still yields named templates", async () => {
-  const { bots } = client([
+  const { bots } = makeBotsClient([
     response({ templates: { reviewer: { display: "Reviewer", role: "Code Reviewer", avatar: "🔍" } } }),
   ]);
   const [t] = await bots.fetchBotTemplates();

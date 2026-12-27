@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { requireStub } from "../support/transitive-import-stubs.mjs";
+import { loadBotsModule } from "./bot-client-test-support.mjs";
 
 /**
  * The roster activity projection is the one place the UI shows *message
@@ -11,29 +9,6 @@ import { requireStub } from "../support/transitive-import-stubs.mjs";
  * client must not request one, and an unrequested projection has to stay
  * unknown rather than collapsing into "0 unread".
  */
-
-const compiled = new Map(
-  ["api-client", "bots"].map((name) => [
-    name,
-    ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText,
-  ]),
-);
-
-function load(name, dependencies = {}) {
-  const exports = {};
-  new Function("exports", "require", "process", "console", "fetch", compiled.get(name))(
-    exports,
-    requireStub(dependencies),
-    { env: {} },
-    { error: () => {} },
-    () => {
-      throw new Error("Raw fetch must not be used");
-    },
-  );
-  return exports;
-}
 
 const BASE_ROW = {
   name: "coder",
@@ -52,7 +27,7 @@ const BASE_ROW = {
 
 function rosterClient(rows) {
   const calls = [];
-  const bots = load("bots", {
+  const bots = loadBotsModule({
     "./api-client": {
       apiFetch: async (path) => {
         calls.push(path);

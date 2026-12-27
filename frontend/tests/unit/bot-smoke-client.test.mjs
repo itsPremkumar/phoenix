@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { requireStub } from "../support/transitive-import-stubs.mjs";
+import { makeBotsClient, response } from "./bot-client-test-support.mjs";
 
 /**
  * The smoke probe's client (`lib/bots.ts` → `runBotSmoke` / `botSmokeBadge`)
@@ -23,53 +22,8 @@ import { requireStub } from "../support/transitive-import-stubs.mjs";
  *    NOT the same claim as "created · unverified".
  */
 
-const compiled = new Map(
-  ["api-client", "bots"].map((name) => [
-    name,
-    ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText,
-  ]),
-);
-
-function load(name, dependencies = {}) {
-  const exports = {};
-  new Function("exports", "require", "process", "console", "fetch", compiled.get(name))(
-    exports,
-    requireStub(dependencies),
-    { env: {} },
-    { error: () => {} },
-    () => {
-      throw new Error("Raw fetch must not be used");
-    },
-  );
-  return exports;
-}
-
-/** The bodies a queued stub answers with, in order. Mirrors apiFetch: non-2xx throws. */
-function client(responses) {
-  const queue = [...responses];
-  const calls = [];
-  const bots = load("bots", {
-    "./api-client": {
-      apiFetch: async (path, init = {}) => {
-        calls.push({ path, method: init.method || "GET", body: init.body ? JSON.parse(init.body) : undefined });
-        const r = queue.shift();
-        assert.ok(r, `no canned response queued for ${path}`);
-        if (r.status && (r.status < 200 || r.status >= 300)) {
-          throw new Error(`Request failed (HTTP ${r.status}).${r.detail ? ` ${r.detail}` : ""}`);
-        }
-        return { json: async () => r.body };
-      },
-    },
-  });
-  return { calls, bots };
-}
-
-const response = (body, status = 200) => ({ body, status });
-
 test("runBotSmoke POSTs the bot's smoke route and maps the recorded outcome", async () => {
-  const { calls, bots } = client([
+  const { calls, bots } = makeBotsClient([
     response({
       ok: true,
       name: "quill",
@@ -103,7 +57,7 @@ test("runBotSmoke POSTs the bot's smoke route and maps the recorded outcome", as
 });
 
 test("a failed probe is a recorded result, not a transport error", async () => {
-  const { bots } = client([
+  const { bots } = makeBotsClient([
     response({
       ok: true,
       name: "quill",
@@ -123,7 +77,7 @@ test("a failed probe is a recorded result, not a transport error", async () => {
 });
 
 test("a timed-out probe answers ok: false and still resolves", async () => {
-  const { bots } = client([
+  const { bots } = makeBotsClient([
     response({
       ok: false,
       name: "quill",
@@ -148,7 +102,7 @@ test("a timed-out probe answers ok: false and still resolves", async () => {
 });
 
 test("a non-2xx refuses with the server's own text", async () => {
-  const { bots } = client([
+  const { bots } = makeBotsClient([
     { status: 403, detail: "Admin privileges are required for this action." },
     { status: 404, detail: "Bot 'ghost' not found" },
   ]);
@@ -158,7 +112,7 @@ test("a non-2xx refuses with the server's own text", async () => {
 });
 
 test("normalizeBot maps the recorded smoke and the server's alive verdict", () => {
-  const { bots } = client([]);
+  const { bots } = makeBotsClient([]);
 
   const never = bots.normalizeBot({ name: "quill" });
   assert.equal(never.smoke, null, "no recorded smoke is null, not a verdict");
@@ -179,7 +133,7 @@ test("normalizeBot maps the recorded smoke and the server's alive verdict", () =
 });
 
 test("the badge vocabulary: unverified → passed, and never 'alive'", () => {
-  const { bots } = client([]);
+  const { bots } = makeBotsClient([]);
 
   const unverified = bots.botSmokeBadge({ smoke: null });
   assert.equal(unverified.state, "unverified");
