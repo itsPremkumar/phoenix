@@ -58,6 +58,7 @@ backups/
 # Live operator config (created by setup from the tracked examples; the
 # tracked *.example templates are the only versions in git)
 phoenix.toml
+# Legacy importer input is operator-owned and remains ignored for opted-in installs.
 llm.yaml
 .endpoints.env
 .phoenix-agent-run.toml

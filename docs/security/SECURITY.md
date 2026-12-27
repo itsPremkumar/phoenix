@@ -27,11 +27,12 @@ a fix timeline and credit if you want it.
 ## Ground rules baked into the repo
 
 - SurrealDB is the only durable store; nothing else persists operator data.
-- Secrets live in gitignored `.env` / OS credential stores. Tracked templates
-  (`.env.example`, `config/secrets.example.env`) must contain env **names**
-  with blank values only — CI fails on any secret-looking literal
-  (`scripts/model-config/check-model-config.mjs`, invariant I5) and on parity drift between
-  the two templates.
+- Secrets live in gitignored `.env` / OS credential stores. `.env.example` is
+  the only tracked env template and contains blank application-level names.
+  Provider credential names stay in `config/providers.toml` and are not copied
+  into the template. `config/secrets.example.env` is a pointer with no
+  assignments. CI checks the boundary through
+  `scripts/model-config/check-model-config.mjs` (invariant I5).
 - Dependencies are scanned for advisories (`cargo deny check` with an empty
   ignore list in `deny.toml`, plus a `cargo audit` job in CI); CI fails on new
   high/critical findings. `zip` is pinned to the fixed major (≥ 9).

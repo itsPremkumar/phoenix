@@ -31,7 +31,7 @@ Phoenix is for developers, power users and small teams who want an always-on AI 
 ## Key facts
 
 - Language/runtime: Rust 1.100.1 workspace (167 Phoenix crates under `crates/`; 88 plugin crates; 168 effective workspace members), Node 26.15.1 + Bun 1.5.0 frontend, external SurrealDB 4.1.5 server.
-- Providers/models: OpenRouter default (`OPENROUTER_API_KEY`); 9,049 model entries (9,023 enabled; 9,047 unique after case folding) / 260 providers in `config/models.toml` + `config/providers.toml`; default model selected in `operator.toml`. Two ids collide only by case (I1 violation, being resolved).
+- Providers/models: the shipped `chat` alias resolves to `openai/gpt-4o-mini` and uses `OPENAI_API_KEY`; provider/model facts live in `config/providers.toml` and `config/models.toml`, and model selection lives in `operator.toml`.
 - Interfaces: web UI at http://127.0.0.1:8181, CLI (`phoenix exec`, `phoenix tui`, `phoenix service`), local HTTP API; dev UI on port 3000, SurrealDB on 8000, OTLP on 4318.
 - Database: external SurrealDB server only (`ws://127.0.0.1:8000` by default); no embedded storage engine.
 - Status: not production-ready. `docs/STATUS.md` reports `production_ready: false` with 7 open release gates.

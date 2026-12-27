@@ -1,10 +1,8 @@
-default_model = "default-chat"
-
 # Runtime configuration is layered, highest precedence first:
 #   1. admin API writes    (stored in the database, audited, applied live)
 #   2. the environment     (the documented PHOENIX_* names below)
 #   3. operator.toml       ($PHOENIX_HOME/operator.toml or .phoenix/operator.toml)
-#   4. this file           (workspace settings)
+#   4. this file           (host, security, database and workspace settings)
 #   5. repository defaults (config/models.toml + config/providers.toml)
 # A layer that sets nothing leaves the lower value untouched. Sections marked
 # restart-bound (for example [server]) are still read once at boot.
@@ -23,8 +21,7 @@ default_model = "default-chat"
 [server]
 # Leave these unset to inherit config/endpoints.json (or PHOENIX_HOST /
 # PHOENIX_PORT). Pinning them here silently overrides the environment.
-# bind = "127.0.0.1"
-# port = 8181
+# Set `bind` and `port` here only when this installation needs an override.
 
 # Optional API auth. A non-empty token is required from every /api caller,
 # loopback included (the health probes are excepted). Set to
@@ -32,34 +29,18 @@ default_model = "default-chat"
 # api_token = "env:PHOENIX_API_TOKEN"
 # Use a random high-entropy token (32+ random bytes); do not commit literal secrets.
 
-# The separate LLM configuration file. It owns providers, models, routing, auxiliary
-# slots and model budgets, leaving this file about the host. The recommended setup is
-# `llm.yaml` (copy `llm.example.yaml`) plus credentials in `.env`; the file is authoritative
-# for every section it defines. `PHOENIX_LLM_PROFILE` switches profiles without editing.
-#
-# The legacy `[[providers]]` / `[[models]]` tables at the bottom still work when this is
-# disabled. Enabling the file and keeping both is allowed but confusing: the file wins.
-[llm]
-enabled = false
-file = "llm.yaml"
-# profile = "default"
-# Refuse inline secrets; providers must use `api_key_env` and the value comes from `.env`.
-require_env_keys = true
-# The typed model-config authority needs no pointers from this file: the
-# loader discovers `config/models.toml`, `config/providers.toml` and the
-# operator tier (`$PHOENIX_HOME/operator.toml` or `.phoenix/operator.toml`) by
-# convention — the one operator file is `config/operator/models.example.toml`.
-# See docs/ARCHITECTURE.md §3 for the discovery tiers. Setting
-# `[llm].enabled = true` restores the legacy llm.yaml import path.
+# Provider and model facts live in config/providers.toml and config/models.toml.
+# Your selected provider, model and per-model caps live in
+# $PHOENIX_HOME/operator.toml. New configurations do not use llm.yaml. The
+# optional legacy importer is documented in docs/user/CONFIGURATION.md.
 #
 # The runtime-config sections and where they live:
 #   model catalog        config/models.toml + config/providers.toml
 #   operator selections  $PHOENIX_HOME/operator.toml (template:
 #                        config/operator/models.example.toml)
 #   plugin enablement    [plugins] and [plugin_composition] below
-#   workspace settings   default_model, [toolsets] and the [ui] defaults below
-# Every section above is reloadable without a restart; the admin API can
-# replace it per section and audit the change.
+#   workspace settings   [toolsets] and [ui] defaults below
+# Model selection is deliberately absent from this file.
 
 # Identity and authorization.
 #
@@ -96,16 +77,15 @@ secure_cookies = true
 engine = "surreal"
 
 [database.surreal]
-# The namespace and the database inside it. One of each per installation.
-namespace = "phoenix"
-database = "phoenix"
+# Namespace and database inherit the canonical Phoenix defaults. Set either
+# only when connecting to a separately provisioned identity.
 
 # Phoenix talks to an external SurrealDB server; no database engine is
 # embedded. Set the endpoint of the running server (the local port comes from
 # config/endpoints.json). Credentials are needed only when that server asks
 # for them:
-# endpoint = "ws://127.0.0.1:8000"
-# username = "root"
+# endpoint = "ws://<configured-host>:<surreal-port>"
+# username = "<database-user>"
 # password = "env:PHOENIX_SURREAL_PASSWORD"
 #
 # `path` is the data directory of a SurrealDB server the Phoenix CLI supervises
@@ -156,7 +136,7 @@ hybrid_search = true
 # Configure an embedding provider below for semantic recall.
 local_embedder = true
 # An embedding provider, for the semantic half of hybrid retrieval. The provider is
-# looked up in the `providers` table, so its base URL and API key are shared with
+# looked up in config/providers.toml, so its base URL and credential name are shared with
 # every other model call. `embedding_provider = "openai"` with
 # `embedding_model = "text-embedding-3-small"` is the common case; Ollama and Gemini
 # are supported too.
@@ -527,66 +507,9 @@ max_spawn_depth = 1
 # Children one delegate_task call may start; 0 is unlimited.
 oneshot_max_children = 2
 
-# ---------------------------------------------------------------------------
-# DEPRECATED (Wave 1): this inline `[[providers]]` table is the legacy surface.
-# The editable authority is now `config/providers.toml` (provider id, exactly one
-# base_url, one api_key_env NAME, wire protocol) together with `config/models.toml`
-# (model identity, limits, price, capabilities, aliases). Profile selections live
-# in `<phoenix-home>/operator.toml` (template: config/operator/models.example.toml).
-# Keep this block only for backward compatibility; do not add new provider facts
-# here. It is removed after the S4/S5 cutover.
-# ---------------------------------------------------------------------------
-[[providers]]
-id = "openai-compatible"
-enabled = true
-kind = "open_ai_compatible"
-# Wire API: "chat_completions" (default) or "responses" (OpenAI Responses API).
-# wire_api = "chat_completions"
-base_url = "https://api.openai.com/v1"
-# Credentials accept env:NAME, $NAME, file:/path, phoenix-auth:PROVIDER (from
-# `phoenix login --provider NAME`) or a literal value.
-api_key = "env:OPENAI_API_KEY"
-# Transient provider failures are retried with bounded exponential backoff. A provider
-# `retry-after` hint is honoured instead of the computed delay; jitter spreads retries from
-# concurrent processes. Set max_retries = 0 to disable retries entirely.
-# max_retries = 2
-# retry_base_delay_ms = 250
-# retry_max_delay_ms = 30000
-# retry_jitter = true
-
-# A provider profile supplies the base URL and the wire protocol, so a provider entry can
-# be three lines. A profile is a *default*: an explicit `base_url`, `kind` or `wire_api`
-# always wins. List the catalogue with `phoenix models providers`.
-# [[providers]]
-# id = "anthropic"
-# profile = "anthropic"
-# api_key = "env:ANTHROPIC_API_KEY"
-
-# An operator-defined provider profile replaces the built-in of the same name.
-# [provider_profiles.my-gateway]
-# display_name = "My gateway"
-# description = "A local OpenAI-compatible gateway."
-# base_url = "http://127.0.0.1:8080/v1"
-# auth_type = "none"
-# wire_api = "chat_completions"
-# env_vars = []
-
-# Keyless local providers. `phoenix exec --oss` selects Ollama; `--local-provider lmstudio`
-# selects LM Studio. Both synthesize the provider and its default model on demand.
-# [[providers]]
-# id = "ollama"
-# enabled = true
-# kind = "ollama"
-# base_url = "http://127.0.0.1:11434"
-
-# Named configuration layers. `phoenix exec -p NAME` merges the layer over the base
-# document; `phoenix exec -c key=value` overrides individual values.
-# [profiles.fast]
-# default_model = "fast-chat"
-# [profiles.safe]
-# [profiles.safe.security]
-# read_only = true
-
+# Provider identities, endpoints, protocols and credential variable names are
+# owned by config/providers.toml. Model facts are owned by config/models.toml.
+# Select models and configure caps in $PHOENIX_HOME/operator.toml.
 [security]
 workspace_roots = ["."]
 # Read-only mode hides every write tool. Turn it off only for workspaces you intend to edit.
@@ -791,7 +714,8 @@ shell_allowlist = []
 # tools = ["fs_write"]
 
 # Image generation. Off by default: it reaches a provider and costs money. The model id
-# must name a configured [[models]] entry whose provider serves /images/generations.
+# must name a configured model in config/models.toml whose provider serves
+# /images/generations.
 # image_generation = true
 # image_model = "dall-e-3"
 
@@ -1027,31 +951,8 @@ accessible_services = []
 # poll_backoff_base_ms = 1000
 # poll_backoff_max_ms = 30000
 
-# ---------------------------------------------------------------------------
-# DEPRECATED (Wave 1): this inline `[[models]]` table is the legacy surface.
-# The editable authority for model identity, context/output limits, pricing,
-# capabilities and canonical aliases is `config/models.toml`; provider wiring
-# lives in `config/providers.toml`. This block is kept only for backward
-# compatibility and is removed after the S4/S5 cutover; do not add new model
-# facts here.
-# ---------------------------------------------------------------------------
-[[models]]
-id = "default-chat"
-provider = "openai-compatible"
-model = "gpt-4o-mini"
-display_name = "Default chat model"
-# Alternate names accepted by `-m/--model` and `default_model`.
-# aliases = ["fast", "default"]
-context_window = 128000
-max_output_tokens = 16384
-tags = ["chat"]
-# Ordered fallback model ids. Phoenix never picks an alternate model on its own: only the
-# ids listed here are tried, and every switch is logged and emitted as a run event.
-# fallbacks = ["fast-chat"]
-# "disabled" (default) never falls back. "configured" permits the list above. Leaving this
-# unset infers "configured" when fallbacks is non-empty, preserving older configurations.
-# fallback_mode = "disabled"
-
+# Model identity, capabilities, price and limits are defined only in
+# config/models.toml. Model selection and caps belong in operator.toml.
 
 # The automation scheduler. It runs inside the Phoenix process, so the schedules fire only
 # while Phoenix is running. A job that fails ten times in a row is disabled automatically.
@@ -1167,14 +1068,9 @@ vacuum_interval_seconds = 3600
 iterations = 10
 population_size = 5
 
-# The models the run uses. Leave the optimizer and judge empty to reuse the evaluation
-# model. Both must be ids in the `models` list above.
-# NOTE: the old example value was "nemotron", which is not an id in this file's
-# `[[models]]` table (it is an alias that resolves in config/models.toml). The only
-# valid id here is "default-chat", so use that until the TOML authority is enabled.
-eval_model = "default-chat"
-optimizer_model = ""
-judge_model = ""
+# The models the run uses. Leave the optimizer and judge empty to use the
+# operator profile's evaluation model. Configure model pointers in
+# $PHOENIX_HOME/operator.toml.
 
 # The hard limits a candidate must respect. A candidate that breaks one is rejected
 # before it is ever evaluated.

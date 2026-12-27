@@ -487,7 +487,6 @@ jobs:
           fi
       - name: Validate the compose profile
         env:
-          PHOENIX_API_KEY: validation-only
           PHOENIX_SURREAL_ENDPOINT: ${{ steps.versions.outputs.surreal_endpoint }}
           PHOENIX_SURREAL_USERNAME: ci-validation
           PHOENIX_SURREAL_PASSWORD: ci-validation

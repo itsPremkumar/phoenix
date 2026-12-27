@@ -14,12 +14,12 @@ counts; the catalog files are the authority.
 ## Configure a provider
 
 1. Find the provider and its key name in `config/providers.toml`
-   (`api_key_env = "OPENROUTER_API_KEY"` by default for OpenRouter).
-2. Put the value in `.env`:
-
-   ```dotenv
-   OPENROUTER_API_KEY=your-key
-   ```
+   under its `api_key_env` field. `phoenix config models doctor` reports
+   provider credential variable names and whether they are present.
+2. Add that exact variable name and your secret value to the ignored `.env`
+   file. Provider credential names are deliberately not copied into
+   `.env.example`. The legacy `phoenix-inference` adapter retains the separate
+   `PHOENIX_API_KEY` compatibility name.
 
 3. Never put the value in `phoenix.toml`; use `env:NAME` / `file:PATH`
    references if you mention it at all.

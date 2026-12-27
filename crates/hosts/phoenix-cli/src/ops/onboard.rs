@@ -602,9 +602,6 @@ fn render_toml_with(candidate: &Candidate, workspace: &str, host: &str, port: u1
          bind = \"{host}\"\n\
          port = {port}\n\
          \n\
-         [database]\n\
-         url = \"phoenix.db\"\n\
-         \n\
          [security]\n\
          workspace_roots = [\"{workspace}\"]\n\
          read_only = true\n\
@@ -714,6 +711,8 @@ mod tests {
         assert!(document.contains(&format!("port = {}", ports::phoenix_port())));
         assert!(document.contains("read_only = true"));
         assert!(document.contains("allow_shell = false"));
+        assert!(!document.contains("phoenix.db"));
+        assert!(!document.contains("[database]"));
     }
 
     #[test]

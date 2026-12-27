@@ -352,7 +352,6 @@ struct Catalog {
     default_profile: String,
     defaults: OperatorDefaultsFact,
     env_names: Vec<String>,
-    template_env_names: Vec<String>,
     sources: BTreeMap<String, FileFact>,
     cache_drift: Vec<String>,
     manifest_drift: Vec<String>,
@@ -471,19 +470,6 @@ for (const [name, profile] of Object.entries(operator.profiles ?? {})) {
 const envNames = [...new Set((providers.providers ?? [])
   .map((provider) => provider?.api_key_env)
   .filter((name) => typeof name === "string" && name))];
-// Tracked templates declare NAMES with blank values. Read names only; never
-// read or emit an actual .env value.
-const templateNames = new Set();
-for (const rel of [".env.example", "config/secrets.example.env"]) {
-  if (!exists(rel)) continue;
-  for (const physical of lines(read(rel))) {
-    const line = physical.trim();
-    if (!line || line.startsWith("#")) continue;
-    const match = line.match(/^([A-Z][A-Z0-9_]*)\s*=/);
-    if (match) templateNames.add(match[1]);
-  }
-}
-
 const fileFact = (rel) => {
   if (!exists(rel)) return { path: rel, bytes: 0, sha256: "", exists: false };
   const rawBytes = fs.readFileSync(full(rel));
@@ -551,7 +537,6 @@ process.stdout.write(JSON.stringify({
       ? operator.defaults.budget : null,
   },
   env_names: envNames,
-  template_env_names: [...templateNames].sort(),
   sources,
   cache_drift: cacheDrift,
   manifest_drift: manifestDrift,
@@ -1822,7 +1807,7 @@ fn doctor(args: ConfigModelsJsonArgs) -> Result<i32> {
         emit_check(label, result, args.json, &mut counts);
     };
 
-    // 1. Env NAME presence. Values are never read or printed.
+    // Provider credential names come from providers.toml. Values are never read or printed.
     for name in &catalog.env_names {
         let present = std::env::var_os(name).is_some();
         let users: Vec<&str> = catalog
@@ -1848,36 +1833,7 @@ fn doctor(args: ConfigModelsJsonArgs) -> Result<i32> {
         );
     }
 
-    // 2. Drift between tracked templates and local config, by NAME only.
-    let templates: std::collections::BTreeSet<&str> = catalog
-        .template_env_names
-        .iter()
-        .map(String::as_str)
-        .collect();
-    let missing: Vec<&str> = catalog
-        .env_names
-        .iter()
-        .map(String::as_str)
-        .filter(|name| !templates.contains(name))
-        .collect();
-    if missing.is_empty() {
-        add(
-            "env template drift",
-            Check::Pass("every required env NAME is declared in a tracked template".into()),
-            &mut json_rows,
-        );
-    } else {
-        add(
-            "env template drift",
-            Check::Fail(format!(
-                "missing from tracked templates: {}",
-                missing.join(", ")
-            )),
-            &mut json_rows,
-        );
-    }
-
-    // 3. Generated cache freshness.
+    // Generated cache freshness.
     let mut drift = catalog.cache_drift.clone();
     drift.extend(catalog.manifest_drift.iter().cloned());
     if drift.is_empty() {
@@ -2056,7 +2012,6 @@ mod tests {
         "defaults": {"default_provider": "openrouter", "retry_base_delay_ms": 500,
             "retry_max_delay_ms": 8000},
         "env_names": ["OPENROUTER_API_KEY"],
-        "template_env_names": ["OPENROUTER_API_KEY"],
         "sources": {"config/models.toml": {"path": "config/models.toml", "bytes": 100,
             "sha256": "abc", "exists": true}},
         "cache_drift": [],

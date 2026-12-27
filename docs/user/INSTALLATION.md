@@ -11,8 +11,8 @@ Pinned in [`config/versions.json`](../../config/versions.json):
 | Bun | see `config/versions.json` (`bun`) | Frontend tooling |
 | SurrealDB | see `config/versions.json` (`surrealdb`) | External server; installed by setup |
 
-You also need a model provider API key (OpenRouter by default:
-`OPENROUTER_API_KEY`).
+You also need a model provider API key. The shipped `chat` model uses
+`OPENAI_API_KEY`. Set the key for your selected provider in `.env`.
 
 ## Automated setup
 
@@ -42,7 +42,8 @@ When it finishes, open the Phoenix UI (default `phoenix` address from `config/en
 ## Two things you must do yourself
 
 1. **Provider credentials** — copy `.env.example` to `.env` and set the key for
-   your provider (OpenRouter is the default). Names and providers are in
+   the provider used by your selected model. The shipped `chat` alias resolves
+   to an OpenAI model and uses `OPENAI_API_KEY`. Names and providers are in
    `config/providers.toml`.
 2. **Model choice** — edit `%APPDATA%\phoenix\operator.toml` (installed from
    `config/operator/models.example.toml`) and set `default_model` by alias

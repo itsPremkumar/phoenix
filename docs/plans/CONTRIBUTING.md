@@ -24,8 +24,9 @@ Prerequisites and versions: [`config/versions.json`](config/versions.json)
 3. **`docs/STATUS.md` is generated.** Regenerate with
    `node scripts/inventory/production-inventory.mjs`; never hand-edit it.
 4. **Live operator config is read-only.** `phoenix.toml`, `.env`, `llm.yaml`,
-   `.endpoints.env` are never modified by tooling; proposed patches go to
-   `docs/PROPOSED_OPERATOR_PATCHES.md`.
+   `.endpoints.env` are never modified by tooling. `llm.yaml` is accepted only
+   by the explicitly enabled legacy importer and is absent from new setup;
+   proposed patches go to `docs/PROPOSED_OPERATOR_PATCHES.md`.
 5. **Never commit secrets.** Tracked env templates keep blank values only.
 6. **Tests are never weakened to pass.** If a test premise is stale, update it
    to the canonical behavior and say so in the commit message.

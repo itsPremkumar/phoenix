@@ -55,7 +55,7 @@ server is the sole durable store.
 - **Proactive agents** — a proactive engine turns signals into judgment, watch rules and briefs, and only takes **approval-gated actions**; the superagent adds autopilot with a cost ledger and decision reuse, and the scheduler runs durable scheduled jobs and automations (see [Proactive agents, scheduling and automations](#proactive-agents-scheduling-and-automations)).
 - **Durable memory** — dedicated memory crates (brain memory, cognition, Letta memory, retrieval, code graph, graph engine, journal) backed by SurrealDB over `ws://`; nothing is embedded or in-process.
 - **Tools & protocols** — browser, code-mode, unified-exec, apply-patch, filesystem/file-search, documents/office, voice/multimodal, Python, skills and computer tools, plus MCP (client + tasks), A2A, ACP, channels and Phoenix Link.
-- **Multi-provider models** — 9,049 model entries / 260 providers cataloged; OpenRouter is the default key (`OPENROUTER_API_KEY`), selections change without recompiling.
+- **Multi-provider models** — 9,049 model entries / 260 providers cataloged; the shipped `chat` selection uses `OPENAI_API_KEY`, and operator selections change without recompiling.
 - **Workspaces for people + bots** — persona bots, company/workspace, group chat, kanban, messages, projects and a ticket worker in one UI.
 - **Governed, observable execution** — decisions/hooks/evals governance plugins, platform sandbox/security crates, structured tracing with OTLP export (default OTLP endpoint in `config/endpoints.json`).
 - **Web UI + CLI/TUI + HTTP API** — projects, kanban, messaging, bots and company-OS surfaces in the browser at the gateway address (defaults in `config/endpoints.json`).
@@ -136,8 +136,12 @@ On Linux/macOS (or Git Bash on Windows): `bash setup.sh`.
 Two things are **yours to do**; neither installer can guess them:
 
 1. **Provider credentials** — copy `.env.example` to `.env` and fill in the key
-   for the provider you use. OpenRouter is the default (`OPENROUTER_API_KEY`).
-   Every name and its canonical provider live in `config/providers.toml`.
+   for the provider selected by your model. The shipped `chat` alias resolves
+   to `openai/gpt-4o-mini`, so it uses `OPENAI_API_KEY`. Provider names and
+   credential variables live in `config/providers.toml`; `.env.example` does
+   not repeat catalog entries. `PHOENIX_API_KEY` remains only for the legacy
+   `phoenix-inference` adapter. Run `phoenix config models doctor` to inspect
+   catalog provider variable names.
 2. **Model choices** — one file: `%APPDATA%\phoenix\operator.toml`
    (installed by setup from `config/operator/models.example.toml`). Set your
    `default_model` there by alias (`chat`) or canonical id
@@ -305,9 +309,10 @@ own provider keys and model choices.
 ### Which AI models and providers does Phoenix support?
 
 The shipped catalog lists 9,049 model entries (9,023 enabled) from 260 providers
-(`config/models.toml`, `config/providers.toml`). OpenRouter is the default
-(`OPENROUTER_API_KEY` in `.env`); your default model is selected in
-`operator.toml` and can change without recompiling.
+(`config/models.toml`, `config/providers.toml`). The operator profile selects
+the model in `operator.toml`. Its shipped `chat` alias resolves to
+`openai/gpt-4o-mini` and uses `OPENAI_API_KEY`. You can choose a different
+provider and its credential without recompiling.
 
 ### What database does Phoenix use?
 

@@ -14,7 +14,7 @@ operator files and overrides layer on top; it does not redefine those values.
 | `config/endpoints.json` | Repository | Ports and host |
 | `config/models.toml`, `config/providers.toml` | Repository | Model/provider catalog authorities |
 | `config/defaults/*.toml` | Repository | Default timeouts, budgets and limits |
-| `phoenix.toml` | Operator | Runtime configuration (gitignored) |
+| `phoenix.toml` | Operator | Runtime host, security, database and workspace settings (gitignored) |
 | `.env` | Operator | Secret values (gitignored) |
 | `operator.toml` (`$PHOENIX_HOME`) | Operator | Model selection, caps, budgets |
 
@@ -54,17 +54,25 @@ Copy-Item phoenix.toml.example phoenix.toml
 Copy-Item .env.example .env
 ```
 
-`phoenix.toml.example` is 1,333 annotated lines and is the complete operator
-surface. Major sections:
+`phoenix.toml.example` covers the runtime host, security, database, workspace,
+service and plugin settings. It does not define provider records, model facts
+or the selected model. Major sections:
 
 ```text
-[server] [llm] [auth] [database] [database.surreal]
+[server] [auth] [database] [database.surreal]
 [memory] [memory.cognition] [letta] [letta.*] [skills] [learning]
 [scheduler] [auxiliary] [auxiliary.credentials] [orchestrator]
-[autonomy] [delegation] [[providers]] [security] [permissions]
+[autonomy] [delegation] [security] [permissions]
 [messaging] [code_mode] [tools] [agent] [plugins."phoenix.tools.filesystem"]
-[[models]] [automations] [service] [evolution] [harness]
+[automations] [service] [evolution] [harness]
 ```
+
+The `[llm]` importer for `llm.yaml` is a legacy compatibility path. New
+templates do not include it, and new setup uses
+`config/providers.toml`, `config/models.toml` and `operator.toml`. Existing
+operator files that explicitly enable the importer continue to use it during
+migration. Do not add `[[providers]]`, `[[models]]` or a top-level
+`default_model` to `phoenix.toml`.
 
 Never paste secret values into `phoenix.toml`: use `env:NAME` or `file:PATH`
 references. `phoenix.toml`, `.env`, `llm.yaml` and `.endpoints.env` are
@@ -86,8 +94,11 @@ Names documented across the repo (not exhaustive):
 | `PHOENIX_TEST_SURREAL_ENDPOINT` | Isolated test store for DB tests |
 | `RUST_LOG` | Log filtering |
 
-Provider keys keep the names declared in `config/providers.toml`
-(`api_key_env`), e.g. `OPENROUTER_API_KEY`.
+Provider keys use the name declared in the selected provider's
+`config/providers.toml` `api_key_env` field. The tracked `.env.example` does
+not repeat provider names. Run `phoenix config models doctor` to see which
+variable is needed for the selected model. `PHOENIX_API_KEY` is retained only
+for the legacy `phoenix-inference` adapter.
 
 ## Validate and inspect
 
@@ -103,8 +114,10 @@ phoenix config models reload
 
 ## Model selection
 
-Operator choices live in `$PHOENIX_HOME/operator.toml`, not in the shipped
-catalog. See [`MODEL_PROVIDERS.md`](MODEL_PROVIDERS.md).
+Operator choices live in `$PHOENIX_HOME/operator.toml`, not in `phoenix.toml`
+or the shipped catalog. Copy `config/operator/models.example.toml` to that
+location and choose aliases or canonical model ids from the catalog. See
+[`MODEL_PROVIDERS.md`](MODEL_PROVIDERS.md).
 
 ## Database
 

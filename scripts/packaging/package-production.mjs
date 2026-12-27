@@ -10,7 +10,7 @@ import { fileDigest } from "../lib/digest.mjs";
 
 const MANIFEST = "build-manifest.json";
 const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
-const MUTABLE_ENTRIES = new Set(["state", "workspace", "phoenix.toml"]);
+const MUTABLE_ENTRIES = new Set(["state", "workspace", "phoenix.toml", ".env"]);
 // The tracked reference profile lives under deploy/. The legacy config/ path
 // is kept as a hermetic-fixture fallback only; both candidates are
 // fingerprinted so a write to either during packaging is still detected.
@@ -84,7 +84,7 @@ function packagingFingerprint(root) {
   // The Wave-3 runtime-editable authorities that packageProduction stages into
   // every package are packaging inputs: a silent change to any of them must
   // invalidate the packaging fingerprint (T7).
-  const paths = [...PRODUCTION_PROFILE_CANDIDATES, "docs/implementation/PRODUCTION_PACKAGING.md",
+  const paths = [...PRODUCTION_PROFILE_CANDIDATES, ".env.example", "docs/implementation/PRODUCTION_PACKAGING.md",
     "deploy/Dockerfile.production", "deploy/Dockerfile.frontend", "deploy/docker-compose.yml",
     "powershell/build/build-production.ps1", "powershell/shared/Phoenix.Build.ps1",
     "powershell/shared/Phoenix.Config.ps1", "powershell/shared/Phoenix.Frontend.ps1",
@@ -103,7 +103,7 @@ export const WINDOWS_LAUNCHER = `# Launch this installation; never adopt a globa
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 if (-not (Test-Path -LiteralPath (Join-Path $root 'phoenix.toml') -PathType Leaf)) {
-    throw 'Copy phoenix.toml.example to phoenix.toml and configure your provider first.'
+    throw 'Copy phoenix.toml.example to phoenix.toml before packaging.'
 }
 if (-not (Test-Path -LiteralPath (Join-Path $root 'frontend/dist/index.html') -PathType Leaf)) {
     throw 'The packaged frontend is missing. Restore the verified package.'
@@ -124,7 +124,7 @@ export const UNIX_LAUNCHER = `#!/bin/sh
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 if [ ! -f "$here/phoenix.toml" ]; then
-    echo 'Copy phoenix.toml.example to phoenix.toml and configure your provider first.' >&2
+    echo 'Copy phoenix.toml.example to phoenix.toml before packaging.' >&2
     exit 1
 fi
 if [ ! -f "$here/frontend/dist/index.html" ]; then
@@ -182,6 +182,7 @@ export function packageProduction({ root = ROOT, profile = "debug", frontendDist
   copy(join(root, "config", "operator", "models.example.toml"), join(directory, "config", "operator", "models.example.toml"));
   mkdirSync(join(directory, "config", "catalogs"), { recursive: true });
   copy(join(root, "config", "catalogs", "voice_models.json"), join(directory, "config", "catalogs", "voice_models.json"));
+  copy(join(root, ".env.example"), join(directory, ".env.example"));
   copy(join(root, "docs", "implementation", "PRODUCTION_PACKAGING.md"), join(directory, "README.md"));
   const launcher = platform === "win32" ? "start.ps1" : "start.sh";
   writeFileSync(join(directory, launcher), platform === "win32" ? WINDOWS_LAUNCHER : UNIX_LAUNCHER, { flag: "wx" });

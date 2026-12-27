@@ -146,9 +146,6 @@ switch ($Action) {
         $context = Get-EngineContext -Name $Engine
         Assert-Context -Context $context
         if (-not (Test-Path -LiteralPath $ComposePath)) { throw "Missing $ComposePath" }
-        if (-not $env:PHOENIX_API_KEY) {
-            throw 'Set PHOENIX_API_KEY before starting Phoenix (the Compose file requires it).'
-        }
         Push-Location $Root
         $previousBun = $env:BUN_VERSION; $previousRust = $env:RUST_VERSION; $previousPort = $env:PHOENIX_PORT
         $env:BUN_VERSION = $script:BunVersion; $env:RUST_VERSION = $script:RustVersion; $env:PHOENIX_PORT = [string]$script:PhoenixPort

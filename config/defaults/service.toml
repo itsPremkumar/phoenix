@@ -4,6 +4,7 @@
 [defaults]
 
 # String
+# Used only by the legacy [llm] importer when an operator explicitly enables it.
 llm_file = "llm.yaml"
 
 # u64

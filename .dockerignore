@@ -67,6 +67,7 @@ phoenix.toml
 phoenix.interim.toml
 phoenix.test.toml
 operator.toml
+# Keep explicit legacy-import inputs out of build contexts.
 llm.yaml
 keys.toml
 .endpoints.env

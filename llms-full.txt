@@ -25,9 +25,11 @@ FACTS
   (168 effective members), Rust 1.100.1.
 - Models: 9,049 model entries (9,023 enabled; 9,047 unique after case
   folding) from 260 providers in the shipped catalog
-  (config/models.toml + config/providers.toml). OpenRouter is the default
-  provider key (OPENROUTER_API_KEY in .env). The default model is selected
-  in operator.toml and changes without recompiling.
+  (config/models.toml + config/providers.toml). The shipped `chat` alias
+  resolves to `openai/gpt-4o-mini` and uses `OPENAI_API_KEY`. The default
+  model is selected in operator.toml and changes without recompiling. Provider
+  credential names come from config/providers.toml; `PHOENIX_API_KEY` remains
+  only for the legacy phoenix-inference adapter.
 - Interfaces: web UI (http://127.0.0.1:8181), CLI (phoenix exec, phoenix
   tui, phoenix service), TUI, local HTTP API. Dev UI port 3000,
   SurrealDB 8000, OTLP 4318.
@@ -79,8 +81,10 @@ memory in your own SurrealDB, your own provider keys and model choices.
 
 Q: Which models and providers are supported?
 A: 9,049 model entries from 260 providers are in config/models.toml +
-config/providers.toml; OpenRouter is the default. Some older documents still
-quote 8,875/232; they are stale.
+config/providers.toml. The shipped `chat` alias resolves to
+openai/gpt-4o-mini and uses OPENAI_API_KEY. Some older documents still quote
+8,875/232; they are stale. PHOENIX_API_KEY is retained for the legacy
+phoenix-inference adapter.
 
 Q: What database does Phoenix use?
 A: An external SurrealDB 4.1.5 server over ws:// — its only durable store.

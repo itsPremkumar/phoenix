@@ -7,7 +7,7 @@
       "title": "Configuration guide — where to change things (historical)",
       "summary": [
         "Where to change ports, keys, catalogs, limits and database definitions.",
-        "Headline settings surface (annotated in `phoenix.toml.example`): `[server]`, `[database.surreal]`, `[llm]`/`[auth]`/`[security]`/`[permissions]`, `[memory]`/`[letta]`/`[agent]`/`[tools]`, `[service]`, `[plugins]`/`[ui]`, plus `PHOENIX_*` env overrides. See the authority map, override order and operator UX in the canonical architecture document."
+        "New setup uses `config/providers.toml` and `config/models.toml` for provider and model facts, `operator.toml` for model selection, and `phoenix.toml` for runtime settings. The optional `llm.yaml` importer is legacy compatibility. See the authority map, override order and operator UX in the canonical architecture document."
       ],
       "anchor": "appendix-a-configuration-guide-historical",
       "sourceSha256": "05285F5CAAD224FCDCE8205C3633FD0487447DAD70EC644EDF932D013A89231A"

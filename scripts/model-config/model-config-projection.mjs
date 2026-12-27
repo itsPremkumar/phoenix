@@ -129,18 +129,6 @@ export async function project(root, generatorOrOptions, mode) {
   const envNames = [...new Set((providers.providers ?? [])
     .map((provider) => provider?.api_key_env)
     .filter((name) => typeof name === "string" && name))];
-  // Tracked templates declare NAMES with blank values. Read names only; never
-  // read or emit an actual .env value.
-  const templateNames = new Set();
-  for (const rel of [".env.example", "config/secrets.example.env"]) {
-    if (!exists(rel)) continue;
-    for (const physical of lines(read(rel))) {
-      const line = physical.trim();
-      if (!line || line.startsWith("#")) continue;
-      const match = line.match(/^([A-Z][A-Z0-9_]*)\s*=/);
-      if (match) templateNames.add(match[1]);
-    }
-  }
 
   const fileFact = (rel) => {
     if (!exists(rel)) return { path: rel, bytes: 0, sha256: "", exists: false };
@@ -198,7 +186,6 @@ export async function project(root, generatorOrOptions, mode) {
         ? operator.defaults.retry_max_delay_ms : null,
     },
     env_names: envNames,
-    template_env_names: [...templateNames].sort(),
     sources,
     cache_drift: cacheDrift,
     manifest_drift: manifestDrift,

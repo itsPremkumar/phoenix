@@ -3160,7 +3160,7 @@ fn llm_file_settings(root: &toml::Value) -> Result<Option<LlmFileSettings>, Conf
         return Ok(None);
     }
     let file = match table.get("file") {
-        None => "llm.yaml".to_string(),
+        None => default_llm_file(),
         Some(toml::Value::String(value)) if !value.trim().is_empty() => value.clone(),
         Some(_) => {
             return Err(llm_validation(
@@ -8745,6 +8745,14 @@ auto_review_max_attempts = 10
         std::env::set_var("OPENAI_API_KEY", "phoenix-test-api-key");
         let raw = include_str!("../../../../phoenix.toml.example");
         let mut config: Config = toml::from_str(raw).unwrap();
+        assert!(config.providers.is_empty());
+        assert!(config.models.is_empty());
+        assert!(config.default_model.is_none());
+        assert!(!config.llm.enabled);
+        // Runtime loading fills provider/model facts from the canonical
+        // authorities before validation. The template deliberately does not
+        // carry those facts inline.
+        model_authority::apply_authority(&mut config);
         // The example leaves the store to the environment (endpoint or
         // PHOENIX_SURREAL_ENDPOINT); validation fails closed without one.
         config.database.surreal.endpoint = Some("ws://127.0.0.1:8000".into());
@@ -9293,6 +9301,17 @@ read_only = true
 
     const LLM_TEST_KEY: &str = "PHOENIX_TEST_LLM_API_KEY_7C1F";
     const LLM_FLAT_TEST_KEY: &str = "PHOENIX_TEST_LLM_FLAT_KEY_3A9D";
+
+    #[test]
+    fn enabled_legacy_llm_uses_the_canonical_default_file() -> Result<(), String> {
+        let root = toml::from_str::<toml::Value>("[llm]\nenabled = true\n")
+            .map_err(|error| error.to_string())?;
+        let settings = llm_file_settings(&root)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "enabled legacy importer returned no settings".to_string())?;
+        assert_eq!(settings.file, default_llm_file());
+        Ok(())
+    }
 
     fn write_llm_case(dir: &tempfile::TempDir, llm: &str) -> (PathBuf, String) {
         std::fs::write(dir.path().join("llm.yaml"), llm).unwrap();

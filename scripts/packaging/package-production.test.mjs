@@ -64,6 +64,7 @@ function fixture(t) {
   writeFileSync(join(root, "config", "catalogs", "voice_models.json"), "{}");
   mkdirSync(join(root, "docs", "implementation"), { recursive: true });
   writeFileSync(join(root, "docs", "implementation", "PRODUCTION_PACKAGING.md"), "Fixture instructions.");
+  writeFileSync(join(root, ".env.example"), "OPENAI_API_KEY=\n");
   const inspect = () => ({ verification_input_fingerprint: fingerprint, source_state: { head: "fixture-head", dirty_paths: [" M fixture-source"] } });
   return { root, frontendDist, profile: "release", platform: "win32", inspect, outputRoot: join(root, "packages") };
 }
@@ -85,6 +86,9 @@ test("each package has verified assets, the real binary name, launchers and hone
   assert.equal(manifest.source_commit, "fixture-head");
   assert.deepEqual(manifest.dirty_paths, [" M fixture-source"]);
   assert.ok(manifest.files.some((file) => file.path === "phoenix.exe"));
+  assert.ok(manifest.files.some((file) => file.path === ".env.example"));
+  assert.equal(readFileSync(join(first.directory, ".env.example"), "utf8"), readFileSync(join(options.root, ".env.example"), "utf8"));
+  assert.equal(existsSync(join(first.directory, ".env")), false, "only the empty-value template may be packaged");
   assert.ok(manifest.files.some((file) => file.path === "frontend/dist/index.html"));
   assert.ok(manifest.files.some((file) => file.path === "start.ps1"));
   assert.equal(existsSync(join(first.directory, "phoenix.toml")), false, "configuration must remain an explicit operator decision");
@@ -109,6 +113,7 @@ test("installer layout is exactly the runtime allowlist and never development ma
   assert.deepEqual(files, [
     "README.md",
     "build-manifest.json",
+    ".env.example",
     "config/catalogs/voice_models.json",
     "config/generated/model-catalog.json",
     "config/generated/model-pricing.json",
@@ -178,7 +183,8 @@ test("the shipped example and production profile parse and stay within the Confi
       assert.ok(fields.has(key), `${path}: [${key}] is not a field of Config`);
     }
   }
-  assert.equal(typeof documents["phoenix.toml.example"].default_model, "string");
+  assert.equal(Object.hasOwn(documents["phoenix.toml.example"], "default_model"), false);
+  assert.equal(Object.hasOwn(documents["deploy/phoenix.production.toml"], "default_model"), false);
   assert.equal(documents["phoenix.toml.example"].database.engine, "surreal");
   assert.equal(documents["deploy/phoenix.production.toml"].auth.enabled, true);
   assert.equal(documents["deploy/phoenix.production.toml"].server.bind, "127.0.0.1");
@@ -192,7 +198,7 @@ test("the shipped README exists and documents every staged path", () => {
   assert.ok(existsSync(path), "docs/implementation/PRODUCTION_PACKAGING.md must exist");
   const readme = readFileSync(path, "utf8");
   for (const staged of [
-    "config/models.toml", "config/providers.toml", "config/operator/models.example.toml",
+    ".env.example", "config/models.toml", "config/providers.toml", "config/operator/models.example.toml",
     "config/generated/model-catalog.json", "config/generated/model-pricing.json",
     "config/catalogs/voice_models.json", "start.ps1", "start.sh", "build-manifest.json",
   ]) {
@@ -211,6 +217,19 @@ test("templates document every runtime-config environment name", () => {
     for (const section of ["config/models.toml", "config/providers.toml", "operator.toml"]) {
       assert.ok(text.includes(section), `${path} must point at ${section}`);
     }
+  }
+});
+
+test("runtime templates inherit canonical ports and SurrealDB identity defaults", () => {
+  for (const path of ["phoenix.toml.example", "deploy/phoenix.production.toml"]) {
+    const text = readFileSync(join(ROOT, path), "utf8");
+    const document = parseToml(text, path);
+    assert.equal(Object.hasOwn(document.server, "port"), false, `${path} must inherit the port authority`);
+    assert.equal(Object.hasOwn(document.database.surreal ?? {}, "endpoint"), false, `${path} must inherit the endpoint authority`);
+    assert.equal(Object.hasOwn(document.database.surreal ?? {}, "namespace"), false, `${path} must inherit the database namespace default`);
+    assert.equal(Object.hasOwn(document.database.surreal ?? {}, "database"), false, `${path} must inherit the database name default`);
+    assert.doesNotMatch(text, /ws:\/\/127\.0\.0\.1:8000/, `${path} must not copy the local endpoint value`);
+    assert.doesNotMatch(text, /^\s*username\s*=\s*"root"\s*$/m, `${path} must not prescribe a database user`);
   }
 });
 
@@ -244,8 +263,9 @@ test("integrity checks do not inventory live state, workspace files or operator 
   writeFileSync(join(result.directory, "state", "datastore.bin"), "operator-owned-state");
   writeFileSync(join(result.directory, "workspace", "work.txt"), "operator-owned-work");
   writeFileSync(join(result.directory, "phoenix.toml"), "operator-owned-configuration");
+  writeFileSync(join(result.directory, ".env"), "OPENAI_API_KEY=operator-owned-secret");
   const manifest = verifyProductionPackage(result.directory);
-  assert.ok(manifest.files.every((file) => !/^(?:state|workspace|phoenix\.toml)(?:\/|$)/.test(file.path)));
+  assert.ok(manifest.files.every((file) => !/^(?:state|workspace|phoenix\.toml|\.env)(?:\/|$)/.test(file.path)));
   assert.equal(readFileSync(join(result.directory, "state", "datastore.bin"), "utf8"), "operator-owned-state");
 });
 

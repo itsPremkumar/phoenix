@@ -44,15 +44,12 @@ schema_version = 1
 profile = "default"
 
 [defaults]
-# The provider your models come from unless a model names another one.
+# Provider for unqualified model ids. A catalog alias resolves to its canonical
+# provider even when this fallback names a different provider.
 # Must be an id from config/providers.toml (or your custom providers file).
-default_provider = "openrouter"
-# Request timeout and retry behaviour for every model call.
-# Keep aligned with config/defaults/service.toml unless intentionally overridden.
-timeout_ms = 120000
-max_retries = 2
-retry_base_delay_ms = 250
-retry_max_delay_ms = 30000
+default_provider = "openai"
+# Request timeout and retry defaults inherit from config/defaults/service.toml.
+# Add an override here only when the operator profile needs different behavior.
 
 [defaults.budget]
 # Safety rails for a single run. The agent stops (and reports) when a rail
@@ -68,8 +65,8 @@ max_wall_clock_secs = 600
 # Alias `chat` currently resolves to openai/gpt-4o-mini in the shipped
 # catalog. Point it at whatever you actually pay for.
 default_model = "chat"
-# The model that grades agent runs (evals). Inherits default_model when unset.
-eval_model = "chat"
+# Evaluation inherits default_model when unset. Add eval_model only to select
+# a different model for evaluation.
 # The model that judges contested decisions. Inherits eval_model when unset.
 # judge_model = "chat"
 
@@ -77,16 +74,16 @@ eval_model = "chat"
 # plus optional caps — identity/price/limits stay in the shipped catalog.
 # `phoenix exec -m fast` and any UI model picker resolve through these.
 [profiles.default.models.fast]
-canonical_id = "openai/gpt-4o-mini"
+canonical_id = "chat"
 max_output_tokens_cap = 512
 tags = ["chat", "cheap"]
 
-# A second profile example: route the default slot to a different catalog model.
-# Add/adjust provider credentials in .env (see .env.example) as needed.
-[profiles.local]
-default_model = "local-chat"
+# Another hosted-provider profile example. Set its credential in .env using
+# the name declared by that provider in config/providers.toml.
+[profiles.groq]
+default_model = "groq-qwen"
 
-[profiles.local.models.local-chat]
+[profiles.groq.models.groq-qwen]
 canonical_id = "groq/qwen/qwen3.8-27b"
 provider = "groq"
 max_output_tokens_cap = 4096

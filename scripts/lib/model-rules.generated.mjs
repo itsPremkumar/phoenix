@@ -1,9 +1,9 @@
 // GENERATED FILE - DO NOT EDIT.
 // Produced by scripts/generate-model-rules.mjs from
-// config/spec/model-config-invariants.json (SHA-256: 6a2449ab95db5124531b3db5b6003cbebc10f95ddf570e989fc5fda1cdb1de0a).
+// config/spec/model-config-invariants.json (SHA-256: 84e2478d9729e0facf5baa13523f6a67dfd09bdd9412fb20fca667b01ad4720e).
 // Regenerate with `node scripts/generate-model-rules.mjs`; CI enforces --check.
 
-export const SPEC_SHA256 = "6a2449ab95db5124531b3db5b6003cbebc10f95ddf570e989fc5fda1cdb1de0a";
+export const SPEC_SHA256 = "84e2478d9729e0facf5baa13523f6a67dfd09bdd9412fb20fca667b01ad4720e";
 export const ENV_NAME_PATTERN = "^[A-Z0-9][A-Z0-9_]*$";
 export const PROVIDER_ID_PATTERN = "^[a-z0-9][a-z0-9_.-]*$";
 export const CAPABILITY_STATES = [
@@ -122,11 +122,11 @@ export const CODES = [
     message: "secret-looking value in tracked config",
   },
   {
-    code: "E_ENV_TEMPLATE_PARITY",
+    code: "E_ENV_TEMPLATE_POINTER",
     invariant: "I5",
     engines: ["js"],
     severity: "error",
-    message: "active env keys differ between .env.example and config/secrets.example.env",
+    message: "config/secrets.example.env must remain a pointer to the canonical .env.example",
   },
   {
     code: "E_HASH_MISMATCH",

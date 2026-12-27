@@ -191,13 +191,24 @@ test("the repository-root Docker context keeps secrets out and build inputs in",
 
 test("local compose preserves loopback without pretending bridge publishing can reach it", () => {
   const compose = read("deploy/docker-compose.yml");
+  const envTemplate = read(".env.example");
+  const deployEnvPointer = read("deploy/.env.example");
+  assert.match(envTemplate, /config\/providers\.toml/, "provider credential names come from the provider authority");
+  assert.doesNotMatch(envTemplate, /^OPENAI_API_KEY\s*=/m, "provider names must not be copied into the env template");
+  assert.doesNotMatch(envTemplate, /^OPENROUTER_API_KEY\s*=/m, "provider names must not be copied into the env template");
+  assert.match(deployEnvPointer, /\.env\.example/);
+  assert.doesNotMatch(deployEnvPointer, /^\s*[A-Z][A-Z0-9_]*\s*=/m, "deployment template must not repeat environment names");
   assert.match(compose, /network_mode: host/);
   assert.doesNotMatch(compose, /^\s*ports:/m);
   assert.match(compose, /dockerfile: deploy\/Dockerfile\.production/);
-  assert.match(compose, /PHOENIX_API_KEY=\$\{PHOENIX_API_KEY:\?/);
+  assert.match(compose, /env_file:\s*\n\s*- path: \.env\s*\n\s*required: false/);
+  assert.doesNotMatch(compose, /(?:OPENAI|OPENROUTER|ANTHROPIC)_API_KEY/);
+  const containerEngine = read("powershell/runtime/container-engine.ps1");
+  assert.doesNotMatch(containerEngine, /PHOENIX_API_KEY/, "container startup must not require one provider's credential name");
   assert.match(compose, /read_only: true/);
   assert.match(compose, /no-new-privileges:true/);
   const profile = read("deploy/phoenix.production.toml");
+  const developmentTemplate = read("phoenix.toml.example");
   assert.match(profile, /\[auth\]\s+enabled = true/);
   assert.match(profile, /allow_registration = false/);
   assert.match(profile, /bind = "127\.0\.0\.1"/);
@@ -207,7 +218,12 @@ test("local compose preserves loopback without pretending bridge publishing can 
     assert.ok(compose.split(/\r?\n/).some(line => line.trim() === `- PHOENIX_SURREAL_${key}`));
   }
   assert.match(profile, /read_only = true/);
-  assert.match(profile, /api_key = "env:PHOENIX_API_KEY"/);
+  for (const [name, template] of [["production", profile], ["development", developmentTemplate]]) {
+    assert.doesNotMatch(template, /^\s*\[llm\]\s*$/m, `${name} runtime template must not enable the legacy llm.yaml importer`);
+    assert.doesNotMatch(template, /^\s*\[\[providers\]\]\s*$/m, `${name} runtime template must not duplicate provider records`);
+    assert.doesNotMatch(template, /^\s*\[\[models\]\]\s*$/m, `${name} runtime template must not duplicate model records`);
+    assert.doesNotMatch(template, /^\s*default_model\s*=/m, `${name} runtime template must not select a model`);
+  }
 });
 
 test("engines.node agrees with the Node pin in config/versions.json", () => {

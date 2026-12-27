@@ -84,14 +84,19 @@ Move the **complete** package to its installation directory. On Windows:
 
 ```powershell
 Copy-Item phoenix.toml.example phoenix.toml
-# Edit phoenix.toml for your provider, model and intended workspace.
-$env:PHOENIX_API_KEY = '<your provider credential>'
+Copy-Item .env.example .env
+New-Item -ItemType Directory -Path state -Force
+Copy-Item config/operator/models.example.toml state/operator.toml
+# Edit state/operator.toml to choose a model. Set that model provider's
+# api_key_env from config/providers.toml in .env or the process environment.
 ./start.ps1
 ```
 
-On Unix, copy the example to `phoenix.toml`, configure the provider, export its
-credential and run `start.sh`. A package is specific to the OS/architecture it
-was built on.
+On Unix, copy the example to `phoenix.toml`, configure the model in
+`state/operator.toml` using `config/operator/models.example.toml`, provide the
+matching provider credential name from `config/providers.toml` in `.env` or the
+process environment, and run `start.sh`. A package is specific to the
+OS/architecture it was built on.
 
 The launcher uses its own directory as the installation root:
 
@@ -133,8 +138,8 @@ Configuration is layered, highest precedence first:
 5. `config/models.toml` + `config/providers.toml`.
 
 Headline environment names (launchers also set `PHOENIX_CONFIG` and
-`PHOENIX_FRONTEND_DIR`; see also `PHOENIX_HOST`/`PHOENIX_PORT`, `PHOENIX_SURREAL_*`
-and `PHOENIX_LLM_PROFILE` in `phoenix.toml.example`):
+`PHOENIX_FRONTEND_DIR`; see also `PHOENIX_HOST`/`PHOENIX_PORT` and
+`PHOENIX_SURREAL_*` in `phoenix.toml.example`):
 
 | Variable | Effect |
 |---|---|
@@ -187,9 +192,25 @@ listener), a read-only root filesystem, dropped capabilities and
 `no-new-privileges`.
 
 ```sh
-cp deploy/.env.example deploy/.env   # fill it in; never commit it
-PHOENIX_API_KEY=... docker compose -f deploy/docker-compose.yml up -d
+cp .env.example deploy/.env          # one canonical template; never commit it
 ```
+
+When running Compose directly in PowerShell, load its build pins from their
+canonical files before starting it:
+
+```powershell
+$versions = Get-Content config/versions.json -Raw | ConvertFrom-Json
+$endpoints = Get-Content config/endpoints.json -Raw | ConvertFrom-Json
+$env:BUN_VERSION = $versions.bun
+$env:RUST_VERSION = $versions.rust
+$env:PHOENIX_PORT = [string]$endpoints.phoenix
+docker compose -f deploy/docker-compose.yml up -d
+```
+
+Compose loads provider credentials from `deploy/.env`, copied from the single
+tracked `.env.example`. Use the credential name declared by the selected
+provider in `config/providers.toml`. The Compose file does not select a provider
+or require one vendor's key.
 
 `powershell/runtime/container-engine.ps1` drives either Docker Desktop or
 Kiri (`-Engine docker|kiri`, see `docs/development/KIRI.md`).
@@ -199,6 +220,8 @@ The image stages the reader contract beside the binary, the same six files
 `config/models.toml`, `config/providers.toml`, the operator template
 `config/operator/models.example.toml`, `config/generated/model-catalog.json`,
 `config/generated/model-pricing.json` and `config/catalogs/voice_models.json`.
+The portable package also includes the canonical `.env.example`. The real
+`.env` remains operator-owned and is excluded from package integrity inventory.
 
 The compose profile mounts a reviewed `phoenix.toml` at
 `/etc/phoenix/phoenix.toml`, a state volume at `/var/lib/phoenix` and the

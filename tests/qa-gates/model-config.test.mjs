@@ -143,11 +143,11 @@ test("I3 negative control: malformed env name and undeclared shared env", (t) =>
 
 test("I4 negative control: unresolved eval_model and duplicate default_model", (t) => {
   const root = fixture(t);
-  replaceIn(root, PATHS.operator, 'eval_model = "chat"', 'eval_model = "no-such-model"');
+  replaceIn(root, PATHS.operator, 'default_model = "chat"', 'default_model = "chat"\neval_model = "no-such-model"');
   assert.ok(hasCode(gate(root), "E_DEFAULT_UNRESOLVED"));
 
   const duplicateRoot = fixture(t);
-  replaceIn(duplicateRoot, PATHS.operator, 'eval_model = "chat"', 'default_model = "chat"\neval_model = "chat"');
+  replaceIn(duplicateRoot, PATHS.operator, 'default_model = "chat"', 'default_model = "chat"\ndefault_model = "chat"');
   assert.ok(hasCode(gate(duplicateRoot), "E_DEFAULT_UNRESOLVED"));
 });
 
@@ -161,15 +161,32 @@ test("I5 negative control: literal secret in config and non-blank .env template"
   assert.ok(hasCode(gate(envRoot), "E_ENV_VALUE"));
 });
 
-test("I5 negative control: env template active-key parity (F-04)", (t) => {
-  const canonicalOnly = fixture(t);
-  appendTo(canonicalOnly, ".env.example", "NEWPROVIDER_API_KEY=\n");
-  const result = gate(canonicalOnly);
-  assert.ok(hasCode(result, "E_ENV_TEMPLATE_PARITY"), "a key only in .env.example must fail parity");
+test("I5 env template has one canonical owner and a pointer-only compatibility path", (t) => {
+  const canonical = fixture(t);
+  appendTo(canonical, ".env.example", "NEWPROVIDER_API_KEY=\n");
+  assert.equal(hasCode(gate(canonical), "E_ENV_TEMPLATE_POINTER"), false, "the canonical template can add a key without a second edit");
 
-  const mirrorOnly = fixture(t);
-  appendTo(mirrorOnly, "config/secrets.example.env", "LEGACY_API_KEY=\n");
-  assert.ok(hasCode(gate(mirrorOnly), "E_ENV_TEMPLATE_PARITY"), "a key only in the legacy template must fail parity");
+  const duplicate = fixture(t);
+  appendTo(duplicate, "config/secrets.example.env", "LEGACY_API_KEY=\n");
+  assert.ok(hasCode(gate(duplicate), "E_ENV_TEMPLATE_POINTER"), "the compatibility path must not contain another key list");
+
+  const providerCopy = fixture(t);
+  appendTo(providerCopy, ".env.example", "OPENAI_API_KEY=\n");
+  assert.ok(hasCode(gate(providerCopy), "E_ENV_TEMPLATE_POINTER"), "provider credential names must stay in providers.toml");
+});
+
+test("operator template contains choices and lets runtime defaults inherit", () => {
+  const operator = parseToml(
+    fs.readFileSync(path.join(REPO_ROOT, PATHS.operator), "utf8"),
+    PATHS.operator,
+  );
+  assert.equal(operator.defaults.default_provider, "openai");
+  for (const key of ["timeout_ms", "max_retries", "retry_base_delay_ms", "retry_max_delay_ms"]) {
+    assert.equal(Object.hasOwn(operator.defaults, key), false, `${key} inherits the service default`);
+  }
+  assert.equal(operator.profiles.default.default_model, "chat");
+  assert.equal(Object.hasOwn(operator.profiles.default, "eval_model"), false);
+  assert.equal(operator.profiles.default.models.fast.canonical_id, "chat");
 });
 
 test("I6 negative control: drifted generated artifact fails gate and --check CLI", (t) => {
@@ -255,7 +272,7 @@ test("I10 negative control: missing plugin-format ledger fails instead of skippi
 
 test("the gate CLI exits 1 with an error code on a failing tree", (t) => {
   const root = fixture(t);
-  replaceIn(root, PATHS.operator, 'eval_model = "chat"', 'eval_model = "missing"');
+  replaceIn(root, PATHS.operator, 'default_model = "chat"', 'default_model = "missing"');
   const cli = spawnSync(process.execPath, [GATE, root], { encoding: "utf8" });
   assert.equal(cli.status, 1);
   assert.match(cli.stderr, /E_DEFAULT_UNRESOLVED/);
@@ -276,7 +293,7 @@ test("the strict TOML parser rejects duplicate keys and reads arrays/tables", ()
 test("the spec registry is complete: every code declares at least one engine", () => {
   assert.equal(SPEC.schema_version, 1);
   // The original 30 codes are retained; E_ALIAS_COLLISION and
-  // E_ENV_TEMPLATE_PARITY were emitted but unregistered and are now governed.
+  // E_ENV_TEMPLATE_POINTER are governed by the invariant registry.
   assert.equal(SPEC.codes.length, 32);
   const byCode = new Map();
   for (const rule of SPEC.codes) {

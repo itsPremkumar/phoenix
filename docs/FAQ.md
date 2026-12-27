@@ -30,7 +30,7 @@ Yes: it is an MCP client over stdio JSON-RPC, with MCP task support. Configure s
 
 ### How many models and providers are supported?
 
-The shipped catalog currently contains 9,049 model entries (9,023 enabled) from 260 providers. Some documents still quote older numbers (8,875 / 232); the files `config/models.toml` and `config/providers.toml` are the authority. OpenRouter is the default provider key.
+The shipped catalog currently contains 9,049 model entries (9,023 enabled) from 260 providers. The shipped `chat` alias resolves to `openai/gpt-4o-mini` and uses `OPENAI_API_KEY`. The `default_provider` in the operator template is only a fallback for unqualified model ids. The catalog files `config/models.toml` and `config/providers.toml` are the authorities.
 
 ### What is "plugin-first"?
 
