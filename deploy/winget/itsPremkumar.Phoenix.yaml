@@ -5,7 +5,7 @@ PackageLocale: en-US
 Publisher: itsPremkumar
 PackageName: Phoenix
 PackageUrl: https://github.com/itsPremkumar/phoenix
-License: Apache-2.0
+License: MIT
 ShortDescription: Local-first Rust AI agent platform powered by SurrealDB.
 Installers:
   - Architecture: x64
