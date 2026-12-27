@@ -23,11 +23,20 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Install gitleaks
+      - name: Read pinned tool versions
+        id: versions
         shell: bash
         run: |
           set -euo pipefail
-          version="8.24.2"
+          echo "gitleaks=$(node -p "require('./config/versions.json').gitleaks")" >> "$GITHUB_OUTPUT"
+          echo "zizmor=$(node -p "require('./config/versions.json').zizmor")" >> "$GITHUB_OUTPUT"
+      - name: Install gitleaks
+        shell: bash
+        env:
+          GITLEAKS_VERSION: ${{ steps.versions.outputs.gitleaks }}
+        run: |
+          set -euo pipefail
+          version="${GITLEAKS_VERSION}"
           curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
           tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
           sudo install /tmp/gitleaks /usr/local/bin/gitleaks
@@ -44,10 +53,16 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
+      - name: Read pinned zizmor version
+        id: versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "zizmor=$(node -p "require('./config/versions.json').zizmor")" >> "$GITHUB_OUTPUT"
       - name: Audit GitHub Actions workflows with zizmor
         uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
-          version: "1.33.1"
+          version: ${{ steps.versions.outputs.zizmor }}
           online-audits: false
           strict-collection: true
           advanced-security: false

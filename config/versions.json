@@ -5,5 +5,7 @@
   "rust": "1.100.1",
   "surrealdb": "4.1.5",
   "actionlint": "1.7.12",
-  "psscriptanalyzer": "1.25.0"
+  "psscriptanalyzer": "1.25.0",
+  "gitleaks": "8.24.2",
+  "zizmor": "1.33.1"
 }
