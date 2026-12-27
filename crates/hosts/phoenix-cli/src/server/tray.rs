@@ -6,6 +6,7 @@ use std::time::Duration;
 
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "PhoenixTray";
+const TRAY_TASK: &str = "com.phoenix.tray";
 
 /// Hidden helper processes must never flash a console window; the tray itself
 /// may run without a console. Detaching with `CREATE_BREAKAWAY_FROM_JOB` keeps
@@ -555,6 +556,41 @@ pub(crate) fn install_autostart(exe: &std::path::Path) -> Result<()> {
     if !status.success() {
         anyhow::bail!("the startup registration was rejected by reg.exe (exit {status})");
     }
+    install_tray_keepalive_task(exe)?;
+    Ok(())
+}
+
+fn install_tray_keepalive_task(exe: &std::path::Path) -> Result<()> {
+    let program_data = std::env::var_os("ProgramData").map(PathBuf::from);
+    let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let primary_exe =
+        resolve_autostart_exe(exe, program_data.as_deref(), local_app_data.as_deref());
+    let task_command = format!("\"{}\" tray --quiet", primary_exe.display());
+    let status = Command::new("schtasks")
+        .args([
+            "/Create",
+            "/TN",
+            TRAY_TASK,
+            "/TR",
+            &task_command,
+            "/SC",
+            "MINUTE",
+            "/MO",
+            "1",
+            "/IT",
+            "/RL",
+            "LIMITED",
+            "/F",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .context("schtasks could not be run")?;
+    if !status.success() {
+        anyhow::bail!(
+            "the tray keepalive task was rejected by schtasks (exit {status}); the login launcher was retained"
+        );
+    }
     Ok(())
 }
 
@@ -568,6 +604,17 @@ pub(crate) fn uninstall_autostart() -> Result<()> {
     if !status.success() {
         anyhow::bail!(
             "the startup registration could not be removed by reg.exe (exit {status}); the launcher was retained"
+        );
+    }
+    let task_status = Command::new("schtasks")
+        .args(["/Delete", "/TN", TRAY_TASK, "/F"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .context("schtasks could not be run")?;
+    if !task_status.success() {
+        anyhow::bail!(
+            "the tray keepalive task could not be removed by schtasks (exit {task_status}); the launcher was retained"
         );
     }
     let launcher = launcher_path();

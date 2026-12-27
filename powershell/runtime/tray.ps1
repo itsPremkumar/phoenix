@@ -253,7 +253,9 @@ $recordedProcess = if ($recordedPid -gt 0) {
     Get-CimInstance Win32_Process -Filter "ProcessId=$recordedPid"
 } else { $null }
 # A reused pid is never killed: the command line must prove this is the host.
-$recordedIsTrayHost = [bool]($recordedProcess -and $recordedProcess.CommandLine -match 'tray\.ps1')
+# Never treat our own PID as the predecessor: a PID reused by this host would
+# otherwise look like a stale tray process and make the script kill itself.
+$recordedIsTrayHost = [bool]($recordedProcess -and $recordedPid -ne $PID -and $recordedProcess.CommandLine -match 'tray\.ps1')
 $recordedIsStale = $recordedIsTrayHost -and $null -ne $recordedAge -and $recordedAge -gt $staleAfterSeconds
 
 # Register this host before any takeover kill or mutex wait. A host that is
