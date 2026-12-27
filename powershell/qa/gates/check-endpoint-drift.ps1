@@ -29,11 +29,17 @@ $versionRegex = '(?<![\d.])(?:' + (($versionPins | ForEach-Object { [regex]::Esc
 $endpoints = Get-Content -LiteralPath (Join-Path $root 'config/endpoints.json') -Raw | ConvertFrom-Json
 $installSh = Get-Content -LiteralPath (Join-Path $root 'install.sh') -Raw
 $installHost = [regex]::Match($installSh, 'PHOENIX_HOST="\$\{PHOENIX_HOST:-([^}]+)\}"')
-$installPort = [regex]::Match($installSh, 'PHOENIX_PORT="\$\{PHOENIX_PORT:-([0-9]+)\}"')
-if (-not $installHost.Success -or $installHost.Groups[1].Value -ne [string]$endpoints.host) {
+$installPort = [regex]::Match($installSh, 'PHOENIX_PORT="\$\{PHOENIX_PORT:-([^}]+)\}"')
+$defaultHost = [regex]::Match($installSh, '(?m)^DEFAULT_HOST="([^"]+)"')
+$defaultPort = [regex]::Match($installSh, '(?m)^DEFAULT_PORT="([0-9]+)"')
+$hostOk = ($installHost.Success -and $installHost.Groups[1].Value -eq [string]$endpoints.host) -or
+  ($installHost.Success -and $installHost.Groups[1].Value -eq '$DEFAULT_HOST' -and $defaultHost.Success -and $defaultHost.Groups[1].Value -eq [string]$endpoints.host)
+$portOk = ($installPort.Success -and $installPort.Groups[1].Value -match '^[0-9]+$' -and [int]$installPort.Groups[1].Value -eq [int]$endpoints.phoenix) -or
+  ($installPort.Success -and $installPort.Groups[1].Value -eq '$DEFAULT_PORT' -and $defaultPort.Success -and [int]$defaultPort.Groups[1].Value -eq [int]$endpoints.phoenix)
+if (-not $hostOk) {
   throw 'install.sh PHOENIX_HOST fallback must equal config/endpoints.json host'
 }
-if (-not $installPort.Success -or [int]$installPort.Groups[1].Value -ne [int]$endpoints.phoenix) {
+if (-not $portOk) {
   throw 'install.sh PHOENIX_PORT fallback must equal config/endpoints.json phoenix'
 }
 
