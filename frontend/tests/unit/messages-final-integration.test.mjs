@@ -18,22 +18,20 @@
 //
 // node --test tests/unit/messages-final-integration.test.mjs
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
+import {
+  FORBIDDEN_CONSTRUCT_PROBES,
+  forbiddenFindings,
+  loadMessagesModules,
+  makeReader,
+} from "./messages-test-support.mjs";
 
 const requireFromHere = createRequire(import.meta.url);
 const ts = requireFromHere("@typescript/typescript6");
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-
-const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
-const MODULES = readdirSync(MESSAGES_DIR)
-  .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
-  .sort()
-  .map((file) => [file, readFileSync(new URL(file, MESSAGES_DIR), "utf8")]);
-const moduleSource = (name) =>
-  MODULES.find(([file]) => file === name)?.[1] ?? "";
+const read = makeReader(import.meta.url);
+const { moduleSource } = loadMessagesModules(import.meta.url);
 
 const SECTION = read("../../src/components/sections/MessagesSection.tsx");
 const MESSAGES_VIEW = read("../../src/lib/messages-view.ts");
@@ -284,35 +282,7 @@ test("the A2A chip still means the whole direct mailbox", () => {
 
 /* -- 5. house rules ------------------------------------------------------- */
 
-/** Blank out comments before class-name and banned-construct scanning. */
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
-}
-
-// The full Tailwind default palette, plus white/black, under every utility that
-// paints a colour. Agent tokens are not in this set (`agent` is not a family),
-// so any hit is a class that bypasses the semantic layer.
-const RAW_PALETTE =
-  /\b(?:bg|text|border|ring|ring-offset|divide|outline|fill|stroke|from|via|to|placeholder|accent|caret|decoration|shadow)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d{2,3})?\b|\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\b/;
-
-/**
- * A postfix non-null assertion: `bot!`, `rows![0]`, `value!;`, `value!()`.
- * The prefix logical NOT (`!bot`) and inequality (`!==`) do not match.
- */
-const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)(\s[]|$)/;
-
-function forbiddenFindings(source) {
-  const body = stripComments(source);
-  const findings = [
-    ["raw palette class", RAW_PALETTE.test(body)],
-    ["10px type", /text-\[10px\]/.test(body)],
-    ["window.confirm", /window\.confirm/.test(body)],
-    ["suppressed check", /@ts-ignore|@ts-expect-error|eslint-disable/.test(source)],
-    ["any cast", /\bas\s+any\b|\bas\s+unknown\s+as\b/.test(body)],
-    ["non-null assertion", NON_NULL_ASSERTION.test(body)],
-  ];
-  return findings.filter(([, hit]) => hit).map(([label]) => label);
-}
+// Forbidden-construct scanning helpers are shared in messages-test-support.mjs.
 
 const TOUCHED = [
   ["sections/MessagesSection.tsx", SECTION],
@@ -335,15 +305,7 @@ test("the fix wave adds no suppressed or unsafe construct", () => {
 });
 
 test("the forbidden-construct scan detects each construct it forbids", () => {
-  const probes = {
-    "raw palette class": '<div className="bg-rose-500" />',
-    "10px type": '<span className="text-[10px]" />',
-    "window.confirm": 'window.confirm("go?")',
-    "suppressed check": "// @ts-ignore\nconst value = 1;",
-    "any cast": "const value = payload as any;",
-    "non-null assertion": "const name = bot!.name; const run = value!();",
-  };
-  for (const [label, probe] of Object.entries(probes)) {
+  for (const [label, probe] of Object.entries(FORBIDDEN_CONSTRUCT_PROBES)) {
     assert.ok(
       forbiddenFindings(probe).includes(label),
       `the scan must detect ${label}`,
