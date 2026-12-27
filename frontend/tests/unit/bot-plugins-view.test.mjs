@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
+import { loadBotToolsSettings as load, recording } from "./bot-tools-settings-test-support.mjs";
 
 /**
  * Per-bot plugins settings: `GET`/`PUT /api/bots/{name}/settings/plugins` and
@@ -13,40 +12,6 @@ import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
  * silent "disabled". A save is a replacement of the stored list and happens
  * only when the draft really differs.
  */
-
-const compile = (name) =>
-  ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-
-function load(http = { get: async () => ({}), send: async () => ({}) }) {
-  const exports = {};
-  new Function("exports", "require", "module", compile("bot-tools-settings"))(
-    exports,
-    (dependency) => {
-      if (dependency === "./http") return http;
-      if (dependency === "./api-envelope") return stubModuleExports("./api-envelope");
-      throw new Error(`Unexpected dependency: ${dependency}`);
-    },
-    { exports },
-  );
-  return exports;
-}
-
-function recording() {
-  const calls = [];
-  return {
-    calls,
-    get: async (...args) => {
-      calls.push({ kind: "get", args });
-      return {};
-    },
-    send: async (...args) => {
-      calls.push({ kind: "send", args });
-      return {};
-    },
-  };
-}
 
 const panel = readFileSync(new URL("../../src/components/bots/settings/PluginsPanel.tsx", import.meta.url), "utf8");
 const client = readFileSync(new URL("../../src/lib/bot-tools-settings.ts", import.meta.url), "utf8");
