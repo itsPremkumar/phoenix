@@ -893,7 +893,7 @@ shell_allowlist = []
 # closed until a shared secret is configured. The secret is resolved like every other
 # secret: `env:NAME`, `file:/path` or a literal.
 # [webhooks]
-# github_secret = "env:PHOENIX_GITHUB_WEBHOOK_SECRET"
+# github_secret = "env:PHOENIX_WEBHOOK_SECRET"
 # Only these events start a turn. An empty list accepts every event.
 # github_events = ["pull_request", "issue"]
 # The workspace the turn runs in. Defaults to the first workspace root.
