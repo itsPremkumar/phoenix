@@ -603,10 +603,6 @@ const projects = readFileSync(
   new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url),
   "utf8",
 );
-const projectDetail = readFileSync(
-  new URL("../../src/components/projects/project-detail-panel.tsx", import.meta.url),
-  "utf8",
-);
 const projectStaffing = readFileSync(
   new URL("../../src/components/projects/project-staffing-panel.tsx", import.meta.url),
   "utf8",

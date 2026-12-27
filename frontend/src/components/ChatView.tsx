@@ -492,8 +492,9 @@ export default function ChatView({
   // A queued stream batch is UI work for this tree; once the tree is gone its
   // frame must not run against unmounted setters.
   useEffect(() => {
+    const batchRef = streamBatchRef;
     return () => {
-      streamBatchRef.current?.cancel();
+      batchRef.current?.cancel();
     };
   }, []);
   const activeRunRef = useRef(false);

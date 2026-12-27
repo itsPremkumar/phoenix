@@ -169,22 +169,19 @@ export default defineConfig(({ command, mode }) => {
     alias: { "@": path.resolve(frontend, "src") },
   },
   optimizeDeps: {
-    // Pre-bundle the runtime dependencies the app imports on first paint (or
-    // from lazy routes) so a dev-server start does not re-optimize and reload
-    // the page when they are discovered late.
+    // Pre-bundle the runtime dependencies the app imports on first paint.
+    // Lazy-only modules (react-markdown/remark-gfm are behind
+    // components/agent-ui/LazyMarkdownMessage; qrcode/jsqr are QR-only paths)
+    // are intentionally omitted so dev cold start does not prebundle them.
     include: [
       "react",
       "react-dom",
       "react-dom/client",
       "react-router-dom",
-      "react-markdown",
-      "remark-gfm",
       "lucide-react",
       "class-variance-authority",
       "clsx",
       "tailwind-merge",
-      "qrcode",
-      "jsqr",
     ],
   },
   server: {
@@ -236,6 +233,9 @@ export default defineConfig(({ command, mode }) => {
     emptyOutDir: !dist,
     sourcemap: false,
     target: "es2022",
+    // Compressed-size reporting gzip/brotli walks every chunk on every build;
+    // bundle size is enforced by `check:bundle` instead.
+    reportCompressedSize: false,
     // The polyfill module exists for browsers without native modulepreload
     // support; this app only ever runs in Tauri's WebView2/WebKit or a current
     // desktop browser, so the extra module and its runtime are pure startup
