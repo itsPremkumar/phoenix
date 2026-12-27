@@ -30,6 +30,18 @@
 - **Test dedupe weakens assertions:** helper extraction in tests can accidentally drop cases/inputs; keep assertion count/coverage equivalent or stronger.
 - **Hidden consumers of duplicated functions:** duplicated blocks inside large files may have subtle local captures; run touched crate tests and `cargo clippy -D warnings` after each extraction.
 
+## Dry-Refactoring Workflow (from jscpd official dry-refactoring skill, required)
+
+For each duplication family:
+- [ ] Run jscpd on the touched scope (`--reporters ai`, exact clones first). Use `--summary` for large scopes.
+- [ ] Parse each clone pair (file + line range + kind). Prioritize exact clones, highest line count / highest `dup%` first.
+- [ ] Read both fragments and list what differs. **Triage:** skip if intentional boilerplate/generated/semantically different/vague abstraction (< ~10 lines) or would need vague name; record reason.
+- [ ] Choose strategy: extract function/module/constant, parameterize, template/base, unify near-miss gap, or merge similar-function skeleton (per clone kind).
+- [ ] Apply minimal refactor; update all call sites (not just reported pair). Keep names clear.
+- [ ] Re-run jscpd with same flags on touched scope; confirm clone removed / `dup%` down.
+- [ ] Run relevant Phoenix gates for touched scope (fmt/clippy/tests as applicable). No weakened tests/gates.
+- [ ] Commit one verified family at a time.
+
 ## Safety Workflow (applies to every task)
 
 - [ ] **Before change:** identify owner module, callers, invariants, and existing tests; capture baseline jscpd count for the touched path.
