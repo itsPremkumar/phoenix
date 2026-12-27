@@ -5,16 +5,16 @@
 1. Read the instructions for the paths you will touch. Inspect `git status --short`
    and `git rev-parse HEAD`. Preserve existing edits. Verify the branch, build,
    running processes and test target before relying on the
-   [last handoff](PHOENIX_AGENT_HANDOFF.md). A recorded endpoint is never
+   [last handoff](docs/plans/PHOENIX_AGENT_HANDOFF.md). A recorded endpoint is never
    authorization to test against it.
-2. For production work, use `PHOENIX_PRODUCTION_MASTER_PLAN.md` in the repository
+2. For production work, use `docs/release/PHOENIX_PRODUCTION_MASTER_PLAN.md` in the repository
    root. Start with sections 21–23 for release blockers and integration order,
    then section 14 for the test procedure and sections 15–20 for feature cases.
-   Use the [advanced implementation plan](PHOENIX_ADVANCED_IMPLEMENTATION_PLAN.md)
+   Use the [advanced implementation plan](docs/plans/PHOENIX_ADVANCED_IMPLEMENTATION_PLAN.md)
    for architecture and historical finding IDs. If a referenced plan is missing
    from a checkout, report the gap and continue work supported by available
    requirements. Treat historical diagnoses as hypotheses until rechecked.
-3. Match the request to the [progress record](PHOENIX_DEVELOPMENT_PROGRESS.md)
+3. Match the request to the [progress record](docs/plans/PHOENIX_DEVELOPMENT_PROGRESS.md)
    and [bug tracker](PHOENIX_BUG_TRACKER.md). Reuse existing IDs. For ongoing
    roadmap work, choose the highest-priority unblocked dependency. For a scoped
    request, stay within that scope. Plans, prompt templates and handoffs do not

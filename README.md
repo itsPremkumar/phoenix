@@ -189,14 +189,14 @@ nothing is exposed to the network unless you change it.
 ## Developing Phoenix
 
 Start with the [repository instructions](AGENTS.md) and the
-[development progress](PHOENIX_DEVELOPMENT_PROGRESS.md). To resume work,
-compare the [handoff](PHOENIX_AGENT_HANDOFF.md) with your current checkout
-and select an open item from the [bug tracker](PHOENIX_BUG_TRACKER.md).
+[development progress](docs/plans/PHOENIX_DEVELOPMENT_PROGRESS.md). To resume work,
+compare the [handoff](docs/plans/PHOENIX_AGENT_HANDOFF.md) with your current checkout
+and select an open item from the [bug tracker](docs/plans/PHOENIX_BUG_TRACKER.md).
 
-The root file `PHOENIX_PRODUCTION_MASTER_PLAN.md` maps features to acceptance
-tests and release blockers. The [advanced implementation plan](PHOENIX_ADVANCED_IMPLEMENTATION_PLAN.md)
+The root file `docs/release/PHOENIX_PRODUCTION_MASTER_PLAN.md` maps features to acceptance
+tests and release blockers. The [advanced implementation plan](docs/plans/PHOENIX_ADVANCED_IMPLEMENTATION_PLAN.md)
 explains the architecture and migration sequence. For IDE-assisted work,
-`PHOENIX_MASTER_DEVELOPMENT_PROMPT.md` contains separate initial and
+`docs/plans/PHOENIX_MASTER_DEVELOPMENT_PROMPT.md` contains separate initial and
 continuation prompts. Review the scope and commit permissions before using them.
 
 ### Keeping the served UI current
@@ -264,7 +264,7 @@ cargo check --workspace --locked -j 1
 The default browser suite uses an isolated runtime and a scripted model.
 Leave `PHOENIX_UI_SMOKE_BASE_URL` unset for that suite. Setting it bypasses
 the isolated startup. Run live provider checks separately in an authorized
-test workspace and record the [observed results](PHOENIX_LIVE_TEST_RESULTS.md).
+test workspace and record the [observed results](docs/plans/PHOENIX_LIVE_TEST_RESULTS.md).
 
 Rust-specific tools, their stable and nightly support matrix, and local
 diagnostic commands are documented in [`docs/RUST_DEVELOPER_TOOLING.md`](docs/RUST_DEVELOPER_TOOLING.md).
@@ -333,7 +333,7 @@ macOS (`setup.sh`), and Git Bash on Windows.
 
 ### Is Phoenix production-ready?
 
-Not yet. Check the [release checklist](PHOENIX_RELEASE_READINESS.md) for
+Not yet. Check the [release checklist](docs/release/PHOENIX_RELEASE_READINESS.md) for
 the deployment profile you intend to use. The [generated status](docs/STATUS.md)
 tracks inventory and verification coverage. A listed capability still needs
 evidence from the release candidate for that profile.
@@ -369,13 +369,13 @@ Replacing an existing plugin surface requires a migration row (see
 
 ### How can I contribute?
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) for setup, ground rules and the
-verification gates every change must pass, and [`SECURITY.md`](SECURITY.md)
+[`docs/plans/CONTRIBUTING.md`](docs/plans/CONTRIBUTING.md) for setup, ground rules and the
+verification gates every change must pass, and [`docs/security/SECURITY.md`](docs/security/SECURITY.md)
 for vulnerability reporting.
 
 ## Security
 
-See [`SECURITY.md`](SECURITY.md). Never commit real credentials: `.env`,
+See [`docs/security/SECURITY.md`](docs/security/SECURITY.md). Never commit real credentials: `.env`,
 `phoenix.toml`, `llm.yaml` and anything under `.phoenix/` are gitignored, and
 tracked templates must keep blank values only (CI enforces it).
 
