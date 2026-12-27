@@ -207,7 +207,9 @@ function checkConfigBypasses() {
     ...trackedFiles(".bat"),
   ];
   for (const file of [...new Set(configFiles)]) {
-    const source = fs.readFileSync(path.join(ROOT, file), "utf8");
+    const fullPath = path.join(ROOT, file);
+    if (!fs.existsSync(fullPath)) continue;
+    const source = fs.readFileSync(fullPath, "utf8");
     const lines = source.split(/\r?\n/);
     let findingLine = null;
     for (let index = 0; index < lines.length && findingLine === null; index += 1) {
