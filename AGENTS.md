@@ -18,7 +18,7 @@
    and [bug tracker](PHOENIX_BUG_TRACKER.md). Reuse existing IDs. For ongoing
    roadmap work, choose the highest-priority unblocked dependency. For a scoped
    request, stay within that scope. Plans, prompt templates and handoffs do not
-   grant permission to commit, publish, spend money or operate on live data.
+   grant permission to publish releases, spend money or operate on live data.
 4. Before editing, identify the owning plugin or infrastructure module, public
    caller, expected outcome, failure case and verification command. Reproduce
    defects on the current revision. If already fixed, verify the regression
@@ -33,10 +33,56 @@ Cargo commands across agents and worktrees. Reserve the isolated test service
 for one coordinated run at a time. Use independent work for other agents
 while those resources are busy.
 
-Review diffs and rerun affected consumers on the integrated revision. When
-local commits are authorized, stage only the reviewed scope and commit verified
-increments. Record the actual SHA and outstanding checks in the handoff.
-Never include unrelated edits or infer permission to push from a local commit.
+Review diffs and rerun affected consumers on the integrated revision. Stage
+only the reviewed scope, commit verified increments, and push the full verified
+code to GitHub according to the mandatory commit-and-push workflow below.
+Record the actual SHA and outstanding checks in the handoff. Never include
+unrelated dirty edits or secret/scratch files.
+
+## Mandatory commit and push after every change
+
+Every AI agent working in this repository MUST treat clean commit and GitHub
+push delivery as part of completing any code, script, configuration, or
+documentation change:
+
+1. **Commit and push every verified change.** After every completed change,
+   inspect `git status --short` and `git diff`, verify the changed scope passes
+   its required gates, commit the verified changes cleanly, and push the full
+   committed code to GitHub. When `main` branch protection requires a pull
+   request, push to the active PR/working branch targeting `main` and keep it
+   synchronized so no verified work is left sitting uncommitted or unpushed.
+2. **Pre-push verification is strong and mandatory — never bypass it.** Phoenix
+   enforces strict pre-push verification (`lefthook` and
+   `scripts/qa/pre-push-gate.mjs`: formatting, Clippy with `-D warnings`,
+   workspace checks, Rustdoc with `-D warnings`, `--no-default-features`,
+   isolated external SurrealDB tests, frontend typecheck/lint/tests/bundle,
+   PowerShell contract tests and static analysis, SurrealQL checks,
+   documentation checks, hardcode/PII sweeps, centralization literals, and
+   integrity/bypass/strictness ratchets). Never bypass, disable, or weaken
+   commit or push verification (`--no-verify`, `LEFTHOOK=0`, skipping checks,
+   or weakening hooks/CI). Only correct, verified, working code may be pushed.
+3. **Fix the root cause of every push error and re-push until clean.** If any
+   error occurs while committing, running pre-push verification, or pushing to
+   GitHub (compiler or Clippy diagnostics, formatting diffs, failing tests,
+   stale frontend build artifacts, PSScriptAnalyzer violations, hardcode or
+   literal violations, lockfile drift, or remote CI/branch errors), the agent
+   MUST:
+   - diagnose and fix the underlying root cause in source (never mask, silence,
+     or suppress the failure),
+   - re-run the affected verification gates until exit code `0`,
+   - commit the verified fix cleanly, and
+   - re-run the full verified `git push` until the complete codebase pushes to
+     GitHub with exit code `0`.
+4. **Preserve safety and serialization rules during commit and push.**
+   - Never commit secrets, credentials, live operator files (`phoenix.toml`,
+     `.env`, `operator.toml` remain read-only to tooling), or untracked local
+     scratch notes containing machine paths or PII.
+   - Serialize Cargo commands across agents (`-j 1` and a short space-free
+     `CARGO_TARGET_DIR`) and ensure Cargo quiescence before pushing.
+   - Report the exact pushed commit SHA, remote branch/PR, and verification
+     commands with exit codes; if an external prerequisite genuinely blocks
+     push or merge (such as elevation, credentials, or external contention),
+     report the exact blocker instead of bypassing any gate.
 
 ## Database: no embedded engine
 
@@ -211,7 +257,7 @@ Never introduce, and remove when touching:
 | Test weakening | edited assertions, deleted/skipped tests, `#[ignore]`, `-- --skip`, filters that match no test, `--no-fail-fast` read as success, mocks/embedded storage replacing the real external service |
 | Exit / output hiding | `\| Out-Null` on a checked command, unchecked `$LASTEXITCODE`, `-ErrorAction SilentlyContinue` on failures, `\|\| true`, `skip_children=true` in a format gate |
 | Frontend | `@ts-ignore`, `@ts-expect-error`, `as any`, `as unknown as T`, non-null `!`, `eslint-disable`, committed `debugger` |
-| Process | `git commit --no-verify`, killing a hung service to hide the hang, restart loops masking a wedge, raising timeouts to hide slowness |
+| Process | `git commit --no-verify`, `git push --no-verify`, `LEFTHOOK=0`, killing a hung service to hide the hang, restart loops masking a wedge, raising timeouts to hide slowness |
 
 ### Required evidence per change
 
