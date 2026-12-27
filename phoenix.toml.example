@@ -110,7 +110,7 @@ database = "phoenix"
 #
 # `path` is the data directory of a SurrealDB server the Phoenix CLI supervises
 # as a separate process. Set either `path` or `endpoint`, never both:
-# path = "C:/Users/you/AppData/Roaming/phoenix/surreal-data"
+# path = "${APPDATA}/phoenix/surreal-data"
 #
 # A non-loopback endpoint requires `wss://`, a username and a password; a plaintext
 # remote connection is refused. Inline credentials, query strings and fragments in
@@ -282,7 +282,7 @@ enabled = false
 # one per directory) or "legacy_only".
 memory_layout = "root_marker"
 # Where the memory repository lives. Leave unset for "$PHOENIX_HOME/memory".
-# memory_root = "C:/Users/you/.phoenix/memory"
+# memory_root = "/path/to/phoenix-home/memory"
 
 [letta.memory_constraints]
 # The deepest a memory file may sit. Two levels keeps the tree navigable.
@@ -385,7 +385,7 @@ curated_memory_enabled = true
 # container = "phoenix-build"
 # working_dir = "/workspace"
 # network = false
-# volumes = ["C:/work:/workspace"]
+# volumes = ["/host/work:/workspace"]
 # env = { RUST_LOG = "info" }
 #
 # [[environments.environments]]
