@@ -1,20 +1,13 @@
-use phoenix_tui_render::support::color::rgb_to_xterm256;
-// The pure 256-color quantization helpers are delegated to the canonical
-// implementation in phoenix-tui-render. The capability-detection trio below
-// intentionally keeps this module's own CAPABILITY static: the workspace
-// detector has extra terminal-specific overrides and must stay a
-// self-contained unit.
+use phoenix_tui_render::support::color::{
+    detect_color_capability_from, detect_raw_color_capability, fragile_glyph_cache_terminal_from,
+    rgb_for_capability,
+};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::style::Color;
 use std::sync::OnceLock;
 
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ColorCapability {
-    TrueColor,
-    Color256,
-}
+pub use phoenix_tui_render::support::color::ColorCapability;
 
 static CAPABILITY: OnceLock<ColorCapability> = OnceLock::new();
 
@@ -32,76 +25,11 @@ fn fragile_glyph_cache_terminal() -> bool {
     )
 }
 
-fn fragile_glyph_cache_terminal_from(safe_mode: Option<&str>, term_program: Option<&str>) -> bool {
-    if let Some(raw) = safe_mode {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "1" | "true" | "yes" | "on" => return true,
-            "0" | "false" | "no" | "off" => return false,
-            _ => {}
-        }
-    }
-
-    if !cfg!(target_os = "macos") {
-        return false;
-    }
-
-    match term_program {
-        Some(tp) => {
-            let tp = tp.to_ascii_lowercase();
-            tp == "vscode" || tp == "apple_terminal"
-        }
-        None => false,
-    }
-}
-
 fn detect_color_capability() -> ColorCapability {
-    let raw = detect_raw_color_capability();
-    if raw == ColorCapability::TrueColor && fragile_glyph_cache_terminal() {
-        return ColorCapability::Color256;
-    }
-    raw
-}
-
-fn detect_raw_color_capability() -> ColorCapability {
-    if let Ok(val) = std::env::var("COLORTERM") {
-        let v = val.to_lowercase();
-        if v == "truecolor" || v == "24bit" {
-            return ColorCapability::TrueColor;
-        }
-    }
-
-    if let Ok(term_program) = std::env::var("TERM_PROGRAM") {
-        let tp = term_program.to_lowercase();
-        if tp == "ghostty"
-            || tp == "iterm.app"
-            || tp == "wezterm"
-            || tp == "warp"
-            || tp == "alacritty"
-            || tp == "hyper"
-        {
-            return ColorCapability::TrueColor;
-        }
-    }
-
-    if std::env::var("GHOSTTY_RESOURCES_DIR").is_ok()
-        || std::env::var("GHOSTTY_BIN_DIR").is_ok()
-        || std::env::var("WEZTERM_EXECUTABLE").is_ok()
-        || std::env::var("WEZTERM_PANE").is_ok()
-    {
-        return ColorCapability::TrueColor;
-    }
-
-    if let Ok(term) = std::env::var("TERM") {
-        let t = term.to_lowercase();
-        if t.contains("kitty") || t.contains("ghostty") || t.contains("alacritty") {
-            return ColorCapability::TrueColor;
-        }
-        if t.contains("256color") {
-            return ColorCapability::Color256;
-        }
-    }
-
-    ColorCapability::Color256
+    detect_color_capability_from(
+        detect_raw_color_capability(),
+        fragile_glyph_cache_terminal(),
+    )
 }
 
 pub fn has_truecolor() -> bool {
@@ -109,21 +37,14 @@ pub fn has_truecolor() -> bool {
 }
 
 pub fn clear_buf(area: Rect, buf: &mut Buffer) {
-    for x in area.left()..area.right() {
-        for y in area.top()..area.bottom() {
-            buf[(x, y)].reset();
-        }
-    }
+    phoenix_tui_render::support::color::clear_buf(area, buf);
 }
 
 #[inline]
 pub fn rgb(r: u8, g: u8, b: u8) -> Color {
-    if has_truecolor() {
-        Color::Rgb(r, g, b)
-    } else {
-        Color::Indexed(rgb_to_xterm256(r, g, b))
-    }
+    rgb_for_capability(color_capability(), r, g, b)
 }
+
 #[inline]
 pub fn indexed_to_rgb(idx: u8) -> (u8, u8, u8) {
     crate::style::color::indexed_to_rgb(idx)
@@ -134,121 +55,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_pure_black() {
-        let idx = rgb_to_xterm256(0, 0, 0);
-        assert_eq!(idx, 16);
+    fn color_capability_is_truecolor_in_tests() {
+        assert_eq!(color_capability(), ColorCapability::TrueColor);
+        assert!(has_truecolor());
     }
 
     #[test]
-    fn test_pure_white() {
-        let idx = rgb_to_xterm256(255, 255, 255);
-        assert_eq!(idx, 231);
+    fn rgb_delegates_to_truecolor_in_test_mode() {
+        assert!(matches!(rgb(138, 180, 248), Color::Rgb(138, 180, 248)));
     }
 
     #[test]
-    fn test_mid_gray() {
-        let idx = rgb_to_xterm256(128, 128, 128);
-        assert!(
-            (232..=255).contains(&u16::from(idx)),
-            "Expected grayscale, got {}",
-            idx
-        );
+    fn rgb_for_capability_quantizes_when_forced_to_256() {
+        assert!(matches!(
+            rgb_for_capability(ColorCapability::Color256, 138, 180, 248),
+            Color::Indexed(_)
+        ));
     }
 
     #[test]
-    fn test_dim_gray() {
-        let idx = rgb_to_xterm256(80, 80, 80);
-        assert!(
-            (232..=255).contains(&u16::from(idx)),
-            "Expected grayscale for dim, got {}",
-            idx
-        );
-    }
-
-    #[test]
-    fn test_red() {
-        let idx = rgb_to_xterm256(255, 0, 0);
-        assert_eq!(idx, 196);
-    }
-
-    #[test]
-    fn test_green() {
-        let idx = rgb_to_xterm256(0, 255, 0);
-        assert_eq!(idx, 46);
-    }
-
-    #[test]
-    fn test_blue() {
-        let idx = rgb_to_xterm256(0, 0, 255);
-        assert_eq!(idx, 21);
-    }
-
-    #[test]
-    fn test_rgb_truecolor() {
-        let color = Color::Indexed(rgb_to_xterm256(138, 180, 248));
-        match color {
-            Color::Indexed(n) => assert!(n >= 16, "Should be extended color"),
-            _ => panic!("Expected indexed color"),
-        }
-    }
-
-    #[test]
-    fn test_near_colors_are_stable() {
-        let a = rgb_to_xterm256(80, 80, 80);
-        let b = rgb_to_xterm256(82, 82, 82);
-        assert_eq!(a, b, "Similar grays should map to same index");
-    }
-
-    #[test]
-    fn test_near_neutral_dark_blue_quantizes_to_gray_not_navy() {
-        let idx = rgb_to_xterm256(35, 40, 50);
-        assert_ne!(idx, 17, "must not snap to saturated navy (0,0,95)");
-        assert!(
-            (232..=255).contains(&u16::from(idx)),
-            "near-neutral dark tone should map to the grayscale ramp, got {idx}"
-        );
-        let (r, g, b) = indexed_to_rgb(idx);
-        assert_eq!((r, g, b), (38, 38, 38), "expected neutral gray ramp entry");
-    }
-
-    #[test]
-    fn test_light_blue_tint_keeps_blue_cast_on_tie() {
-        let idx = rgb_to_xterm256(190, 210, 235);
-        let (r, g, b) = indexed_to_rgb(idx);
-        assert_eq!(
-            (r, g, b),
-            (175, 215, 255),
-            "light blue should stay blue, not become teal (175,215,215)"
-        );
-        assert!(b > g, "blue channel must remain dominant over green");
-    }
-}
-
-#[cfg(test)]
-mod fragile_glyph_tests {
-    use super::*;
-
-    #[test]
-    fn override_off_forces_truecolor() {
+    fn jcode_glyph_safe_mode_wrapper_controls_detection() {
         assert!(!fragile_glyph_cache_terminal_from(
             Some("off"),
             Some("vscode")
         ));
-    }
-
-    #[test]
-    fn override_on_forces_quantize() {
         assert!(fragile_glyph_cache_terminal_from(Some("on"), None));
+        assert_eq!(
+            detect_color_capability_from(
+                ColorCapability::TrueColor,
+                fragile_glyph_cache_terminal_from(Some("on"), Some("vscode")),
+            ),
+            ColorCapability::Color256
+        );
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
-    fn detects_vscode_and_apple_terminal() {
-        assert!(fragile_glyph_cache_terminal_from(None, Some("vscode")));
-        assert!(fragile_glyph_cache_terminal_from(
-            None,
-            Some("Apple_Terminal")
-        ));
-        assert!(!fragile_glyph_cache_terminal_from(None, Some("ghostty")));
+    fn quantization_helpers_delegate_to_render_owner() {
+        assert_eq!(
+            phoenix_tui_render::support::color::rgb_to_xterm256(255, 0, 0),
+            196
+        );
     }
 }

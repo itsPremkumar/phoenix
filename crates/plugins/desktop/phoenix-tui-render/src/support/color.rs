@@ -32,7 +32,10 @@ fn fragile_glyph_cache_terminal() -> bool {
     )
 }
 
-fn fragile_glyph_cache_terminal_from(safe_mode: Option<&str>, term_program: Option<&str>) -> bool {
+pub fn fragile_glyph_cache_terminal_from(
+    safe_mode: Option<&str>,
+    term_program: Option<&str>,
+) -> bool {
     if let Some(raw) = safe_mode {
         match raw.trim().to_ascii_lowercase().as_str() {
             "1" | "true" | "yes" | "on" => return true,
@@ -61,7 +64,7 @@ fn detect_color_capability() -> ColorCapability {
     )
 }
 
-fn detect_color_capability_from(
+pub fn detect_color_capability_from(
     raw: ColorCapability,
     fragile_glyph_cache: bool,
 ) -> ColorCapability {
@@ -71,7 +74,7 @@ fn detect_color_capability_from(
     raw
 }
 
-fn detect_raw_color_capability() -> ColorCapability {
+pub fn detect_raw_color_capability() -> ColorCapability {
     if let Ok(val) = std::env::var("COLORTERM") {
         let v = val.to_lowercase();
         if v == "truecolor" || v == "24bit" {
@@ -126,12 +129,16 @@ pub fn clear_buf(area: Rect, buf: &mut Buffer) {
 }
 
 #[inline]
-pub fn rgb(r: u8, g: u8, b: u8) -> Color {
-    if has_truecolor() {
-        Color::Rgb(r, g, b)
-    } else {
-        Color::Indexed(rgb_to_xterm256(r, g, b))
+pub fn rgb_for_capability(cap: ColorCapability, r: u8, g: u8, b: u8) -> Color {
+    match cap {
+        ColorCapability::TrueColor => Color::Rgb(r, g, b),
+        ColorCapability::Color256 => Color::Indexed(rgb_to_xterm256(r, g, b)),
     }
+}
+
+#[inline]
+pub fn rgb(r: u8, g: u8, b: u8) -> Color {
+    rgb_for_capability(color_capability(), r, g, b)
 }
 
 pub fn rgb_to_xterm256(r: u8, g: u8, b: u8) -> u8 {

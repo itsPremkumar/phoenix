@@ -227,6 +227,60 @@ fn build_params(model: &Model, context: &Context, options: &OpenAIResponsesOptio
     Value::Object(params)
 }
 
+fn process_sse_data(
+    data: &str,
+    processor: &mut crate::providers::openai_responses_shared::ResponsesStreamProcessor<'_>,
+) -> Result<(), ProviderError> {
+    if data.trim().is_empty() {
+        return Ok(());
+    }
+    let event = match parse_json_with_repair(data) {
+        Ok(event) => event,
+        Err(_) => parse_streaming_json(Some(data)),
+    };
+    processor.handle_event(&event)
+}
+
+pub(crate) async fn consume_openai_responses_stream(
+    response: &mut HttpResponse,
+    processor: &mut crate::providers::openai_responses_shared::ResponsesStreamProcessor<'_>,
+    signal: Option<&tokio_util::sync::CancellationToken>,
+    request_id: Option<&str>,
+) -> Result<(), ProviderError> {
+    let result = async {
+        let mut decoder = SseDecoder::new();
+        loop {
+            let Some(chunk) = response.next_text().await? else {
+                break;
+            };
+            for sse in decoder.push_text(&chunk) {
+                process_sse_data(&sse.data, processor)?;
+            }
+        }
+        for sse in decoder.finish() {
+            process_sse_data(&sse.data, processor)?;
+        }
+        processor.finish()?;
+        if signal.is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
+            return Err(ProviderError::Aborted);
+        }
+        if matches!(
+            processor.stop_reason(),
+            StopReason::Aborted | StopReason::Error
+        ) {
+            return Err(ProviderError::StreamFailure(
+                stream_failure_from_stop_reason(processor.stop_reason_raw(), request_id),
+            ));
+        }
+        Ok(())
+    }
+    .await;
+    if result.is_err() {
+        processor.settle_partial_tool_calls();
+    }
+    result
+}
+
 #[allow(clippy::too_many_lines)]
 async fn run_stream(
     model: &Model,
@@ -309,59 +363,13 @@ async fn run_stream(
             crate::providers::openai_responses_shared::ResponsesStreamProcessor::new(
                 model, output, writer, hooks,
             );
-        stream_result = async {
-            let mut decoder = SseDecoder::new();
-            loop {
-                let Some(chunk) = response.next_text().await? else {
-                    break;
-                };
-                for sse in decoder.push_text(&chunk) {
-                    if sse.data.trim().is_empty() {
-                        continue;
-                    }
-                    let event = match parse_json_with_repair(&sse.data) {
-                        Ok(event) => event,
-                        Err(_) => parse_streaming_json(Some(&sse.data)),
-                    };
-                    processor.handle_event(&event)?;
-                }
-            }
-            for sse in decoder.finish() {
-                if sse.data.trim().is_empty() {
-                    continue;
-                }
-                let event = match parse_json_with_repair(&sse.data) {
-                    Ok(event) => event,
-                    Err(_) => parse_streaming_json(Some(&sse.data)),
-                };
-                processor.handle_event(&event)?;
-            }
-            processor.finish()?;
-            if options
-                .base
-                .signal
-                .as_ref()
-                .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
-            {
-                return Err(ProviderError::Aborted);
-            }
-            if matches!(
-                processor.stop_reason(),
-                StopReason::Aborted | StopReason::Error
-            ) {
-                return Err(ProviderError::StreamFailure(
-                    stream_failure_from_stop_reason(
-                        processor.stop_reason_raw(),
-                        request_id.as_deref(),
-                    ),
-                ));
-            }
-            Ok(())
-        }
+        stream_result = consume_openai_responses_stream(
+            &mut response,
+            &mut processor,
+            options.base.signal.as_ref(),
+            request_id.as_deref(),
+        )
         .await;
-        if stream_result.is_err() {
-            processor.settle_partial_tool_calls();
-        }
     }
     stream_result?;
 

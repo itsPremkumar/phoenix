@@ -14,8 +14,16 @@ use crate::providers::google_shared::{
 };
 use crate::providers::usage_guard;
 use crate::types::{
-    AssistantContent, AssistantMessage, Model, StopReason, TextContent, ThinkingContent, ToolCall,
-    Usage, UsageCost,
+    done_reason, error_reason, AssistantContent, AssistantMessage, Model, StopReason,
+    StreamOptions, TextContent, ThinkingContent, ToolCall, Usage, UsageCost,
+};
+use crate::utils_inner::diagnostics::now_ms;
+use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
+use crate::utils_inner::json_parse::parse_json_with_repair;
+use crate::utils_inner::sse::SseDecoder;
+use crate::utils_inner::stream_failure::{
+    format_stream_failure_message, record_stream_failure, stream_failure_from_stop_reason,
+    ProviderError,
 };
 
 #[derive(Debug)]
@@ -198,7 +206,7 @@ impl GoogleStreamState {
                                     .get("name")
                                     .and_then(|value| value.as_str())
                                     .unwrap_or_default(),
-                                crate::utils_inner::diagnostics::now_ms(),
+                                now_ms(),
                                 self.tool_call_counter
                             )
                         } else {
@@ -323,6 +331,163 @@ impl Default for GoogleStreamState {
     fn default() -> Self {
         Self::new()
     }
+}
+
+#[must_use]
+pub(crate) fn initial_google_message(model: &Model, api: &str) -> AssistantMessage {
+    AssistantMessage {
+        content: Vec::new(),
+        api: api.to_string(),
+        provider: model.provider.clone(),
+        model: model.id.clone(),
+        response_model: None,
+        response_id: None,
+        diagnostics: None,
+        usage: Usage::default(),
+        stop_reason: StopReason::Stop,
+        stop_reason_raw: None,
+        error_message: None,
+        timestamp: now_ms(),
+        rest: Map::default(),
+    }
+}
+
+pub(crate) fn finalize_google_stream_result(
+    result: Result<(), ProviderError>,
+    model: &Model,
+    mut output: AssistantMessage,
+    writer: &AssistantMessageEventWriter,
+) {
+    match result {
+        Ok(()) => {
+            writer.push(AssistantMessageEvent::Done {
+                reason: done_reason(output.stop_reason),
+                message: output,
+            });
+            writer.end(None);
+        }
+        Err(error) => {
+            output.stop_reason = if error == ProviderError::Aborted {
+                StopReason::Aborted
+            } else {
+                StopReason::Error
+            };
+            output.error_message = Some(format_stream_failure_message(&error));
+            record_stream_failure(
+                (&model.provider, &model.id, &model.api),
+                &mut output,
+                &error,
+            );
+            writer.push(AssistantMessageEvent::Error {
+                reason: error_reason(output.stop_reason),
+                error: output.clone(),
+            });
+            writer.end(Some(output));
+        }
+    }
+}
+
+pub(crate) async fn send_google_generate_content_request(
+    url: String,
+    headers: Vec<(String, String)>,
+    params: &Value,
+    base: &StreamOptions,
+    model: &Model,
+) -> Result<HttpResponse, ProviderError> {
+    let mut response: HttpResponse = send(RequestOptions {
+        method: reqwest::Method::POST,
+        url,
+        headers,
+        body: Some(params.to_string()),
+        signal: base.signal.clone(),
+        timeout_ms: base.timeout_ms,
+        connection: crate::utils_inner::stream_failure::ConnectionErrorProfile::RawFetch,
+        transport: crate::utils_inner::http::Transport::Http1,
+    })
+    .await?;
+
+    if let Some(on_response) = &base.on_response {
+        on_response(
+            crate::types::ProviderResponse {
+                status: response.status,
+                headers: response.headers.clone().into_iter().collect(),
+            },
+            model,
+        );
+    }
+
+    if response.status >= 400 {
+        let body = response.read_all_text().await?;
+        let mut error =
+            ProviderError::from_http_status_body(response.status, &body, response.headers.clone());
+        if let ProviderError::Http(http) = &mut error {
+            http.sdk_name = Some("ApiError".to_string());
+            http.body = None;
+            http.request_id = None;
+        }
+        return Err(error);
+    }
+
+    Ok(response)
+}
+
+pub(crate) async fn consume_google_generate_content_sse(
+    mut response: HttpResponse,
+    model: &Model,
+    output: &mut AssistantMessage,
+    writer: &AssistantMessageEventWriter,
+    chunk_label: &str,
+    base: &StreamOptions,
+) -> Result<(), ProviderError> {
+    writer.push(AssistantMessageEvent::Start {
+        partial: output.clone(),
+    });
+
+    let mut state = GoogleStreamState::new();
+    let mut decoder = SseDecoder::new();
+    loop {
+        let Some(chunk) = response.next_text().await? else {
+            break;
+        };
+        for sse in decoder.push_text(&chunk) {
+            if sse.data.trim().is_empty() {
+                continue;
+            }
+            let parsed = parse_json_with_repair(&sse.data).map_err(|error| {
+                ProviderError::Message(format!("Could not parse {chunk_label} SSE chunk: {error}"))
+            })?;
+            state
+                .handle_chunk(&parsed, model, output, writer)
+                .map_err(ProviderError::Message)?;
+        }
+    }
+    for sse in decoder.finish() {
+        if sse.data.trim().is_empty() {
+            continue;
+        }
+        let parsed = parse_json_with_repair(&sse.data).map_err(|error| {
+            ProviderError::Message(format!("Could not parse {chunk_label} SSE chunk: {error}"))
+        })?;
+        state
+            .handle_chunk(&parsed, model, output, writer)
+            .map_err(ProviderError::Message)?;
+    }
+    state.finish(output, writer);
+
+    if base
+        .signal
+        .as_ref()
+        .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
+    {
+        return Err(ProviderError::Aborted);
+    }
+    if matches!(output.stop_reason, StopReason::Aborted | StopReason::Error) {
+        return Err(ProviderError::StreamFailure(
+            stream_failure_from_stop_reason(output.stop_reason_raw.as_deref(), None),
+        ));
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]

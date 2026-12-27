@@ -2,30 +2,24 @@ use serde_json::{json, Map, Value};
 
 use crate::env_api_keys::get_env_api_key;
 use crate::event_stream::{
-    create_assistant_message_event_stream, AssistantMessageEvent, AssistantMessageEventStream,
-    AssistantMessageEventWriter,
+    create_assistant_message_event_stream, AssistantMessageEventStream, AssistantMessageEventWriter,
 };
 use crate::models::clamp_thinking_level;
 use crate::providers::google_shared::{
     budget_effort, convert_messages, convert_tools, get_disabled_thinking_config,
     get_google_thinking_budget, get_thinking_level, uses_thinking_levels, API_GOOGLE_GENERATIVE_AI,
 };
-use crate::providers::google_stream::GoogleStreamState;
+use crate::providers::google_stream::{
+    consume_google_generate_content_sse, finalize_google_stream_result, initial_google_message,
+    send_google_generate_content_request,
+};
 use crate::providers::simple_options::build_base_options;
 use crate::registry::Provider;
 use crate::types::{
-    done_reason, error_reason, AssistantMessage, Context, Model, ModelThinkingLevel,
-    SimpleStreamOptions, StopReason, StreamOptions, Usage,
+    AssistantMessage, Context, Model, ModelThinkingLevel, SimpleStreamOptions, StreamOptions,
 };
-use crate::utils_inner::diagnostics::now_ms;
-use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
-use crate::utils_inner::json_parse::parse_json_with_repair;
 use crate::utils_inner::sanitize_unicode::sanitize_surrogates;
-use crate::utils_inner::sse::SseDecoder;
-use crate::utils_inner::stream_failure::{
-    format_stream_failure_message, record_stream_failure, stream_failure_from_stop_reason,
-    ProviderError,
-};
+use crate::utils_inner::stream_failure::ProviderError;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct GoogleThinking {
@@ -83,50 +77,9 @@ pub fn stream_google(
     let (writer, reader) = create_assistant_message_event_stream();
 
     tokio::spawn(async move {
-        let mut output = AssistantMessage {
-            content: Vec::new(),
-            api: API_GOOGLE_GENERATIVE_AI.to_string(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Stop,
-            stop_reason_raw: None,
-            error_message: None,
-            timestamp: now_ms(),
-            rest: Map::default(),
-        };
-
+        let mut output = initial_google_message(&model, API_GOOGLE_GENERATIVE_AI);
         let result = run_stream(&model, &context, options.as_ref(), &mut output, &writer).await;
-        match result {
-            Ok(()) => {
-                writer.push(AssistantMessageEvent::Done {
-                    reason: done_reason(output.stop_reason),
-                    message: output,
-                });
-                writer.end(None);
-            }
-            Err(error) => {
-                output.stop_reason = if error == ProviderError::Aborted {
-                    StopReason::Aborted
-                } else {
-                    StopReason::Error
-                };
-                output.error_message = Some(format_stream_failure_message(&error));
-                record_stream_failure(
-                    (&model.provider, &model.id, &model.api),
-                    &mut output,
-                    &error,
-                );
-                writer.push(AssistantMessageEvent::Error {
-                    reason: error_reason(output.stop_reason),
-                    error: output.clone(),
-                });
-                writer.end(Some(output));
-            }
-        }
+        finalize_google_stream_result(result, &model, output, &writer);
     });
 
     reader
@@ -223,7 +176,6 @@ fn build_params(model: &Model, context: &Context, options: &GoogleOptions) -> Va
     )
 }
 
-#[allow(clippy::too_many_lines)]
 async fn run_stream(
     model: &Model,
     context: &Context,
@@ -295,90 +247,10 @@ async fn run_stream(
     );
     headers.push(("x-goog-api-key".into(), api_key));
 
-    let mut response: HttpResponse = send(RequestOptions {
-        method: reqwest::Method::POST,
-        url,
-        headers,
-        body: Some(params.to_string()),
-        signal: options.base.signal.clone(),
-        timeout_ms: options.base.timeout_ms,
-        connection: crate::utils_inner::stream_failure::ConnectionErrorProfile::RawFetch,
-        transport: crate::utils_inner::http::Transport::Http1,
-    })
-    .await?;
-
-    if let Some(on_response) = &options.base.on_response {
-        on_response(
-            crate::types::ProviderResponse {
-                status: response.status,
-                headers: response.headers.clone().into_iter().collect(),
-            },
-            model,
-        );
-    }
-
-    if response.status >= 400 {
-        let body = response.read_all_text().await?;
-        let mut error =
-            ProviderError::from_http_status_body(response.status, &body, response.headers.clone());
-        if let ProviderError::Http(http) = &mut error {
-            http.sdk_name = Some("ApiError".to_string());
-            http.body = None;
-            http.request_id = None;
-        }
-        return Err(error);
-    }
-
-    writer.push(AssistantMessageEvent::Start {
-        partial: output.clone(),
-    });
-
-    let mut state = GoogleStreamState::new();
-    let mut decoder = SseDecoder::new();
-    loop {
-        let Some(chunk) = response.next_text().await? else {
-            break;
-        };
-        for sse in decoder.push_text(&chunk) {
-            if sse.data.trim().is_empty() {
-                continue;
-            }
-            let parsed = parse_json_with_repair(&sse.data).map_err(|error| {
-                ProviderError::Message(format!("Could not parse Gemini SSE chunk: {error}"))
-            })?;
-            state
-                .handle_chunk(&parsed, model, output, writer)
-                .map_err(ProviderError::Message)?;
-        }
-    }
-    for sse in decoder.finish() {
-        if sse.data.trim().is_empty() {
-            continue;
-        }
-        let parsed = parse_json_with_repair(&sse.data).map_err(|error| {
-            ProviderError::Message(format!("Could not parse Gemini SSE chunk: {error}"))
-        })?;
-        state
-            .handle_chunk(&parsed, model, output, writer)
-            .map_err(ProviderError::Message)?;
-    }
-    state.finish(output, writer);
-
-    if options
-        .base
-        .signal
-        .as_ref()
-        .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
-    {
-        return Err(ProviderError::Aborted);
-    }
-    if matches!(output.stop_reason, StopReason::Aborted | StopReason::Error) {
-        return Err(ProviderError::StreamFailure(
-            stream_failure_from_stop_reason(output.stop_reason_raw.as_deref(), None),
-        ));
-    }
-
-    Ok(())
+    let response =
+        send_google_generate_content_request(url, headers, &params, &options.base, model).await?;
+    consume_google_generate_content_sse(response, model, output, writer, "Gemini", &options.base)
+        .await
 }
 
 #[must_use]
