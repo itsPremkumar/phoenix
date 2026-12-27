@@ -2,8 +2,7 @@
     "schema_version":  1,
     "generated_at":  "2026-12-24",
     "tool":  "PSScriptAnalyzer",
-    "tool_version":  "1.25.0",
-    "description":  "Known-legacy PSScriptAnalyzer findings in powershell/**/*.ps1. Ratchet only: remove entries or reduce counts when violations are fixed. New findings (new rule, new file, or increased count) fail the gate.",
+    "description":  "Known-legacy PSScriptAnalyzer findings in powershell/**/*.ps1. Ratchet only: remove entries or reduce counts when violations are fixed. New findings (new rule, new file, or increased count) fail the gate. Tool version is pinned in config/versions.json.",
     "entries":  {
                     "powershell/build/build-production.ps1":  {
                                                                   "PSAvoidAssignmentToAutomaticVariable":  2,

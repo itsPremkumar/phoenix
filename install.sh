@@ -22,8 +22,21 @@ fi
 INSTALL_DIR="${PHOENIX_INSTALL_DIR:-${HOME}/.local/bin}"
 CONFIG_DIR="${PHOENIX_CONFIG_DIR:-${HOME}/.config/phoenix}"
 # Bootstrap defaults only; operators can override without editing the script.
-PHOENIX_HOST="${PHOENIX_HOST:-127.0.0.1}"
-PHOENIX_PORT="${PHOENIX_PORT:-8181}"
+# When run from a source checkout, prefer canonical config/endpoints.json.
+ENDPOINTS_FILE=""
+for candidate in "config/endpoints.json" "$(cd "$(dirname "$0")" && pwd)/config/endpoints.json"; do
+  if [ -f "$candidate" ]; then ENDPOINTS_FILE="$candidate"; break; fi
+done
+DEFAULT_HOST="127.0.0.1"
+DEFAULT_PORT="8181"
+if [ -n "$ENDPOINTS_FILE" ]; then
+  DEFAULT_HOST="$(grep -o '"host"[[:space:]]*:[[:space:]]*"[^"]*"' "$ENDPOINTS_FILE" | head -n 1 | sed 's/.*"host"[[:space:]]*:[[:space:]]*"//; s/"$//')"
+  DEFAULT_HOST="${DEFAULT_HOST:-127.0.0.1}"
+  DEFAULT_PORT="$(grep -o '"phoenix"[[:space:]]*:[[:space:]]*[0-9]*' "$ENDPOINTS_FILE" | head -n 1 | grep -o '[0-9]*$')"
+  DEFAULT_PORT="${DEFAULT_PORT:-8181}"
+fi
+PHOENIX_HOST="${PHOENIX_HOST:-$DEFAULT_HOST}"
+PHOENIX_PORT="${PHOENIX_PORT:-$DEFAULT_PORT}"
 PHOENIX_URL="${PHOENIX_URL:-http://${PHOENIX_HOST}:${PHOENIX_PORT}}"
 
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
