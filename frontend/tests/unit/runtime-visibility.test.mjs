@@ -56,48 +56,14 @@
 // local `typescript`, rewrites specifiers to file:/data: URLs, no server and no
 // browser (every component here is rendered by the server renderer).
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "@typescript/typescript6";
 import { commonJsModule } from "../support/test-modules.mjs";
 import { requireStub, rewriteLibImports } from "../support/transitive-import-stubs.mjs";
+import { createRenderHarness } from "./_render-harness.mjs";
 
-const require = createRequire(import.meta.url);
-
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const toDataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
-const transpile = (source, extra = {}) =>
-  ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, ...extra },
-  }).outputText;
-const loadUrl = (url) => import(url);
-// UI primitives import browser focus/scroll helpers. Server-rendered section
-// tests do not exercise those effects, so supply explicit no-op hooks rather
-// than leaving the `@/lib/a11y` alias unresolved from a data-URL module — Node
-// cannot resolve a path alias from inside a `data:` specifier, and the whole
-// suite then dies with ERR_UNSUPPORTED_RESOLVE_REQUEST before any assertion.
-const A11Y_URL = toDataUrl(
-  "export function useFocusTrap() {} export function useScrollLock() {}",
-);
-const USE_NOTICE_URL = toDataUrl(
-  "export function useNoticeTimer(setNotice) { return { flash: (m) => setNotice(m), clear: () => setNotice(null) }; }",
-);
-// ui.tsx renders the shared tab pill from primitives/Tabs; these panels do not
-// exercise the strip, so the import only has to resolve.
-const TABS_URL = toDataUrl(
-  "export const TAB_FOCUS = ''; export const TAB_DISABLED = ''; export function TabCount(props) { return props.count; }",
-);
-const reactRewrites = (code) =>
-  code
-    .replace(/from "react\/jsx-runtime"/g, `from "${resolveUrl("react/jsx-runtime")}"`)
-    .replace(/from "react"/g, `from "${resolveUrl("react")}"`)
-    .replace(/from "@\/lib\/a11y"/g, `from "${A11Y_URL}"`)
-    .replace(/from "@\/lib\/use-notice"/g, `from "${USE_NOTICE_URL}"`)
-    .replace(/from "\.\/primitives\/Tabs"/g, `from "${TABS_URL}"`);
+const { read, toDataUrl, transpile, loadUrl, resolveUrl, reactRewrites } = createRenderHarness(import.meta.url);
 
 
 const { createElement } = await import(resolveUrl("react"));

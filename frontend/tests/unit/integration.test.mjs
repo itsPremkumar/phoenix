@@ -26,54 +26,14 @@
 // graph is five modules with `api-client.ts` as the leaf, so every dependency
 // is enumerated explicitly rather than resolved lazily.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { lucideReactUrl } from "../support/lucide-entry.mjs";
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "@typescript/typescript6";
 import { commonJsModule } from "../support/test-modules.mjs";
 import { relativeLibImports, requireStub, rewriteLibImports } from "../support/transitive-import-stubs.mjs";
+import { createRenderHarness } from "./_render-harness.mjs";
 
-const require = createRequire(import.meta.url);
-
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const toDataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
-const transpile = (source, extra = {}) =>
-  ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, ...extra },
-  }).outputText;
-/** Import a module that has ALREADY been wrapped in a data: URL by the caller. */
-const loadUrl = (url) => import(url);
-
-/**
- * Point `react` / `react/jsx-runtime` at the real packages on disk, and the
- * `@/lib/a11y` alias at no-op hooks. Server-rendered section tests do not
- * exercise focus/scroll effects, and Node cannot resolve a path alias from
- * inside a `data:` specifier — without this the whole file dies with
- * ERR_UNSUPPORTED_RESOLVE_REQUEST before a single assertion runs.
- */
-const A11Y_URL = toDataUrl(
-  "export function useFocusTrap() {} export function useScrollLock() {}",
-);
-// The owned notice timer is a React hook; a static render harness never
-// exercises its clearing, so a no-op stub keeps the import resolvable.
-const USE_NOTICE_URL = toDataUrl(
-  "export function useNoticeTimer(setNotice) { return { flash: (m) => setNotice(m), clear: () => setNotice(null) }; }",
-);
-// ui.tsx renders the shared tab pill from primitives/Tabs; this harness does
-// not exercise the strip, so the import only has to resolve.
-const TABS_URL = toDataUrl(
-  "export const TAB_FOCUS = ''; export const TAB_DISABLED = ''; export function TabCount(props) { return props.count; }",
-);
-const reactRewrites = (code) =>
-  code
-    .replace(/from "react\/jsx-runtime"/g, `from "${resolveUrl("react/jsx-runtime")}"`)
-    .replace(/from "react"/g, `from "${resolveUrl("react")}"`)
-    .replace(/from "@\/lib\/a11y"/g, `from "${A11Y_URL}"`)
-    .replace(/from "@\/lib\/use-notice"/g, `from "${USE_NOTICE_URL}"`)
-    .replace(/from "\.\/primitives\/Tabs"/g, `from "${TABS_URL}"`);
+const { read, toDataUrl, transpile, loadUrl, resolveUrl, reactRewrites } = createRenderHarness(import.meta.url);
 
 /* ── The render graph, leaf first ─────────────────────────────────────────── */
 
