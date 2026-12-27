@@ -1,7 +1,7 @@
 {
   "providers": [
     {
-      "id": "gemini",
+      "id": "google",
       "label": "Google Gemini",
       "claim": "15 RPM free",
       "tier": "recurring_free",
@@ -22,7 +22,7 @@
       "url": "https://cloud.sambanova.ai/"
     },
     {
-      "id": "mistral",
+      "id": "mistralai",
       "label": "Mistral La Plateforme",
       "claim": "free",
       "tier": "recurring_free",
@@ -36,7 +36,7 @@
       "url": "https://dashboard.cohere.com/"
     },
     {
-      "id": "cloudflare",
+      "id": "cloudflare-workers-ai",
       "label": "Cloudflare Workers AI",
       "claim": "free",
       "tier": "recurring_free",
