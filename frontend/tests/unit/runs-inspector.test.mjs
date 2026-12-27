@@ -15,84 +15,26 @@
 //
 // The transport is stubbed; everything above it is the real code.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { lucideReactUrl as lucide } from "../support/lucide-entry.mjs";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import {
+  A11Y_STUB,
+  HTTP_STUB,
+  jsxRuntime,
+  makeHarness,
+  makeRoute,
+  PATTERNS_STUB,
+  resolveUrl,
+  TABS_STUB,
+} from "./run-inspector-harness.mjs";
 
-const require = createRequire(import.meta.url);
+const { compile, emit, loadFile } = makeHarness(import.meta.url, "alpha-run-inspector-test");
 
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+/* ?"??"? the stubbed transport ?"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"? */
 
-/**
- * Transpiled modules are written to a temp directory and imported as real
- * files, not as nested `data:` URLs: this suite stacks five modules deep
- * (component -> client -> runs -> http stub), and that nesting does not survive
- * the data-URL scheme — a nested import silently fails to resolve its bindings.
- * Relative specifiers are rewritten to sibling files, so Node resolves the
- * module graph exactly as it would for the app.
- */
-const OUT_DIR = join(tmpdir(), `alpha-run-inspector-test-${process.pid}`);
-mkdirSync(OUT_DIR, { recursive: true });
-
-/** Transpile a repo source file, rewriting its specifiers to real modules. */
-function compile(relative, { jsx = false, specifiers = {} } = {}) {
-  let code = ts.transpileModule(read(relative), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: jsx ? ts.JsxEmit.ReactJSX : undefined },
-  }).outputText;
-  for (const [from, to] of Object.entries(specifiers)) {
-    code = code.replace(new RegExp(`(from\\s+)"${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`, "g"), `$1"${to}"`);
-  }
-  return code;
-}
-
-/** Write a transpiled module next to its siblings and return its file URL. */
-function emit(name, code) {
-  writeFileSync(join(OUT_DIR, `${name}.mjs`), code, "utf8");
-  // Absolute file URL: a relative `../../src/lib/...` only resolves when the OS
-  // temp dir happens to sit two levels below `frontend/`.
-  return pathToFileURL(join(OUT_DIR, `${name}.mjs`)).href;
-}
-const loadFile = (name) => import(pathToFileURL(join(OUT_DIR, `${name}.mjs`)).href);
-
-/* ── the stubbed transport ─────────────────────────────────────────────────── */
-
-// Mirrors `api-client.ts`: a non-2xx becomes an error carrying the Gateway's
-// own `detail`, so the assertions below test the real failure surface rather
-// than a convenient string.
-const httpStub = `
-let handler = (path) => { throw new Error("no stub response configured for " + path); };
-export function setHttpHandler(fn) { handler = fn; }
-export function setHttpFailure(status, detail) {
-  handler = () => { throw new ApiError(status, "Request failed (HTTP " + status + ")." + (detail ? " " + detail : "")); };
-}
-export async function get(path) { return handler(path, "GET", undefined); }
-export async function send(path, method, payload) { return handler(path, method, payload); }
-export class ApiError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
-}
-export function errMsg(err) { return err instanceof Error ? err.message : "Something went wrong."; }
-export function pick(obj, keys, fallback) {
-  if (obj && typeof obj === "object") {
-    for (const k of keys) { if (obj[k] !== undefined && obj[k] !== null) return obj[k]; }
-  }
-  return fallback;
-}
-export function asList(body, keys) {
-  if (Array.isArray(body)) return body;
-  for (const k of keys) { if (body && typeof body === "object" && Array.isArray(body[k])) return body[k]; }
-  return [];
-}
-export const DEFAULT_TIMEOUT_MS = 60000;
-export const GATEWAY_BASE = "/api";
-`;
-const httpRef = emit("http", httpStub);
+const httpRef = emit("http", HTTP_STUB);
 const { setHttpHandler, setHttpFailure } = await loadFile("http");
+const route = makeRoute(setHttpHandler);
 
 /* ── the real modules, above the stub ──────────────────────────────────────── */
 
@@ -106,7 +48,7 @@ const inspector = await loadFile("runs-inspector");
 
 /* ── the real component, rendered ──────────────────────────────────────────── */
 
-const jsxRuntime = { react: resolveUrl("react"), "react/jsx-runtime": resolveUrl("react/jsx-runtime") };
+// jsxRuntime provided by harness
 
 // The status → icon/colour tables now live in their own lib module. Emit it as
 // a sibling so the rewritten import resolves as a real file, like every other
@@ -115,21 +57,11 @@ const uiCatalogRef = emit("ui-catalog", compile("../../src/lib/ui-catalog.ts", {
 const timeRef = emit("time", compile("../../src/lib/time.ts"));
 // ToolPill renders wire values through the canonical display-string reader.
 const apiEnvelopeRef = emit("api-envelope", compile("../../src/lib/api-envelope.ts"));
-// UI primitives import browser focus/scroll helpers. Server-rendered markup
-// tests do not exercise those effects, so emit explicit no-op hooks rather
-// than leaving the `@/lib/a11y` alias unresolved — Node cannot resolve a path
-// alias from a written module, and the file then dies with
-// ERR_MODULE_NOT_FOUND before any assertion runs.
-const a11yRef = emit(
-  "a11y",
-  `export function useFocusTrap() {} export function useScrollLock() {}`
-);
-// ui.tsx renders the shared tab pill from primitives/Tabs; the inspector's
-// tablist is stubbed, so the shared pieces only have to resolve.
-const tabsRef = emit(
-  "tabs",
-  `export const TAB_FOCUS = ""; export const TAB_DISABLED = ""; export function TabCount(props) { return props.count; }`
-);
+// UI primitives import browser focus/scroll helpers (no-op for server render).
+const a11yRef = emit("a11y", A11Y_STUB);
+
+// ui.tsx renders the shared tab pill from primitives/Tabs.
+const tabsRef = emit("tabs", TABS_STUB);
 // The inspector now opens with the shared page patterns from the
 // `@/components/patterns` barrel. The real patterns have their own behaviour
 // suite (`page-patterns.test.mjs`); this stub renders the slots the inspector
@@ -222,18 +154,6 @@ const { RunInspectorTimeline } = await loadFile("RunInspectorTimeline");
 const { createElement } = await import(jsxRuntime.react);
 const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
 
-/** Route a stub by path suffix; anything else fails loudly. */
-function route(table) {
-  const calls = [];
-  setHttpHandler((path, method) => {
-    calls.push(`${method} ${path}`);
-    for (const [suffix, value] of Object.entries(table)) {
-      if (path.endsWith(suffix)) return typeof value === "function" ? value(path) : value;
-    }
-    throw new Error(`unexpected request: ${method} ${path}`);
-  });
-  return calls;
-}
 
 function renderView(state) {
   return renderToStaticMarkup(createElement(RunInspectorView, { state, onSelect() {}, onReload() {} }));
