@@ -63,12 +63,7 @@ impl SearchProvider for Mwmbl {
             "https://api.mwmbl.org/search/?s={}",
             encode_query_value(query)
         );
-        let body = context
-            .client
-            .get_text(&url)
-            .await
-            .map_err(|e| e.to_string())?;
-        let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let parsed = fetch_json(context.client, &url).await?;
         let Some(items) = parsed.as_array() else {
             return Ok(Vec::new());
         };
@@ -117,13 +112,8 @@ impl SearchProvider for Marginalia {
             "https://api.marginalia.nu/public/search/{}",
             encode_query_value(&path)
         );
-        let body = context
-            .client
-            .get_with_headers(&url, &[("User-Agent", BROWSER_USER_AGENT)])
-            .await
-            .map_err(|e| e.to_string())?
-            .text();
-        let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let body = get_with_browser_agent(context.client, &url).await?;
+        let parsed = parse_json(&body)?;
         let Some(items) = parsed.get("results").and_then(Value::as_array) else {
             return Ok(Vec::new());
         };
@@ -133,17 +123,9 @@ impl SearchProvider for Marginalia {
                 continue;
             };
             hits.push(SearchHit {
-                title: item
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
+                title: json_str(item, "title").to_string(),
                 url: url.to_string(),
-                snippet: item
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
+                snippet: json_str(item, "description").to_string(),
                 provider: ProviderId::Marginalia,
                 rank,
             });
@@ -175,12 +157,7 @@ impl SearchProvider for Wiby {
         limit: usize,
     ) -> Result<Vec<SearchHit>, String> {
         let url = format!("https://wiby.me/json/?q={}", encode_query_value(query));
-        let body = context
-            .client
-            .get_text(&url)
-            .await
-            .map_err(|e| e.to_string())?;
-        let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let parsed = fetch_json(context.client, &url).await?;
         let Some(items) = parsed.as_array() else {
             return Ok(Vec::new());
         };
@@ -241,20 +218,11 @@ impl SearchProvider for DuckDuckGoInstant {
             "https://api.duckduckgo.com/?q={}&format=json&no_html=1&skip_disambig=1",
             encode_query_value(query)
         );
-        let body = context
-            .client
-            .get_text(&url)
-            .await
-            .map_err(|e| e.to_string())?;
-        let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let parsed = fetch_json(context.client, &url).await?;
         let mut hits = Vec::new();
         if let Some(abstract_text) = parsed.get("AbstractText").and_then(Value::as_str) {
             if !abstract_text.trim().is_empty() {
-                let url = parsed
-                    .get("AbstractURL")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
+                let url = json_str(&parsed, "AbstractURL").to_string();
                 let heading = parsed
                     .get("Heading")
                     .and_then(Value::as_str)
@@ -275,14 +243,8 @@ impl SearchProvider for DuckDuckGoInstant {
                 if hits.len() >= limit {
                     break;
                 }
-                let text = topic
-                    .get("Text")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let url = topic
-                    .get("FirstURL")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
+                let text = json_str(topic, "Text");
+                let url = json_str(topic, "FirstURL");
                 if text.trim().is_empty() || url.is_empty() {
                     continue;
                 }
@@ -330,12 +292,7 @@ impl SearchProvider for Wikipedia {
             encode_query_value(query),
             limit.min(20)
         );
-        let body = context
-            .client
-            .get_text(&url)
-            .await
-            .map_err(|e| e.to_string())?;
-        let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let parsed = fetch_json(context.client, &url).await?;
         let Some(items) = parsed
             .get("query")
             .and_then(|query| query.get("search"))
@@ -345,18 +302,11 @@ impl SearchProvider for Wikipedia {
         };
         let mut hits = Vec::new();
         for (rank, item) in items.iter().take(limit).enumerate() {
-            let title = item
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let title = json_str(item, "title");
             if title.is_empty() {
                 continue;
             }
-            let snippet = strip_html(
-                item.get("snippet")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-            );
+            let snippet = strip_html(json_str(item, "snippet"));
             hits.push(SearchHit {
                 title: title.to_string(),
                 url: format!(
@@ -399,12 +349,7 @@ impl SearchProvider for HackerNews {
             encode_query_value(query),
             limit.min(30)
         );
-        let body = context
-            .client
-            .get_text(&url)
-            .await
-            .map_err(|e| e.to_string())?;
-        let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let parsed = fetch_json(context.client, &url).await?;
         let Some(items) = parsed.get("hits").and_then(Value::as_array) else {
             return Ok(Vec::new());
         };
@@ -424,10 +369,7 @@ impl SearchProvider for HackerNews {
                 .and_then(Value::as_str)
                 .map(|value| value.to_string())
                 .unwrap_or_else(|| {
-                    let id = item
-                        .get("objectID")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
+                    let id = json_str(item, "objectID");
                     format!("https://news.ycombinator.com/item?id={id}")
                 });
             let snippet = item
@@ -475,25 +417,17 @@ impl SearchProvider for StackExchange {
             encode_query_value(query),
             limit.min(30)
         );
-        let body = context
-            .client
-            .get_text(&url)
-            .await
-            .map_err(|e| e.to_string())?;
-        let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let parsed = fetch_json(context.client, &url).await?;
         let Some(items) = parsed.get("items").and_then(Value::as_array) else {
             return Ok(Vec::new());
         };
         let mut hits = Vec::new();
         for (rank, item) in items.iter().take(limit).enumerate() {
-            let title = item
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let title = json_str(item, "title");
             if title.is_empty() {
                 continue;
             }
-            let link = item.get("link").and_then(Value::as_str).unwrap_or_default();
+            let link = json_str(item, "link");
             hits.push(SearchHit {
                 title: strip_html(title),
                 url: link.to_string(),
@@ -550,34 +484,23 @@ impl SearchProvider for GitHub {
             .await
             .map_err(|e| e.to_string())?
             .text();
-        let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let parsed = parse_json(&body)?;
         let Some(items) = parsed.get("items").and_then(Value::as_array) else {
             return Ok(Vec::new());
         };
         let mut hits = Vec::new();
         for (rank, item) in items.iter().take(limit).enumerate() {
-            let full_name = item
-                .get("full_name")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let full_name = json_str(item, "full_name");
             if full_name.is_empty() {
                 continue;
             }
-            let mut snippet = item
-                .get("description")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+            let mut snippet = json_str(item, "description").to_string();
             if let Some(language) = item.get("language").and_then(Value::as_str) {
                 snippet.push_str(&format!(" [{language}]"));
             }
             hits.push(SearchHit {
                 title: full_name.to_string(),
-                url: item
-                    .get("html_url")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
+                url: json_str(item, "html_url").to_string(),
                 snippet,
                 provider: ProviderId::GitHub,
                 rank,
@@ -614,36 +537,20 @@ impl SearchProvider for GitLab {
             encode_query_value(query),
             limit.min(20)
         );
-        let body = context
-            .client
-            .get_text(&url)
-            .await
-            .map_err(|e| e.to_string())?;
-        let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let parsed = fetch_json(context.client, &url).await?;
         let Some(items) = parsed.as_array() else {
             return Ok(Vec::new());
         };
         let mut hits = Vec::new();
         for (rank, item) in items.iter().take(limit).enumerate() {
-            let path = item
-                .get("path_with_namespace")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let path = json_str(item, "path_with_namespace");
             if path.is_empty() {
                 continue;
             }
             hits.push(SearchHit {
                 title: path.to_string(),
-                url: item
-                    .get("web_url")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                snippet: item
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
+                url: json_str(item, "web_url").to_string(),
+                snippet: json_str(item, "description").to_string(),
                 provider: ProviderId::GitLab,
                 rank,
             });
@@ -679,21 +586,13 @@ impl SearchProvider for OpenAlex {
             encode_query_value(query),
             limit.min(25)
         );
-        let body = context
-            .client
-            .get_text(&url)
-            .await
-            .map_err(|e| e.to_string())?;
-        let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let parsed = fetch_json(context.client, &url).await?;
         let Some(items) = parsed.get("results").and_then(Value::as_array) else {
             return Ok(Vec::new());
         };
         let mut hits = Vec::new();
         for (rank, item) in items.iter().take(limit).enumerate() {
-            let title = item
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let title = json_str(item, "title");
             if title.is_empty() {
                 continue;
             }
@@ -767,12 +666,7 @@ impl SearchProvider for Crossref {
             encode_query_value(query),
             limit.min(20)
         );
-        let body = context
-            .client
-            .get_text(&url)
-            .await
-            .map_err(|e| e.to_string())?;
-        let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let parsed = fetch_json(context.client, &url).await?;
         let Some(items) = parsed
             .get("message")
             .and_then(|message| message.get("items"))
@@ -797,7 +691,7 @@ impl SearchProvider for Crossref {
                 .and_then(|titles| titles.first())
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let doi = item.get("DOI").and_then(Value::as_str).unwrap_or_default();
+            let doi = json_str(item, "DOI");
             hits.push(SearchHit {
                 title: title.to_string(),
                 url: if doi.is_empty() {
@@ -841,25 +735,8 @@ impl SearchProvider for Arxiv {
             encode_query_value(query),
             limit.min(20)
         );
-        let body = context
-            .client
-            .get_text(&url)
-            .await
-            .map_err(|e| e.to_string())?;
-        let feed = feeds::parse(body.as_bytes()).map_err(|e| e.to_string())?;
-        let mut hits = Vec::new();
-        for (rank, entry) in feed.entries.iter().take(limit).enumerate() {
-            if entry.title.is_empty() {
-                continue;
-            }
-            hits.push(SearchHit {
-                title: entry.title.clone(),
-                url: entry.link.clone(),
-                snippet: strip_html(&entry.summary),
-                provider: ProviderId::Arxiv,
-                rank,
-            });
-        }
+        let mut hits = search_feed(context.client, &url, ProviderId::Arxiv, limit).await?;
+        hits.retain(|hit| !hit.title.is_empty());
         Ok(hits)
     }
 }
@@ -891,12 +768,7 @@ impl SearchProvider for EuropePmc {
             encode_query_value(query),
             limit.min(25)
         );
-        let body = context
-            .client
-            .get_text(&url)
-            .await
-            .map_err(|e| e.to_string())?;
-        let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let parsed = fetch_json(context.client, &url).await?;
         let Some(items) = parsed
             .get("resultList")
             .and_then(|list| list.get("result"))
@@ -906,18 +778,12 @@ impl SearchProvider for EuropePmc {
         };
         let mut hits = Vec::new();
         for (rank, item) in items.iter().take(limit).enumerate() {
-            let title = item
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let title = json_str(item, "title");
             if title.is_empty() {
                 continue;
             }
-            let identifier = item.get("id").and_then(Value::as_str).unwrap_or_default();
-            let source = item
-                .get("source")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let identifier = json_str(item, "id");
+            let source = json_str(item, "source");
             let url = if source.eq_ignore_ascii_case("MED") {
                 format!("https://pubmed.ncbi.nlm.nih.gov/{identifier}/")
             } else if source.eq_ignore_ascii_case("PMC") {
@@ -928,11 +794,7 @@ impl SearchProvider for EuropePmc {
             hits.push(SearchHit {
                 title: title.to_string(),
                 url,
-                snippet: strip_html(
-                    item.get("abstractText")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default(),
-                ),
+                snippet: strip_html(json_str(item, "abstractText")),
                 provider: ProviderId::EuropePmc,
                 rank,
             });
@@ -968,21 +830,13 @@ impl SearchProvider for SemanticScholar {
             encode_query_value(query),
             limit.min(20)
         );
-        let body = context
-            .client
-            .get_text(&url)
-            .await
-            .map_err(|e| e.to_string())?;
-        let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let parsed = fetch_json(context.client, &url).await?;
         let Some(items) = parsed.get("data").and_then(Value::as_array) else {
             return Ok(Vec::new());
         };
         let mut hits = Vec::new();
         for (rank, item) in items.iter().take(limit).enumerate() {
-            let title = item
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let title = json_str(item, "title");
             if title.is_empty() {
                 continue;
             }
@@ -999,11 +853,7 @@ impl SearchProvider for SemanticScholar {
             hits.push(SearchHit {
                 title: title.to_string(),
                 url,
-                snippet: item
-                    .get("abstract")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
+                snippet: json_str(item, "abstract").to_string(),
                 provider: ProviderId::SemanticScholar,
                 rank,
             });
@@ -1042,26 +892,7 @@ impl SearchProvider for BingRss {
             encode_query_value(query),
             limit.min(30)
         );
-        let body = context
-            .client
-            .get_with_headers(&url, &[("User-Agent", BROWSER_USER_AGENT)])
-            .await
-            .map_err(|e| e.to_string())?
-            .text();
-        let feed = feeds::parse(body.as_bytes()).map_err(|e| e.to_string())?;
-        Ok(feed
-            .entries
-            .iter()
-            .take(limit)
-            .enumerate()
-            .map(|(rank, entry)| SearchHit {
-                title: entry.title.clone(),
-                url: entry.link.clone(),
-                snippet: strip_html(&entry.summary),
-                provider: ProviderId::BingRss,
-                rank,
-            })
-            .collect())
+        search_browser_feed(context.client, &url, ProviderId::BingRss, limit).await
     }
 }
 
@@ -1094,25 +925,7 @@ impl SearchProvider for GoogleNews {
             "https://news.google.com/rss/search?q={}&hl=en-US&gl=US&ceid=US:en",
             encode_query_value(query)
         );
-        let body = context
-            .client
-            .get_text(&url)
-            .await
-            .map_err(|e| e.to_string())?;
-        let feed = feeds::parse(body.as_bytes()).map_err(|e| e.to_string())?;
-        Ok(feed
-            .entries
-            .iter()
-            .take(limit)
-            .enumerate()
-            .map(|(rank, entry)| SearchHit {
-                title: entry.title.clone(),
-                url: entry.link.clone(),
-                snippet: strip_html(&entry.summary),
-                provider: ProviderId::GoogleNews,
-                rank,
-            })
-            .collect())
+        search_feed(context.client, &url, ProviderId::GoogleNews, limit).await
     }
 }
 
@@ -1145,26 +958,7 @@ impl SearchProvider for BingNews {
             "https://www.bing.com/news/search?q={}&format=RSS",
             encode_query_value(query)
         );
-        let body = context
-            .client
-            .get_with_headers(&url, &[("User-Agent", BROWSER_USER_AGENT)])
-            .await
-            .map_err(|e| e.to_string())?
-            .text();
-        let feed = feeds::parse(body.as_bytes()).map_err(|e| e.to_string())?;
-        Ok(feed
-            .entries
-            .iter()
-            .take(limit)
-            .enumerate()
-            .map(|(rank, entry)| SearchHit {
-                title: entry.title.clone(),
-                url: entry.link.clone(),
-                snippet: strip_html(&entry.summary),
-                provider: ProviderId::BingNews,
-                rank,
-            })
-            .collect())
+        search_browser_feed(context.client, &url, ProviderId::BingNews, limit).await
     }
 }
 
@@ -1194,25 +988,7 @@ impl SearchProvider for HackerNewsRss {
         limit: usize,
     ) -> Result<Vec<SearchHit>, String> {
         let url = format!("https://hnrss.org/newest?q={}", encode_query_value(query));
-        let body = context
-            .client
-            .get_text(&url)
-            .await
-            .map_err(|e| e.to_string())?;
-        let feed = feeds::parse(body.as_bytes()).map_err(|e| e.to_string())?;
-        Ok(feed
-            .entries
-            .iter()
-            .take(limit)
-            .enumerate()
-            .map(|(rank, entry)| SearchHit {
-                title: entry.title.clone(),
-                url: entry.link.clone(),
-                snippet: strip_html(&entry.summary),
-                provider: ProviderId::HackerNewsRss,
-                rank,
-            })
-            .collect())
+        search_feed(context.client, &url, ProviderId::HackerNewsRss, limit).await
     }
 }
 
@@ -1246,26 +1022,7 @@ impl SearchProvider for RedditRss {
             encode_query_value(query),
             limit.min(25)
         );
-        let body = context
-            .client
-            .get_with_headers(&url, &[("User-Agent", BROWSER_USER_AGENT)])
-            .await
-            .map_err(|e| e.to_string())?
-            .text();
-        let feed = feeds::parse(body.as_bytes()).map_err(|e| e.to_string())?;
-        Ok(feed
-            .entries
-            .iter()
-            .take(limit)
-            .enumerate()
-            .map(|(rank, entry)| SearchHit {
-                title: entry.title.clone(),
-                url: entry.link.clone(),
-                snippet: strip_html(&entry.summary),
-                provider: ProviderId::RedditRss,
-                rank,
-            })
-            .collect())
+        search_browser_feed(context.client, &url, ProviderId::RedditRss, limit).await
     }
 }
 
@@ -1294,18 +1051,8 @@ impl SearchProvider for DuckDuckGoHtml {
         query: &str,
         limit: usize,
     ) -> Result<Vec<SearchHit>, String> {
-        let response = context
-            .client
-            .post_form(
-                "https://html.duckduckgo.com/html/",
-                &[("q", query), ("kl", "wt-wt")],
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-        let body = response.text();
-        if is_challenge(&body) {
-            return Err("the search engine served a bot challenge".into());
-        }
+        let body = post_duckduckgo_form(context.client, "https://html.duckduckgo.com/html/", query)
+            .await?;
         Ok(parse_duckduckgo(&body, ProviderId::DuckDuckGoHtml, limit))
     }
 }
@@ -1335,18 +1082,8 @@ impl SearchProvider for DuckDuckGoLite {
         query: &str,
         limit: usize,
     ) -> Result<Vec<SearchHit>, String> {
-        let response = context
-            .client
-            .post_form(
-                "https://lite.duckduckgo.com/lite/",
-                &[("q", query), ("kl", "wt-wt")],
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-        let body = response.text();
-        if is_challenge(&body) {
-            return Err("the search engine served a bot challenge".into());
-        }
+        let body = post_duckduckgo_form(context.client, "https://lite.duckduckgo.com/lite/", query)
+            .await?;
         Ok(parse_duckduckgo_lite(&body, limit))
     }
 }
@@ -1380,38 +1117,23 @@ impl SearchProvider for Mojeek {
             "https://www.mojeek.com/search?q={}",
             encode_query_value(query)
         );
-        let body = context
-            .client
-            .get_with_headers(&url, &[("User-Agent", BROWSER_USER_AGENT)])
-            .await
-            .map_err(|e| e.to_string())?
-            .text();
+        let body = get_with_browser_agent(context.client, &url).await?;
         if is_challenge(&body) {
             return Err("the search engine served a captcha".into());
         }
         let root = html::parse(&body);
         let mut hits = Vec::new();
         for (rank, item) in root.find_all("li").iter().take(limit * 3).enumerate() {
-            let Some(anchor) = item.find("a") else {
+            let Some((title, url)) = extract_http_anchor(item) else {
                 continue;
             };
-            let Some(href) = anchor.attr("href") else {
-                continue;
-            };
-            if !href.starts_with("http") {
-                continue;
-            }
-            let title = anchor.text_content().trim().to_string();
-            if title.is_empty() {
-                continue;
-            }
             let snippet = item
                 .find("p")
                 .map(|node| node.text_content().trim().to_string())
                 .unwrap_or_default();
             hits.push(SearchHit {
                 title,
-                url: href.to_string(),
+                url,
                 snippet,
                 provider: ProviderId::Mojeek,
                 rank,
@@ -1453,34 +1175,22 @@ impl SearchProvider for BraveHtml {
             "https://search.brave.com/search?q={}",
             encode_query_value(query)
         );
-        let body = context
-            .client
-            .get_with_headers(&url, &[("User-Agent", BROWSER_USER_AGENT)])
-            .await
-            .map_err(|e| e.to_string())?
-            .text();
+        let body = get_with_browser_agent(context.client, &url).await?;
         if is_challenge(&body) {
             return Err("the search engine rate limited the request".into());
         }
         let root = html::parse(&body);
         let mut hits = Vec::new();
         for (rank, item) in root.find_all("div").iter().take(limit * 4).enumerate() {
-            let Some(anchor) = item.find("a") else {
+            let Some((title, url)) = extract_http_anchor(item) else {
                 continue;
             };
-            let Some(href) = anchor.attr("href") else {
-                continue;
-            };
-            if !href.starts_with("http") {
-                continue;
-            }
-            let title = anchor.text_content().trim().to_string();
-            if title.is_empty() || title.len() > 200 {
+            if title.len() > 200 {
                 continue;
             }
             hits.push(SearchHit {
                 title,
-                url: href.to_string(),
+                url,
                 snippet: String::new(),
                 provider: ProviderId::BraveHtml,
                 rank,
@@ -1528,12 +1238,7 @@ impl SearchProvider for Searxng {
             return Err("no metasearch instance is configured".into());
         };
         let url = format!("{base}/search?q={}&format=json", encode_query_value(query));
-        let body = context
-            .client
-            .get_text(&url)
-            .await
-            .map_err(|e| e.to_string())?;
-        let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let parsed = fetch_json(context.client, &url).await?;
         let Some(items) = parsed.get("results").and_then(Value::as_array) else {
             return Ok(Vec::new());
         };
@@ -1543,23 +1248,102 @@ impl SearchProvider for Searxng {
                 continue;
             };
             hits.push(SearchHit {
-                title: item
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
+                title: json_str(item, "title").to_string(),
                 url: url.to_string(),
-                snippet: strip_html(
-                    item.get("content")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default(),
-                ),
+                snippet: strip_html(json_str(item, "content")),
                 provider: ProviderId::Searxng,
                 rank,
             });
         }
         Ok(hits)
     }
+}
+
+async fn fetch_text(client: &WebClient, url: &str) -> Result<String, String> {
+    client.get_text(url).await.map_err(|e| e.to_string())
+}
+
+fn parse_json(body: &str) -> Result<Value, String> {
+    serde_json::from_str(body).map_err(|e| e.to_string())
+}
+
+async fn fetch_json(client: &WebClient, url: &str) -> Result<Value, String> {
+    let body = fetch_text(client, url).await?;
+    parse_json(&body)
+}
+
+fn json_str<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn parse_feed_hits(
+    body: &str,
+    provider: ProviderId,
+    limit: usize,
+) -> Result<Vec<SearchHit>, String> {
+    let feed = feeds::parse(body.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(feed
+        .entries
+        .iter()
+        .take(limit)
+        .enumerate()
+        .map(|(rank, entry)| SearchHit {
+            title: entry.title.clone(),
+            url: entry.link.clone(),
+            snippet: strip_html(&entry.summary),
+            provider,
+            rank,
+        })
+        .collect())
+}
+
+async fn search_feed(
+    client: &WebClient,
+    url: &str,
+    provider: ProviderId,
+    limit: usize,
+) -> Result<Vec<SearchHit>, String> {
+    let body = fetch_text(client, url).await?;
+    parse_feed_hits(&body, provider, limit)
+}
+
+async fn search_browser_feed(
+    client: &WebClient,
+    url: &str,
+    provider: ProviderId,
+    limit: usize,
+) -> Result<Vec<SearchHit>, String> {
+    let body = get_with_browser_agent(client, url).await?;
+    parse_feed_hits(&body, provider, limit)
+}
+
+async fn post_duckduckgo_form(
+    client: &WebClient,
+    url: &str,
+    query: &str,
+) -> Result<String, String> {
+    let response = client
+        .post_form(url, &[("q", query), ("kl", "wt-wt")])
+        .await
+        .map_err(|e| e.to_string())?;
+    let body = response.text();
+    if is_challenge(&body) {
+        return Err("the search engine served a bot challenge".into());
+    }
+    Ok(body)
+}
+
+fn extract_http_anchor(item: &html::Node) -> Option<(String, String)> {
+    let anchor = item.find("a")?;
+    let href = anchor.attr("href")?;
+    if !href.starts_with("http") {
+        return None;
+    }
+    let title = anchor.text_content().trim().to_string();
+    if title.is_empty() {
+        return None;
+    }
+    Some((title, href.to_string()))
 }
 
 fn join_fragments(value: Option<&Value>) -> String {
@@ -1599,6 +1383,26 @@ fn is_challenge(body: &str) -> bool {
 }
 
 fn parse_duckduckgo(body: &str, provider: ProviderId, limit: usize) -> Vec<SearchHit> {
+    parse_duckduckgo_links(body, "result__a", provider, limit, true)
+}
+
+fn parse_duckduckgo_lite(body: &str, limit: usize) -> Vec<SearchHit> {
+    parse_duckduckgo_links(
+        body,
+        "result-link",
+        ProviderId::DuckDuckGoLite,
+        limit,
+        false,
+    )
+}
+
+fn parse_duckduckgo_links(
+    body: &str,
+    link_class: &str,
+    provider: ProviderId,
+    limit: usize,
+    include_snippet: bool,
+) -> Vec<SearchHit> {
     let root = html::parse(body);
     let mut hits = Vec::new();
     for anchor in root.find_all("a") {
@@ -1608,7 +1412,7 @@ fn parse_duckduckgo(body: &str, provider: ProviderId, limit: usize) -> Vec<Searc
         let Some(class) = anchor.attr("class") else {
             continue;
         };
-        if !class.split_whitespace().any(|value| value == "result__a") {
+        if !class.split_whitespace().any(|value| value == link_class) {
             continue;
         }
         let Some(href) = anchor.attr("href") else {
@@ -1622,56 +1426,24 @@ fn parse_duckduckgo(body: &str, provider: ProviderId, limit: usize) -> Vec<Searc
         if title.is_empty() {
             continue;
         }
-        let snippet = root
-            .find_all("a")
-            .into_iter()
-            .find(|node| {
-                node.attr("class")
-                    .map(|class| class.contains("result__snippet"))
-                    .unwrap_or(false)
-            })
-            .map(|node| node.text_content().trim().to_string())
-            .unwrap_or_default();
+        let snippet = if include_snippet {
+            root.find_all("a")
+                .into_iter()
+                .find(|node| {
+                    node.attr("class")
+                        .map(|class| class.contains("result__snippet"))
+                        .unwrap_or(false)
+                })
+                .map(|node| node.text_content().trim().to_string())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         hits.push(SearchHit {
             title,
             url,
             snippet,
             provider,
-            rank: hits.len(),
-        });
-    }
-    hits
-}
-
-fn parse_duckduckgo_lite(body: &str, limit: usize) -> Vec<SearchHit> {
-    let root = html::parse(body);
-    let mut hits = Vec::new();
-    for anchor in root.find_all("a") {
-        if hits.len() >= limit {
-            break;
-        }
-        let Some(class) = anchor.attr("class") else {
-            continue;
-        };
-        if !class.split_whitespace().any(|value| value == "result-link") {
-            continue;
-        }
-        let Some(href) = anchor.attr("href") else {
-            continue;
-        };
-        let url = unwrap_duckduckgo(href);
-        if url.is_empty() {
-            continue;
-        }
-        let title = anchor.text_content().trim().to_string();
-        if title.is_empty() {
-            continue;
-        }
-        hits.push(SearchHit {
-            title,
-            url,
-            snippet: String::new(),
-            provider: ProviderId::DuckDuckGoLite,
             rank: hits.len(),
         });
     }
