@@ -47,6 +47,37 @@ function QuickAction({
   );
 }
 
+function ResultRow({
+  label,
+  onSelect,
+  icon,
+  children,
+  trailing,
+}: {
+  label: string;
+  onSelect: () => void;
+  icon: ReactNode;
+  children: ReactNode;
+  trailing?: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-label={label}
+      className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-muted/60 text-left transition-colors group"
+    >
+      <div className="flex items-center gap-2.5 min-w-0">
+        {icon}
+        {children}
+      </div>
+      {trailing ?? (
+        <ArrowRight className="size-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true" />
+      )}
+    </button>
+  );
+}
+
 function ResultSection({
   title,
   count,
@@ -217,6 +248,10 @@ export function OmnisearchModal({
   // no count implies "these are all of them". Each capped section says how
   // many it is holding back instead of truncating silently.
   const hidden = (total: number, shown: number) => (q ? 0 : Math.max(0, total - shown));
+  const closeThen = (fn: () => void) => () => {
+    onClose();
+    fn();
+  };
 
   if (!isOpen) return null;
 
@@ -273,30 +308,9 @@ export function OmnisearchModal({
               Quick Actions
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-              <QuickAction
-                label="New Conversation"
-                icon={Plus}
-                onSelect={() => {
-                  onClose();
-                  onNewConversation();
-                }}
-              />
-              <QuickAction
-                label="New Project"
-                icon={Folder}
-                onSelect={() => {
-                  onClose();
-                  onNewProject();
-                }}
-              />
-              <QuickAction
-                label="Settings"
-                icon={Settings}
-                onSelect={() => {
-                  onClose();
-                  onOpenSettings();
-                }}
-              />
+              <QuickAction label="New Conversation" icon={Plus} onSelect={closeThen(onNewConversation)} />
+              <QuickAction label="New Project" icon={Folder} onSelect={closeThen(onNewProject)} />
+              <QuickAction label="Settings" icon={Settings} onSelect={closeThen(onOpenSettings)} />
             </div>
           </div>
 
@@ -310,31 +324,25 @@ export function OmnisearchModal({
               hiddenNoun="agents"
             >
               {filteredBots.map((bot) => (
-                <button
+                <ResultRow
                   key={bot.name}
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onSelectBot(bot);
-                  }}
-                  aria-label={`Switch to agent ${firstLabel(botDisplayName(bot), bot.name) || "unnamed agent"}`}
-                  className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-muted/60 text-left transition-colors group"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
+                  onSelect={closeThen(() => onSelectBot(bot))}
+                  label={`Switch to agent ${firstLabel(botDisplayName(bot), bot.name) || "unnamed agent"}`}
+                  icon={
                     <div className="size-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-xs shrink-0" aria-hidden="true">
                       {bot.avatar || <Code2 className="size-3.5" />}
                     </div>
-                    <div className="truncate">
-                      <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
-                        {botDisplayName(bot)}
-                      </span>
-                      <span className="text-[11px] text-muted-foreground ml-2 truncate">
-                        {bot.role || "Autonomous Specialist"}
-                      </span>
-                    </div>
+                  }
+                >
+                  <div className="truncate">
+                    <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
+                      {botDisplayName(bot)}
+                    </span>
+                    <span className="text-[11px] text-muted-foreground ml-2 truncate">
+                      {bot.role || "Autonomous Specialist"}
+                    </span>
                   </div>
-                  <ArrowRight className="size-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true" />
-                </button>
+                </ResultRow>
               ))}
             </ResultSection>
           )}
@@ -349,27 +357,19 @@ export function OmnisearchModal({
               hiddenNoun="projects"
             >
               {filteredProjects.map((p) => (
-                <button
+                <ResultRow
                   key={p.id}
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onSelectProject(p.id);
-                  }}
-                  aria-label={`Scope workspace to ${firstLabel(p.name, p.id) || "unnamed project"}`}
-                  className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-muted/60 text-left transition-colors group"
+                  onSelect={closeThen(() => onSelectProject(p.id))}
+                  label={`Scope workspace to ${firstLabel(p.name, p.id) || "unnamed project"}`}
+                  icon={<Folder className="size-4 text-primary shrink-0" aria-hidden="true" />}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Folder className="size-4 text-primary shrink-0" aria-hidden="true" />
-                    <div className="truncate">
-                      <span className="text-xs font-medium text-foreground">{p.name || p.id}</span>
-                      <span className="text-[11px] text-muted-foreground ml-2 font-mono">
-                        {projectStatusText(p.status)}
-                      </span>
-                    </div>
+                  <div className="truncate">
+                    <span className="text-xs font-medium text-foreground">{p.name || p.id}</span>
+                    <span className="text-[11px] text-muted-foreground ml-2 font-mono">
+                      {projectStatusText(p.status)}
+                    </span>
                   </div>
-                  <ArrowRight className="size-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true" />
-                </button>
+                </ResultRow>
               ))}
             </ResultSection>
           )}
@@ -383,26 +383,21 @@ export function OmnisearchModal({
               hiddenNoun="conversations"
             >
               {filteredThreads.map((t) => (
-                <button
+                <ResultRow
                   key={t.thread_id}
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onSelectThread(t.thread_id);
-                  }}
-                  aria-label={`Open conversation ${firstLabel(threadTitle(t as unknown as Record<string, unknown>), t.thread_id) || "untitled"}`}
-                  className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-muted/60 text-left transition-colors group"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <MessageSquare className="size-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
-                    <span className="text-xs text-foreground truncate">
-                      {threadTitle(t as unknown as Record<string, unknown>)}
+                  onSelect={closeThen(() => onSelectThread(t.thread_id))}
+                  label={`Open conversation ${firstLabel(threadTitle(t as unknown as Record<string, unknown>), t.thread_id) || "untitled"}`}
+                  icon={<MessageSquare className="size-3.5 text-muted-foreground shrink-0" aria-hidden="true" />}
+                  trailing={
+                    <span className="text-[11px] text-muted-foreground font-mono shrink-0">
+                      {t.thread_id.slice(0, 8)}
                     </span>
-                  </div>
-                  <span className="text-[11px] text-muted-foreground font-mono shrink-0">
-                    {t.thread_id.slice(0, 8)}
+                  }
+                >
+                  <span className="text-xs text-foreground truncate">
+                    {threadTitle(t as unknown as Record<string, unknown>)}
                   </span>
-                </button>
+                </ResultRow>
               ))}
             </ResultSection>
           )}

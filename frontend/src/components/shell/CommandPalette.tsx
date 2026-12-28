@@ -1,13 +1,18 @@
 "use client";
 
 import type React from "react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Search } from "lucide-react";
 import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 import { VIEW_REGISTRY, railGroups, type WorkspaceView } from "@/lib/workspace-view";
 import { stepPaletteIndex } from "@/components/messages/palette";
-import { PaletteBackdrop, usePaletteInputFocus } from "./palette-shared";
+import {
+  PaletteBackdrop,
+  usePaletteInputFocus,
+  usePaletteResetState,
+  useScrollActiveOptionIntoView,
+} from "./palette-shared";
 
 export interface CommandPaletteProps {
   open: boolean;
@@ -33,8 +38,7 @@ export function CommandPalette({
   onOpenChange,
   onOpenView,
 }: CommandPaletteProps): React.ReactElement | null {
-  const [query, setQuery] = useState("");
-  const [activeIndex, setActiveIndex] = useState(0);
+  const { query, setQuery, activeIndex, setActiveIndex } = usePaletteResetState(open);
   const baseId = useId();
   const panelRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -71,25 +75,9 @@ export function CommandPalette({
   const activeOption = options[safeIndex];
   const activeId = activeOption === undefined ? undefined : optionId(activeOption);
 
-  // A fresh query starts at the top; the open palette starts empty. The reset
-  // is derived during render (the documented adjust-state pattern); only the
-  // focus move is DOM work and stays in an effect.
-  const [wasOpen, setWasOpen] = useState(open);
-  if (open !== wasOpen) {
-    setWasOpen(open);
-    if (open) {
-      setQuery("");
-      setActiveIndex(0);
-    }
-  }
-
   usePaletteInputFocus(open, inputRef);
-
   // The active option may be below the fold of the listbox.
-  useEffect(() => {
-    if (!open || !activeId) return;
-    document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
-  }, [open, activeId]);
+  useScrollActiveOptionIntoView(open, activeId);
 
   const openView = (view: WorkspaceView) => {
     onOpenView(view);

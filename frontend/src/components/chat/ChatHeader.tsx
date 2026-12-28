@@ -21,7 +21,7 @@ import {
   Plus,
   PanelRight,
 } from "lucide-react";
-import { type BotProfile } from "@/types/bots";
+import type { BotProfile } from "@/types/bots";
 import type { Project } from "@/lib/projects";
 import type { WorkspaceView } from "@/lib/workspace-view";
 import { PresenceLine } from "@/components/chat-shell/Honest";
@@ -73,6 +73,7 @@ export function ChatHeader(props: ChatHeaderProps) {
   } = props;
 
   const presence = resolveHeaderPresence(bot);
+  const startNewConversation = () => onNewConversation(project?.id ?? null);
 
   return (
     <div
@@ -86,7 +87,7 @@ export function ChatHeader(props: ChatHeaderProps) {
           bots={bots}
           activeBot={bot}
           onSelectBot={onSelectBot}
-          onNewConversation={() => onNewConversation(project?.id ?? null)}
+          onNewConversation={startNewConversation}
           onNewProject={onNewProject || (() => onOpenView("projects"))}
           onViewConversations={() => {}}
           onViewProjects={() => onOpenView("projects")}
@@ -150,7 +151,7 @@ export function ChatHeader(props: ChatHeaderProps) {
           {/* New conversation */}
           <button
             type="button"
-            onClick={() => onNewConversation(project?.id ?? null)}
+            onClick={startNewConversation}
             aria-label="Start new conversation"
             aria-keyshortcuts="Control+N"
             className="flex items-center gap-1 px-1.5 py-1.5 rounded-xl border border-border/70 bg-card/60 hover:bg-muted text-foreground text-xs font-medium motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 elev-1 cursor-pointer sm:px-2.5"

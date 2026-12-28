@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 /**
  * The invisible backdrop behind a command-palette-style dialog.
@@ -46,4 +46,33 @@ export function usePaletteInputFocus(
     const frame = requestAnimationFrame(() => inputRef.current?.focus());
     return () => cancelAnimationFrame(frame);
   }, [open, inputRef]);
+}
+
+/**
+ * Query + active-index state for a command-palette-style listbox.
+ *
+ * A fresh query starts at the top; the open palette starts empty. The reset is
+ * derived during render (the documented adjust-state-on-prop-change pattern)
+ * instead of an effect that renders once with the previous query/selection.
+ */
+export function usePaletteResetState(open: boolean) {
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setQuery("");
+      setActiveIndex(0);
+    }
+  }
+  return { query, setQuery, activeIndex, setActiveIndex };
+}
+
+/** Keep the active palette option in view as Arrow keys move selection. */
+export function useScrollActiveOptionIntoView(open: boolean, activeId: string | undefined) {
+  useEffect(() => {
+    if (!open || !activeId) return;
+    document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
+  }, [open, activeId]);
 }

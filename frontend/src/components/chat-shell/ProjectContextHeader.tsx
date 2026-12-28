@@ -85,6 +85,7 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
   const rosterBots = dedupeBots(bots);
 
   const projectThreads = project ? threads.filter((t) => t.projectId === project.id) : [];
+  const startNewConversation = () => onNewConversation(project?.id ?? null);
 
   return (
     <div
@@ -99,7 +100,7 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
           bots={rosterBots}
           activeBot={bot}
           onSelectBot={onSelectBot}
-          onNewConversation={() => onNewConversation(project?.id ?? null)}
+          onNewConversation={startNewConversation}
           onNewProject={onNewProject || (() => onOpenView("projects"))}
           /**
            * The row is drawn unconditionally by the menu, so an empty handler
@@ -204,7 +205,7 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
           {/* New Conversation Button */}
           <button
             type="button"
-            onClick={() => onNewConversation(project?.id ?? null)}
+            onClick={startNewConversation}
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-border/70 bg-card/60 hover:bg-muted text-foreground text-xs font-medium transition-colors elev-1 cursor-pointer"
             title="Start new conversation"
           >
