@@ -119,6 +119,28 @@ const SORT_KEYS: Array<{ value: SortKey; label: string }> = [
   { value: "tasks", label: "Most tasks done" },
 ];
 
+function FilterSelect<T extends string>(props: {
+  label: string;
+  value: T;
+  onChange: (value: T) => void;
+  options: ReadonlyArray<{ value: T; label: string }>;
+}) {
+  return (
+    <select
+      value={props.value}
+      onChange={(e) => props.onChange(e.target.value as T)}
+      aria-label={props.label}
+      className={SELECT_CLS}
+    >
+      {props.options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export function BotGallery({
   bots,
   activeBotName,
@@ -629,103 +651,63 @@ export function BotGallery({
           />
         </div>
         <div className="flex flex-wrap gap-2 items-center">
-          <select
+          <FilterSelect
+            label="Filter by department"
             value={filters.department}
-            onChange={(e) => patch({ department: e.target.value })}
-            aria-label="Filter by department"
-            className={SELECT_CLS}
-          >
-            <option value="all">All departments</option>
-            {departments.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
-          <select
+            onChange={(department) => patch({ department })}
+            options={[
+              { value: "all", label: "All departments" },
+              ...departments.map((d) => ({ value: d, label: d })),
+            ]}
+          />
+          <FilterSelect
+            label="Filter by status"
             value={filters.status}
-            onChange={(e) => patch({ status: e.target.value })}
-            aria-label="Filter by status"
-            className={SELECT_CLS}
-          >
-            <option value="all">Any status</option>
-            {statuses.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-            {/* The Gateway validates `status` against its own list, and a bot
-                with none is a real population: offered, not dropped. */}
-            {hasUnreportedStatus(bots) && (
-              <option value={STATUS_NOT_REPORTED}>status not reported</option>
-            )}
-          </select>
-          <select
+            onChange={(status) => patch({ status })}
+            options={[
+              { value: "all", label: "Any status" },
+              ...statuses.map((s) => ({ value: s, label: s })),
+              ...(hasUnreportedStatus(bots)
+                ? [{ value: STATUS_NOT_REPORTED, label: "status not reported" }]
+                : []),
+            ]}
+          />
+          <FilterSelect
+            label="Filter by working state"
             value={filters.working}
-            onChange={(e) => patch({ working: e.target.value as WorkingFacet })}
-            aria-label="Filter by working state"
-            className={SELECT_CLS}
-          >
-            {WORKING_FACETS.map((f) => (
-              <option key={f.value} value={f.value}>
-                {f.label}
-              </option>
-            ))}
-          </select>
-          <select
+            onChange={(working) => patch({ working: working as WorkingFacet })}
+            options={WORKING_FACETS}
+          />
+          <FilterSelect
+            label="Filter by model"
             value={filters.model}
-            onChange={(e) => patch({ model: e.target.value })}
-            aria-label="Filter by model"
-            className={SELECT_CLS}
-          >
-            <option value="all">Any model</option>
-            {models.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-            {hasUnreportedModel(bots) && (
-              <option value={MODEL_NOT_REPORTED}>model not reported</option>
-            )}
-          </select>
-          <select
+            onChange={(model) => patch({ model })}
+            options={[
+              { value: "all", label: "Any model" },
+              ...models.map((m) => ({ value: m, label: m })),
+              ...(hasUnreportedModel(bots)
+                ? [{ value: MODEL_NOT_REPORTED, label: "model not reported" }]
+                : []),
+            ]}
+          />
+          <FilterSelect
+            label="Filter by inbox activity"
             value={filters.activity}
-            onChange={(e) =>
-              patch({ activity: e.target.value as ActivityFacet })
-            }
-            aria-label="Filter by inbox activity"
-            className={SELECT_CLS}
-          >
-            {ACTIVITY_FACETS.map((f) => (
-              <option key={f.value} value={f.value}>
-                {f.label}
-              </option>
-            ))}
-          </select>
-          <select
+            onChange={(activity) => patch({ activity: activity as ActivityFacet })}
+            options={ACTIVITY_FACETS}
+          />
+          <FilterSelect
+            label="Filter by run history"
             value={filters.runs}
-            onChange={(e) => patch({ runs: e.target.value as RunsFacet })}
-            aria-label="Filter by run history"
-            className={SELECT_CLS}
-          >
-            {RUNS_FACETS.map((f) => (
-              <option key={f.value} value={f.value}>
-                {f.label}
-              </option>
-            ))}
-          </select>
-          <select
+            onChange={(runs) => patch({ runs: runs as RunsFacet })}
+            options={RUNS_FACETS}
+          />
+          <FilterSelect
+            label="Sort bots"
             value={filters.sort}
-            onChange={(e) => patch({ sort: e.target.value as SortKey })}
-            aria-label="Sort bots"
-            className={SELECT_CLS}
-          >
-            {SORT_KEYS.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </select>
+            onChange={(sort) => patch({ sort: sort as SortKey })}
+            options={SORT_KEYS}
+          />
           {anyFilter && (
             <button
               type="button"

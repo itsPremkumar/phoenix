@@ -594,6 +594,24 @@ function NumberSettingRow(props: {
   );
 }
 
+function BoolSetting(props: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  label: string;
+}) {
+  return (
+    <label className="inline-flex items-center gap-1.5 text-xs">
+      <input
+        type="checkbox"
+        checked={props.checked}
+        onChange={(e) => props.onChange(e.target.checked)}
+        className="accent-primary"
+      />
+      {props.label}
+    </label>
+  );
+}
+
 /**
  * Advanced coordination settings.
  *
@@ -688,24 +706,16 @@ function CollaborationForm(props: {
       />
 
       <div className="flex items-center gap-3 flex-wrap py-3">
-        <label className="inline-flex items-center gap-1.5 text-xs">
-          <input
-            type="checkbox"
-            checked={props.draft.auto_handoff}
-            onChange={(e) => set("auto_handoff", e.target.checked)}
-            className="accent-primary"
-          />
-          Hand work to the next agent automatically
-        </label>
-        <label className="inline-flex items-center gap-1.5 text-xs">
-          <input
-            type="checkbox"
-            checked={props.draft.require_evidence}
-            onChange={(e) => set("require_evidence", e.target.checked)}
-            className="accent-primary"
-          />
-          Require evidence before work is marked done
-        </label>
+        <BoolSetting
+          checked={props.draft.auto_handoff}
+          onChange={(value) => set("auto_handoff", value)}
+          label="Hand work to the next agent automatically"
+        />
+        <BoolSetting
+          checked={props.draft.require_evidence}
+          onChange={(value) => set("require_evidence", value)}
+          label="Require evidence before work is marked done"
+        />
       </div>
 
       <div className="flex gap-2 py-3">

@@ -56,6 +56,20 @@ function asSection<T>(
   return { state: "loading" };
 }
 
+function MissingBotIdNotice({
+  title,
+  message,
+}: {
+  title: string;
+  message: string;
+}) {
+  return (
+    <AgentHubCard title={title}>
+      <p className="text-sm text-muted-foreground">{message}</p>
+    </AgentHubCard>
+  );
+}
+
 /** Shared idle/loading/error/ok read for a botId-addressed resource. */
 function useBotDetailRead<T>(
   botId: string | null,
@@ -193,12 +207,10 @@ export function BotAccessTab({
 
       {/* ---- Provider key ----------------------------------------------- */}
       {botId === null ? (
-        <AgentHubCard title={SECTION_TITLES.providerKey}>
-          <p className="text-sm text-muted-foreground">
-            not reported - the profile read returned no record id, so the provider-key reference cannot be
-            addressed.
-          </p>
-        </AgentHubCard>
+        <MissingBotIdNotice
+          title={SECTION_TITLES.providerKey}
+          message="not reported - the profile read returned no record id, so the provider-key reference cannot be addressed."
+        />
       ) : (
         <Section
           title={SECTION_TITLES.providerKey}
@@ -335,12 +347,10 @@ export function BotAccessTab({
 
       {/* ---- Channels --------------------------------------------------- */}
       {botId === null ? (
-        <AgentHubCard title={SECTION_TITLES.channels}>
-          <p className="text-sm text-muted-foreground">
-            not reported - the profile read returned no record id, so a channel binding could not be attributed to
-            this bot.
-          </p>
-        </AgentHubCard>
+        <MissingBotIdNotice
+          title={SECTION_TITLES.channels}
+          message="not reported - the profile read returned no record id, so a channel binding could not be attributed to this bot."
+        />
       ) : (
         <Section
           title={SECTION_TITLES.channels}

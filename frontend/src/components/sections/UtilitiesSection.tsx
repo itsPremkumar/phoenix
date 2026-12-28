@@ -266,19 +266,21 @@ function ToolsPanel() {
     return "hidden";
   };
 
+  const readErrors = (
+    [
+      ["The tool catalogue could not be read", catalogueError],
+      ["The toolset groups could not be read", groupsError],
+      ["The model-visible tool list could not be read", visibleError],
+    ] as [string, string | null][]
+  ).filter((entry): entry is [string, string] => entry[1] !== null);
+
   return (
     <div className="space-y-4">
-      {(catalogueError || groupsError || visibleError) && (
+      {readErrors.length > 0 && (
         <div className="space-y-1">
-          {catalogueError && (
-            <ErrorBox message={`The tool catalogue could not be read: ${catalogueError}`} onRetry={() => void load()} />
-          )}
-          {groupsError && (
-            <ErrorBox message={`The toolset groups could not be read: ${groupsError}`} onRetry={() => void load()} />
-          )}
-          {visibleError && (
-            <ErrorBox message={`The model-visible tool list could not be read: ${visibleError}`} onRetry={() => void load()} />
-          )}
+          {readErrors.map(([prefix, reason]) => (
+            <ErrorBox key={prefix} message={`${prefix}: ${reason}`} onRetry={() => void load()} />
+          ))}
         </div>
       )}
 
