@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useNoticeTimer } from "@/lib/use-notice";
 
 export function formatByKind(byKind: Record<string, number>): string {
@@ -42,4 +42,39 @@ export function useSectionTabs<T extends string>(tabIds: readonly T[], initial: 
   };
   const bumpRefresh = () => setRefreshKey((key) => key + 1);
   return { tab, refreshKey, notice, flash, tabsBaseId, selectTab, bumpRefresh };
+}
+
+/**
+ * Auto-loading resource hook used by Sentinel/Supervisor panels.
+ * Loads once on mount (stable load callback) and exposes manual reload.
+ * Behavior-preserving extraction of the repeated load/error/loading pattern.
+ */
+export function useAsyncResource<T>(
+  loader: () => Promise<T>,
+  formatError: (e: unknown) => string,
+) {
+  const [value, setValue] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const loaderRef = useRef(loader);
+  const formatRef = useRef(formatError);
+  loaderRef.current = loader;
+  formatRef.current = formatError;
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      setValue(await loaderRef.current());
+      setError(null);
+    } catch (e) {
+      setError(formatRef.current(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    void (async () => {
+      await load();
+    })();
+  }, [load]);
+  return { value, setValue, error, setError, loading, load };
 }

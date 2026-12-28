@@ -16,7 +16,7 @@ import { stampOr } from "@/lib/time";
 //   * Report and signal rows are read from each record's `body`; the flat
 //     wrapper carries no counts of its own.
 //   * Reading the signal list fixes nothing, and the page never says it did.
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useState } from "react";
 import {
   getSupervisorStatus,
   getSentinelReports,
@@ -25,10 +25,9 @@ import {
 } from "@/lib/supervisor";
 import type {
   SentinelReport,
-  SentinelReports,
   SentinelSignals,
-  SupervisorStatus,
 } from "@/lib/supervisor";
+import { severityTone } from "@/lib/sentinel";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
 import {
   PageHeader,
@@ -41,9 +40,7 @@ import {
 import { errMsg } from "@/lib/http";
 import { RefreshCw, Play, ShieldAlert, Radar } from "lucide-react";
 import { SectionTabPanelById } from "./SectionTabPanel";
-import { PassHistoryTableHead, useSectionTabs } from "./sentinelFormat";
-
-type Tone = "green" | "amber" | "gray" | "blue" | "red" | "purple" | "cyan" | "indigo";
+import { PassHistoryTableHead, useAsyncResource, useSectionTabs } from "./sentinelFormat";
 
 /** A count the server did not report is unknown, never zero. */
 function fmtCount(value: number | null): string {
@@ -60,13 +57,6 @@ function fmtMoment(value: string | number | null): string {
   if (value === null) return "not reported";
   if (typeof value === "number") return fmtEpoch(value);
   return stampOr(value) ?? value;
-}
-
-function severityTone(severity: string | null): Tone {
-  if (severity === "critical") return "red";
-  if (severity === "high") return "amber";
-  if (severity === "medium") return "blue";
-  return "gray";
 }
 
 /** One labelled figure. The child is the honesty note for an absent value. */
@@ -150,28 +140,7 @@ export function SupervisorSection() {
 /* ══ Sentinel status ═════════════════════════════════════════════ */
 
 function StatusPanel(_props: { refreshKey: number }) {
-  const [status, setStatus] = useState<SupervisorStatus | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setStatus(await getSupervisorStatus());
-      setError(null);
-    } catch (e) {
-      setError(errMsg(e));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    // External read: the loader updates state only after the gateway answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  const { value: status, error, loading, load } = useAsyncResource(getSupervisorStatus, errMsg);
 
   return (
     <StateBoundary
@@ -281,24 +250,7 @@ function RunPanel(props: { onNotice: (m: string) => void; onRan: () => void }) {
 /* ══ Durable pass history ══════════════════════════════════════════ */
 
 function HistoryPanel(_props: { refreshKey: number }) {
-  const [reports, setReports] = useState<SentinelReports | null>(null);
-  const [historyError, setHistoryError] = useState<string | null>(null);
-
-  const loadHistory = useCallback(async () => {
-    try {
-      setReports(await getSentinelReports());
-      setHistoryError(null);
-    } catch (e) {
-      setHistoryError(errMsg(e));
-    }
-  }, []);
-
-  useEffect(() => {
-    // External read: the loader updates state only after the ledger answers.
-    void (async () => {
-      await loadHistory();
-    })();
-  }, [loadHistory]);
+  const { value: reports, error: historyError, load: loadHistory } = useAsyncResource(getSentinelReports, errMsg);
 
   return (
     <SettingsCard

@@ -30,7 +30,7 @@
 //     server's own sentence under it.
 //  4. **A ledger record is read as a record.** Id, state and body come from
 //     `{ id, state, body }`, never from a flat shape the route stopped sending.
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import {
   acknowledgeSentinelEscalation,
   analyticsHealthView,
@@ -49,10 +49,7 @@ import {
 import type {
   SentinelAnalytics,
   SentinelEscalation,
-  SentinelEscalations,
-  SentinelKinds,
   SentinelPassReport,
-  SentinelReports,
   SentinelSignals,
 } from "@/lib/sentinel";
 import {
@@ -75,7 +72,7 @@ import {
 } from "@/components/patterns";
 import { Activity, Radar, RefreshCw } from "lucide-react";
 import { SectionTabPanelById } from "./SectionTabPanel";
-import { formatByKind, formatCheckedYesNo, PassHistoryTableHead, useSectionTabs } from "./sentinelFormat";
+import { formatByKind, formatCheckedYesNo, PassHistoryTableHead, useAsyncResource, useSectionTabs } from "./sentinelFormat";
 
 /* â•â• Page shell â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
@@ -152,28 +149,12 @@ export function SentinelSection() {
 /* â•â• Aggregate readings â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 function AnalyticsPanel(_props: { refreshKey: number }) {
-  const [analytics, setAnalytics] = useState<SentinelAnalytics | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setAnalytics(await getSentinelAnalytics());
-      setError(null);
-    } catch (e) {
-      // An unreadable ledger is a real finding, not an empty plane.
-      setError(failureText(e));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  const {
+    value: analytics,
+    error,
+    loading,
+    load,
+  } = useAsyncResource(getSentinelAnalytics, failureText);
 
   const highSeverity = analytics
     ? (analytics.by_severity["high"] ?? 0) + (analytics.by_severity["critical"] ?? 0)
@@ -301,23 +282,7 @@ function KindCountTable(props: { entries: Array<{ kind: string; occurrences: num
 /* â•â• The declared fault kinds â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 function KindRegistryPanel(_props: { refreshKey: number }) {
-  const [kinds, setKinds] = useState<SentinelKinds | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      setKinds(await getSentinelKinds());
-      setError(null);
-    } catch (e) {
-      setError(failureText(e));
-    }
-  }, []);
-
-  useEffect(() => {
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  const { value: kinds, error, load } = useAsyncResource(getSentinelKinds, failureText);
 
   return (
     <SettingsCard
@@ -372,26 +337,9 @@ function KindRegistryPanel(_props: { refreshKey: number }) {
 /* â•â• Human handoffs â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) => void }) {
-  const [rows, setRows] = useState<SentinelEscalations | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { value: rows, error, load } = useAsyncResource(getSentinelEscalations, failureText);
   const [pending, setPending] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      setRows(await getSentinelEscalations());
-      setError(null);
-    } catch (e) {
-      // "Could not look" must never render as "nothing is waiting on a human".
-      setError(failureText(e));
-    }
-  }, []);
-
-  useEffect(() => {
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
 
   const decide = async (escalation: SentinelEscalation, verb: "acknowledge" | "resolve") => {
     let note = "";
@@ -638,23 +586,7 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
 /* â•â• Pass history â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 function HistoryPanel(_props: { refreshKey: number }) {
-  const [reports, setReports] = useState<SentinelReports | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      setReports(await getSentinelReports());
-      setError(null);
-    } catch (e) {
-      setError(failureText(e));
-    }
-  }, []);
-
-  useEffect(() => {
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  const { value: reports, error, load } = useAsyncResource(getSentinelReports, failureText);
 
   return (
     <SettingsCard
