@@ -122,6 +122,19 @@ export function GroupProfilePanel(props: {
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
+  /** Run a keyed mutation with the panel's shared busy guard. */
+  const runBusy = async (key: string, work: () => Promise<void>) => {
+    if (busyKey) return;
+    setBusyKey(key);
+    try {
+      await work();
+    } catch (e) {
+      props.onError(errMsg(e));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   useEffect(() => {
     void listProjects()
       .then((rows) => {
@@ -136,6 +149,23 @@ export function GroupProfilePanel(props: {
   // effect bumps it before firing the new reads, so a slow answer for a room
   // the operator already left cannot repaint the charter now on screen.
   const roomGeneration = useRef(0);
+
+  /** Run a room-scoped read and apply it only when this room is still current. */
+  const guardedRead = useCallback(
+    async <T,>(opts: { setError: (value: string | null) => void; read: () => Promise<T>; apply: (value: T) => void }) => {
+      const token = roomGeneration.current;
+      opts.setError(null);
+      try {
+        const value = await opts.read();
+        if (roomGeneration.current !== token) return;
+        opts.apply(value);
+      } catch (e) {
+        if (roomGeneration.current !== token) return;
+        opts.setError(errMsg(e));
+      }
+    },
+    [],
+  );
 
   // A different room's view state must never carry over. Adjusting it during
   // render (React's documented derived-state pattern) resets the panel before
@@ -156,68 +186,54 @@ export function GroupProfilePanel(props: {
   }
 
   const loadProfile = useCallback(async () => {
-    const token = roomGeneration.current;
-    setProfileError(null);
-    try {
-      const read = await fetchGroupProfile(room);
-      if (roomGeneration.current !== token) return;
-      setProfile(read);
-      setDraft({
-        description: read.description ?? "",
-        purpose: read.purpose ?? "",
-        category: read.category ?? "",
-        tags: (read.tags ?? []).join(", "),
-      });
-    } catch (e) {
-      if (roomGeneration.current !== token) return;
-      // The previous profile (if any) stays on screen; a stale-but-real value
-      // is distinguishable from a blank one, a blank one is not.
-      setProfileError(errMsg(e));
-    }
-  }, [room]);
+    await guardedRead({
+      setError: setProfileError,
+      read: () => fetchGroupProfile(room),
+      apply: (read) => {
+        setProfile(read);
+        setDraft({
+          description: read.description ?? "",
+          purpose: read.purpose ?? "",
+          category: read.category ?? "",
+          tags: (read.tags ?? []).join(", "),
+        });
+      },
+    });
+  }, [guardedRead, room]);
 
   const loadLinks = useCallback(async () => {
-    const token = roomGeneration.current;
-    setLinksError(null);
-    try {
-      const read = await fetchGroupLinks(room);
-      if (roomGeneration.current !== token) return;
-      setLinks(Array.isArray(read?.links) ? read.links : []);
-      setLinkTypes(Array.isArray(read?.valid_types) ? read.valid_types : []);
-    } catch (e) {
-      if (roomGeneration.current !== token) return;
-      setLinksError(errMsg(e));
-    }
-  }, [room]);
+    await guardedRead({
+      setError: setLinksError,
+      read: () => fetchGroupLinks(room),
+      apply: (read) => {
+        setLinks(Array.isArray(read?.links) ? read.links : []);
+        setLinkTypes(Array.isArray(read?.valid_types) ? read.valid_types : []);
+      },
+    });
+  }, [guardedRead, room]);
 
   const loadGoals = useCallback(async () => {
-    const token = roomGeneration.current;
-    setGoalsError(null);
-    try {
-      const readGoals = await fetchGroupGoals(room);
-      if (roomGeneration.current !== token) return;
-      setGoals(Array.isArray(readGoals) ? readGoals : []);
-    } catch (e) {
-      if (roomGeneration.current !== token) return;
-      setGoalsError(errMsg(e));
-    }
-  }, [room]);
+    await guardedRead({
+      setError: setGoalsError,
+      read: () => fetchGroupGoals(room),
+      apply: (readGoals) => {
+        setGoals(Array.isArray(readGoals) ? readGoals : []);
+      },
+    });
+  }, [guardedRead, room]);
 
   const loadProject = useCallback(async () => {
-    const token = roomGeneration.current;
-    setProjectError(null);
-    try {
-      const link = await fetchGroupProjectLink(room);
-      if (roomGeneration.current !== token) return;
-      setProjectLink(link);
-      // `null` here is an ANSWER ("this room binds no project"), not a
-      // pending read — the read flag is what makes that distinction.
-      setProjectRead(true);
-    } catch (e) {
-      if (roomGeneration.current !== token) return;
-      setProjectError(errMsg(e));
-    }
-  }, [room]);
+    await guardedRead({
+      setError: setProjectError,
+      read: () => fetchGroupProjectLink(room),
+      apply: (link) => {
+        setProjectLink(link);
+        // `null` here is an ANSWER ("this room binds no project"), not a
+        // pending read — the read flag is what makes that distinction.
+        setProjectRead(true);
+      },
+    });
+  }, [guardedRead, room]);
 
   useEffect(() => {
     roomGeneration.current += 1;
@@ -294,17 +310,11 @@ export function GroupProfilePanel(props: {
   };
 
   const onRemoveLink = async (linkId: string) => {
-    if (busyKey) return;
-    setBusyKey(`link:${linkId}`);
-    try {
+    await runBusy(`link:${linkId}`, async () => {
       await removeGroupLink(room, linkId);
       await loadLinks();
       props.onChanged();
-    } catch (e) {
-      props.onError(errMsg(e));
-    } finally {
-      setBusyKey(null);
-    }
+    });
   };
 
   const onAddGoal = async () => {
@@ -325,10 +335,8 @@ export function GroupProfilePanel(props: {
   };
 
   const onToggleGoal = async (goal: GroupGoal) => {
-    if (busyKey) return;
     const done = goal.status === "completed" || (goal.progress ?? 0) >= 100;
-    setBusyKey(`goal:${goal.goal_id}`);
-    try {
+    await runBusy(`goal:${goal.goal_id}`, async () => {
       const next = done ? "pending" : "completed";
       // Backend reads `state` with draft|active|completed|cancelled.
       await updateGroupGoal(room, goal.goal_id, {
@@ -338,40 +346,25 @@ export function GroupProfilePanel(props: {
       });
       await loadGoals();
       props.onChanged();
-    } catch (e) {
-      props.onError(errMsg(e));
-    } finally {
-      setBusyKey(null);
-    }
+    });
   };
 
   const onLinkProject = async () => {
-    if (busyKey || !projectLinkId) return;
-    setBusyKey("project");
-    try {
+    if (!projectLinkId) return;
+    await runBusy("project", async () => {
       setProjectLink(await linkGroupProject(room, { project_id: projectLinkId }));
       await loadProject();
       props.onChanged();
-    } catch (e) {
-      props.onError(errMsg(e));
-    } finally {
-      setBusyKey(null);
-    }
+    });
   };
 
   const onUnlinkProject = async () => {
-    if (busyKey) return;
-    setBusyKey("project");
-    try {
+    await runBusy("project", async () => {
       await unlinkGroupProject(room);
       setProjectLink(null);
       await loadProject();
       props.onChanged();
-    } catch (e) {
-      props.onError(errMsg(e));
-    } finally {
-      setBusyKey(null);
-    }
+    });
   };
 
   const onClone = async () => {

@@ -6,11 +6,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { channelStatus, restartChannel, listProviders, listConnections, connectProvider, disconnectConnection, activateChannel, saveChannelRuntimeConfig, larkStatus, type ChannelProviderCatalog, type ChannelProvider } from "@/lib/channels";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
-import { pickSectionTab } from "./section-tabs";
 import { SectionTabPanel } from "./SectionTabPanel";
 import { errMsg } from "@/lib/http";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
-import { sectionTabLabel } from "./section-helpers";
+import { buildSectionTabItems, sectionTabLabel, selectSectionTab } from "./section-helpers";
 import { RefreshCw, PlugZap, Unplug } from "lucide-react";
 
 /** The page's real domains: the roster, the connectable apps, the live links, the Lark status. */
@@ -180,13 +179,10 @@ export function ChannelsSection() {
     links: domainAnswered("links") ? connections.length : null,
     lark: null,
   };
-  const tabItems = CHANNELS_TABS.map((item) => ({ id: item.id, label: item.label, count: tabCounts[item.id] }));
+  const tabItems = buildSectionTabItems(CHANNELS_TABS, tabCounts);
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
-  const selectTab = (id: string) => {
-    const next = pickSectionTab(CHANNELS_TABS, id);
-    if (next) setTab(next);
-  };
+  const selectTab = (id: string) => selectSectionTab(CHANNELS_TABS, id, setTab);
 
   const retry = () => {
     void load();

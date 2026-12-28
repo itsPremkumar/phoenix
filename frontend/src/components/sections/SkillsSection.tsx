@@ -6,9 +6,9 @@ import { useCallback, useEffect, useId, useState } from "react";
 import { listSkills, setSkillEnabled, reloadSkills, installSkill, listProposals, approveProposal, rejectProposal, type Skill, type SkillProposal } from "@/lib/skills";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList, Field, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary, pageTabIds } from "@/components/patterns";
-import { pickSectionTab, SectionTabPanel } from "./section-tabs";
+import { SectionTabPanel } from "./section-tabs";
 import { errMsg } from "@/lib/http";
-import { runLoad, sectionTabLabel } from "./section-helpers";
+import { buildSectionTabItems, runLoad, selectSectionTab } from "./section-helpers";
 import { Search, RefreshCw, Download } from "lucide-react";
 
 /**
@@ -92,10 +92,7 @@ export function SkillsSection() {
   const missingCount = skills.filter(isMissing).length;
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
-  const selectTab = (id: string) => {
-    const next = pickSectionTab(SKILLS_TABS, id);
-    if (next) setTab(next);
-  };
+  const selectTab = (id: string) => selectSectionTab(SKILLS_TABS, id, setTab);
 
   const retry = () => {
     void load();
@@ -130,17 +127,17 @@ export function SkillsSection() {
   /* A count appears only when its read actually answered: an absent list is not
      a count of zero, and a stale count beside a failed read is not one either. */
   const readAnswered = !loading && error === null;
-  const tabItems = [
-    { id: "library", label: sectionTabLabel(SKILLS_TABS, "library"), count: readAnswered ? skills.length : null },
-    { id: "proposals", label: sectionTabLabel(SKILLS_TABS, "proposals"), count: readAnswered ? proposals.length : null },
-  ];
+  const tabItems = buildSectionTabItems(SKILLS_TABS, {
+    library: readAnswered ? skills.length : null,
+    proposals: readAnswered ? proposals.length : null,
+  });
 
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
       <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
         <PageHeader
           title="Skills"
-          description="Skills are abilities the agent can use — web research, presentations, spreadsheets and more. Switch off anything you don't need."
+          description="Skills are abilities the agent can use ΓÇö web research, presentations, spreadsheets and more. Switch off anything you don't need."
           actions={
             <Btn variant="ghost" onClick={() => void reloadSkills().then((m) => flash(m)).catch((e) => setError(errMsg(e)))}>
               <RefreshCw className="size-3.5" /> Reload
@@ -161,7 +158,7 @@ export function SkillsSection() {
         {error && <ErrorBox message={error} onRetry={() => void load()} />}
         {notice && <Notice message={notice} />}
 
-        {/* ── Skill library ───────────────────────────────────────────── */}
+        {/* ΓöÇΓöÇ Skill library ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ */}
         <SectionTabPanel id="library" active={tab === "library"} baseId={tabsBaseId}>
           <SettingsCard
             title="Skill library"
@@ -171,11 +168,11 @@ export function SkillsSection() {
               <div className="flex flex-col sm:flex-row gap-2">
                 <div className="relative flex-1">
                   <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-agent-ink-secondary" />
-                  <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search skills…" className={`${inputCls} pl-8`} aria-label="Search skills" />
+                  <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search skillsΓÇª" className={`${inputCls} pl-8`} aria-label="Search skills" />
                 </div>
                 <span className="text-xs text-agent-ink-secondary self-center">
                   {enabledCount} of {skills.length} enabled
-                  {missingCount > 0 ? ` · ${missingCount} missing from disk` : ""}
+                  {missingCount > 0 ? ` ┬╖ ${missingCount} missing from disk` : ""}
                 </span>
               </div>
 
@@ -244,7 +241,7 @@ export function SkillsSection() {
             <div className="py-3">
               <Field label="Install a skill by name" hint="The name of a skill pack, e.g. a team-shared skill.">
                 <div className="flex gap-2">
-                  <input value={installName} onChange={(e) => setInstallName(e.target.value)} placeholder="skill-name…" className={inputCls} aria-label="Skill name to install" />
+                  <input value={installName} onChange={(e) => setInstallName(e.target.value)} placeholder="skill-nameΓÇª" className={inputCls} aria-label="Skill name to install" />
                   <Btn onClick={() => void installSkill(installName.trim()).then((m) => { flash(m); setInstallName(""); void load(); }).catch((e) => setError(errMsg(e)))} disabled={!installName.trim()}>
                     <Download className="size-3.5" /> Install
                   </Btn>
@@ -254,12 +251,12 @@ export function SkillsSection() {
           </SettingsCard>
         </SectionTabPanel>
 
-        {/* ── Proposals ───────────────────────────────────────────────── */}
+        {/* ΓöÇΓöÇ Proposals ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ */}
         <SectionTabPanel id="proposals" active={tab === "proposals"} baseId={tabsBaseId}>
           <SettingsCard title="Proposals">
             <div className="py-3 space-y-2">
               <p className="text-xs font-semibold">
-                Review requested ({readAnswered ? proposals.length : "not read"}) — the agent proposes new skills, you approve them.
+                Review requested ({readAnswered ? proposals.length : "not read"}) ΓÇö the agent proposes new skills, you approve them.
               </p>
               {readBoundary({
                 hasData: proposals.length > 0,
