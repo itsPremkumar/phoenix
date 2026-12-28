@@ -31,7 +31,6 @@ import { useNoticeTimer } from "@/lib/use-notice";
 //     server's own sentence under it.
 //  4. **A ledger record is read as a record.** Id, state and body come from
 //     `{ id, state, body }`, never from a flat shape the route stopped sending.
-import type React from "react";
 import { useCallback, useEffect, useId, useState } from "react";
 import {
   acknowledgeSentinelEscalation,
@@ -76,6 +75,7 @@ import {
   pageTabIds,
 } from "@/components/patterns";
 import { Activity, Radar, RefreshCw } from "lucide-react";
+import { SectionTabPanelById } from "./SectionTabPanel";
 
 /* ══ Page shell ═════════════════════════════════════════════════════════ */
 
@@ -92,33 +92,7 @@ const TAB_LABELS: Record<SentinelTab, string> = {
 
 const TAB_IDS: SentinelTab[] = ["overview", "kinds", "handoffs", "passes", "signals"];
 
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * Every panel stays mounted and is only hidden when inactive: each panel owns
- * an independent read that must fire on page open exactly as it always has,
- * and in-progress state (a pending handoff decision, an observed signal list)
- * must survive a tab switch.
- */
-function SentinelTabPanel(props: {
-  id: SentinelTab;
-  active: boolean;
-  baseId: string;
-  children: React.ReactNode;
-}) {
-  const ids = pageTabIds(props.baseId, props.id);
-  return (
-    <div
-      role="tabpanel"
-      id={ids.panel}
-      aria-labelledby={ids.tab}
-      hidden={!props.active}
-      className="space-y-4 focus-visible:outline-none"
-    >
-      {props.children}
-    </div>
-  );
-}
+
 
 export function SentinelSection() {
   const [tab, setTab] = useState<SentinelTab>("overview");
@@ -161,22 +135,22 @@ export function SentinelSection() {
 
         {notice && <Notice message={notice} />}
 
-        <SentinelTabPanel id="overview" active={tab === "overview"} baseId={tabsBaseId}>
+        <SectionTabPanelById id="overview" active={tab === "overview"} baseId={tabsBaseId}>
           <AnalyticsPanel refreshKey={refreshKey} />
-        </SentinelTabPanel>
-        <SentinelTabPanel id="kinds" active={tab === "kinds"} baseId={tabsBaseId}>
+        </SectionTabPanelById>
+        <SectionTabPanelById id="kinds" active={tab === "kinds"} baseId={tabsBaseId}>
           <KindRegistryPanel refreshKey={refreshKey} />
-        </SentinelTabPanel>
-        <SentinelTabPanel id="handoffs" active={tab === "handoffs"} baseId={tabsBaseId}>
+        </SectionTabPanelById>
+        <SectionTabPanelById id="handoffs" active={tab === "handoffs"} baseId={tabsBaseId}>
           <HandoffPanel refreshKey={refreshKey} onNotice={flash} />
-        </SentinelTabPanel>
-        <SentinelTabPanel id="passes" active={tab === "passes"} baseId={tabsBaseId}>
+        </SectionTabPanelById>
+        <SectionTabPanelById id="passes" active={tab === "passes"} baseId={tabsBaseId}>
           <PassControls onNotice={flash} onRan={() => setRefreshKey((key) => key + 1)} />
           <HistoryPanel refreshKey={refreshKey} />
-        </SentinelTabPanel>
-        <SentinelTabPanel id="signals" active={tab === "signals"} baseId={tabsBaseId}>
+        </SectionTabPanelById>
+        <SectionTabPanelById id="signals" active={tab === "signals"} baseId={tabsBaseId}>
           <SignalsPanel />
-        </SentinelTabPanel>
+        </SectionTabPanelById>
       </div>
     </div>
   );
@@ -550,8 +524,7 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
                             {row.state === "resolved" ? "resolved" : "no decision offered"}
                           </span>
                         )}
-                        {pending === `acknowledge:${row.escalation_id}` && <span className="ml-1 text-agent-ink-secondary">recording…</span>}
-                        {pending === `resolve:${row.escalation_id}` && <span className="ml-1 text-agent-ink-secondary">recording…</span>}
+                        {(pending === `acknowledge:${row.escalation_id}` || pending === `resolve:${row.escalation_id}`) && <span className="ml-1 text-agent-ink-secondary">recording…</span>}
                         {rowError?.id === row.escalation_id && (
                           <div className="mt-1 text-agent-status-error">{rowError.message}</div>
                         )}

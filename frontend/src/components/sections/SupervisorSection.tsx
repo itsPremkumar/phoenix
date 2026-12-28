@@ -41,6 +41,7 @@ import {
 } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { RefreshCw, Play, ShieldAlert, Radar } from "lucide-react";
+import { SectionTabPanelById } from "./SectionTabPanel";
 
 type Tone = "green" | "amber" | "gray" | "blue" | "red" | "purple" | "cyan" | "indigo";
 
@@ -93,33 +94,7 @@ const TAB_LABELS: Record<SupervisorTab, string> = {
 
 const TAB_IDS: SupervisorTab[] = ["loops", "sentinel", "history", "signals"];
 
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * Every panel stays mounted and is only hidden when inactive: each panel owns
- * an independent read that must fire on page open exactly as it always has,
- * and in-progress state (a repair-mode toggle, a loaded signal list, a pass
- * error) must survive a tab switch.
- */
-function SupervisorTabPanel(props: {
-  id: SupervisorTab;
-  active: boolean;
-  baseId: string;
-  children: React.ReactNode;
-}) {
-  const ids = pageTabIds(props.baseId, props.id);
-  return (
-    <div
-      role="tabpanel"
-      id={ids.panel}
-      aria-labelledby={ids.tab}
-      hidden={!props.active}
-      className="space-y-4 focus-visible:outline-none"
-    >
-      {props.children}
-    </div>
-  );
-}
+
 
 export function SupervisorSection() {
   const [tab, setTab] = useState<SupervisorTab>("loops");
@@ -162,18 +137,18 @@ export function SupervisorSection() {
 
         {notice && <Notice message={notice} />}
 
-        <SupervisorTabPanel id="loops" active={tab === "loops"} baseId={tabsBaseId}>
+        <SectionTabPanelById id="loops" active={tab === "loops"} baseId={tabsBaseId}>
           <StatusPanel refreshKey={refreshKey} />
-        </SupervisorTabPanel>
-        <SupervisorTabPanel id="sentinel" active={tab === "sentinel"} baseId={tabsBaseId}>
+        </SectionTabPanelById>
+        <SectionTabPanelById id="sentinel" active={tab === "sentinel"} baseId={tabsBaseId}>
           <RunPanel onNotice={flash} onRan={() => setRefreshKey((k) => k + 1)} />
-        </SupervisorTabPanel>
-        <SupervisorTabPanel id="history" active={tab === "history"} baseId={tabsBaseId}>
+        </SectionTabPanelById>
+        <SectionTabPanelById id="history" active={tab === "history"} baseId={tabsBaseId}>
           <HistoryPanel refreshKey={refreshKey} />
-        </SupervisorTabPanel>
-        <SupervisorTabPanel id="signals" active={tab === "signals"} baseId={tabsBaseId}>
+        </SectionTabPanelById>
+        <SectionTabPanelById id="signals" active={tab === "signals"} baseId={tabsBaseId}>
           <SignalsPanel />
-        </SupervisorTabPanel>
+        </SectionTabPanelById>
       </div>
     </div>
   );
