@@ -443,54 +443,7 @@ mod tests {
 
     #[test]
     fn a_rect_partially_off_each_edge_is_clipped_not_dropped() -> TestResult {
-        let cases = [
-            (
-                Rect {
-                    x: -3,
-                    y: 2,
-                    width: 5,
-                    height: 2,
-                },
-                4_u32,
-            ),
-            (
-                Rect {
-                    x: 6,
-                    y: 2,
-                    width: 5,
-                    height: 2,
-                },
-                4,
-            ),
-            (
-                Rect {
-                    x: 2,
-                    y: -3,
-                    width: 2,
-                    height: 5,
-                },
-                4,
-            ),
-            (
-                Rect {
-                    x: 2,
-                    y: 5,
-                    width: 2,
-                    height: 5,
-                },
-                2,
-            ),
-            (
-                Rect {
-                    x: -100,
-                    y: -100,
-                    width: 10,
-                    height: 10,
-                },
-                0,
-            ),
-        ];
-        for (rect, expected) in cases {
+        for (rect, expected) in crate::raster::edge_clip_cases() {
             let pixmap = paint(
                 &[DrawCommand::FillRect { rect, color: WHITE }],
                 WIDTH,

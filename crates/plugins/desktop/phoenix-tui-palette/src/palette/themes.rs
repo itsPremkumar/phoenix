@@ -52,7 +52,7 @@ pub struct UiTheme {
     pub tool_failed: Color,
 }
 
-pub const UI_THEME: UiTheme = UiTheme {
+const WHALE_DARK_BASE: UiTheme = UiTheme {
     name: "whale",
     mode: PaletteMode::Dark,
     surface_bg: WHALE_BG,
@@ -120,147 +120,31 @@ pub const UI_THEME: UiTheme = UiTheme {
         WHALE_WORKING_GREEN_RGB.2,
     ),
     tool_failed: WHALE_ERROR,
-}
-.with_terminal_native_shell();
+};
+
+pub const UI_THEME: UiTheme = WHALE_DARK_BASE.with_terminal_native_shell();
 
 pub const UNDERWATER_UI_THEME: UiTheme = UiTheme {
     name: "underwater",
-    mode: PaletteMode::Dark,
     surface_bg: Color::Rgb(0x0a, 0x1e, 0x33),
     panel_bg: Color::Rgb(0x0d, 0x22, 0x3a),
     elevated_bg: Color::Rgb(0x10, 0x2a, 0x45),
     composer_bg: Color::Rgb(0x0d, 0x22, 0x3a),
-    selection_bg: SELECTION_BG,
     header_bg: Color::Rgb(0x06, 0x13, 0x20),
     footer_bg: Color::Rgb(0x06, 0x13, 0x20),
-    text_dim: TEXT_DIM,
-    text_hint: TEXT_HINT,
-    text_muted: TEXT_MUTED,
-    text_body: TEXT_BODY,
-    text_soft: TEXT_SOFT,
-    border: BORDER_COLOR,
-    accent_primary: WHALE_ACTION,
-    accent_secondary: WHALE_LIVE,
-    accent_action: WHALE_HUMAN,
-    error_fg: WHALE_ERROR,
-    error_hover: Color::Rgb(
-        WHALE_ERROR_HOVER_RGB.0,
-        WHALE_ERROR_HOVER_RGB.1,
-        WHALE_ERROR_HOVER_RGB.2,
-    ),
-    error_surface: Color::Rgb(
-        WHALE_ERROR_SURFACE_RGB.0,
-        WHALE_ERROR_SURFACE_RGB.1,
-        WHALE_ERROR_SURFACE_RGB.2,
-    ),
-    error_border: Color::Rgb(
-        WHALE_ERROR_BORDER_RGB.0,
-        WHALE_ERROR_BORDER_RGB.1,
-        WHALE_ERROR_BORDER_RGB.2,
-    ),
-    error_text: Color::Rgb(
-        WHALE_ERROR_TEXT_RGB.0,
-        WHALE_ERROR_TEXT_RGB.1,
-        WHALE_ERROR_TEXT_RGB.2,
-    ),
-    warning: STATUS_WARNING,
-    success: Color::Rgb(
-        WHALE_SUCCESS_RGB.0,
-        WHALE_SUCCESS_RGB.1,
-        WHALE_SUCCESS_RGB.2,
-    ),
-    info: WHALE_ACTION,
-    mode_agent: MODE_AGENT,
-    mode_yolo: MODE_YOLO,
-    mode_plan: MODE_PLAN,
-    mode_operate: MODE_OPERATE,
-    permission_ask: TEXT_REASONING,
-    permission_auto_review: WHALE_HUMAN,
-    permission_full_access: STATUS_WARNING,
-    status_ready: TEXT_MUTED,
-    status_working: WHALE_LIVE,
-    status_warning: STATUS_WARNING,
-    diff_added_fg: DIFF_ADDED,
-    diff_deleted_fg: WHALE_ERROR,
-    diff_added_bg: DIFF_ADDED_BG,
-    diff_deleted_bg: DIFF_DELETED_BG,
-    tool_running: WHALE_LIVE,
-    tool_success: Color::Rgb(
-        WHALE_WORKING_GREEN_RGB.0,
-        WHALE_WORKING_GREEN_RGB.1,
-        WHALE_WORKING_GREEN_RGB.2,
-    ),
-    tool_failed: WHALE_ERROR,
+    ..WHALE_DARK_BASE
 };
 
 pub const UNDERWATER_RETRO_UI_THEME: UiTheme = UiTheme {
     name: "underwater-retro",
-    mode: PaletteMode::Dark,
     surface_bg: Color::Rgb(0x05, 0x10, 0x19),
     panel_bg: Color::Rgb(0x07, 0x15, 0x22),
     elevated_bg: Color::Rgb(0x0a, 0x1c, 0x2c),
     composer_bg: Color::Rgb(0x07, 0x15, 0x22),
-    selection_bg: SELECTION_BG,
     header_bg: Color::Rgb(0x03, 0x0c, 0x13),
     footer_bg: Color::Rgb(0x03, 0x0c, 0x13),
-    text_dim: TEXT_DIM,
-    text_hint: TEXT_HINT,
-    text_muted: TEXT_MUTED,
-    text_body: TEXT_BODY,
-    text_soft: TEXT_SOFT,
     border: Color::Rgb(0x14, 0x50, 0x5e),
-    accent_primary: WHALE_ACTION,
-    accent_secondary: WHALE_LIVE,
-    accent_action: WHALE_HUMAN,
-    error_fg: WHALE_ERROR,
-    error_hover: Color::Rgb(
-        WHALE_ERROR_HOVER_RGB.0,
-        WHALE_ERROR_HOVER_RGB.1,
-        WHALE_ERROR_HOVER_RGB.2,
-    ),
-    error_surface: Color::Rgb(
-        WHALE_ERROR_SURFACE_RGB.0,
-        WHALE_ERROR_SURFACE_RGB.1,
-        WHALE_ERROR_SURFACE_RGB.2,
-    ),
-    error_border: Color::Rgb(
-        WHALE_ERROR_BORDER_RGB.0,
-        WHALE_ERROR_BORDER_RGB.1,
-        WHALE_ERROR_BORDER_RGB.2,
-    ),
-    error_text: Color::Rgb(
-        WHALE_ERROR_TEXT_RGB.0,
-        WHALE_ERROR_TEXT_RGB.1,
-        WHALE_ERROR_TEXT_RGB.2,
-    ),
-    warning: STATUS_WARNING,
-    success: Color::Rgb(
-        WHALE_SUCCESS_RGB.0,
-        WHALE_SUCCESS_RGB.1,
-        WHALE_SUCCESS_RGB.2,
-    ),
-    info: WHALE_ACTION,
-    mode_agent: MODE_AGENT,
-    mode_yolo: MODE_YOLO,
-    mode_plan: MODE_PLAN,
-    mode_operate: MODE_OPERATE,
-    permission_ask: TEXT_REASONING,
-    permission_auto_review: WHALE_HUMAN,
-    permission_full_access: STATUS_WARNING,
-    status_ready: TEXT_MUTED,
-    status_working: WHALE_LIVE,
-    status_warning: STATUS_WARNING,
-    diff_added_fg: DIFF_ADDED,
-    diff_deleted_fg: WHALE_ERROR,
-    diff_added_bg: DIFF_ADDED_BG,
-    diff_deleted_bg: DIFF_DELETED_BG,
-    tool_running: WHALE_LIVE,
-    tool_success: Color::Rgb(
-        WHALE_WORKING_GREEN_RGB.0,
-        WHALE_WORKING_GREEN_RGB.1,
-        WHALE_WORKING_GREEN_RGB.2,
-    ),
-    tool_failed: WHALE_ERROR,
+    ..WHALE_DARK_BASE
 };
 
 pub const LIGHT_UI_THEME: UiTheme = UiTheme {
