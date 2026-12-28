@@ -65,37 +65,7 @@ fn event_summary_rows(
         return rows;
     }
     let content_width = width.saturating_sub(1).max(1);
-    let style = theme.fg_style(color);
-    let mut lines: Vec<Line> = Vec::new();
-    for source in text.split('\n') {
-        let plain: Line = vec![Span::raw(source.to_string())];
-        lines.extend(wrap_line(&plain, content_width));
-    }
-    if lines.is_empty() {
-        lines.push(Vec::new());
-    }
-    if lines.len() > 2 {
-        lines.truncate(2);
-        let second = lines.remove(1);
-        let mut joined: Line = second;
-        joined.push(Span::raw(" \u{2026}"));
-        lines.insert(1, truncate_line(&joined, content_width, "\u{2026}"));
-    }
-    lines
-        .into_iter()
-        .map(|line| {
-            let mut row: Line = Vec::new();
-            for (index, span) in line.into_iter().enumerate() {
-                let content = if index == 0 {
-                    format!(" {}", span.content)
-                } else {
-                    span.content
-                };
-                row.push(Span::styled(content, style));
-            }
-            row
-        })
-        .collect()
+    super::layout::collapsed_summary_rows(&text, color, theme, content_width)
 }
 
 fn branch_rows_over(line: &Line, theme: &Theme, width: usize) -> Vec<Line> {
@@ -179,91 +149,14 @@ fn rich_change_rows(
     theme: &Theme,
     width: usize,
 ) -> Vec<Line> {
-    let line_num_width = removed.len().max(added.len()).to_string().len();
     let mut rows: Vec<Line> = Vec::new();
-    let mut old_num = 1usize;
-    let mut new_num = 1usize;
-    for op in line_diff(removed, added) {
-        let (prefix, num, line) = match op {
-            DiffOp::Context(line) => {
-                let num = old_num;
-                old_num += 1;
-                new_num += 1;
-                (' ', num, line)
-            }
-            DiffOp::Removed(line) => {
-                let num = old_num;
-                old_num += 1;
-                ('-', num, line)
-            }
-            DiffOp::Added(line) => {
-                let num = new_num;
-                new_num += 1;
-                ('+', num, line)
-            }
-        };
-        let (bg, gutter_color, content_color) = match prefix {
-            '+' => {
-                if theme.mode == ColorMode::TrueColor {
-                    (
-                        ThemeBg::ToolDiffAdded,
-                        ThemeColor::ToolDiffAdded,
-                        ThemeColor::MdCodeBlock,
-                    )
-                } else {
-                    (
-                        ThemeBg::ToolPanel,
-                        ThemeColor::ToolDiffAdded,
-                        ThemeColor::ToolDiffAdded,
-                    )
-                }
-            }
-            '-' => {
-                if theme.mode == ColorMode::TrueColor {
-                    (
-                        ThemeBg::ToolDiffRemoved,
-                        ThemeColor::ToolDiffRemoved,
-                        ThemeColor::MdCodeBlock,
-                    )
-                } else {
-                    (
-                        ThemeBg::ToolPanel,
-                        ThemeColor::ToolDiffRemoved,
-                        ThemeColor::ToolDiffRemoved,
-                    )
-                }
-            }
-            _ => (
-                ThemeBg::ToolPanel,
-                ThemeColor::ToolDiffContext,
-                ThemeColor::MdCodeBlock,
-            ),
-        };
-        let gutter = format!(" {num:>line_num_width$} {prefix} ");
-        let content = line.replace('\t', "   ");
-        let content_width = width.saturating_sub(str_width(&gutter)).max(1);
-        let wrapped = wrap_text(&content, content_width);
-        for (index, wrapped_line) in wrapped.into_iter().enumerate() {
-            let mut row: Line = Vec::new();
-            if index == 0 {
-                row.push(Span::styled(
-                    gutter.clone(),
-                    theme.fg_style(gutter_color).patch(theme.bg_style(bg)),
-                ));
-            } else {
-                row.push(Span::styled(
-                    " ".repeat(str_width(&gutter)),
-                    theme.bg_style(bg),
-                ));
-            }
-            for span in wrapped_line {
-                row.push(Span::styled(
-                    span.content,
-                    theme.fg_style(content_color).patch(theme.bg_style(bg)),
-                ));
-            }
+    super::layout::for_each_diff_line(removed, added, |prefix, gutter, content| {
+        let content_width = width.saturating_sub(str_width(gutter)).max(1);
+        let (bg, painted) =
+            super::layout::paint_diff_line(prefix, gutter, content, content_width, theme);
+        for row in painted {
             rows.push(pad_with(row, width, theme.bg_style(bg)));
         }
-    }
+    });
     rows
 }

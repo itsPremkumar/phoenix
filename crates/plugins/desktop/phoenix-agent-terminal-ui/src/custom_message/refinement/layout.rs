@@ -4,6 +4,19 @@ use super::{
     ThemeColor,
 };
 
+fn styled_line<'a>(
+    parts: impl IntoIterator<Item = (&'a str, Option<ThemeColor>)>,
+    theme: &Theme,
+) -> Line {
+    parts
+        .into_iter()
+        .map(|(text, color)| match color {
+            Some(color) => Span::styled(text, theme.fg_style(color)),
+            None => Span::raw(text),
+        })
+        .collect()
+}
+
 enum Output {
     Paint(Vec<Line>),
     Count(usize),
@@ -23,13 +36,7 @@ impl Output {
     ) {
         match self {
             Self::Paint(rows) => {
-                let line = parts
-                    .into_iter()
-                    .map(|(text, color)| match color {
-                        Some(color) => Span::styled(text, theme.fg_style(color)),
-                        None => Span::raw(text),
-                    })
-                    .collect();
+                let line = styled_line(parts, theme);
                 rows.extend(text_rows(&line, width));
             }
             Self::Count(count) => {
@@ -52,13 +59,7 @@ impl Output {
     ) {
         match self {
             Self::Paint(rows) => {
-                let line: Line = parts
-                    .into_iter()
-                    .map(|(text, color)| match color {
-                        Some(color) => Span::styled(text, theme.fg_style(color)),
-                        None => Span::raw(text),
-                    })
-                    .collect();
+                let line = styled_line(parts, theme);
                 rows.extend(crate::branch::branch_block(&line, theme, width));
             }
             Self::Count(count) => {
@@ -81,13 +82,7 @@ impl Output {
         let content_width = crate::branch::branch_content_width(width);
         match self {
             Self::Paint(rows) => {
-                let line: Line = parts
-                    .into_iter()
-                    .map(|(text, color)| match color {
-                        Some(color) => Span::styled(text, theme.fg_style(color)),
-                        None => Span::raw(text),
-                    })
-                    .collect();
+                let line = styled_line(parts, theme);
                 let flat: String = line.iter().map(|span| span.content.as_str()).collect();
                 if flat.trim().is_empty() {
                     return;
@@ -205,6 +200,17 @@ fn event_summary_rows(
         *count += rows.min(2);
         return;
     }
+    if let Output::Paint(output) = out {
+        output.extend(collapsed_summary_rows(&text, color, theme, content_width));
+    }
+}
+
+pub(super) fn collapsed_summary_rows(
+    text: &str,
+    color: ThemeColor,
+    theme: &Theme,
+    content_width: usize,
+) -> Vec<Line> {
     let style = theme.fg_style(color);
     let mut lines: Vec<Line> = Vec::new();
     for source in text.split('\n') {
@@ -221,7 +227,7 @@ fn event_summary_rows(
         joined.push(Span::raw(" \u{2026}"));
         lines.insert(1, truncate_line(&joined, content_width, "\u{2026}"));
     }
-    let rows = lines
+    lines
         .into_iter()
         .map(|line| {
             let mut row: Line = Vec::new();
@@ -235,10 +241,7 @@ fn event_summary_rows(
             }
             row
         })
-        .collect::<Vec<Line>>();
-    if let Output::Paint(output) = out {
-        output.extend(rows);
-    }
+        .collect()
 }
 
 fn edit_section_rows(edit: &RefinementEditRow, theme: &Theme, width: usize, out: &mut Output) {
@@ -274,14 +277,11 @@ fn edit_section_rows(edit: &RefinementEditRow, theme: &Theme, width: usize, out:
     }
 }
 
-fn rich_change_rows(
+pub(super) fn for_each_diff_line(
     removed: &[String],
     added: &[String],
-    theme: &Theme,
-    width: usize,
-    out: &mut Output,
+    mut visit: impl FnMut(char, &str, &str),
 ) {
-    let block_width = crate::branch::branch_content_width(width);
     let line_num_width = removed.len().max(added.len()).to_string().len();
     let mut old_num = 1usize;
     let mut new_num = 1usize;
@@ -306,61 +306,67 @@ fn rich_change_rows(
         };
         let gutter = format!(" {num:>line_num_width$} {prefix} ");
         let content = line.replace('\t', "   ");
-        let content_width = block_width.saturating_sub(str_width(&gutter)).max(1);
-        if let Output::Count(count) = out {
-            *count += crate::width::wrapped_text_count(&content, content_width);
-            continue;
+        visit(prefix, &gutter, &content);
+    }
+}
+
+pub(super) fn paint_diff_line(
+    prefix: char,
+    gutter: &str,
+    content: &str,
+    content_width: usize,
+    theme: &Theme,
+) -> (ThemeBg, Vec<Line>) {
+    let (bg, gutter_color, content_color) = match prefix {
+        '+' => {
+            if theme.mode == ColorMode::TrueColor {
+                (
+                    ThemeBg::ToolDiffAdded,
+                    ThemeColor::ToolDiffAdded,
+                    ThemeColor::MdCodeBlock,
+                )
+            } else {
+                (
+                    ThemeBg::ToolPanel,
+                    ThemeColor::ToolDiffAdded,
+                    ThemeColor::ToolDiffAdded,
+                )
+            }
         }
-        let (bg, gutter_color, content_color) = match prefix {
-            '+' => {
-                if theme.mode == ColorMode::TrueColor {
-                    (
-                        ThemeBg::ToolDiffAdded,
-                        ThemeColor::ToolDiffAdded,
-                        ThemeColor::MdCodeBlock,
-                    )
-                } else {
-                    (
-                        ThemeBg::ToolPanel,
-                        ThemeColor::ToolDiffAdded,
-                        ThemeColor::ToolDiffAdded,
-                    )
-                }
+        '-' => {
+            if theme.mode == ColorMode::TrueColor {
+                (
+                    ThemeBg::ToolDiffRemoved,
+                    ThemeColor::ToolDiffRemoved,
+                    ThemeColor::MdCodeBlock,
+                )
+            } else {
+                (
+                    ThemeBg::ToolPanel,
+                    ThemeColor::ToolDiffRemoved,
+                    ThemeColor::ToolDiffRemoved,
+                )
             }
-            '-' => {
-                if theme.mode == ColorMode::TrueColor {
-                    (
-                        ThemeBg::ToolDiffRemoved,
-                        ThemeColor::ToolDiffRemoved,
-                        ThemeColor::MdCodeBlock,
-                    )
-                } else {
-                    (
-                        ThemeBg::ToolPanel,
-                        ThemeColor::ToolDiffRemoved,
-                        ThemeColor::ToolDiffRemoved,
-                    )
-                }
-            }
-            _ => (
-                ThemeBg::ToolPanel,
-                ThemeColor::ToolDiffContext,
-                ThemeColor::MdCodeBlock,
-            ),
-        };
-        let wrapped = wrap_text(&content, content_width);
-        for (index, wrapped_line) in wrapped.into_iter().enumerate() {
+        }
+        _ => (
+            ThemeBg::ToolPanel,
+            ThemeColor::ToolDiffContext,
+            ThemeColor::MdCodeBlock,
+        ),
+    };
+    let gutter_width = str_width(gutter);
+    let rows = wrap_text(content, content_width)
+        .into_iter()
+        .enumerate()
+        .map(|(index, wrapped_line)| {
             let mut row: Line = Vec::new();
             if index == 0 {
                 row.push(Span::styled(
-                    gutter.clone(),
+                    gutter.to_string(),
                     theme.fg_style(gutter_color).patch(theme.bg_style(bg)),
                 ));
             } else {
-                row.push(Span::styled(
-                    " ".repeat(str_width(&gutter)),
-                    theme.bg_style(bg),
-                ));
+                row.push(Span::styled(" ".repeat(gutter_width), theme.bg_style(bg)));
             }
             for span in wrapped_line {
                 row.push(Span::styled(
@@ -368,14 +374,36 @@ fn rich_change_rows(
                     theme.fg_style(content_color).patch(theme.bg_style(bg)),
                 ));
             }
-            let mut inset = vec![Span::raw(crate::branch::BRANCH_INDENT)];
-            inset.extend(pad_with(row, block_width, theme.bg_style(bg)));
-            let inset = crate::width::truncate_line(&inset, width, "");
-            if let Output::Paint(rows) = out {
-                rows.push(inset);
+            row
+        })
+        .collect();
+    (bg, rows)
+}
+
+fn rich_change_rows(
+    removed: &[String],
+    added: &[String],
+    theme: &Theme,
+    width: usize,
+    out: &mut Output,
+) {
+    let block_width = crate::branch::branch_content_width(width);
+    for_each_diff_line(removed, added, |prefix, gutter, content| {
+        let content_width = block_width.saturating_sub(str_width(gutter)).max(1);
+        match out {
+            Output::Count(count) => {
+                *count += crate::width::wrapped_text_count(content, content_width);
+            }
+            Output::Paint(rows) => {
+                let (bg, painted) = paint_diff_line(prefix, gutter, content, content_width, theme);
+                for row in painted {
+                    let mut inset = vec![Span::raw(crate::branch::BRANCH_INDENT)];
+                    inset.extend(pad_with(row, block_width, theme.bg_style(bg)));
+                    rows.push(crate::width::truncate_line(&inset, width, ""));
+                }
             }
         }
-    }
+    });
 }
 
 #[cfg(test)]
