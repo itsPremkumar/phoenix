@@ -312,10 +312,7 @@ async fn plan_digest(
     };
     match repository.current_plan_digest(&owner_id, &candidate_id, &body.goal_id).await {
         Ok(plan_digest) => Json(json!({"candidate_id": candidate_id, "goal_id": body.goal_id, "plan_digest": plan_digest, "budget": budget, "approval_required": true})).into_response(),
-        Err(error) => {
-            let status = if matches!(error, phoenix_core::PhoenixError::Invalid(_)) { StatusCode::CONFLICT } else if matches!(error, phoenix_core::PhoenixError::NotFound { .. }) { StatusCode::NOT_FOUND } else { StatusCode::INTERNAL_SERVER_ERROR };
-            api_error(status, error.to_string())
-        }
+        Err(error) => invalid_as_conflict(error),
     }
 }
 
@@ -343,16 +340,7 @@ async fn approve_plan(
         .await
     {
         Ok(approval) => Json(json!({"approval": approval, "activated": false})).into_response(),
-        Err(error) => {
-            let status = if matches!(error, phoenix_core::PhoenixError::Invalid(_)) {
-                StatusCode::CONFLICT
-            } else if matches!(error, phoenix_core::PhoenixError::NotFound { .. }) {
-                StatusCode::NOT_FOUND
-            } else {
-                StatusCode::INTERNAL_SERVER_ERROR
-            };
-            api_error(status, error.to_string())
-        }
+        Err(error) => invalid_as_conflict(error),
     }
 }
 
@@ -383,16 +371,7 @@ async fn activate_approved_plan(
             Json(json!({"approval": approval, "activated": true, "goal_state": "active"}))
                 .into_response()
         }
-        Err(error) => {
-            let status = if matches!(error, phoenix_core::PhoenixError::Invalid(_)) {
-                StatusCode::CONFLICT
-            } else if matches!(error, phoenix_core::PhoenixError::NotFound { .. }) {
-                StatusCode::NOT_FOUND
-            } else {
-                StatusCode::INTERNAL_SERVER_ERROR
-            };
-            api_error(status, error.to_string())
-        }
+        Err(error) => invalid_as_conflict(error),
     }
 }
 
@@ -483,14 +462,7 @@ async fn set_notification_preferences(
     };
     match repository.set_notification_preferences(&preferences).await {
         Ok(preferences) => Json(json!({"preferences": preferences})).into_response(),
-        Err(error) => {
-            let status = if matches!(error, phoenix_core::PhoenixError::Invalid(_)) {
-                StatusCode::BAD_REQUEST
-            } else {
-                StatusCode::INTERNAL_SERVER_ERROR
-            };
-            api_error(status, error.to_string())
-        }
+        Err(error) => invalid_as_bad_request(error),
     }
 }
 
@@ -598,22 +570,7 @@ async fn create(
         Ok(owner) => owner,
         Err(response) => return response,
     };
-    let input = ProactiveCandidateInput {
-        owner_id,
-        project_id: None,
-        dedup_key: body.dedup_key,
-        source: body.source,
-        source_event_id: body.source_event_id,
-        title: body.title,
-        summary: body.summary,
-        evidence: body.evidence,
-        confidence: body.confidence,
-        urgency: body.urgency,
-        impact: body.impact,
-        risk: body.risk,
-        goal_id: body.goal_id,
-        expires_at: body.expires_at,
-    };
+    let input = candidate_input(owner_id, body);
     let Some(repository) = state.proactive_candidate_repository.as_ref() else {
         return unavailable();
     };
@@ -632,14 +589,7 @@ async fn create(
             let candidate = result.candidate.as_ref().map(candidate_json);
             (status, Json(json!({"candidate": candidate, "deduplicated": result.deduplicated, "suppressed": false}))).into_response()
         }
-        Err(error) => {
-            let status = if matches!(error, phoenix_core::PhoenixError::Invalid(_)) {
-                StatusCode::BAD_REQUEST
-            } else {
-                StatusCode::INTERNAL_SERVER_ERROR
-            };
-            api_error(status, error.to_string())
-        }
+        Err(error) => invalid_as_bad_request(error),
     }
 }
 
@@ -652,22 +602,7 @@ async fn enqueue_signal(
         Ok(owner) => owner,
         Err(response) => return response,
     };
-    let input = ProactiveCandidateInput {
-        owner_id,
-        project_id: None,
-        dedup_key: body.dedup_key,
-        source: body.source,
-        source_event_id: body.source_event_id,
-        title: body.title,
-        summary: body.summary,
-        evidence: body.evidence,
-        confidence: body.confidence,
-        urgency: body.urgency,
-        impact: body.impact,
-        risk: body.risk,
-        goal_id: body.goal_id,
-        expires_at: body.expires_at,
-    };
+    let input = candidate_input(owner_id, body);
     let Some(repository) = state.proactive_candidate_repository.as_ref() else {
         return unavailable();
     };
@@ -684,14 +619,7 @@ async fn enqueue_signal(
             )
                 .into_response()
         }
-        Err(error) => {
-            let status = if matches!(error, phoenix_core::PhoenixError::Invalid(_)) {
-                StatusCode::BAD_REQUEST
-            } else {
-                StatusCode::INTERNAL_SERVER_ERROR
-            };
-            api_error(status, error.to_string())
-        }
+        Err(error) => invalid_as_bad_request(error),
     }
 }
 
@@ -917,14 +845,7 @@ async fn decide(
         Err(error) => {
             // Storage outages and illegal transitions are not user input
             // errors — match approve_plan's mapping instead of always 400.
-            let status = if matches!(error, phoenix_core::PhoenixError::Invalid(_)) {
-                StatusCode::CONFLICT
-            } else if matches!(error, phoenix_core::PhoenixError::NotFound { .. }) {
-                StatusCode::NOT_FOUND
-            } else {
-                StatusCode::INTERNAL_SERVER_ERROR
-            };
-            api_error(status, error.to_string())
+            invalid_as_conflict(error)
         }
     }
 }
@@ -1007,6 +928,45 @@ async fn complete(
         body,
     )
     .await
+}
+
+fn candidate_input(owner_id: String, body: CreateBody) -> ProactiveCandidateInput {
+    ProactiveCandidateInput {
+        owner_id,
+        project_id: None,
+        dedup_key: body.dedup_key,
+        source: body.source,
+        source_event_id: body.source_event_id,
+        title: body.title,
+        summary: body.summary,
+        evidence: body.evidence,
+        confidence: body.confidence,
+        urgency: body.urgency,
+        impact: body.impact,
+        risk: body.risk,
+        goal_id: body.goal_id,
+        expires_at: body.expires_at,
+    }
+}
+
+fn invalid_as_bad_request(error: phoenix_core::PhoenixError) -> Response {
+    let status = if matches!(error, phoenix_core::PhoenixError::Invalid(_)) {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::INTERNAL_SERVER_ERROR
+    };
+    api_error(status, error.to_string())
+}
+
+fn invalid_as_conflict(error: phoenix_core::PhoenixError) -> Response {
+    let status = if matches!(error, phoenix_core::PhoenixError::Invalid(_)) {
+        StatusCode::CONFLICT
+    } else if matches!(error, phoenix_core::PhoenixError::NotFound { .. }) {
+        StatusCode::NOT_FOUND
+    } else {
+        StatusCode::INTERNAL_SERVER_ERROR
+    };
+    api_error(status, error.to_string())
 }
 
 use phoenix_api_kernel::api_error_json as api_error;

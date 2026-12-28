@@ -540,71 +540,20 @@ async fn board_events(State(state): State<AppState>, principal: Principal) -> Re
 }
 
 #[cfg(test)]
-mod kanban_contract_tests {
-    use super::{canonical_column, listed_cards, read_company_record};
+pub(crate) mod test_support {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
     use async_trait::async_trait;
     use phoenix_storage_surrealdb::capability_ledger::{
         CapabilityLedger, LedgerEvent, LedgerRecord,
     };
-    use serde_json::{json, Value};
-    use std::sync::{Arc, Mutex};
-
-    #[test]
-    fn the_company_board_refuses_stages_it_does_not_model() {
-        assert_eq!(canonical_column("backlog"), Some("backlog"));
-        assert_eq!(canonical_column(" Doing "), Some("in_progress"));
-        assert_eq!(canonical_column("in-review"), Some("review"));
-        assert_eq!(canonical_column("DONE"), Some("done"));
-        for unmodelled in ["blocked", "todo", "ready", "verifying", ""] {
-            assert_eq!(
-                canonical_column(unmodelled),
-                None,
-                "'{unmodelled}' must be refused, not coerced"
-            );
-        }
-    }
-
-    #[test]
-    fn kanban_list_filter_uses_the_stage_parser_and_honours_limit() {
-        let cards = vec![
-            json!({"id": "a", "column": "in_progress"}),
-            json!({"id": "b", "status": "Doing"}),
-            json!({"id": "c", "column": "done"}),
-            json!({"id": "d", "column": "blocked"}),
-        ];
-        for query in ["doing", " Doing ", "in-progress", "IN_PROGRESS"] {
-            let filter = canonical_column(query).expect("the query stage is modelled");
-            let rows = listed_cards(cards.clone(), Some(filter), 100);
-            assert_eq!(
-                rows.len(),
-                2,
-                "'{query}' must match both stored spellings, not compare exact strings"
-            );
-        }
-        assert_eq!(listed_cards(cards.clone(), Some("done"), 100).len(), 1);
-        // An unmodelled stored stage stays visible unfiltered but matches nothing.
-        assert_eq!(listed_cards(cards.clone(), None, 100).len(), 4);
-        // `limit` truncates after filtering.
-        assert_eq!(listed_cards(cards.clone(), Some("in_progress"), 1).len(), 1);
-        assert_eq!(listed_cards(cards, None, 2).len(), 2);
-    }
-
-    #[test]
-    fn listed_cards_keep_the_detail_and_description_pair_in_sync() {
-        let rows = listed_cards(
-            vec![json!({"column": "done", "description": "why"})],
-            None,
-            100,
-        );
-        assert_eq!(rows[0]["detail"], json!("why"));
-        assert_eq!(rows[0]["column"], json!("done"));
-        assert_eq!(rows[0]["status"], json!("done"));
-    }
+    use serde_json::Value;
 
     /// Ledger that can be read but fails the test if a read path writes.
     #[derive(Default)]
-    struct ReadOnlyLedger {
-        records: Mutex<std::collections::HashMap<(String, String), LedgerRecord>>,
+    pub(crate) struct ReadOnlyLedger {
+        pub(crate) records: Mutex<HashMap<(String, String), LedgerRecord>>,
     }
 
     #[async_trait]
@@ -669,6 +618,67 @@ mod kanban_contract_tests {
         ) -> phoenix_core::Result<Vec<LedgerEvent>> {
             panic!("a GET must not read events through this fake")
         }
+    }
+}
+
+#[cfg(test)]
+mod kanban_contract_tests {
+    use super::test_support::ReadOnlyLedger;
+    use super::{canonical_column, listed_cards, read_company_record};
+    use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    #[test]
+    fn the_company_board_refuses_stages_it_does_not_model() {
+        assert_eq!(canonical_column("backlog"), Some("backlog"));
+        assert_eq!(canonical_column(" Doing "), Some("in_progress"));
+        assert_eq!(canonical_column("in-review"), Some("review"));
+        assert_eq!(canonical_column("DONE"), Some("done"));
+        for unmodelled in ["blocked", "todo", "ready", "verifying", ""] {
+            assert_eq!(
+                canonical_column(unmodelled),
+                None,
+                "'{unmodelled}' must be refused, not coerced"
+            );
+        }
+    }
+
+    #[test]
+    fn kanban_list_filter_uses_the_stage_parser_and_honours_limit() {
+        let cards = vec![
+            json!({"id": "a", "column": "in_progress"}),
+            json!({"id": "b", "status": "Doing"}),
+            json!({"id": "c", "column": "done"}),
+            json!({"id": "d", "column": "blocked"}),
+        ];
+        for query in ["doing", " Doing ", "in-progress", "IN_PROGRESS"] {
+            let filter = canonical_column(query).expect("the query stage is modelled");
+            let rows = listed_cards(cards.clone(), Some(filter), 100);
+            assert_eq!(
+                rows.len(),
+                2,
+                "'{query}' must match both stored spellings, not compare exact strings"
+            );
+        }
+        assert_eq!(listed_cards(cards.clone(), Some("done"), 100).len(), 1);
+        // An unmodelled stored stage stays visible unfiltered but matches nothing.
+        assert_eq!(listed_cards(cards.clone(), None, 100).len(), 4);
+        // `limit` truncates after filtering.
+        assert_eq!(listed_cards(cards.clone(), Some("in_progress"), 1).len(), 1);
+        assert_eq!(listed_cards(cards, None, 2).len(), 2);
+    }
+
+    #[test]
+    fn listed_cards_keep_the_detail_and_description_pair_in_sync() {
+        let rows = listed_cards(
+            vec![json!({"column": "done", "description": "why"})],
+            None,
+            100,
+        );
+        assert_eq!(rows[0]["detail"], json!("why"));
+        assert_eq!(rows[0]["column"], json!("done"));
+        assert_eq!(rows[0]["status"], json!("done"));
     }
 
     #[tokio::test]

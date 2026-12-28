@@ -5579,16 +5579,26 @@ async fn write_screen_state(
     state.store.kv_set(screen_key, &encoded).await
 }
 
-async fn bot_screen_status(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let bot = match resolve_bot_by_id_or_name(&state, &bot_id).await {
+async fn load_bot_screen(
+    state: &AppState,
+    bot_id: &str,
+) -> Result<(BotRow, String, BotScreenState), Response> {
+    let bot = match resolve_bot_by_id_or_name(state, bot_id).await {
         Ok(Some(bot)) => bot,
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, "bot not found"),
-        Err(error) => return phoenix_error(error),
+        Ok(None) => return Err(api_error(StatusCode::NOT_FOUND, "bot not found")),
+        Err(error) => return Err(phoenix_error(error)),
     };
     let screen_key = format!("bot.screen.v1:{}", bot.id);
-    let mut screen = match read_screen_state(&state, &screen_key).await {
-        Ok(screen) => screen,
-        Err(error) => return phoenix_error(error),
+    let screen = read_screen_state(state, &screen_key)
+        .await
+        .map_err(phoenix_error)?;
+    Ok((bot, screen_key, screen))
+}
+
+async fn bot_screen_status(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
+    let (bot, _screen_key, mut screen) = match load_bot_screen(&state, &bot_id).await {
+        Ok(value) => value,
+        Err(response) => return response,
     };
     if screen.active_thread_id.is_none() {
         let meta: Value = bot
@@ -5623,15 +5633,9 @@ async fn bot_screen_takeover(
     principal: Principal,
     Path(bot_id): Path<String>,
 ) -> Response {
-    let bot = match resolve_bot_by_id_or_name(&state, &bot_id).await {
-        Ok(Some(bot)) => bot,
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, "bot not found"),
-        Err(error) => return phoenix_error(error),
-    };
-    let screen_key = format!("bot.screen.v1:{}", bot.id);
-    let mut screen = match read_screen_state(&state, &screen_key).await {
-        Ok(screen) => screen,
-        Err(error) => return phoenix_error(error),
+    let (bot, screen_key, mut screen) = match load_bot_screen(&state, &bot_id).await {
+        Ok(value) => value,
+        Err(response) => return response,
     };
     // Stop the bot before recording the takeover: a takeover marked active
     // while the pause failed would claim a control the operator does not have.
@@ -5663,15 +5667,9 @@ async fn bot_screen_handback(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
 ) -> Response {
-    let bot = match resolve_bot_by_id_or_name(&state, &bot_id).await {
-        Ok(Some(bot)) => bot,
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, "bot not found"),
-        Err(error) => return phoenix_error(error),
-    };
-    let screen_key = format!("bot.screen.v1:{}", bot.id);
-    let mut screen = match read_screen_state(&state, &screen_key).await {
-        Ok(screen) => screen,
-        Err(error) => return phoenix_error(error),
+    let (bot, screen_key, mut screen) = match load_bot_screen(&state, &bot_id).await {
+        Ok(value) => value,
+        Err(response) => return response,
     };
     // Resume before clearing the takeover: if the bot cannot be handed back,
     // the operator still holds the screen and can retry, instead of being told
@@ -5732,12 +5730,8 @@ async fn bot_skill_distill(
     Path(bot_id): Path<String>,
     Json(body): Json<DistillSkillRequest>,
 ) -> Response {
-    let bot = match bot_for_owner(&state, &bot_id, &principal).await {
-        Ok(bot) => bot,
-        Err(response) => return response,
-    };
-    let workspace = match bot_workspace(&state, &bot) {
-        Ok(workspace) => workspace,
+    let (bot, workspace) = match bot_and_workspace(&state, &bot_id, &principal).await {
+        Ok(value) => value,
         Err(response) => return response,
     };
     let name = body.skill_name.trim().to_ascii_lowercase();
@@ -5824,6 +5818,16 @@ fn bot_workspace(state: &AppState, bot: &BotRow) -> Result<BotSkillWorkspace, Re
             ),
         )
     })
+}
+
+async fn bot_and_workspace(
+    state: &AppState,
+    bot_id: &str,
+    principal: &Principal,
+) -> Result<(BotRow, BotSkillWorkspace), Response> {
+    let bot = bot_for_owner(state, bot_id, principal).await?;
+    let workspace = bot_workspace(state, &bot)?;
+    Ok((bot, workspace))
 }
 
 fn bot_skill_selection(bot: &BotRow) -> Option<Vec<String>> {
@@ -5922,12 +5926,8 @@ async fn bot_skills(
     principal: Principal,
     Path(bot_id): Path<String>,
 ) -> Response {
-    let bot = match bot_for_owner(&state, &bot_id, &principal).await {
-        Ok(bot) => bot,
-        Err(response) => return response,
-    };
-    let workspace = match bot_workspace(&state, &bot) {
-        Ok(workspace) => workspace,
+    let (bot, workspace) = match bot_and_workspace(&state, &bot_id, &principal).await {
+        Ok(value) => value,
         Err(response) => return response,
     };
     let selection = bot_skill_selection(&bot);
@@ -5999,12 +5999,8 @@ async fn enable_authored_skill(
     principal: Principal,
     Path((bot_id, skill_name)): Path<(String, String)>,
 ) -> Response {
-    let bot = match bot_for_owner(&state, &bot_id, &principal).await {
-        Ok(bot) => bot,
-        Err(response) => return response,
-    };
-    let workspace = match bot_workspace(&state, &bot) {
-        Ok(workspace) => workspace,
+    let (bot, workspace) = match bot_and_workspace(&state, &bot_id, &principal).await {
+        Ok(value) => value,
         Err(response) => return response,
     };
     let Some(skill) = workspace.find(&skill_name) else {
@@ -6052,12 +6048,8 @@ async fn disable_authored_skill(
     principal: Principal,
     Path((bot_id, skill_name)): Path<(String, String)>,
 ) -> Response {
-    let bot = match bot_for_owner(&state, &bot_id, &principal).await {
-        Ok(bot) => bot,
-        Err(response) => return response,
-    };
-    let workspace = match bot_workspace(&state, &bot) {
-        Ok(workspace) => workspace,
+    let (bot, workspace) = match bot_and_workspace(&state, &bot_id, &principal).await {
+        Ok(value) => value,
         Err(response) => return response,
     };
     let resolved = match workspace.resolve_name(&skill_name) {
@@ -6101,12 +6093,8 @@ async fn remove_authored_skill(
     principal: Principal,
     Path((bot_id, skill_name)): Path<(String, String)>,
 ) -> Response {
-    let bot = match bot_for_owner(&state, &bot_id, &principal).await {
-        Ok(bot) => bot,
-        Err(response) => return response,
-    };
-    let workspace = match bot_workspace(&state, &bot) {
-        Ok(workspace) => workspace,
+    let (bot, workspace) = match bot_and_workspace(&state, &bot_id, &principal).await {
+        Ok(value) => value,
         Err(response) => return response,
     };
     let Some(skill) = workspace.find(&skill_name) else {
@@ -6157,12 +6145,8 @@ async fn approve_authored_skill(
     principal: Principal,
     Path((bot_id, proposal_id)): Path<(String, String)>,
 ) -> Response {
-    let bot = match bot_for_owner(&state, &bot_id, &principal).await {
-        Ok(bot) => bot,
-        Err(response) => return response,
-    };
-    let workspace = match bot_workspace(&state, &bot) {
-        Ok(workspace) => workspace,
+    let (bot, workspace) = match bot_and_workspace(&state, &bot_id, &principal).await {
+        Ok(value) => value,
         Err(response) => return response,
     };
     match workspace.approve(&proposal_id) {
@@ -6184,12 +6168,8 @@ async fn reject_authored_skill(
     principal: Principal,
     Path((bot_id, proposal_id)): Path<(String, String)>,
 ) -> Response {
-    let bot = match bot_for_owner(&state, &bot_id, &principal).await {
-        Ok(bot) => bot,
-        Err(response) => return response,
-    };
-    let workspace = match bot_workspace(&state, &bot) {
-        Ok(workspace) => workspace,
+    let (bot, workspace) = match bot_and_workspace(&state, &bot_id, &principal).await {
+        Ok(value) => value,
         Err(response) => return response,
     };
     match workspace.reject(&proposal_id) {

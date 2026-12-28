@@ -50,6 +50,17 @@ fn project_repository(
         .scoped_to(&owner)
 }
 
+fn scoped_run_repository(
+    state: &AppState,
+    principal: &Principal,
+) -> std::sync::Arc<dyn RunRepository> {
+    state
+        .run_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&memory_owner_for_principal(principal))
+}
+
 /// The directory a project owns, when it has one configured.
 ///
 /// A conversation is associated with a project through this folder: the
@@ -82,28 +93,17 @@ fn project_id_for_workspace(
 async fn inspection_run(
     state: &AppState,
     principal: &Principal,
-    id: phoenix_core::RunId,
+    id: RunId,
 ) -> phoenix_core::Result<Option<RunRow>> {
-    let repository: std::sync::Arc<dyn RunRepository> = state
-        .run_repository
-        .clone()
-        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
-    repository
-        .scoped_to(&memory_owner_for_principal(principal))
-        .get_run(id)
-        .await
+    scoped_run_repository(state, principal).get_run(id).await
 }
 
 async fn inspection_events(
     state: &AppState,
     principal: &Principal,
-    id: phoenix_core::RunId,
+    id: RunId,
 ) -> phoenix_core::Result<Vec<EventRow>> {
-    let repository: std::sync::Arc<dyn RunRepository> = state
-        .run_repository
-        .clone()
-        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
-    let repository = repository.scoped_to(&memory_owner_for_principal(principal));
+    let repository = scoped_run_repository(state, principal);
     if repository.get_run(id).await?.is_none() {
         return Ok(Vec::new());
     }
@@ -140,6 +140,34 @@ async fn thread_run(
 /// The pair rule: a run row belongs to the thread in the path.
 fn run_belongs_to_thread(run_thread_id: &str, thread_id: ThreadId) -> bool {
     run_thread_id == thread_id.to_string()
+}
+
+async fn thread_run_events(
+    state: &AppState,
+    principal: &Principal,
+    raw_thread: &str,
+    raw_run: &str,
+) -> Result<(RunId, Vec<EventRow>), Response> {
+    let (run_id, _run) = thread_run(state, principal, raw_thread, raw_run).await?;
+    let events = inspection_events(state, principal, run_id)
+        .await
+        .map_err(thread_error)?;
+    Ok((run_id, events))
+}
+
+fn evidence_count(events: &[EventRow]) -> usize {
+    events
+        .iter()
+        .filter(|event| event.kind.starts_with("task.") || event.kind.contains("evidence"))
+        .count()
+}
+
+fn parse_thread_id(raw_id: &str) -> Result<ThreadId, Response> {
+    ThreadId::from_str(raw_id).map_err(|_| api_error(StatusCode::BAD_REQUEST, "invalid thread id"))
+}
+
+fn parse_run_id(raw_id: &str) -> Result<RunId, Response> {
+    RunId::from_str(raw_id).map_err(|_| api_error(StatusCode::BAD_REQUEST, "invalid run id"))
 }
 
 /// Parse a thread id and prove the thread exists.
@@ -321,28 +349,9 @@ async fn get_thread_run(
     Path((thread_raw, run_raw)): Path<(String, String)>,
     principal: Principal,
 ) -> Response {
-    let thread_id = match ThreadId::from_str(&thread_raw) {
-        Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
-    };
-    let run_id = match RunId::from_str(&run_raw) {
-        Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
-    };
-    let repository: std::sync::Arc<dyn RunRepository> = state
-        .run_repository
-        .clone()
-        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
-    match repository
-        .scoped_to(&memory_owner_for_principal(&principal))
-        .get_run(run_id)
-        .await
-    {
-        Ok(Some(run)) if run.thread_id == thread_id.to_string() => {
-            Json(run_record_json(&run)).into_response()
-        }
-        Ok(_) => api_error(StatusCode::NOT_FOUND, "run not found"),
-        Err(error) => thread_error(error),
+    match thread_run(&state, &principal, &thread_raw, &run_raw).await {
+        Ok((_run_id, run)) => Json(run_record_json(&run)).into_response(),
+        Err(response) => response,
     }
 }
 
@@ -362,19 +371,10 @@ async fn list_run_messages(
     Query(query): Query<RunMessagesQuery>,
     principal: Principal,
 ) -> Response {
-    let thread_id = match ThreadId::from_str(&thread_raw) {
-        Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    let (run_id, _run) = match thread_run(&state, &principal, &thread_raw, &run_raw).await {
+        Ok(pair) => pair,
+        Err(response) => return response,
     };
-    let run_id = match RunId::from_str(&run_raw) {
-        Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
-    };
-    match inspection_run(&state, &principal, run_id).await {
-        Ok(Some(run)) if run.thread_id == thread_id.to_string() => {}
-        Ok(_) => return api_error(StatusCode::NOT_FOUND, "run not found"),
-        Err(error) => return thread_error(error),
-    }
     let repository = conversation_repository(&state, &principal);
     let rows = match repository
         .list_run_messages(&run_id.to_string(), 5_001)
@@ -694,9 +694,9 @@ async fn get_thread(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let result = conversation_repository(&state, &principal)
         .get_thread(id)
@@ -714,9 +714,9 @@ async fn patch_thread(
     Path(raw_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let title = body.get("title").and_then(Value::as_str);
     let workspace = body.get("workspace").and_then(Value::as_str);
@@ -736,9 +736,9 @@ async fn delete_thread(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let result = conversation_repository(&state, &principal)
         .delete_thread(id)
@@ -755,9 +755,9 @@ async fn get_state(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let entries = match conversation_repository(&state, &principal)
         .list_thread_state(id)
@@ -779,9 +779,9 @@ async fn set_state(
     Path(raw_id): Path<String>,
     Json(body): Json<SetState>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     if body.key.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the key must not be empty");
@@ -805,9 +805,9 @@ async fn get_history(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let entries = match conversation_repository(&state, &principal)
         .list_thread_history(id, 500)
@@ -826,9 +826,9 @@ async fn append_history(
     Path(raw_id): Path<String>,
     Json(body): Json<AppendHistory>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let entry = ThreadHistoryRow {
         id: format!("thist_{}", phoenix_core::MemoryId::new().simple()),
@@ -858,9 +858,9 @@ async fn move_thread(
     Path(raw_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let title = body.get("title").and_then(Value::as_str);
     let mut workspace = body
@@ -930,9 +930,9 @@ async fn page_messages(
     Path(raw_id): Path<String>,
     Query(query): Query<PageQuery>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let offset = query.offset.unwrap_or(0);
@@ -966,9 +966,9 @@ async fn get_goal(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let entries = match conversation_repository(&state, &principal)
         .list_thread_state(id)
@@ -988,9 +988,9 @@ async fn set_goal(
     Path(raw_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let value = body.to_string();
     let result = conversation_repository(&state, &principal)
@@ -1007,9 +1007,9 @@ async fn clear_goal(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let result = conversation_repository(&state, &principal)
         .set_thread_state(id, "goal", "null")
@@ -1025,9 +1025,9 @@ async fn compact_thread(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let repository = conversation_repository(&state, &principal);
     let messages = match repository.list_messages(id, 5000).await {
@@ -1068,9 +1068,9 @@ async fn create_branch(
     Path(raw_id): Path<String>,
     Json(body): Json<CreateBranch>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     if body.name.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the branch name must not be empty");
@@ -1101,9 +1101,9 @@ async fn undo_thread(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let repository = conversation_repository(&state, &principal);
     let history = match repository.list_thread_history(id, 500).await {
@@ -1139,20 +1139,11 @@ async fn token_usage(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
-    let owner_id = memory_owner_for_principal(&principal);
-    let repository: std::sync::Arc<dyn RunRepository> = state
-        .run_repository
-        .as_ref()
-        .map(|repository| repository.scoped_to(&owner_id))
-        .unwrap_or_else(|| {
-            let repository: std::sync::Arc<dyn RunRepository> =
-                std::sync::Arc::new(state.store.clone());
-            repository.scoped_to(&owner_id)
-        });
+    let repository = scoped_run_repository(&state, &principal);
     let runs = match repository.list_runs_for_thread(id, 500).await {
         Ok(runs) => runs,
         Err(error) => return thread_error(error),
@@ -1178,9 +1169,9 @@ async fn export_thread(
     Path(raw_id): Path<String>,
     Query(query): Query<ExportQuery>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let format = match query
         .format
@@ -1196,27 +1187,8 @@ async fn export_thread(
             );
         }
     };
-    let owner_id = memory_owner_for_principal(&principal);
-    let conversations: std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository> =
-        state
-            .conversation_repository
-            .as_ref()
-            .map(|repository| repository.scoped_to(&owner_id))
-            .unwrap_or_else(|| {
-                let repository: std::sync::Arc<
-                    dyn phoenix_storage_surrealdb::ConversationRepository,
-                > = std::sync::Arc::new(state.store.clone());
-                repository.scoped_to(&owner_id)
-            });
-    let runs: std::sync::Arc<dyn RunRepository> = state
-        .run_repository
-        .as_ref()
-        .map(|repository| repository.scoped_to(&owner_id))
-        .unwrap_or_else(|| {
-            let repository: std::sync::Arc<dyn RunRepository> =
-                std::sync::Arc::new(state.store.clone());
-            repository.scoped_to(&owner_id)
-        });
+    let conversations = conversation_repository(&state, &principal);
+    let runs = scoped_run_repository(&state, &principal);
     match phoenix_storage_surrealdb::build_export_from_repositories(
         conversations.as_ref(),
         runs.as_ref(),
@@ -1284,9 +1256,9 @@ async fn list_scheduled_tasks(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let tasks = match conversation_repository(&state, &principal)
         .list_thread_scheduled_tasks(&id.to_string())
@@ -1304,9 +1276,9 @@ async fn create_scheduled_task(
     Path(raw_id): Path<String>,
     Json(body): Json<CreateScheduledTask>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let task = ThreadScheduledTaskRow {
         id: format!("tstk_{}", phoenix_core::MemoryId::new().simple()),
@@ -1336,9 +1308,9 @@ async fn list_suggestions(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let suggestions = match conversation_repository(&state, &principal)
         .list_thread_suggestions(&id.to_string())
@@ -1376,9 +1348,9 @@ async fn create_suggestion(
     Path(raw_id): Path<String>,
     Json(body): Json<CreateSuggestion>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     if !state.auth.allows(
         &principal,
@@ -1499,9 +1471,9 @@ async fn get_artifact(
     principal: Principal,
     Path((raw_id, path)): Path<(String, String)>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let artifacts = match conversation_repository(&state, &principal)
         .list_thread_artifacts(&id.to_string(), None)
@@ -1522,9 +1494,9 @@ async fn put_artifact(
     Path((raw_id, path)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let content = body.get("content").and_then(Value::as_str).unwrap_or("");
     let artifact = ThreadArtifactRow {
@@ -1575,11 +1547,7 @@ async fn page_runs(
     };
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let offset = query.offset.unwrap_or(0);
-    let repository = state
-        .run_repository
-        .clone()
-        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
-        .scoped_to(&memory_owner_for_principal(&principal));
+    let repository = scoped_run_repository(&state, &principal);
     let runs = match repository.list_runs_for_thread(id, 5000).await {
         Ok(runs) => runs,
         Err(error) => return thread_error(error),
@@ -1599,13 +1567,9 @@ async fn run_event_summary(
     principal: Principal,
     Path((raw_id, raw_run)): Path<(String, String)>,
 ) -> Response {
-    let (run_id, _run) = match thread_run(&state, &principal, &raw_id, &raw_run).await {
+    let (run_id, events) = match thread_run_events(&state, &principal, &raw_id, &raw_run).await {
         Ok(pair) => pair,
         Err(response) => return response,
-    };
-    let events = match inspection_events(&state, &principal, run_id).await {
-        Ok(events) => events,
-        Err(error) => return thread_error(error),
     };
     let mut kinds: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for event in &events {
@@ -1633,13 +1597,13 @@ async fn list_thread_run_events(
     Path((raw_thread_id, raw_run_id)): Path<(String, String)>,
     Query(query): Query<RunEventsQuery>,
 ) -> Response {
-    let thread_id = match ThreadId::from_str(&raw_thread_id) {
+    let thread_id = match parse_thread_id(&raw_thread_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
-    let run_id = match RunId::from_str(&raw_run_id) {
+    let run_id = match parse_run_id(&raw_run_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+        Err(response) => return response,
     };
     let after_seq = query.after_seq.unwrap_or(0);
     if after_seq < 0 {
@@ -1647,11 +1611,7 @@ async fn list_thread_run_events(
     }
     let limit = query.limit.unwrap_or(500).clamp(1, 1000);
 
-    let repository: std::sync::Arc<dyn RunRepository> = state
-        .run_repository
-        .clone()
-        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
-    let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
+    let repository = scoped_run_repository(&state, &principal);
     let _run = match repository.get_run(run_id).await {
         Ok(Some(run)) if run.thread_id == thread_id.to_string() => run,
         Ok(_) => return api_error(StatusCode::NOT_FOUND, "run not found"),
@@ -1754,21 +1714,13 @@ async fn run_verification(
     principal: Principal,
     Path((raw_id, raw_run)): Path<(String, String)>,
 ) -> Response {
-    let (run_id, _run) = match thread_run(&state, &principal, &raw_id, &raw_run).await {
+    let (run_id, events) = match thread_run_events(&state, &principal, &raw_id, &raw_run).await {
         Ok(pair) => pair,
         Err(response) => return response,
     };
-    let events = match inspection_events(&state, &principal, run_id).await {
-        Ok(events) => events,
-        Err(error) => return thread_error(error),
-    };
-    let evidence = events
-        .iter()
-        .filter(|event| event.kind.starts_with("task.") || event.kind.contains("evidence"))
-        .count();
     Json(json!({
         "run_id": run_id.to_string(),
-        "evidence": evidence,
+        "evidence": evidence_count(&events),
         "verified": false,
         "reason": "no trusted evidence collector is configured",
     }))
@@ -1780,22 +1732,14 @@ async fn run_verification_recheck(
     principal: Principal,
     Path((raw_id, raw_run)): Path<(String, String)>,
 ) -> Response {
-    let (run_id, _run) = match thread_run(&state, &principal, &raw_id, &raw_run).await {
+    let (run_id, events) = match thread_run_events(&state, &principal, &raw_id, &raw_run).await {
         Ok(pair) => pair,
         Err(response) => return response,
     };
-    let events = match inspection_events(&state, &principal, run_id).await {
-        Ok(events) => events,
-        Err(error) => return thread_error(error),
-    };
-    let evidence = events
-        .iter()
-        .filter(|event| event.kind.starts_with("task.") || event.kind.contains("evidence"))
-        .count();
     Json(json!({
         "run_id": run_id.to_string(),
         "rechecked": true,
-        "evidence": evidence,
+        "evidence": evidence_count(&events),
         "verified": false,
     }))
     .into_response()
@@ -1806,13 +1750,9 @@ async fn run_workspace_changes(
     principal: Principal,
     Path((raw_id, raw_run)): Path<(String, String)>,
 ) -> Response {
-    let (run_id, _run) = match thread_run(&state, &principal, &raw_id, &raw_run).await {
+    let (run_id, events) = match thread_run_events(&state, &principal, &raw_id, &raw_run).await {
         Ok(pair) => pair,
         Err(response) => return response,
-    };
-    let events = match inspection_events(&state, &principal, run_id).await {
-        Ok(events) => events,
-        Err(error) => return thread_error(error),
     };
     let changes = events
         .iter()
@@ -1949,8 +1889,9 @@ async fn list_run_feedback(
     principal: Principal,
     Path(raw_run): Path<String>,
 ) -> Response {
-    let Ok(run_id) = phoenix_core::RunId::from_str(&raw_run) else {
-        return api_error(StatusCode::BAD_REQUEST, "invalid run id");
+    let run_id = match parse_run_id(&raw_run) {
+        Ok(id) => id,
+        Err(response) => return response,
     };
     let run = match inspection_run(&state, &principal, run_id).await {
         Ok(Some(run)) => run,
@@ -2041,9 +1982,9 @@ async fn agent_inbox(
     Path(raw_id): Path<String>,
     Query(query): Query<InboxQuery>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let messages = match conversation_repository(&state, &principal)
@@ -2079,9 +2020,9 @@ async fn post_agent_message(
     Path(raw_id): Path<String>,
     Json(body): Json<PostAgentMessage>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     if body.content.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the content must not be empty");
@@ -2163,9 +2104,9 @@ async fn register_agent(
     Path(raw_id): Path<String>,
     Json(body): Json<RegisterAgent>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     if body.agent_name.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the agent name must not be empty");
@@ -2193,9 +2134,9 @@ async fn agent_roster(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let roster = conversation_repository(&state, &principal)
         .list_thread_agent_roster(&id.to_string())
@@ -2252,9 +2193,9 @@ async fn set_agent_status(
     Path((raw_id, agent_name)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let status = body.get("status").and_then(Value::as_str).unwrap_or("idle");
     if let Err(error) = conversation_repository(&state, &principal)
@@ -2272,9 +2213,9 @@ async fn upload(
     Path(raw_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let filename = body.get("filename").and_then(Value::as_str).unwrap_or("");
     if filename.trim().is_empty() {
@@ -2316,9 +2257,9 @@ async fn list_uploads(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let uploads = match conversation_repository(&state, &principal)
         .list_thread_uploads(&id.to_string())
@@ -2335,9 +2276,9 @@ async fn delete_upload(
     principal: Principal,
     Path((raw_id, filename)): Path<(String, String)>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     match conversation_repository(&state, &principal)
         .delete_thread_upload(&id.to_string(), &filename)
@@ -2381,9 +2322,9 @@ async fn set_mode(
     Path(raw_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let Some(requested) = body.get("mode").and_then(Value::as_str) else {
         return api_error(StatusCode::BAD_REQUEST, "`mode` is required");
@@ -2441,9 +2382,9 @@ async fn set_name(
     Path(raw_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let Some(name) = body.get("name").and_then(Value::as_str) else {
         return api_error(StatusCode::BAD_REQUEST, "`name` is required");
@@ -2477,9 +2418,9 @@ async fn fork_thread(
     Path(raw_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
+    let id = match parse_thread_id(&raw_id) {
         Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(response) => return response,
     };
     let new_id = ThreadId::new();
     let name = body.get("name").and_then(Value::as_str);

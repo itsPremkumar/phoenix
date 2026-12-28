@@ -1341,6 +1341,96 @@ fn plan_tick(doc: &CompanyDoc, work: &Value, workforce: &Value) -> Vec<PlannedAc
     actions
 }
 
+fn push_pending_approval(
+    doc: &mut CompanyDoc,
+    kind: &str,
+    title: impl Into<String>,
+    rationale: String,
+    payload: Value,
+) {
+    doc.approvals.push(ApprovalRequest {
+        approval_id: new_id("appr"),
+        kind: kind.to_string(),
+        title: title.into(),
+        rationale,
+        payload,
+        status: "pending".to_string(),
+        requested_by: "company_loop".to_string(),
+        requested_at: now_ts(),
+        decided_at: None,
+        decided_by: None,
+        decision_note: String::new(),
+    });
+}
+
+async fn ensure_board_task_state(
+    state: &AppState,
+    doc: &CompanyDoc,
+    work_item_id: &str,
+    target: TaskState,
+) -> Result<usize, Value> {
+    let failed =
+        |error: String| json!({"ok": false, "skipped": false, "reason": "", "error": error});
+    let Some(index) = doc
+        .work_items
+        .iter()
+        .position(|link| link.task_id == work_item_id)
+    else {
+        return Err(failed(format!(
+            "Card '{work_item_id}' is not on this company's board."
+        )));
+    };
+    let task_id = match TaskId::from_str(&doc.work_items[index].task_id) {
+        Ok(task_id) => task_id,
+        Err(_) => {
+            return Err(failed(format!(
+                "Card '{work_item_id}' has an unreadable id."
+            )))
+        }
+    };
+    let Some(tasks) = state.tasks() else {
+        return Err(failed(
+            "The configured work-board database is unavailable.".to_string(),
+        ));
+    };
+    let task = match tasks.scoped_to(&doc.owner_id).get_task(task_id).await {
+        Err(error) => return Err(failed(error.to_string())),
+        Ok(None) => {
+            return Err(failed(format!(
+                "Card '{work_item_id}' is not on the board."
+            )))
+        }
+        Ok(Some(task)) => task,
+    };
+    if task.state != target.as_str() {
+        match TaskState::parse(&task.state) {
+            None => {
+                return Err(failed(format!(
+                    "The board reports an invalid state '{}'.",
+                    task.state
+                )));
+            }
+            Some(current) if current.can_transition_to(target) => {
+                if let Err(error) = tasks
+                    .scoped_to(&doc.owner_id)
+                    .update_task_state(task_id, target)
+                    .await
+                {
+                    return Err(failed(error.to_string()));
+                }
+            }
+            Some(current) => {
+                return Err(failed(format!(
+                    "The board refuses the transition {} -> {}.",
+                    current.as_str(),
+                    target.as_str()
+                )));
+            }
+        }
+    }
+    Ok(index)
+}
+
 async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &PlannedAction) -> Value {
     let failed =
         |error: String| json!({"ok": false, "skipped": false, "reason": "", "error": error});
@@ -1362,52 +1452,11 @@ async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &Planned
             else {
                 return failed("An assignment needs a card and an agent.".to_string());
             };
-            let Some(index) = doc
-                .work_items
-                .iter()
-                .position(|link| link.task_id == work_item_id)
-            else {
-                return failed(format!(
-                    "Card '{work_item_id}' is not on this company's board."
-                ));
-            };
-            let task_id = match TaskId::from_str(&doc.work_items[index].task_id) {
-                Ok(task_id) => task_id,
-                Err(_) => return failed(format!("Card '{work_item_id}' has an unreadable id.")),
-            };
-            let Some(tasks) = state.tasks() else {
-                return failed("The configured work-board database is unavailable.".to_string());
-            };
-            let task = match tasks.scoped_to(&doc.owner_id).get_task(task_id).await {
-                Err(error) => return failed(error.to_string()),
-                Ok(None) => return failed(format!("Card '{work_item_id}' is not on the board.")),
-                Ok(Some(task)) => task,
-            };
-            if task.state != TaskState::Ready.as_str() {
-                match TaskState::parse(&task.state) {
-                    None => {
-                        return failed(format!(
-                            "The board reports an invalid state '{}'.",
-                            task.state
-                        ));
-                    }
-                    Some(current) if current.can_transition_to(TaskState::Ready) => {
-                        if let Err(error) = tasks
-                            .scoped_to(&doc.owner_id)
-                            .update_task_state(task_id, TaskState::Ready)
-                            .await
-                        {
-                            return failed(error.to_string());
-                        }
-                    }
-                    Some(current) => {
-                        return failed(format!(
-                            "The board refuses the transition {} -> ready.",
-                            current.as_str()
-                        ));
-                    }
-                }
-            }
+            let index =
+                match ensure_board_task_state(state, doc, &work_item_id, TaskState::Ready).await {
+                    Ok(index) => index,
+                    Err(value) => return value,
+                };
             doc.work_items[index].assignee_agent_handle = Some(agent);
             doc.work_items[index].column = TaskState::Ready.as_str().to_string();
             ok()
@@ -1416,52 +1465,12 @@ async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &Planned
             let Some(work_item_id) = action.work_item_id.clone() else {
                 return failed("A flag needs a card.".to_string());
             };
-            let Some(index) = doc
-                .work_items
-                .iter()
-                .position(|link| link.task_id == work_item_id)
-            else {
-                return failed(format!(
-                    "Card '{work_item_id}' is not on this company's board."
-                ));
+            let index = match ensure_board_task_state(state, doc, &work_item_id, TaskState::Blocked)
+                .await
+            {
+                Ok(index) => index,
+                Err(value) => return value,
             };
-            let task_id = match TaskId::from_str(&doc.work_items[index].task_id) {
-                Ok(task_id) => task_id,
-                Err(_) => return failed(format!("Card '{work_item_id}' has an unreadable id.")),
-            };
-            let Some(tasks) = state.tasks() else {
-                return failed("The configured work-board database is unavailable.".to_string());
-            };
-            let task = match tasks.scoped_to(&doc.owner_id).get_task(task_id).await {
-                Err(error) => return failed(error.to_string()),
-                Ok(None) => return failed(format!("Card '{work_item_id}' is not on the board.")),
-                Ok(Some(task)) => task,
-            };
-            if task.state != TaskState::Blocked.as_str() {
-                match TaskState::parse(&task.state) {
-                    None => {
-                        return failed(format!(
-                            "The board reports an invalid state '{}'.",
-                            task.state
-                        ));
-                    }
-                    Some(current) if current.can_transition_to(TaskState::Blocked) => {
-                        if let Err(error) = tasks
-                            .scoped_to(&doc.owner_id)
-                            .update_task_state(task_id, TaskState::Blocked)
-                            .await
-                        {
-                            return failed(error.to_string());
-                        }
-                    }
-                    Some(current) => {
-                        return failed(format!(
-                            "The board refuses the transition {} -> blocked.",
-                            current.as_str()
-                        ));
-                    }
-                }
-            }
             doc.work_items[index].column = TaskState::Blocked.as_str().to_string();
             ok()
         }
@@ -1482,52 +1491,34 @@ async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &Planned
             if already {
                 return skipped("Already escalated.".to_string());
             }
-            doc.approvals.push(ApprovalRequest {
-                approval_id: new_id("appr"),
-                kind: "external_side_effect".to_string(),
-                title: format!("Blocked work needs a decision: {work_item_id}"),
-                rationale: action.reason.clone(),
-                payload: json!({ "work_item_ids": [work_item_id] }),
-                status: "pending".to_string(),
-                requested_by: "company_loop".to_string(),
-                requested_at: now_ts(),
-                decided_at: None,
-                decided_by: None,
-                decision_note: String::new(),
-            });
+            push_pending_approval(
+                doc,
+                "external_side_effect",
+                format!("Blocked work needs a decision: {work_item_id}"),
+                action.reason.clone(),
+                json!({ "work_item_ids": [work_item_id] }),
+            );
             ok()
         }
         "submit_for_review" => skipped("Review acceptance is not automated.".to_string()),
         "propose_project" => {
-            doc.approvals.push(ApprovalRequest {
-                approval_id: new_id("appr"),
-                kind: "create_project".to_string(),
-                title: "Propose a project from discovered work".to_string(),
-                rationale: action.reason.clone(),
-                payload: action.payload.clone(),
-                status: "pending".to_string(),
-                requested_by: "company_loop".to_string(),
-                requested_at: now_ts(),
-                decided_at: None,
-                decided_by: None,
-                decision_note: String::new(),
-            });
+            push_pending_approval(
+                doc,
+                "create_project",
+                "Propose a project from discovered work",
+                action.reason.clone(),
+                action.payload.clone(),
+            );
             ok()
         }
         "propose_hire" => {
-            doc.approvals.push(ApprovalRequest {
-                approval_id: new_id("appr"),
-                kind: "hire".to_string(),
-                title: "Re-hire employees with no bot profile".to_string(),
-                rationale: action.reason.clone(),
-                payload: action.payload.clone(),
-                status: "pending".to_string(),
-                requested_by: "company_loop".to_string(),
-                requested_at: now_ts(),
-                decided_at: None,
-                decided_by: None,
-                decision_note: String::new(),
-            });
+            push_pending_approval(
+                doc,
+                "hire",
+                "Re-hire employees with no bot profile",
+                action.reason.clone(),
+                action.payload.clone(),
+            );
             ok()
         }
         other => failed(format!("Unhandled action '{other}'.")),
@@ -2663,7 +2654,7 @@ async fn create_company_group(
     if name.is_empty() || name.len() > 128 || body.topic.len() > 2_000 {
         return respond(fail(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "name must be 1â€“128 characters and topic at most 2000 characters.",
+            "name must be 1Ã¢â‚¬â€œ128 characters and topic at most 2000 characters.",
         ));
     }
     if body.members.len() > 100 {
@@ -2826,7 +2817,7 @@ async fn announce_to_company_group(
     if content.is_empty() || content.len() > 20_000 {
         return respond(fail(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "content must contain 1â€“20000 characters.",
+            "content must contain 1Ã¢â‚¬â€œ20000 characters.",
         ));
     }
     if !doc.groups.iter().any(|link| link.room_id == body.room_id) {
@@ -2849,7 +2840,7 @@ async fn announce_to_company_group(
     if sender.is_empty() || sender.len() > 128 {
         return respond(fail(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "sender must contain 1â€“128 characters.",
+            "sender must contain 1Ã¢â‚¬â€œ128 characters.",
         ));
     }
     let message = GroupMessageRow {
@@ -3667,7 +3658,7 @@ async fn promote_employee(
                 &handle,
                 true,
                 false,
-                "Promoted to executive. Its authority grant was NOT widened â€” grant capability separately.",
+                "Promoted to executive. Its authority grant was NOT widened Ã¢â‚¬â€ grant capability separately.",
                 false,
             )
         }

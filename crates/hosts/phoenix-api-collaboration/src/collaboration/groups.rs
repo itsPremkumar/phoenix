@@ -306,6 +306,24 @@ type GroupTypingMap = HashMap<GroupTypingKey, chrono::DateTime<chrono::Utc>>;
 static GROUP_TYPING: OnceLock<Mutex<GroupTypingMap>> = OnceLock::new();
 const TYPING_TTL_SECONDS: i64 = 60;
 
+fn lock_typing_indicators() -> Result<std::sync::MutexGuard<'static, GroupTypingMap>, Response> {
+    GROUP_TYPING
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| {
+            api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "typing state is unavailable",
+            )
+        })
+}
+
+fn prune_typing_indicators(indicators: &mut GroupTypingMap) -> chrono::DateTime<chrono::Utc> {
+    let now = chrono::Utc::now();
+    indicators.retain(|_, seen| (now - *seen).num_seconds() < TYPING_TTL_SECONDS);
+    now
+}
+
 #[derive(Debug, Deserialize)]
 pub struct CreateRule {
     pub kind: String,
@@ -1939,31 +1957,26 @@ async fn delete_message(
         Ok(group) => group,
         Err(response) => return response,
     };
+    let _message =
+        match resolve_group_message_in_group(&state, &message_id, &owner, &group.id).await {
+            Ok(message) => message,
+            Err(response) => return response,
+        };
     match state
         .groups()
-        .get_group_message_for_owner(&message_id, &owner, None)
+        .delete_group_message_for_owner(&message_id, &owner, None)
         .await
     {
-        Ok(Some(message)) if message.group_id == group.id => {
-            match state
-                .groups()
-                .delete_group_message_for_owner(&message_id, &owner, None)
-                .await
-            {
-                Ok(true) => {
-                    crate::collaboration::live::publish_group_event(
-                        &group,
-                        "deleted",
-                        "operator",
-                        json!({ "id": message_id }),
-                    );
-                    (StatusCode::NO_CONTENT).into_response()
-                }
-                Ok(false) => api_error(StatusCode::NOT_FOUND, "message not found"),
-                Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-            }
+        Ok(true) => {
+            crate::collaboration::live::publish_group_event(
+                &group,
+                "deleted",
+                "operator",
+                json!({ "id": message_id }),
+            );
+            (StatusCode::NO_CONTENT).into_response()
         }
-        Ok(_) => api_error(StatusCode::NOT_FOUND, "message not found"),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "message not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
@@ -2037,14 +2050,9 @@ async fn set_pinned(
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state
-        .groups()
-        .get_group_message_for_owner(message_id, owner, None)
-        .await
+    if let Err(response) = resolve_group_message_in_group(state, message_id, owner, &group.id).await
     {
-        Ok(Some(message)) if message.group_id == group.id => {}
-        Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        return response;
     }
     match state
         .groups()
@@ -2075,14 +2083,10 @@ async fn mark_read(
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state
-        .groups()
-        .get_group_message_for_owner(&message_id, &owner, None)
-        .await
+    if let Err(response) =
+        resolve_group_message_in_group(&state, &message_id, &owner, &group.id).await
     {
-        Ok(Some(message)) if message.group_id == group.id => {}
-        Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        return response;
     }
     let now = chrono::Utc::now().to_rfc3339();
     if let Err(error) = state
@@ -2334,18 +2338,11 @@ async fn set_typing(
         Ok(false) => return api_error(StatusCode::FORBIDDEN, "bot is not a member of this group"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
-    let map = GROUP_TYPING.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut indicators = match map.lock() {
+    let mut indicators = match lock_typing_indicators() {
         Ok(indicators) => indicators,
-        Err(_) => {
-            return api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "typing state is unavailable",
-            )
-        }
+        Err(response) => return response,
     };
-    let now = chrono::Utc::now();
-    indicators.retain(|_, seen| (now - *seen).num_seconds() < TYPING_TTL_SECONDS);
+    let now = prune_typing_indicators(&mut indicators);
     let key = (group.id.clone(), bot_name.to_owned());
     if body.is_typing {
         indicators.insert(key, now);
@@ -2371,18 +2368,11 @@ async fn get_typing(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let map = GROUP_TYPING.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut indicators = match map.lock() {
+    let mut indicators = match lock_typing_indicators() {
         Ok(indicators) => indicators,
-        Err(_) => {
-            return api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "typing state is unavailable",
-            )
-        }
+        Err(response) => return response,
     };
-    let now = chrono::Utc::now();
-    indicators.retain(|_, seen| (now - *seen).num_seconds() < TYPING_TTL_SECONDS);
+    let _now = prune_typing_indicators(&mut indicators);
     let typing = indicators
         .iter()
         .filter(|((group_id, _), _)| group_id == &group.id)
@@ -2887,22 +2877,10 @@ async fn reconcile(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let members = state
-        .groups()
-        .list_group_members(&group.id)
-        .await
-        .unwrap_or_default();
-    let presence = state
-        .groups()
-        .list_group_presence(&group.id)
-        .await
-        .unwrap_or_default();
+    let (members, presence) = load_group_members_and_presence(&state, &group.id).await;
     let mut offline = Vec::new();
     for member in &members {
-        if !presence
-            .iter()
-            .any(|entry| entry.bot_name == member.bot_name && entry.status != "offline")
-        {
+        if !is_member_present(&presence, &member.bot_name) {
             offline.push(member.bot_name.clone());
         }
     }
@@ -2919,23 +2897,10 @@ async fn attendance(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let members = state
-        .groups()
-        .list_group_members(&group.id)
-        .await
-        .unwrap_or_default();
-    let presence = state
-        .groups()
-        .list_group_presence(&group.id)
-        .await
-        .unwrap_or_default();
+    let (members, presence) = load_group_members_and_presence(&state, &group.id).await;
     let present = members
         .iter()
-        .filter(|member| {
-            presence
-                .iter()
-                .any(|entry| entry.bot_name == member.bot_name && entry.status != "offline")
-        })
+        .filter(|member| is_member_present(&presence, &member.bot_name))
         .count();
     Json(json!({
         "members": members.len(),
@@ -2955,26 +2920,17 @@ async fn roll_call(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let members = state
-        .groups()
-        .list_group_members(&group.id)
-        .await
-        .unwrap_or_default();
-    let presence = state
-        .groups()
-        .list_group_presence(&group.id)
-        .await
-        .unwrap_or_default();
+    let (members, presence) = load_group_members_and_presence(&state, &group.id).await;
     let data = members
         .iter()
         .map(|member| {
-            let entry = presence
-                .iter()
-                .find(|entry| entry.bot_name == member.bot_name);
+            let entry = member_presence_entry(&presence, &member.bot_name);
             json!({
                 "bot_name": member.bot_name,
                 "role": member.role,
-                "status": entry.map(|entry| entry.status.clone()).unwrap_or_else(|| "offline".into()),
+                "status": entry
+                    .map(|entry| entry.status.clone())
+                    .unwrap_or_else(|| "offline".into()),
                 "last_seen_at": entry.map(|entry| entry.last_seen_at.clone()),
             })
         })
@@ -3839,6 +3795,54 @@ async fn preview_mentions(
         "next_speakers": next_speakers
     }))
     .into_response()
+}
+
+async fn resolve_group_message_in_group(
+    state: &AppState,
+    message_id: &str,
+    owner: &str,
+    group_id: &str,
+) -> Result<GroupMessageRow, Response> {
+    match state
+        .groups()
+        .get_group_message_for_owner(message_id, owner, None)
+        .await
+    {
+        Ok(Some(message)) if message.group_id == group_id => Ok(message),
+        Ok(_) => Err(api_error(StatusCode::NOT_FOUND, "message not found")),
+        Err(error) => Err(api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            error.to_string(),
+        )),
+    }
+}
+
+async fn load_group_members_and_presence(
+    state: &AppState,
+    group_id: &str,
+) -> (Vec<GroupMemberRow>, Vec<GroupPresenceRow>) {
+    let members = state
+        .groups()
+        .list_group_members(group_id)
+        .await
+        .unwrap_or_default();
+    let presence = state
+        .groups()
+        .list_group_presence(group_id)
+        .await
+        .unwrap_or_default();
+    (members, presence)
+}
+
+fn member_presence_entry<'a>(
+    presence: &'a [GroupPresenceRow],
+    bot_name: &str,
+) -> Option<&'a GroupPresenceRow> {
+    presence.iter().find(|entry| entry.bot_name == bot_name)
+}
+
+fn is_member_present(presence: &[GroupPresenceRow], bot_name: &str) -> bool {
+    member_presence_entry(presence, bot_name).is_some_and(|entry| entry.status != "offline")
 }
 
 async fn resolve(state: &AppState, name: &str, owner: &str) -> Result<GroupRow, Response> {

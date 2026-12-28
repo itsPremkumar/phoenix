@@ -126,7 +126,7 @@ pub async fn mutate<F>(
 where
     F: FnMut(&mut Value) -> Result<(), Response>,
 {
-    mutate_with_state(ledger, collection, id, None, apply).await
+    phoenix_api_kernel::parity_helpers::mutate(ledger, collection, id, apply).await
 }
 
 pub async fn transition<F>(
@@ -136,25 +136,15 @@ pub async fn transition<F>(
     allowed: &[&str],
     next_state: &str,
     kind: &str,
-    mut apply: F,
+    apply: F,
 ) -> Result<RecordWithEvents, Response>
 where
     F: FnMut(&mut Value) -> Result<(), Response>,
 {
-    let current = load(ledger, collection, id).await?;
-    require_state(&current, allowed)?;
-    let updated = mutate_with_state(ledger, collection, id, Some(next_state), &mut apply).await?;
-    let events = ledger
-        .record_event(
-            collection,
-            id,
-            kind,
-            json!({"from": current.state, "to": next_state}),
-        )
-        .await
-        .map_err(map_error)?;
-    let _ = updated;
-    Ok(events)
+    phoenix_api_kernel::parity_helpers::transition(
+        ledger, collection, id, allowed, next_state, kind, apply,
+    )
+    .await
 }
 
 pub async fn journal(
@@ -164,10 +154,7 @@ pub async fn journal(
     kind: &str,
     body: Value,
 ) -> Result<RecordWithEvents, Response> {
-    ledger
-        .record_event(collection, id, kind, body)
-        .await
-        .map_err(map_error)
+    phoenix_api_kernel::parity_helpers::journal(ledger, collection, id, kind, body).await
 }
 
 // ---------------------------------------------------------------------------

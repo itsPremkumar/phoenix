@@ -198,6 +198,52 @@ async fn peer_is_blocked(
     ))
 }
 
+fn require_peer_bearer_token(headers: &HeaderMap) -> Result<String, Response> {
+    match headers
+        .get("x-alpha-peer-token")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(token) => Ok(token.to_owned()),
+        None => Err((
+            axum::http::StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "X-Alpha-Peer-Token is required"})),
+        )
+            .into_response()),
+    }
+}
+
+async fn authenticate_inbound_peer(
+    repository: &std::sync::Arc<dyn PeerRepository>,
+    token: &str,
+) -> Result<String, Response> {
+    match repository.peer_for_inbound_token(token).await {
+        Ok(Some(peer_id)) => Ok(peer_id),
+        Ok(None) => Err((
+            axum::http::StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "the peer bearer is invalid, expired or revoked"})),
+        )
+            .into_response()),
+        Err(error) => Err(map_error(error)),
+    }
+}
+
+async fn ensure_peer_not_blocked(
+    ledger: &std::sync::Arc<dyn CapabilityLedger>,
+    peer_id: &str,
+) -> Result<(), Response> {
+    match peer_is_blocked(ledger.as_ref(), peer_id).await {
+        Ok(true) => Err((
+            axum::http::StatusCode::FORBIDDEN,
+            Json(json!({"error": "the peer is blocked"})),
+        )
+            .into_response()),
+        Ok(false) => Ok(()),
+        Err(error) => Err(map_error(error)),
+    }
+}
+
 fn peer_trust_is_blocked(record: Option<&Value>) -> bool {
     record
         .and_then(|body| body.get("trust"))
@@ -1928,24 +1974,33 @@ async fn get_conversation(
     principal: Principal,
     Path(conversation_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
-    let record = match load(&ledger, CONVERSATION, &conversation_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
-    let messages = messages_for(&ledger, &conversation_id).await;
-    match messages {
-        Ok(messages) => {
-            let mut value = conversation_view(&record);
-            value["message_count"] = json!(messages.len());
-            value["last_message"] = messages.last().cloned().unwrap_or(Value::Null);
-            ok(value)
-        }
-        Err(response) => response,
-    }
+    let (_ledger, record, messages) =
+        match load_conversation_messages(&state, &principal, &conversation_id).await {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
+    let mut value = conversation_view(&record);
+    value["message_count"] = json!(messages.len());
+    value["last_message"] = messages.last().cloned().unwrap_or(Value::Null);
+    ok(value)
+}
+
+async fn load_conversation_messages(
+    state: &AppState,
+    principal: &Principal,
+    conversation_id: &str,
+) -> Result<
+    (
+        std::sync::Arc<dyn CapabilityLedger>,
+        LedgerRecord,
+        Vec<Value>,
+    ),
+    Response,
+> {
+    let ledger = ledger(state, principal)?;
+    let conversation = load(&ledger, CONVERSATION, conversation_id).await?;
+    let messages = messages_for(&ledger, conversation_id).await?;
+    Ok((ledger, conversation, messages))
 }
 
 async fn messages_for(
@@ -1974,37 +2029,58 @@ async fn list_messages(
     Path(conversation_id): Path<String>,
     Query(params): Query<BTreeMap<String, String>>,
 ) -> Response {
-    let ledger = match ledger(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
-    if let Err(response) = load(&ledger, CONVERSATION, &conversation_id).await {
-        return response;
+    let (_ledger, _conversation, mut messages) =
+        match load_conversation_messages(&state, &principal, &conversation_id).await {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
+    if let Some(after) = params.get("after") {
+        messages.retain(|message| {
+            message
+                .get("created_at")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_default()
+                > *after
+        });
     }
-    match messages_for(&ledger, &conversation_id).await {
-        Ok(mut messages) => {
-            if let Some(after) = params.get("after") {
-                messages.retain(|message| {
-                    message
-                        .get("created_at")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                        .unwrap_or_default()
-                        > *after
-                });
-            }
-            let limit = limit_from(params.get("limit").map(String::as_str));
-            let total = messages.len();
-            messages.truncate(limit);
-            ok(json!({
-                "conversation_id": conversation_id,
-                "messages": messages,
-                "count": messages.len(),
-                "total": total,
-            }))
-        }
-        Err(response) => response,
+    let limit = limit_from(params.get("limit").map(String::as_str));
+    let total = messages.len();
+    messages.truncate(limit);
+    ok(json!({
+        "conversation_id": conversation_id,
+        "messages": messages,
+        "count": messages.len(),
+        "total": total,
+    }))
+}
+
+fn message_text(body: &Value) -> &str {
+    body.get("text")
+        .and_then(Value::as_str)
+        .or_else(|| body.get("body").and_then(Value::as_str))
+        .or_else(|| body.get("content").and_then(Value::as_str))
+        .unwrap_or_default()
+}
+
+fn existing_message_response(
+    existing: &LedgerRecord,
+    message_body: &Value,
+    conversation_id: &str,
+) -> Response {
+    if message_body
+        .get("idempotency_key")
+        .and_then(Value::as_str)
+        .is_some_and(|key| {
+            existing.body.get("idempotency_key").and_then(Value::as_str) == Some(key)
+        })
+    {
+        let mut response = message_view(existing);
+        response["message"] = record_view(existing);
+        response["conversation_id"] = json!(conversation_id);
+        return ok(response);
     }
+    conflict("a peer message already uses this message identifier")
 }
 
 fn message_record(
@@ -2015,13 +2091,7 @@ fn message_record(
     if !body.is_object() {
         return Err(bad("the peer message request must be a JSON object"));
     }
-    let text = body
-        .get("text")
-        .and_then(Value::as_str)
-        .or_else(|| body.get("body").and_then(Value::as_str))
-        .or_else(|| body.get("content").and_then(Value::as_str))
-        .unwrap_or_default()
-        .to_owned();
+    let text = message_text(body).to_owned();
     if text.len() > MAX_PEER_TEXT_BYTES {
         return Err(bad(format!(
             "`text` must not exceed {MAX_PEER_TEXT_BYTES} UTF-8 bytes"
@@ -2192,6 +2262,26 @@ impl Drop for PeerAgentTurnGuard {
     }
 }
 
+async fn fail_peer_turn(
+    turn_ledger: &std::sync::Arc<dyn CapabilityLedger>,
+    entry_id: &str,
+    claim: &LedgerRecord,
+    error: impl std::fmt::Display,
+) -> String {
+    let mut failed = claim.body.clone();
+    failed["error"] = json!(error.to_string());
+    let _ = turn_ledger
+        .put(
+            "peer_agent_turn",
+            entry_id,
+            "failed",
+            failed,
+            Some(claim.version),
+        )
+        .await;
+    error.to_string()
+}
+
 async fn dispatch_peer_agent_turn(
     state: &AppState,
     owner_id: String,
@@ -2204,13 +2294,7 @@ async fn dispatch_peer_agent_turn(
     if !AUTO_REPLY_KINDS.contains(&kind) {
         return Ok(None);
     }
-    let text = body
-        .get("text")
-        .and_then(Value::as_str)
-        .or_else(|| body.get("body").and_then(Value::as_str))
-        .or_else(|| body.get("content").and_then(Value::as_str))
-        .unwrap_or("")
-        .trim();
+    let text = message_text(body).trim();
     if text.is_empty() {
         return Ok(None);
     }
@@ -2349,18 +2433,7 @@ async fn dispatch_peer_agent_turn(
     let existing_thread = match conversations.get_thread(thread_id).await {
         Ok(thread) => thread,
         Err(error) => {
-            let mut failed = claim.body.clone();
-            failed["error"] = json!(error.to_string());
-            let _ = turn_ledger
-                .put(
-                    "peer_agent_turn",
-                    &entry_id,
-                    "failed",
-                    failed,
-                    Some(claim.version),
-                )
-                .await;
-            return Err(error.to_string());
+            return Err(fail_peer_turn(&turn_ledger, &entry_id, &claim, &error).await);
         }
     };
     if existing_thread.is_none() {
@@ -2368,18 +2441,7 @@ async fn dispatch_peer_agent_turn(
             .create_thread(thread_id, Some("Peer conversation"), None)
             .await
         {
-            let mut failed = claim.body.clone();
-            failed["error"] = json!(error.to_string());
-            let _ = turn_ledger
-                .put(
-                    "peer_agent_turn",
-                    &entry_id,
-                    "failed",
-                    failed,
-                    Some(claim.version),
-                )
-                .await;
-            return Err(error.to_string());
+            return Err(fail_peer_turn(&turn_ledger, &entry_id, &claim, &error).await);
         }
     }
     let prompt = format!(
@@ -2394,18 +2456,7 @@ async fn dispatch_peer_agent_turn(
     let started = match agent.start_api_run(run_id, thread_id, prompt, None).await {
         Ok(started) => started,
         Err(error) => {
-            let mut failed = claim.body.clone();
-            failed["error"] = json!(error.to_string());
-            let _ = turn_ledger
-                .put(
-                    "peer_agent_turn",
-                    &entry_id,
-                    "failed",
-                    failed,
-                    Some(claim.version),
-                )
-                .await;
-            return Err(error.to_string());
+            return Err(fail_peer_turn(&turn_ledger, &entry_id, &claim, &error).await);
         }
     };
     let result = json!({
@@ -2497,50 +2548,13 @@ async fn post_message(
         Err(response) => return response,
     };
     match ledger.get(MESSAGE, &id).await {
-        Ok(Some(existing))
-            if message_body
-                .get("idempotency_key")
-                .and_then(Value::as_str)
-                .is_some_and(|key| {
-                    existing.body.get("idempotency_key").and_then(Value::as_str) == Some(key)
-                }) =>
-        {
-            let mut response = message_view(&existing);
-            response["message"] = record_view(&existing);
-            response["conversation_id"] = json!(conversation_id);
-            return ok(response);
+        Ok(Some(existing)) => {
+            return existing_message_response(&existing, &message_body, &conversation_id)
         }
-        Ok(Some(_)) => return conflict("a peer message already uses this message identifier"),
         Ok(None) => {}
         Err(error) => return map_error(error),
     }
-    match ledger.put(MESSAGE, &id, "unread", record, Some(0)).await {
-        Ok(record) => {
-            let _ = journal(
-                &ledger,
-                CONVERSATION,
-                &conversation_id,
-                "message_appended",
-                json!({"message_id": &id}),
-            )
-            .await;
-            let mut response = message_view(&record);
-            response["message"] = record_view(&record);
-            response["conversation_id"] = json!(conversation_id);
-            let delivery = deliver_and_record(
-                &state,
-                &ledger,
-                &conversation_id,
-                &id,
-                &peer_id,
-                &record.body,
-            )
-            .await;
-            response["delivery"] = delivery;
-            created(response)
-        }
-        Err(error) => map_error(error),
-    }
+    persist_outbound_message(&state, &ledger, &conversation_id, &peer_id, &id, record).await
 }
 
 async fn send_message(
@@ -2681,19 +2695,7 @@ async fn send_message(
     };
     match ledger.get(MESSAGE, &id).await {
         Ok(Some(existing)) => {
-            if message_body
-                .get("idempotency_key")
-                .and_then(Value::as_str)
-                .is_some_and(|key| {
-                    existing.body.get("idempotency_key").and_then(Value::as_str) == Some(key)
-                })
-            {
-                let mut response = message_view(&existing);
-                response["message"] = record_view(&existing);
-                response["conversation_id"] = json!(conversation_id);
-                return ok(response);
-            }
-            return conflict("a peer message already uses this message identifier");
+            return existing_message_response(&existing, &message_body, &conversation_id)
         }
         Ok(None) => {}
         Err(error) => return map_error(error),
@@ -2712,28 +2714,32 @@ async fn send_message(
             return map_error(error);
         }
     }
-    match ledger.put(MESSAGE, &id, "unread", record, Some(0)).await {
+    persist_outbound_message(&state, &ledger, &conversation_id, &peer_id, &id, record).await
+}
+
+async fn persist_outbound_message(
+    state: &AppState,
+    ledger: &std::sync::Arc<dyn CapabilityLedger>,
+    conversation_id: &str,
+    peer_id: &str,
+    id: &str,
+    record: Value,
+) -> Response {
+    match ledger.put(MESSAGE, id, "unread", record, Some(0)).await {
         Ok(record) => {
             let _ = journal(
-                &ledger,
+                ledger,
                 CONVERSATION,
-                &conversation_id,
+                conversation_id,
                 "message_appended",
-                json!({"message_id": &id}),
+                json!({"message_id": id}),
             )
             .await;
             let mut response = message_view(&record);
             response["message"] = record_view(&record);
             response["conversation_id"] = json!(conversation_id);
-            let delivery = deliver_and_record(
-                &state,
-                &ledger,
-                &conversation_id,
-                &id,
-                &peer_id,
-                &record.body,
-            )
-            .await;
+            let delivery =
+                deliver_and_record(state, ledger, conversation_id, id, peer_id, &record.body).await;
             response["delivery"] = delivery;
             created(response)
         }
@@ -2997,22 +3003,16 @@ async fn get_transcript(
     principal: Principal,
     Path(conversation_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
-    let conversation = match load(&ledger, CONVERSATION, &conversation_id).await {
-        Ok(conversation) => conversation,
-        Err(response) => return response,
-    };
-    match messages_for(&ledger, &conversation_id).await {
-        Ok(messages) => ok(json!({
-            "conversation": record_json(&conversation),
-            "messages": messages,
-            "count": messages.len(),
-        })),
-        Err(response) => response,
-    }
+    let (_ledger, conversation, messages) =
+        match load_conversation_messages(&state, &principal, &conversation_id).await {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
+    ok(json!({
+        "conversation": record_json(&conversation),
+        "messages": messages,
+        "count": messages.len(),
+    }))
 }
 
 async fn transcript_turn(
@@ -3020,34 +3020,27 @@ async fn transcript_turn(
     principal: Principal,
     Path((conversation_id, run_id)): Path<(String, String)>,
 ) -> Response {
-    let ledger = match ledger(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
-    if let Err(response) = load(&ledger, CONVERSATION, &conversation_id).await {
-        return response;
-    }
-    match messages_for(&ledger, &conversation_id).await {
-        Ok(messages) => {
-            let turn: Vec<Value> = messages
-                .into_iter()
-                .filter(|message| {
-                    message
-                        .get("body")
-                        .and_then(|body| body.get("run_id"))
-                        .and_then(Value::as_str)
-                        == Some(run_id.as_str())
-                })
-                .collect();
-            ok(json!({
-                "conversation_id": conversation_id,
-                "run_id": run_id,
-                "turn": turn,
-                "count": turn.len(),
-            }))
-        }
-        Err(response) => response,
-    }
+    let (_ledger, _conversation, messages) =
+        match load_conversation_messages(&state, &principal, &conversation_id).await {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
+    let turn: Vec<Value> = messages
+        .into_iter()
+        .filter(|message| {
+            message
+                .get("body")
+                .and_then(|body| body.get("run_id"))
+                .and_then(Value::as_str)
+                == Some(run_id.as_str())
+        })
+        .collect();
+    ok(json!({
+        "conversation_id": conversation_id,
+        "run_id": run_id,
+        "turn": turn,
+        "count": turn.len(),
+    }))
 }
 
 async fn transcript_trace(
@@ -3089,23 +3082,17 @@ async fn export_transcript(
     principal: Principal,
     Path(conversation_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
-    let conversation = match load(&ledger, CONVERSATION, &conversation_id).await {
-        Ok(conversation) => conversation,
-        Err(response) => return response,
-    };
-    match messages_for(&ledger, &conversation_id).await {
-        Ok(messages) => ok(json!({
-            "format": "json",
-            "exported_at": crate::routes::iso_now(),
-            "conversation": record_json(&conversation),
-            "messages": messages,
-        })),
-        Err(response) => response,
-    }
+    let (_ledger, conversation, messages) =
+        match load_conversation_messages(&state, &principal, &conversation_id).await {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
+    ok(json!({
+        "format": "json",
+        "exported_at": crate::routes::iso_now(),
+        "conversation": record_json(&conversation),
+        "messages": messages,
+    }))
 }
 
 pub(super) async fn card_json(state: &AppState) -> Result<Value, Response> {
@@ -3209,12 +3196,8 @@ async fn agent_card(State(state): State<AppState>, principal: Principal) -> Resp
     }
 }
 
-async fn agent_card_alias(State(state): State<AppState>, principal: Principal) -> Response {
-    let _ = principal;
-    match card_json(&state).await {
-        Ok(card) => ok(card),
-        Err(response) => response,
-    }
+async fn agent_card_alias(state: State<AppState>, principal: Principal) -> Response {
+    agent_card(state, principal).await
 }
 
 async fn remote_pair(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
@@ -3523,20 +3506,9 @@ async fn inbound_message(
     if !body.is_object() {
         return bad("the inbound peer envelope must be a JSON object");
     }
-    let token = match headers
-        .get("x-alpha-peer-token")
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        Some(token) => token,
-        None => {
-            return (
-                axum::http::StatusCode::UNAUTHORIZED,
-                Json(json!({"error": "X-Alpha-Peer-Token is required"})),
-            )
-                .into_response()
-        }
+    let token = match require_peer_bearer_token(&headers) {
+        Ok(token) => token,
+        Err(response) => return response,
     };
     let repository = match repository(&state) {
         Ok(repository) => repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER),
@@ -3559,16 +3531,9 @@ async fn inbound_message(
     if message_id.is_empty() || message_id.len() > 128 {
         return bad("`message_id` must contain between 1 and 128 bytes");
     }
-    let authenticated_peer = match repository.peer_for_inbound_token(token).await {
-        Ok(Some(peer_id)) => peer_id,
-        Ok(None) => {
-            return (
-                axum::http::StatusCode::UNAUTHORIZED,
-                Json(json!({"error": "the peer bearer is invalid, expired or revoked"})),
-            )
-                .into_response()
-        }
-        Err(error) => return map_error(error),
+    let authenticated_peer = match authenticate_inbound_peer(&repository, &token).await {
+        Ok(peer_id) => peer_id,
+        Err(response) => return response,
     };
     if authenticated_peer != peer_id {
         return (
@@ -3581,16 +3546,8 @@ async fn inbound_message(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    match peer_is_blocked(ledger.as_ref(), peer_id).await {
-        Ok(true) => {
-            return (
-                axum::http::StatusCode::FORBIDDEN,
-                Json(json!({"error": "the peer is blocked"})),
-            )
-                .into_response()
-        }
-        Ok(false) => {}
-        Err(error) => return map_error(error),
+    if let Err(response) = ensure_peer_not_blocked(&ledger, peer_id).await {
+        return response;
     }
     if let Some(sender_id) = body.get("sender_id").and_then(Value::as_str) {
         if sender_id.trim() != peer_id {
@@ -3810,51 +3767,25 @@ async fn peer_websocket(
     if !state.config.peer_network.enabled {
         return unavailable("peer network ingress is disabled; set peer_network.enabled = true to enable WebSocket delivery");
     }
-    let token = match headers
-        .get("x-alpha-peer-token")
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        Some(token) => token.to_owned(),
-        None => {
-            return (
-                axum::http::StatusCode::UNAUTHORIZED,
-                Json(json!({"error": "X-Alpha-Peer-Token is required"})),
-            )
-                .into_response()
-        }
+    let token = match require_peer_bearer_token(&headers) {
+        Ok(token) => token,
+        Err(response) => return response,
     };
     let repository = match repository(&state) {
         Ok(repository) => repository,
         Err(response) => return response,
     };
     let repository = repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
-    let peer_id = match repository.peer_for_inbound_token(&token).await {
-        Ok(Some(peer_id)) => peer_id,
-        Ok(None) => {
-            return (
-                axum::http::StatusCode::UNAUTHORIZED,
-                Json(json!({"error": "the peer bearer is invalid, expired or revoked"})),
-            )
-                .into_response()
-        }
-        Err(error) => return map_error(error),
+    let peer_id = match authenticate_inbound_peer(&repository, &token).await {
+        Ok(peer_id) => peer_id,
+        Err(response) => return response,
     };
     let ledger = match installation_ledger(&state) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    match peer_is_blocked(ledger.as_ref(), &peer_id).await {
-        Ok(true) => {
-            return (
-                axum::http::StatusCode::FORBIDDEN,
-                Json(json!({"error": "the peer is blocked"})),
-            )
-                .into_response()
-        }
-        Ok(false) => {}
-        Err(error) => return map_error(error),
+    if let Err(response) = ensure_peer_not_blocked(&ledger, &peer_id).await {
+        return response;
     }
 
     upgrade.on_upgrade(move |mut socket| async move {

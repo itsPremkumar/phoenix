@@ -788,20 +788,13 @@ async fn step_run(
         return api_error(StatusCode::BAD_REQUEST, "the node is required");
     }
     let result = body.get("result").cloned().unwrap_or(Value::Null);
-    let mut results = match serde_json::from_str::<Value>(&run.results) {
+    let mut results = match parse_run_results_object(&run) {
         Ok(results) => results,
-        Err(error) => {
-            return api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("stored workflow results are invalid JSON: {error}"),
-            );
-        }
+        Err(response) => return response,
     };
-    let Some(map) = results.as_object_mut() else {
-        return api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "stored workflow results are not an object",
-        );
+    let map = match results_object_mut(&mut results) {
+        Ok(map) => map,
+        Err(response) => return response,
     };
     map.insert(node.to_string(), result.clone());
     let updated = state
@@ -1158,20 +1151,13 @@ async fn patch_run(
     if let Some(conflict) = terminal_run_conflict(&run) {
         return conflict;
     }
-    let mut results = match serde_json::from_str::<Value>(&run.results) {
+    let mut results = match parse_run_results_object(&run) {
         Ok(results) => results,
-        Err(error) => {
-            return api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("stored workflow results are invalid JSON: {error}"),
-            );
-        }
+        Err(response) => return response,
     };
-    let Some(map) = results.as_object_mut() else {
-        return api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "stored workflow results are not an object",
-        );
+    let map = match results_object_mut(&mut results) {
+        Ok(map) => map,
+        Err(response) => return response,
     };
     let Some(patch) = body.as_object() else {
         return api_error(
@@ -1412,13 +1398,7 @@ async fn approve_node(
 /// unknown runs are 404, a decision that no longer applies is 409, a malformed
 /// decision is 400, and everything else is a server failure.
 fn approval_error(error: PhoenixError) -> Response {
-    let status = match &error {
-        PhoenixError::NotFound { .. } => StatusCode::NOT_FOUND,
-        PhoenixError::Conflict(_) => StatusCode::CONFLICT,
-        PhoenixError::Invalid(_) => StatusCode::BAD_REQUEST,
-        _ => StatusCode::INTERNAL_SERVER_ERROR,
-    };
-    api_error(status, error.to_string())
+    workflow_error(error)
 }
 
 /// Map a run-admission failure to the same `{"error": ...}` contract: an
@@ -2273,6 +2253,33 @@ fn plan_json(plan: &WorkflowPlanRow) -> Result<Value, String> {
 fn stored_json(field: &str, value: &str) -> Result<Value, String> {
     serde_json::from_str(value)
         .map_err(|error| format!("stored workflow {field} is invalid JSON: {error}"))
+}
+
+fn parse_run_results_object(run: &WorkflowRunRow) -> Result<Value, Response> {
+    let results = serde_json::from_str::<Value>(&run.results).map_err(|error| {
+        api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("stored workflow results are invalid JSON: {error}"),
+        )
+    })?;
+    if !results.is_object() {
+        return Err(api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "stored workflow results are not an object",
+        ));
+    }
+    Ok(results)
+}
+
+fn results_object_mut(
+    results: &mut Value,
+) -> Result<&mut serde_json::Map<String, Value>, Response> {
+    results.as_object_mut().ok_or_else(|| {
+        api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "stored workflow results are not an object",
+        )
+    })
 }
 
 fn run_json(run: &WorkflowRunRow) -> Result<Value, String> {

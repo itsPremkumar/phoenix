@@ -144,6 +144,37 @@ async fn update_project_row(
         .await
 }
 
+/// Resolve a project for a handler, preserving the existing 404-on-any-failure response.
+macro_rules! project_or_not_found {
+    ($state:expr, $principal:expr, $project_id:expr) => {
+        match resolve($state, $principal, $project_id).await {
+            Ok(project) => project,
+            Err(_) => return api_error(StatusCode::NOT_FOUND, "project not found"),
+        }
+    };
+}
+
+/// List a project-scoped domain kind as `{"data":[...]}`.
+///
+/// Preserves existing behavior: resolve failures map to 404, row-read failures degrade to empty.
+async fn list_domain_json<T, F>(
+    state: &AppState,
+    principal: &Principal,
+    project_id: &str,
+    kind: &str,
+    map: F,
+) -> Response
+where
+    T: DeserializeOwned,
+    F: Fn(&T) -> Value,
+{
+    let project = project_or_not_found!(state, principal, project_id);
+    let rows = list_project_rows::<T>(state, principal, kind, &project.id)
+        .await
+        .unwrap_or_default();
+    Json(json!({ "data": rows.iter().map(map).collect::<Vec<_>>() })).into_response()
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/projects", get(list_projects).post(create_project))
@@ -676,9 +707,7 @@ async fn project_threads(
     Path(project_id): Path<String>,
     Query(query): Query<ProjectThreadsQuery>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let Some(folder) = project_folder(&project) else {
         // Moves into a folder-less project are refused, so it honestly owns
         // no conversations and there is nothing to scan for.
@@ -810,13 +839,7 @@ async fn list_agents(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
-    let crew = list_project_rows::<ProjectCrewRow>(&state, &principal, "crew", &project.id)
-        .await
-        .unwrap_or_default();
-    Json(json!({"data": crew.iter().map(crew_json).collect::<Vec<_>>()})).into_response()
+    list_domain_json::<ProjectCrewRow, _>(&state, &principal, &project_id, "crew", crew_json).await
 }
 
 async fn add_agent(
@@ -825,9 +848,7 @@ async fn add_agent(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let added_agents = match add_crew_rows(
         project_repository(&state, &principal).as_ref(),
         &project.id,
@@ -913,9 +934,7 @@ async fn remove_agent(
     principal: Principal,
     Path((project_id, agent)): Path<(String, String)>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     match project_repository(&state, &principal)
         .remove_domain_row("crew", &project.id, &agent)
         .await
@@ -931,9 +950,7 @@ async fn get_collaboration(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let crew = list_project_rows::<ProjectCrewRow>(&state, &principal, "crew", &project.id)
         .await
         .unwrap_or_default();
@@ -1321,9 +1338,7 @@ async fn update_collaboration(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let members = match requested_members(&body) {
         Ok(members) => members,
         Err(message) => return api_error(StatusCode::BAD_REQUEST, message),
@@ -1407,9 +1422,7 @@ async fn join_project(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let agent = body
         .get("agent")
         .and_then(Value::as_str)
@@ -1444,9 +1457,7 @@ async fn leave_project(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let agent = body
         .get("agent")
         .and_then(Value::as_str)
@@ -1464,9 +1475,7 @@ async fn heartbeat(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let agent = body
         .get("agent")
         .and_then(Value::as_str)
@@ -1492,9 +1501,7 @@ async fn list_presence(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let crew = list_project_rows::<ProjectCrewRow>(&state, &principal, "crew", &project.id)
         .await
         .unwrap_or_default();
@@ -1542,9 +1549,7 @@ async fn list_crew(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let crew = list_project_rows::<ProjectCrewRow>(&state, &principal, "crew", &project.id)
         .await
         .unwrap_or_default();
@@ -1575,9 +1580,7 @@ async fn project_state(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
@@ -1605,9 +1608,7 @@ async fn project_memory(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let decisions =
         match list_project_rows::<ProjectDecisionRow>(&state, &principal, "decisions", &project.id)
             .await
@@ -1695,9 +1696,7 @@ async fn compact_memory(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let scope = project_memory_scope(&principal, &project.id);
     let memories = match state.memory.list_all(&scope, 500).await {
         Ok(rows) => rows,
@@ -1747,9 +1746,7 @@ async fn get_constitution(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     Json(json!({
         "project_id": project.id,
         "constitution": serde_json::from_str::<Value>(&project.constitution)
@@ -1764,9 +1761,7 @@ async fn set_constitution(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let constitution = body.to_string();
     if constitution.len() > 64 * 1024 {
         return api_error(
@@ -1789,9 +1784,7 @@ async fn project_context(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
@@ -1813,14 +1806,14 @@ async fn list_decisions(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
-    let decisions =
-        list_project_rows::<ProjectDecisionRow>(&state, &principal, "decisions", &project.id)
-            .await
-            .unwrap_or_default();
-    Json(json!({"data": decisions.iter().map(decision_json).collect::<Vec<_>>()})).into_response()
+    list_domain_json::<ProjectDecisionRow, _>(
+        &state,
+        &principal,
+        &project_id,
+        "decisions",
+        decision_json,
+    )
+    .await
 }
 
 async fn create_decision(
@@ -1829,9 +1822,7 @@ async fn create_decision(
     Path(project_id): Path<String>,
     Json(body): Json<CreateDecision>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     if body.title.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the title must not be empty");
     }
@@ -1857,13 +1848,8 @@ async fn list_events(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
-    let events = list_project_rows::<ProjectEventRow>(&state, &principal, "events", &project.id)
+    list_domain_json::<ProjectEventRow, _>(&state, &principal, &project_id, "events", event_json)
         .await
-        .unwrap_or_default();
-    Json(json!({"data": events.iter().map(event_json).collect::<Vec<_>>()})).into_response()
 }
 
 async fn list_goals(
@@ -1871,9 +1857,7 @@ async fn list_goals(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
@@ -1886,9 +1870,7 @@ async fn create_goal(
     Path(project_id): Path<String>,
     Json(body): Json<CreateGoal>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     if body.title.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the title must not be empty");
     }
@@ -1914,9 +1896,7 @@ async fn get_goal(
     principal: Principal,
     Path((project_id, goal_id)): Path<(String, String)>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
@@ -1932,9 +1912,7 @@ async fn set_goal_node_status(
     Path((project_id, goal_id, node_id)): Path<(String, String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
@@ -1970,9 +1948,7 @@ async fn create_subgoal(
     Path((project_id, goal_id)): Path<(String, String)>,
     Json(body): Json<CreateGoal>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
@@ -2004,14 +1980,14 @@ async fn list_approvals(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
-    let approvals =
-        list_project_rows::<ProjectApprovalRow>(&state, &principal, "approvals", &project.id)
-            .await
-            .unwrap_or_default();
-    Json(json!({"data": approvals.iter().map(approval_json).collect::<Vec<_>>()})).into_response()
+    list_domain_json::<ProjectApprovalRow, _>(
+        &state,
+        &principal,
+        &project_id,
+        "approvals",
+        approval_json,
+    )
+    .await
 }
 
 async fn resolve_approval(
@@ -2058,13 +2034,7 @@ async fn list_locks(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
-    let locks = list_project_rows::<ProjectLockRow>(&state, &principal, "locks", &project.id)
-        .await
-        .unwrap_or_default();
-    Json(json!({"data": locks.iter().map(lock_json).collect::<Vec<_>>()})).into_response()
+    list_domain_json::<ProjectLockRow, _>(&state, &principal, &project_id, "locks", lock_json).await
 }
 
 async fn create_lock(
@@ -2073,9 +2043,7 @@ async fn create_lock(
     Path(project_id): Path<String>,
     Json(body): Json<CreateLock>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     if body.resource.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the resource must not be empty");
     }
@@ -2106,9 +2074,7 @@ async fn release_lock(
     principal: Principal,
     Path((project_id, lock_id)): Path<(String, String)>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let locks = list_project_rows::<ProjectLockRow>(&state, &principal, "locks", &project.id)
         .await
         .unwrap_or_default();
@@ -2136,19 +2102,14 @@ async fn list_lock_requests(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
-    let requests = list_project_rows::<ProjectLockRequestRow>(
+    list_domain_json::<ProjectLockRequestRow, _>(
         &state,
         &principal,
+        &project_id,
         "lock_requests",
-        &project.id,
+        lock_request_json,
     )
     .await
-    .unwrap_or_default();
-    Json(json!({"data": requests.iter().map(lock_request_json).collect::<Vec<_>>()}))
-        .into_response()
 }
 
 async fn create_lock_request(
@@ -2157,9 +2118,7 @@ async fn create_lock_request(
     Path(project_id): Path<String>,
     Json(body): Json<CreateLockRequest>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     if body.resource.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the resource must not be empty");
     }
@@ -2185,9 +2144,7 @@ async fn resolve_lock_request(
     Path((project_id, request_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let decision = body
         .get("decision")
         .and_then(Value::as_str)
@@ -2245,14 +2202,14 @@ async fn list_handoffs(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
-    let handoffs =
-        list_project_rows::<ProjectHandoffRow>(&state, &principal, "handoffs", &project.id)
-            .await
-            .unwrap_or_default();
-    Json(json!({"data": handoffs.iter().map(handoff_json).collect::<Vec<_>>()})).into_response()
+    list_domain_json::<ProjectHandoffRow, _>(
+        &state,
+        &principal,
+        &project_id,
+        "handoffs",
+        handoff_json,
+    )
+    .await
 }
 
 async fn create_handoff(
@@ -2261,9 +2218,7 @@ async fn create_handoff(
     Path(project_id): Path<String>,
     Json(body): Json<CreateHandoff>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     if body.summary.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the summary must not be empty");
     }
@@ -2293,9 +2248,7 @@ async fn accept_handoff(
     principal: Principal,
     Path((project_id, handoff_id)): Path<(String, String)>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let handoffs =
         list_project_rows::<ProjectHandoffRow>(&state, &principal, "handoffs", &project.id)
             .await
@@ -2324,13 +2277,8 @@ async fn list_claims(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
-    let claims = list_project_rows::<ProjectClaimRow>(&state, &principal, "claims", &project.id)
+    list_domain_json::<ProjectClaimRow, _>(&state, &principal, &project_id, "claims", claim_json)
         .await
-        .unwrap_or_default();
-    Json(json!({"data": claims.iter().map(claim_json).collect::<Vec<_>>()})).into_response()
 }
 
 async fn create_claim(
@@ -2339,9 +2287,7 @@ async fn create_claim(
     Path(project_id): Path<String>,
     Json(body): Json<CreateClaim>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     if body.claim.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the claim must not be empty");
     }
@@ -2371,9 +2317,7 @@ async fn create_evidence(
     Path((project_id, claim_id)): Path<(String, String)>,
     Json(body): Json<CreateEvidence>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let claims = list_project_rows::<ProjectClaimRow>(&state, &principal, "claims", &project.id)
         .await
         .unwrap_or_default();
@@ -2404,15 +2348,14 @@ async fn list_checkpoints(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
-    let checkpoints =
-        list_project_rows::<ProjectCheckpointRow>(&state, &principal, "checkpoints", &project.id)
-            .await
-            .unwrap_or_default();
-    Json(json!({"data": checkpoints.iter().map(checkpoint_json).collect::<Vec<_>>()}))
-        .into_response()
+    list_domain_json::<ProjectCheckpointRow, _>(
+        &state,
+        &principal,
+        &project_id,
+        "checkpoints",
+        checkpoint_json,
+    )
+    .await
 }
 
 async fn create_checkpoint(
@@ -2421,9 +2364,7 @@ async fn create_checkpoint(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let checkpoint = ProjectCheckpointRow {
         id: format!("pckp_{}", uuid::Uuid::now_v7().simple()),
         project_id: project.id.clone(),
@@ -2454,9 +2395,7 @@ async fn restore_checkpoint(
     principal: Principal,
     Path((project_id, checkpoint_id)): Path<(String, String)>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let checkpoints =
         list_project_rows::<ProjectCheckpointRow>(&state, &principal, "checkpoints", &project.id)
             .await
@@ -2491,14 +2430,14 @@ async fn list_conflicts(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
-    let conflicts =
-        list_project_rows::<ProjectConflictRow>(&state, &principal, "conflicts", &project.id)
-            .await
-            .unwrap_or_default();
-    Json(json!({"data": conflicts.iter().map(conflict_json).collect::<Vec<_>>()})).into_response()
+    list_domain_json::<ProjectConflictRow, _>(
+        &state,
+        &principal,
+        &project_id,
+        "conflicts",
+        conflict_json,
+    )
+    .await
 }
 
 async fn create_conflict(
@@ -2507,9 +2446,7 @@ async fn create_conflict(
     Path(project_id): Path<String>,
     Json(body): Json<CreateConflict>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     if body.subject.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the subject must not be empty");
     }
@@ -2539,9 +2476,7 @@ async fn detect_conflicts(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let locks = list_project_rows::<ProjectLockRow>(&state, &principal, "locks", &project.id)
         .await
         .unwrap_or_default();
@@ -2563,9 +2498,7 @@ async fn resolve_conflict(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let conflict_id = body
         .get("conflict_id")
         .and_then(Value::as_str)
@@ -2606,9 +2539,7 @@ async fn set_phase(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let phase = body.get("phase").and_then(Value::as_str).unwrap_or("");
     if !matches!(phase, "planning" | "building" | "verifying" | "complete") {
         return api_error(
@@ -2649,9 +2580,7 @@ async fn completion_check(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
@@ -2686,9 +2615,7 @@ async fn benchmarks_leaderboard(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let workflow_repository = state
         .workflow_repository
         .clone()
@@ -2716,9 +2643,7 @@ async fn canary_probe(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
@@ -2736,9 +2661,7 @@ async fn list_trajectories(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
@@ -2769,9 +2692,7 @@ async fn goal_trajectory(
     principal: Principal,
     Path((project_id, goal_id)): Path<(String, String)>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let steps =
         list_project_rows::<ProjectTrajectoryRow>(&state, &principal, "trajectories", &project.id)
             .await
@@ -2792,9 +2713,7 @@ async fn trajectory_step(
     Path((project_id, goal_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let existing =
         list_project_rows::<ProjectTrajectoryRow>(&state, &principal, "trajectories", &project.id)
             .await
@@ -2822,9 +2741,7 @@ async fn replay_trajectory(
     principal: Principal,
     Path((project_id, goal_id)): Path<(String, String)>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let steps =
         list_project_rows::<ProjectTrajectoryRow>(&state, &principal, "trajectories", &project.id)
             .await
@@ -2846,9 +2763,7 @@ async fn war_room(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &principal, &project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    let project = project_or_not_found!(&state, &principal, &project_id);
     let conflicts =
         list_project_rows::<ProjectConflictRow>(&state, &principal, "conflicts", &project.id)
             .await

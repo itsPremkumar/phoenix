@@ -1983,9 +1983,9 @@ async fn add_perpetual_goal(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use async_trait::async_trait;
+    use crate::office::test_support::ReadOnlyLedger;
     use serde_json::json;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     #[test]
     fn optional_manual_note_accepts_missing_and_null_but_rejects_invalid_values() {
@@ -2003,78 +2003,6 @@ mod tests {
             parse_manual_note(&json!({ "note": 7 })),
             Err("`note` must be a string when supplied")
         );
-    }
-
-    /// Ledger that can be read but fails the test if a read path writes.
-    #[derive(Default)]
-    struct ReadOnlyLedger {
-        records: Mutex<std::collections::HashMap<(String, String), LedgerRecord>>,
-    }
-
-    #[async_trait]
-    impl CapabilityLedger for ReadOnlyLedger {
-        fn scoped_to(&self, _owner_id: &str) -> Arc<dyn CapabilityLedger> {
-            panic!("a GET must not re-scope the ledger")
-        }
-
-        async fn put(
-            &self,
-            collection: &str,
-            record_id: &str,
-            _state: &str,
-            _body: Value,
-            _expected_version: Option<u64>,
-        ) -> phoenix_core::Result<LedgerRecord> {
-            panic!("a GET must not write: put({collection}/{record_id})")
-        }
-
-        async fn get(
-            &self,
-            collection: &str,
-            record_id: &str,
-        ) -> phoenix_core::Result<Option<LedgerRecord>> {
-            Ok(self
-                .records
-                .lock()
-                .unwrap()
-                .get(&(collection.to_owned(), record_id.to_owned()))
-                .cloned())
-        }
-
-        async fn list(
-            &self,
-            _collection: &str,
-            _state: Option<&str>,
-            _limit: usize,
-        ) -> phoenix_core::Result<Vec<LedgerRecord>> {
-            panic!("a GET must not list through this fake")
-        }
-
-        async fn delete(&self, collection: &str, record_id: &str) -> phoenix_core::Result<bool> {
-            panic!("a GET must not delete: delete({collection}/{record_id})")
-        }
-
-        async fn append_event(
-            &self,
-            collection: &str,
-            record_id: &str,
-            _kind: &str,
-            _body: Value,
-        ) -> phoenix_core::Result<phoenix_storage_surrealdb::capability_ledger::LedgerEvent>
-        {
-            panic!("a GET must not append an event: {collection}/{record_id}")
-        }
-
-        async fn events(
-            &self,
-            _collection: &str,
-            _record_id: &str,
-            _after_seq: u64,
-            _limit: usize,
-        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::capability_ledger::LedgerEvent>>
-        {
-            panic!("a GET must not read events through this fake")
-        }
     }
 
     fn stored(collection: &str, state: &str, body: Value) -> LedgerRecord {

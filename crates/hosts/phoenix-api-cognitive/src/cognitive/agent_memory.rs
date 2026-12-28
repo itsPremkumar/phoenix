@@ -20,6 +20,15 @@ use phoenix_memory::{
 
 use phoenix_api_kernel::{AppState, ScopedAppState};
 
+macro_rules! service {
+    ($expr:expr) => {
+        match $expr {
+            Ok(service) => service,
+            Err(response) => return response,
+        }
+    };
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/memory/types", get(types))
@@ -264,10 +273,7 @@ async fn list_records(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
 ) -> Response {
-    let scope = query
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
+    let scope = resolve_scope(&state, query.scope.clone());
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let types = match &query.memory_type {
         Some(name) => match MemoryType::parse(name) {
@@ -324,10 +330,7 @@ async fn create_record(
         },
         None => MemoryType::Note,
     };
-    let scope = body
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
+    let scope = resolve_scope(&state, body.scope.clone());
     let provenance = match &body.source {
         Some(source) => {
             Provenance::single(ProvenanceSource::new("operator_api").with_reference(source.clone()))
@@ -364,8 +367,8 @@ async fn get_record(
     ScopedAppState(state): ScopedAppState,
     Path(record_id): Path<String>,
 ) -> Response {
-    if record_id.trim().is_empty() || record_id.len() > 128 {
-        return api_error(StatusCode::BAD_REQUEST, "invalid memory ID");
+    if let Some(response) = validate_memory_id(&record_id) {
+        return response;
     }
     match state.memory.get(&record_id).await {
         Ok(Some(item)) => Json(json!({"data": item})).into_response(),
@@ -378,8 +381,8 @@ async fn forget_record(
     ScopedAppState(state): ScopedAppState,
     Path(record_id): Path<String>,
 ) -> Response {
-    if record_id.trim().is_empty() || record_id.len() > 128 {
-        return api_error(StatusCode::BAD_REQUEST, "invalid memory ID");
+    if let Some(response) = validate_memory_id(&record_id) {
+        return response;
     }
     match state.memory.get(&record_id).await {
         Ok(None) => api_error(StatusCode::NOT_FOUND, "memory not found"),
@@ -430,10 +433,7 @@ async fn recall(
             "`query` must be a non-empty string",
         );
     }
-    let scope = body
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
+    let scope = resolve_scope(&state, body.scope.clone());
     let types = match &body.memory_type {
         Some(name) => match MemoryType::parse(name) {
             Some(memory_type) => vec![memory_type],
@@ -447,14 +447,11 @@ async fn recall(
         None => Vec::new(),
     };
     let limit = body.limit.unwrap_or(8).clamp(1, 50);
-    let retriever = match memory_plugin_service(
+    let retriever = service!(memory_plugin_service(
         &state,
         phoenix_memory::MemoryPlugin::RETRIEVAL_PLUGIN,
         || HybridRetriever::new(state.memory.clone()),
-    ) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    ));
     let mut options = RetrievalOptions {
         limit,
         types,
@@ -473,13 +470,11 @@ async fn recall(
         }
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
-    let assembler =
-        match memory_plugin_service(&state, phoenix_memory::MemoryPlugin::CONTEXT_PLUGIN, || {
-            ContextAssembler::new(state.memory.clone())
-        }) {
-            Ok(service) => service,
-            Err(response) => return response,
-        };
+    let assembler = service!(memory_plugin_service(
+        &state,
+        phoenix_memory::MemoryPlugin::CONTEXT_PLUGIN,
+        || ContextAssembler::new(state.memory.clone())
+    ));
     let budget = body
         .context_budget_bytes
         .unwrap_or(state.config.memory.context_budget_bytes)
@@ -516,18 +511,12 @@ async fn list_preferences(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
 ) -> Response {
-    let scope = query
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
-    let preferences = match memory_plugin_service(
+    let scope = resolve_scope(&state, query.scope.clone());
+    let preferences = service!(memory_plugin_service(
         &state,
         phoenix_memory::MemoryPlugin::PREFERENCES_PLUGIN,
         || PreferenceService::new(state.memory.clone()),
-    ) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    ));
     match preferences.list(&scope).await {
         Ok(preferences) => {
             let data: Vec<Value> = preferences.iter().map(preference_json).collect();
@@ -560,10 +549,7 @@ async fn set_preference(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<SetPreference>,
 ) -> Response {
-    let scope = body
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
+    let scope = resolve_scope(&state, body.scope.clone());
     let subject = body.subject.clone().unwrap_or_else(|| "user".to_string());
     let sensitivity = match &body.sensitivity {
         Some(name) => match Sensitivity::parse(name) {
@@ -589,14 +575,11 @@ async fn set_preference(
         },
         None => Consent::Granted,
     };
-    let preferences = match memory_plugin_service(
+    let preferences = service!(memory_plugin_service(
         &state,
         phoenix_memory::MemoryPlugin::PREFERENCES_PLUGIN,
         || PreferenceService::new(state.memory.clone()),
-    ) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    ));
     match preferences
         .set(
             &scope,
@@ -627,14 +610,11 @@ async fn delete_preference(
     if preference_id.trim().is_empty() || preference_id.len() > 128 {
         return api_error(StatusCode::BAD_REQUEST, "invalid preference ID");
     }
-    let preferences = match memory_plugin_service(
+    let preferences = service!(memory_plugin_service(
         &state,
         phoenix_memory::MemoryPlugin::PREFERENCES_PLUGIN,
         || PreferenceService::new(state.memory.clone()),
-    ) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    ));
     match preferences.remove(&preference_id).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "preference not found"),
@@ -655,8 +635,8 @@ async fn relations(
     ScopedAppState(state): ScopedAppState,
     Path(record_id): Path<String>,
 ) -> Response {
-    if record_id.trim().is_empty() || record_id.len() > 128 {
-        return api_error(StatusCode::BAD_REQUEST, "invalid memory ID");
+    if let Some(response) = validate_memory_id(&record_id) {
+        return response;
     }
     match state.memory.links(&record_id).await {
         Ok(links) => {
@@ -714,10 +694,7 @@ async fn summaries(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
 ) -> Response {
-    let scope = query
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
+    let scope = resolve_scope(&state, query.scope.clone());
     match state.memory.summaries(&scope, None, 100).await {
         Ok(summaries) => {
             let data: Vec<Value> = summaries
@@ -747,10 +724,7 @@ async fn conflicts(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
 ) -> Response {
-    let scope = query
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
+    let scope = resolve_scope(&state, query.scope.clone());
     match state
         .store
         .list_memory_conflicts(&scope, Some("open"), 100)
@@ -787,10 +761,7 @@ async fn resolve_conflict(
     if body.keep.trim().is_empty() || body.refute.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "`keep` and `refute` are required");
     }
-    let consolidation = match consolidation_service(&state) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let consolidation = service!(consolidation_service(&state));
     let resolution = body
         .resolution
         .clone()
@@ -812,14 +783,8 @@ async fn consolidate(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<ConsolidateRequest>,
 ) -> Response {
-    let scope = body
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
-    let consolidation = match consolidation_service(&state) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let scope = resolve_scope(&state, body.scope.clone());
+    let consolidation = service!(consolidation_service(&state));
     match consolidation.consolidate(&scope).await {
         Ok(report) => Json(json!({
             "scope": scope,
@@ -855,12 +820,32 @@ fn summary_service(state: &AppState) -> Result<phoenix_memory::SummaryService, R
 
 use phoenix_api_kernel::api_error_json as api_error;
 
+fn resolve_scope(state: &AppState, scope: Option<String>) -> String {
+    scope.unwrap_or_else(|| state.config.memory.scope_name())
+}
+
+fn invalid_memory_id() -> Response {
+    api_error(StatusCode::BAD_REQUEST, "invalid memory ID")
+}
+
+fn validate_memory_id(record_id: &str) -> Option<Response> {
+    (record_id.trim().is_empty() || record_id.len() > 128).then(invalid_memory_id)
+}
+
+fn json_data_scope<T: serde::Serialize>(items: &[T], scope: &str) -> Response {
+    let data: Vec<Value> = items
+        .iter()
+        .map(|item| serde_json::to_value(item).unwrap_or(Value::Null))
+        .collect();
+    Json(json!({ "data": data, "scope": scope })).into_response()
+}
+
 async fn reinforce_record(
     ScopedAppState(state): ScopedAppState,
     Path(record_id): Path<String>,
 ) -> Response {
-    if record_id.trim().is_empty() || record_id.len() > 128 {
-        return api_error(StatusCode::BAD_REQUEST, "invalid memory ID");
+    if let Some(response) = validate_memory_id(&record_id) {
+        return response;
     }
     match state.memory.reinforce(&record_id).await {
         Ok(true) => Json(json!({"reinforced": record_id})).into_response(),
@@ -874,8 +859,8 @@ async fn record_outcome(
     Path(record_id): Path<String>,
     Json(body): Json<OutcomeRequest>,
 ) -> Response {
-    if record_id.trim().is_empty() || record_id.len() > 128 {
-        return api_error(StatusCode::BAD_REQUEST, "invalid memory ID");
+    if let Some(response) = validate_memory_id(&record_id) {
+        return response;
     }
     match state
         .memory
@@ -900,12 +885,11 @@ async fn benchmark(
         scope: "benchmark".to_string(),
         cleanup: body.cleanup,
     };
-    let benchmark = match memory_plugin_service(&state, "phoenix.memory.benchmark", || {
-        phoenix_memory::MemoryBenchmarkService::new(state.memory.clone())
-    }) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let benchmark = service!(memory_plugin_service(
+        &state,
+        "phoenix.memory.benchmark",
+        || phoenix_memory::MemoryBenchmarkService::new(state.memory.clone())
+    ));
     match benchmark.run(&options).await {
         Ok(report) => {
             let mut payload = serde_json::to_value(&report).unwrap_or(Value::Null);
@@ -927,16 +911,12 @@ async fn backup(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<ConsolidateRequest>,
 ) -> Response {
-    let scope = body
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
-    let backup = match memory_plugin_service(&state, "phoenix.memory.backup", || {
-        phoenix_memory::MemoryBackupService::new(state.memory.clone())
-    }) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let scope = resolve_scope(&state, body.scope.clone());
+    let backup = service!(memory_plugin_service(
+        &state,
+        "phoenix.memory.backup",
+        || phoenix_memory::MemoryBackupService::new(state.memory.clone())
+    ));
     match backup.export(&scope).await {
         Ok(document) => Json(json!({"data": document})).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -958,12 +938,11 @@ async fn restore(
         }
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
-    let backup = match memory_plugin_service(&state, "phoenix.memory.backup", || {
-        phoenix_memory::MemoryBackupService::new(state.memory.clone())
-    }) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let backup = service!(memory_plugin_service(
+        &state,
+        "phoenix.memory.backup",
+        || phoenix_memory::MemoryBackupService::new(state.memory.clone())
+    ));
     match backup.import(&document).await {
         Ok(report) => Json(json!({"data": report})).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -974,10 +953,7 @@ async fn summarize(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<SummarizeRequest>,
 ) -> Response {
-    let scope = body
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
+    let scope = resolve_scope(&state, body.scope.clone());
     let thread_id: phoenix_core::ThreadId = match body.thread_id.parse() {
         Ok(thread_id) => thread_id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
@@ -1037,22 +1013,10 @@ async fn proposals(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
 ) -> Response {
-    let scope = query
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
-    let consolidation = match consolidation_service(&state) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let scope = resolve_scope(&state, query.scope.clone());
+    let consolidation = service!(consolidation_service(&state));
     match consolidation.proposals(&scope, Some("pending")).await {
-        Ok(proposals) => {
-            let data: Vec<Value> = proposals
-                .iter()
-                .map(|proposal| serde_json::to_value(proposal).unwrap_or(Value::Null))
-                .collect();
-            Json(json!({"data": data, "scope": scope})).into_response()
-        }
+        Ok(proposals) => json_data_scope(&proposals, &scope),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
@@ -1061,14 +1025,8 @@ async fn plan(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<ConsolidateRequest>,
 ) -> Response {
-    let scope = body
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
-    let consolidation = match consolidation_service(&state) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let scope = resolve_scope(&state, body.scope.clone());
+    let consolidation = service!(consolidation_service(&state));
     match consolidation.plan(&scope).await {
         Ok(proposal) => (StatusCode::CREATED, Json(json!({"data": proposal}))).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -1080,10 +1038,7 @@ async fn apply_proposal(
     Path(proposal_id): Path<String>,
     Json(body): Json<ApplyProposalRequest>,
 ) -> Response {
-    let consolidation = match consolidation_service(&state) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let consolidation = service!(consolidation_service(&state));
     match body.action.as_str() {
         "apply" => match consolidation
             .apply(&proposal_id, body.note.as_deref())
@@ -1118,14 +1073,8 @@ async fn dream(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<ConsolidateRequest>,
 ) -> Response {
-    let scope = body
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
-    let consolidation = match consolidation_service(&state) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let scope = resolve_scope(&state, body.scope.clone());
+    let consolidation = service!(consolidation_service(&state));
     match consolidation.dream(&scope).await {
         Ok(report) => Json(json!({"data": report, "scope": scope})).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -1136,16 +1085,12 @@ async fn consensus(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
 ) -> Response {
-    let scope = query
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
-    let service = match memory_plugin_service(&state, "phoenix.memory.consensus", || {
-        phoenix_memory::ConsensusService::new(state.memory.clone())
-    }) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let scope = resolve_scope(&state, query.scope.clone());
+    let service = service!(memory_plugin_service(
+        &state,
+        "phoenix.memory.consensus",
+        || phoenix_memory::ConsensusService::new(state.memory.clone())
+    ));
     match service.report(&scope).await {
         Ok(reports) => {
             let data: Vec<Value> = reports
@@ -1172,16 +1117,12 @@ async fn record_divergences(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<ConsolidateRequest>,
 ) -> Response {
-    let scope = body
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
-    let service = match memory_plugin_service(&state, "phoenix.memory.consensus", || {
-        phoenix_memory::ConsensusService::new(state.memory.clone())
-    }) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let scope = resolve_scope(&state, body.scope.clone());
+    let service = service!(memory_plugin_service(
+        &state,
+        "phoenix.memory.consensus",
+        || phoenix_memory::ConsensusService::new(state.memory.clone())
+    ));
     match service.record_divergences(&scope).await {
         Ok(recorded) => Json(json!({"recorded": recorded, "scope": scope})).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -1228,24 +1169,14 @@ async fn beliefs(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
 ) -> Response {
-    let scope = query
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
-    let service = match memory_plugin_service(&state, "phoenix.memory.epistemic", || {
-        phoenix_memory::EpistemicService::new(state.memory.clone())
-    }) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let scope = resolve_scope(&state, query.scope.clone());
+    let service = service!(memory_plugin_service(
+        &state,
+        "phoenix.memory.epistemic",
+        || phoenix_memory::EpistemicService::new(state.memory.clone())
+    ));
     match service.beliefs(&scope).await {
-        Ok(beliefs) => {
-            let data: Vec<Value> = beliefs
-                .iter()
-                .map(|belief| serde_json::to_value(belief).unwrap_or(Value::Null))
-                .collect();
-            Json(json!({"data": data, "scope": scope})).into_response()
-        }
+        Ok(beliefs) => json_data_scope(&beliefs, &scope),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
@@ -1254,16 +1185,12 @@ async fn claim_belief(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<ClaimBeliefRequest>,
 ) -> Response {
-    let scope = body
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
-    let service = match memory_plugin_service(&state, "phoenix.memory.epistemic", || {
-        phoenix_memory::EpistemicService::new(state.memory.clone())
-    }) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let scope = resolve_scope(&state, body.scope.clone());
+    let service = service!(memory_plugin_service(
+        &state,
+        "phoenix.memory.epistemic",
+        || phoenix_memory::EpistemicService::new(state.memory.clone())
+    ));
     let claim = phoenix_memory::BeliefClaim {
         scope: Some(scope),
         proposition: body.proposition.clone(),
@@ -1286,12 +1213,11 @@ async fn retract_belief(
     ScopedAppState(state): ScopedAppState,
     Path(belief_id): Path<String>,
 ) -> Response {
-    let service = match memory_plugin_service(&state, "phoenix.memory.epistemic", || {
-        phoenix_memory::EpistemicService::new(state.memory.clone())
-    }) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let service = service!(memory_plugin_service(
+        &state,
+        "phoenix.memory.epistemic",
+        || phoenix_memory::EpistemicService::new(state.memory.clone())
+    ));
     match service.retract(&belief_id, None).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "the belief was not found"),
@@ -1303,16 +1229,12 @@ async fn experiences(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
 ) -> Response {
-    let scope = query
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
-    let service = match memory_plugin_service(&state, "phoenix.memory.epistemic", || {
-        phoenix_memory::EpistemicService::new(state.memory.clone())
-    }) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let scope = resolve_scope(&state, query.scope.clone());
+    let service = service!(memory_plugin_service(
+        &state,
+        "phoenix.memory.epistemic",
+        || phoenix_memory::EpistemicService::new(state.memory.clone())
+    ));
     match service.experiences(&scope).await {
         Ok(experiences) => {
             let data: Vec<Value> = experiences
@@ -1335,16 +1257,12 @@ async fn record_experience(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<RecordExperienceRequest>,
 ) -> Response {
-    let scope = body
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
-    let service = match memory_plugin_service(&state, "phoenix.memory.epistemic", || {
-        phoenix_memory::EpistemicService::new(state.memory.clone())
-    }) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let scope = resolve_scope(&state, body.scope.clone());
+    let service = service!(memory_plugin_service(
+        &state,
+        "phoenix.memory.epistemic",
+        || phoenix_memory::EpistemicService::new(state.memory.clone())
+    ));
     let request = phoenix_memory::ExperienceRecord {
         scope: Some(scope),
         situation: body.situation.clone(),
@@ -1368,12 +1286,11 @@ async fn record_experience_outcome(
     Path(experience_id): Path<String>,
     Json(body): Json<ExperienceOutcomeRequest>,
 ) -> Response {
-    let service = match memory_plugin_service(&state, "phoenix.memory.epistemic", || {
-        phoenix_memory::EpistemicService::new(state.memory.clone())
-    }) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let service = service!(memory_plugin_service(
+        &state,
+        "phoenix.memory.epistemic",
+        || phoenix_memory::EpistemicService::new(state.memory.clone())
+    ));
     match service
         .record_experience_outcome(&experience_id, body.success, body.evidence.as_deref())
         .await
@@ -1396,16 +1313,12 @@ async fn simulate_consequence(
             "`action` must be a non-empty string",
         );
     }
-    let scope = body
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
-    let simulator = match memory_plugin_service(&state, "phoenix.memory.consequence", || {
-        phoenix_memory::ConsequenceSimulator::new(state.memory.clone())
-    }) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let scope = resolve_scope(&state, body.scope.clone());
+    let simulator = service!(memory_plugin_service(
+        &state,
+        "phoenix.memory.consequence",
+        || phoenix_memory::ConsequenceSimulator::new(state.memory.clone())
+    ));
     match simulator.simulate(&scope, &body.action).await {
         Ok(consequences) => Json(json!({"data": consequences})).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -1466,12 +1379,11 @@ async fn ground_claim(
             content: item.content.clone(),
         })
         .collect();
-    let grounder = match memory_plugin_service(&state, "phoenix.memory.grounding", || {
-        phoenix_memory::ClaimGrounder::new()
-    }) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let grounder = service!(memory_plugin_service(
+        &state,
+        "phoenix.memory.grounding",
+        phoenix_memory::ClaimGrounder::new
+    ));
     let grounding = grounder.ground(&body.claim, &evidence);
     Json(json!({
         "data": grounding,
@@ -1484,16 +1396,12 @@ async fn repair(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<ConsolidateRequest>,
 ) -> Response {
-    let scope = body
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
-    let sentinel = match memory_plugin_service(&state, "phoenix.memory.repair", || {
-        phoenix_memory::Sentinel::new(state.memory.clone())
-    }) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let scope = resolve_scope(&state, body.scope.clone());
+    let sentinel = service!(memory_plugin_service(
+        &state,
+        "phoenix.memory.repair",
+        || phoenix_memory::Sentinel::new(state.memory.clone())
+    ));
     match sentinel.repair(&scope).await {
         Ok(report) => Json(json!({"data": report, "summary": report.summary()})).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -1504,16 +1412,12 @@ async fn health(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
 ) -> Response {
-    let scope = query
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
-    let health = match memory_plugin_service(&state, "phoenix.memory.health", || {
-        phoenix_memory::MemoryHealthService::new(state.memory.clone())
-    }) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let scope = resolve_scope(&state, query.scope.clone());
+    let health = service!(memory_plugin_service(
+        &state,
+        "phoenix.memory.health",
+        || phoenix_memory::MemoryHealthService::new(state.memory.clone())
+    ));
     match health.report(&scope).await {
         Ok(report) => {
             // The report is still a success even when `report.healthy` is false:
@@ -1528,16 +1432,12 @@ async fn decay(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
 ) -> Response {
-    let decay = match memory_plugin_service(&state, "phoenix.memory.decay", || {
-        phoenix_memory::MemoryDecayService
-    }) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
-    let scope = query
-        .scope
-        .clone()
-        .unwrap_or_else(|| state.config.memory.scope_name());
+    let decay = service!(memory_plugin_service(
+        &state,
+        "phoenix.memory.decay",
+        || phoenix_memory::MemoryDecayService
+    ));
+    let scope = resolve_scope(&state, query.scope.clone());
     let rows = match state.memory.list_all(&scope, 500).await {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),

@@ -39,6 +39,75 @@ fn workspace_of(settings: &engine::CheckSettings) -> &FsPath {
     &settings.workspace
 }
 
+fn body_array(body: &Value, key: &str) -> Vec<Value> {
+    body.get(key)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn validate_and_apply_contract(
+    contract: &mut Value,
+    tasks: &[Value],
+    gates: &[Value],
+    now: &str,
+) -> Vec<Value> {
+    let findings =
+        engine::validate_contract(contract, tasks, gates, engine::REGISTERED_CHECKS, now);
+    engine::apply_validation(contract, findings, now);
+    engine::blocking_findings(contract)
+}
+
+fn apply_evidence_to_gate(
+    body: &mut Value,
+    gate_id: &str,
+    evidence: &Value,
+    outcome: &str,
+    reason: &str,
+    now: &str,
+) {
+    engine::insert_evidence(body, gate_id, evidence.clone());
+    if let Some(entry) = body
+        .get_mut("gates")
+        .and_then(Value::as_array_mut)
+        .and_then(|gates| {
+            gates
+                .iter_mut()
+                .find(|entry| engine::gate_id(entry) == Some(gate_id))
+        })
+    {
+        engine::apply_gate_outcome(entry, outcome, reason);
+        entry["updated_at"] = json!(now);
+    }
+}
+
+macro_rules! read_context {
+    ($state:expr, $principal:expr, $ledger:ident) => {
+        if let Err(response) = require_completion_read(&$state, &$principal) {
+            return response;
+        }
+        crate::routes::require_ledger!($ledger, &$state, &$principal);
+    };
+}
+
+macro_rules! admin_context {
+    ($state:expr, $principal:expr, $ledger:ident) => {
+        if let Err(response) = require_completion_admin(&$state, &$principal) {
+            return response;
+        }
+        crate::routes::require_ledger!($ledger, &$state, &$principal);
+    };
+}
+
+macro_rules! load_scope_or_return {
+    ($ledger:expr, $scope_id:expr) => {
+        match load(&$ledger, COLLECTION, &$scope_id).await {
+            Ok(record) => record,
+            Err(response) => return response,
+        }
+    };
+}
+
 fn contract_invalid(scope_id: &str, findings: &[Value]) -> Response {
     let detail = format!(
         "contract for scope `{scope_id}` has {} blocking findings; work may not start",
@@ -719,24 +788,9 @@ fn summary(
     workspace: &FsPath,
 ) -> Value {
     let mut value = record_json(record);
-    let tasks = record
-        .body
-        .get("tasks")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let gates = record
-        .body
-        .get("gates")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let dispatches = record
-        .body
-        .get("dispatches")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let tasks = body_array(&record.body, "tasks");
+    let gates = body_array(&record.body, "gates");
+    let dispatches = body_array(&record.body, "dispatches");
     let contract = record.body.get("contract").filter(|value| !value.is_null());
     let requirements: Vec<Value> = contract
         .and_then(|contract| contract.get("requirements"))
@@ -1344,10 +1398,7 @@ fn validate_scope_graph(tasks: &[Value], gates: &[Value]) -> Result<(), String> 
 }
 
 async fn health(State(state): State<AppState>, principal: Principal) -> Response {
-    if let Err(response) = require_completion_read(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    read_context!(state, principal, ledger);
     let settings = check_settings(&state);
     let scopes = match ledger.list(COLLECTION, None, 500).await {
         Ok(scopes) => scopes,
@@ -1444,10 +1495,7 @@ async fn list_scopes(
     principal: Principal,
     Query(params): Query<BTreeMap<String, String>>,
 ) -> Response {
-    if let Err(response) = require_completion_read(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    read_context!(state, principal, ledger);
     let settings = check_settings(&state);
     let limit = match params.get("limit") {
         Some(raw) => match raw.parse::<usize>() {
@@ -1567,10 +1615,7 @@ async fn scope_events(
     Path(scope_id): Path<String>,
     Query(query): Query<EventQuery>,
 ) -> Response {
-    if let Err(response) = require_completion_read(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    read_context!(state, principal, ledger);
     if let Err(response) = load(&ledger, COLLECTION, &scope_id).await {
         return response;
     }
@@ -1660,10 +1705,7 @@ async fn create_scope(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    admin_context!(state, principal, ledger);
     let settings = check_settings(&state);
     let title = body
         .get("title")
@@ -1736,10 +1778,7 @@ async fn create_scope(
         Err(error) => return unprocessable(error),
     };
     let mut contract = engine::build_contract(&format!("ct-{id}"), mode, requirements, 1, 1, &now);
-    let findings =
-        engine::validate_contract(&contract, &tasks, &gates, engine::REGISTERED_CHECKS, &now);
-    engine::apply_validation(&mut contract, findings, &now);
-    let blocking = engine::blocking_findings(&contract);
+    let blocking = validate_and_apply_contract(&mut contract, &tasks, &gates, &now);
     let request_snapshot = body
         .get("request")
         .or_else(|| body.get("description"))
@@ -1805,10 +1844,7 @@ async fn get_scope(
     principal: Principal,
     Path(scope_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_completion_read(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    read_context!(state, principal, ledger);
     let settings = check_settings(&state);
     match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => {
@@ -1838,14 +1874,8 @@ async fn start_scope(
     principal: Principal,
     Path(scope_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
-    let record = match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
+    admin_context!(state, principal, ledger);
+    let record = load_scope_or_return!(ledger, scope_id);
     let contract = match record.body.get("contract").filter(|value| !value.is_null()) {
         Some(contract) => contract,
         None => return unprocessable("set the acceptance contract before starting the scope"),
@@ -1906,10 +1936,7 @@ async fn cancel_scope(
     Path(scope_id): Path<String>,
     body: Option<Json<Value>>,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    admin_context!(state, principal, ledger);
     let reason = body
         .as_ref()
         .and_then(|Json(body)| body.get("reason"))
@@ -1917,10 +1944,7 @@ async fn cancel_scope(
         .filter(|reason| !reason.trim().is_empty())
         .unwrap_or("cancelled by request")
         .to_owned();
-    let record = match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
+    let record = load_scope_or_return!(ledger, scope_id);
     if record.state == "cancelled" {
         return ok(json!({
             "cancelled": true,
@@ -1982,10 +2006,7 @@ async fn get_contract(
     principal: Principal,
     Path(scope_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_completion_read(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    read_context!(state, principal, ledger);
     match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => {
             let contract = project_contract(&scope_id, record.body.get("contract"));
@@ -2024,10 +2045,7 @@ async fn set_contract(
     Path(scope_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    admin_context!(state, principal, ledger);
     let settings = check_settings(&state);
     let criteria = body
         .get("requirements")
@@ -2038,10 +2056,7 @@ async fn set_contract(
     if criteria.is_empty() {
         return bad("`requirements` must list at least one acceptance criterion");
     }
-    let record = match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
+    let record = load_scope_or_return!(ledger, scope_id);
     if !matches!(record.state.as_str(), "draft" | "scheduled") {
         return conflict("the contract can only be set before the scope starts");
     }
@@ -2065,18 +2080,8 @@ async fn set_contract(
         Ok(requirements) => requirements,
         Err(error) => return unprocessable(error),
     };
-    let tasks = record
-        .body
-        .get("tasks")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let gates = record
-        .body
-        .get("gates")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let tasks = body_array(&record.body, "tasks");
+    let gates = body_array(&record.body, "gates");
     let mut contract = engine::build_contract(
         &format!("ct-{scope_id}"),
         mode,
@@ -2085,10 +2090,7 @@ async fn set_contract(
         1,
         &now,
     );
-    let findings =
-        engine::validate_contract(&contract, &tasks, &gates, engine::REGISTERED_CHECKS, &now);
-    engine::apply_validation(&mut contract, findings, &now);
-    let blocking = engine::blocking_findings(&contract);
+    let blocking = validate_and_apply_contract(&mut contract, &tasks, &gates, &now);
     let record = match mutate(&ledger, COLLECTION, &scope_id, |body| {
         body["contract"] = contract.clone();
         Ok(())
@@ -2135,10 +2137,7 @@ async fn revise_contract(
     Path(scope_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    admin_context!(state, principal, ledger);
     let settings = check_settings(&state);
     let note = body
         .get("note")
@@ -2155,10 +2154,7 @@ async fn revise_contract(
         return bad("`requirements` must list at least one acceptance criterion");
     }
     let now = crate::routes::iso_now();
-    let record = match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
+    let record = load_scope_or_return!(ledger, scope_id);
     if matches!(record.state.as_str(), "completed" | "cancelled") {
         return conflict("this scope is terminal; its contract is frozen");
     }
@@ -2223,10 +2219,7 @@ async fn revise_contract(
             gate["state"] = json!("stale");
         }
     }
-    let findings =
-        engine::validate_contract(&contract, &tasks, &gates, engine::REGISTERED_CHECKS, &now);
-    engine::apply_validation(&mut contract, findings, &now);
-    let blocking = engine::blocking_findings(&contract);
+    let blocking = validate_and_apply_contract(&mut contract, &tasks, &gates, &now);
     let record = match mutate(&ledger, COLLECTION, &scope_id, |current| {
         current["contract"] = contract.clone();
         current["gates"] = json!(gates.clone());
@@ -2269,10 +2262,7 @@ async fn create_dispatch(
     Path(scope_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    admin_context!(state, principal, ledger);
     let task_id = body
         .get("task_id")
         .and_then(Value::as_str)
@@ -2323,10 +2313,7 @@ async fn create_dispatch(
         "created_at": now,
         "updated_at": now,
     });
-    let record = match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
+    let record = load_scope_or_return!(ledger, scope_id);
     if record.state != "active" {
         return conflict("a completion dispatch requires an active scope");
     }
@@ -2391,10 +2378,7 @@ async fn set_dispatch_state(
     detail: Option<String>,
     payload: Value,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    admin_context!(state, principal, ledger);
     if let Err(response) = load(&ledger, COLLECTION, &scope_id).await {
         return response;
     }
@@ -2547,10 +2531,7 @@ async fn list_tasks(
     principal: Principal,
     Path(scope_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_completion_read(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    read_context!(state, principal, ledger);
     match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => {
             let tasks = project_children(&record.body, "tasks", "task_id", Some("state"));
@@ -2566,10 +2547,7 @@ async fn add_task(
     Path(scope_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    admin_context!(state, principal, ledger);
     let settings = check_settings(&state);
     let task_inputs: Vec<Value> = match body.get("tasks").and_then(Value::as_array) {
         Some(tasks) => tasks.clone(),
@@ -2608,10 +2586,7 @@ async fn add_task(
                 .map(str::to_owned)
         })
         .collect();
-    let existing = match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
+    let existing = load_scope_or_return!(ledger, scope_id);
     if matches!(existing.state.as_str(), "completed" | "cancelled") {
         return conflict("this scope is terminal; its plan is frozen");
     }
@@ -2779,10 +2754,7 @@ async fn block_task(
     Path((scope_id, task_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    admin_context!(state, principal, ledger);
     let reason = match required_str(&body, "reason") {
         Ok(reason) => reason,
         Err(response) => return response,
@@ -2915,10 +2887,7 @@ async fn verify_task(
     Path((scope_id, task_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    admin_context!(state, principal, ledger);
     let settings = check_settings(&state);
     let mode = body
         .get("mode")
@@ -2933,10 +2902,7 @@ async fn verify_task(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_owned();
-    let record = match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
+    let record = load_scope_or_return!(ledger, scope_id);
     let Some(task) = child(&record.body, "tasks", &task_id) else {
         return not_found(format!("task `{task_id}`"));
     };
@@ -3051,19 +3017,14 @@ async fn verify_task(
     let now = crate::routes::iso_now();
     let result = mutate(&ledger, COLLECTION, &scope_id, |current| {
         for gate in &executed {
-            engine::insert_evidence(current, &gate.gate_id, gate.evidence.clone());
-            if let Some(entry) = current
-                .get_mut("gates")
-                .and_then(Value::as_array_mut)
-                .and_then(|gates| {
-                    gates
-                        .iter_mut()
-                        .find(|entry| engine::gate_id(entry) == Some(gate.gate_id.as_str()))
-                })
-            {
-                engine::apply_gate_outcome(entry, &gate.outcome, &gate.reason);
-                entry["updated_at"] = json!(now);
-            }
+            apply_evidence_to_gate(
+                current,
+                &gate.gate_id,
+                &gate.evidence,
+                &gate.outcome,
+                &gate.reason,
+                &now,
+            );
         }
         engine::refresh_freshness(current, workspace);
         let gates = current
@@ -3190,10 +3151,7 @@ async fn list_gates(
     principal: Principal,
     Path(scope_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_completion_read(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    read_context!(state, principal, ledger);
     match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => {
             let gates = project_children(&record.body, "gates", "gate_id", Some("status"));
@@ -3209,15 +3167,9 @@ async fn run_gate(
     Path((scope_id, gate)): Path<(String, String)>,
     body: Option<Json<Value>>,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    admin_context!(state, principal, ledger);
     let settings = check_settings(&state);
-    let record = match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
+    let record = load_scope_or_return!(ledger, scope_id);
     let Some(gate_record) = child(&record.body, "gates", &gate) else {
         return not_found(format!("gate `{gate}`"));
     };
@@ -3240,19 +3192,7 @@ async fn run_gate(
     let outcome = result.outcome.to_owned();
     let reason = result.reason.clone();
     match mutate(&ledger, COLLECTION, &scope_id, |current| {
-        engine::insert_evidence(current, &gate, evidence.clone());
-        if let Some(entry) = current
-            .get_mut("gates")
-            .and_then(Value::as_array_mut)
-            .and_then(|gates| {
-                gates
-                    .iter_mut()
-                    .find(|entry| engine::gate_id(entry) == Some(gate.as_str()))
-            })
-        {
-            engine::apply_gate_outcome(entry, &outcome, &reason);
-            entry["updated_at"] = json!(now);
-        }
+        apply_evidence_to_gate(current, &gate, &evidence, &outcome, &reason, &now);
         Ok(())
     })
     .await
@@ -3293,10 +3233,7 @@ async fn review_gate(
     Path((scope_id, gate)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    admin_context!(state, principal, ledger);
     let settings = check_settings(&state);
     let reviewer = match required_str(&body, "reviewer") {
         Ok(reviewer) => reviewer.trim().to_owned(),
@@ -3317,10 +3254,7 @@ async fn review_gate(
         .or_else(|| body.get("note"))
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let record = match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
+    let record = load_scope_or_return!(ledger, scope_id);
     let Some(gate_record) = child(&record.body, "gates", &gate) else {
         return not_found(format!("gate `{gate}`"));
     };
@@ -3403,10 +3337,7 @@ async fn approve_gate(
     Path((scope_id, gate)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    admin_context!(state, principal, ledger);
     let settings = check_settings(&state);
     let approver = match required_str(&body, "approver") {
         Ok(approver) => approver.trim().to_owned(),
@@ -3415,10 +3346,7 @@ async fn approve_gate(
     if approver.is_empty() {
         return bad("an approval needs an identified `approver`");
     }
-    let record = match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
+    let record = load_scope_or_return!(ledger, scope_id);
     let Some(entry) = child(&record.body, "gates", &gate) else {
         return not_found(format!("gate `{gate}`"));
     };
@@ -3507,10 +3435,7 @@ async fn revoke_gate(
     Path((scope_id, gate)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    admin_context!(state, principal, ledger);
     let reason = body
         .get("reason")
         .and_then(Value::as_str)
@@ -3583,15 +3508,9 @@ async fn gate_approval(
     principal: Principal,
     Path((scope_id, gate)): Path<(String, String)>,
 ) -> Response {
-    if let Err(response) = require_completion_read(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    read_context!(state, principal, ledger);
     let settings = check_settings(&state);
-    let record = match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
+    let record = load_scope_or_return!(ledger, scope_id);
     match child(&record.body, "gates", &gate) {
         Some(entry) => {
             let digest = gate_definition_digest(entry, workspace_of(&settings));
@@ -3637,10 +3556,7 @@ async fn schedule_scope(
     Path(scope_id): Path<String>,
     body: Option<Json<Value>>,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    admin_context!(state, principal, ledger);
     let body = body.map(|Json(body)| body).unwrap_or_else(|| json!({}));
     if let Some(at) = body
         .get("at")
@@ -3676,28 +3592,15 @@ async fn schedule_scope(
     }
 
     let settings = check_settings(&state);
-    let record = match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
+    let record = load_scope_or_return!(ledger, scope_id);
     if matches!(record.state.as_str(), "draft") {
         return conflict("readiness scheduling requires a started scope");
     }
     if matches!(record.state.as_str(), "completed" | "cancelled") {
         return conflict("a terminal scope cannot be scheduled");
     }
-    let tasks = record
-        .body
-        .get("tasks")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let gates = record
-        .body
-        .get("gates")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let tasks = body_array(&record.body, "tasks");
+    let gates = body_array(&record.body, "gates");
     if let Err(error) = validate_scope_graph(&tasks, &gates) {
         return unprocessable(format!("scope graph is not schedulable: {error}"));
     }
@@ -3765,14 +3668,8 @@ async fn recover_scope(
     Path(scope_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
-    let record = match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
+    admin_context!(state, principal, ledger);
+    let record = load_scope_or_return!(ledger, scope_id);
     if matches!(record.state.as_str(), "completed" | "cancelled") {
         return conflict("a terminal scope cannot be recovered");
     }
@@ -3975,15 +3872,9 @@ async fn reconciliation(
     principal: Principal,
     Path(scope_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_completion_read(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    read_context!(state, principal, ledger);
     let settings = check_settings(&state);
-    let record = match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
+    let record = load_scope_or_return!(ledger, scope_id);
     let mut body = record.body.clone();
     engine::refresh_freshness(&mut body, workspace_of(&settings));
     let mut report = engine::reconcile(&body, workspace_of(&settings));
@@ -4025,15 +3916,9 @@ async fn finalization_preview(
     principal: Principal,
     Path(scope_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_completion_read(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    read_context!(state, principal, ledger);
     let settings = check_settings(&state);
-    let record = match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
+    let record = load_scope_or_return!(ledger, scope_id);
     let mut body = record.body.clone();
     engine::refresh_freshness(&mut body, workspace_of(&settings));
     let now = crate::routes::iso_now();
@@ -4069,15 +3954,9 @@ async fn finalize_scope(
     Path(scope_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_completion_admin(&state, &principal) {
-        return response;
-    }
-    crate::routes::require_ledger!(ledger, &state, &principal);
+    admin_context!(state, principal, ledger);
     let settings = check_settings(&state);
-    let record = match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => record,
-        Err(response) => return response,
-    };
+    let record = load_scope_or_return!(ledger, scope_id);
     if record.state == "cancelled" {
         return conflict("a cancelled scope is never finalized");
     }
