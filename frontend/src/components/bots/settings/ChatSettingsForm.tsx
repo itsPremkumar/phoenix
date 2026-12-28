@@ -12,7 +12,7 @@ import { type BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
 import { useAsyncRead } from "@/lib/use-async-read";
 
 import { useSectionEditor } from "./section-editor";
-import { NumberField, SaveBar, SettingsCard, TextField, TriToggle } from "./section-ui";
+import { EditorSaveBar, NumberField, SettingsCard, TextField, TriToggle } from "./section-ui";
 
 export function ChatSettingsForm({ name }: { name: string }) {
   const { read, reload } = useAsyncRead<BotSettingEntry<"chat">>({
@@ -55,13 +55,7 @@ export function ChatSettingsForm({ name }: { name: string }) {
         />
       </div>
 
-      <SaveBar
-        dirty={editor.dirty}
-        saving={editor.saving}
-        saved={editor.saved}
-        error={editor.saveError}
-        onSave={() => void editor.save()}
-      />
+      <EditorSaveBar editor={editor} />
     </SettingsCard>
   );
 }

@@ -108,6 +108,33 @@ function NavButton(props: {
   );
 }
 
+function NavGroup(props: {
+  label: string;
+  items: ReadonlyArray<{ id: SettingsSectionId; label: string }>;
+  active: SettingsSectionId;
+  isUnreported: (id: SettingsSectionId) => boolean;
+  onSelect: (id: SettingsSectionId) => void;
+}) {
+  return (
+    <div>
+      <p className="mb-1 px-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        {props.label}
+      </p>
+      <div className="space-y-0.5">
+        {props.items.map((item) => (
+          <NavButton
+            key={item.id}
+            label={item.label}
+            active={props.active === item.id}
+            unreported={props.isUnreported(item.id)}
+            onClick={() => props.onSelect(item.id)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function BotSettingsPanel({ name, registered, children, profile, profileKnown }: BotSettingsPanelProps) {
   const [requested, setRequested] = useState<SettingsSectionId>("general");
 
@@ -180,41 +207,24 @@ export function BotSettingsPanel({ name, registered, children, profile, profileK
       <div className="grid gap-4 p-4 md:grid-cols-[220px_minmax(0,1fr)]">
         <nav aria-label="Bot settings sections" className="space-y-4">
           {NAV_GROUPS.map((group) => (
-            <div key={group.label}>
-              <p className="mb-1 px-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                {group.label}
-              </p>
-              <div className="space-y-0.5">
-                {group.sections.map((item) => (
-                  <NavButton
-                    key={item.id}
-                    label={item.label}
-                    active={active === item.id}
-                    unreported={isUnreported(item.id)}
-                    onClick={() => setRequested(item.id)}
-                  />
-                ))}
-              </div>
-            </div>
+            <NavGroup
+              key={group.label}
+              label={group.label}
+              items={group.sections}
+              active={active}
+              isUnreported={isUnreported}
+              onSelect={setRequested}
+            />
           ))}
 
           {extraEntries.length > 0 && (
-            <div>
-              <p className="mb-1 px-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Capabilities
-              </p>
-              <div className="space-y-0.5">
-                {extraEntries.map((item) => (
-                  <NavButton
-                    key={item.id}
-                    label={item.label}
-                    active={active === item.id}
-                    unreported={isUnreported(item.id)}
-                    onClick={() => setRequested(item.id)}
-                  />
-                ))}
-              </div>
-            </div>
+            <NavGroup
+              label="Capabilities"
+              items={extraEntries}
+              active={active}
+              isUnreported={isUnreported}
+              onSelect={setRequested}
+            />
           )}
         </nav>
 

@@ -18,7 +18,7 @@ import { type BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
 import { useAsyncRead } from "@/lib/use-async-read";
 
 import { useSectionEditor } from "./section-editor";
-import { SaveBar, SettingsCard, TextField, TriToggle } from "./section-ui";
+import { EditorSaveBar, SettingsCard, TextField, TriToggle } from "./section-ui";
 
 export function MemoryContextPanel({ name }: { name: string }) {
   const { read, reload } = useAsyncRead<BotSettingEntry<"memory">>({
@@ -115,13 +115,7 @@ export function MemoryContextPanel({ name }: { name: string }) {
         </div>
       </Field>
 
-      <SaveBar
-        dirty={editor.dirty}
-        saving={editor.saving}
-        saved={editor.saved}
-        error={editor.saveError}
-        onSave={() => void editor.save()}
-      />
+      <EditorSaveBar editor={editor} />
     </SettingsCard>
   );
 }

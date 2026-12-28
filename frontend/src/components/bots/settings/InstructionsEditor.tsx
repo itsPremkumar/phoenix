@@ -17,7 +17,7 @@ import { type BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
 import { useAsyncRead } from "@/lib/use-async-read";
 
 import { useSectionEditor } from "./section-editor";
-import { SaveBar, SettingsCard, TextAreaField, TextField } from "./section-ui";
+import { EditorSaveBar, SettingsCard, TextAreaField, TextField } from "./section-ui";
 
 export function InstructionsEditor({ name }: { name: string }) {
   const { read, reload } = useAsyncRead<BotSettingEntry<"instructions">>({
@@ -91,13 +91,7 @@ export function InstructionsEditor({ name }: { name: string }) {
         onChange={(value) => editor.setField("personality", value)}
       />
 
-      <SaveBar
-        dirty={editor.dirty}
-        saving={editor.saving}
-        saved={editor.saved}
-        error={editor.saveError}
-        onSave={() => void editor.save()}
-      />
+      <EditorSaveBar editor={editor} />
     </SettingsCard>
   );
 }

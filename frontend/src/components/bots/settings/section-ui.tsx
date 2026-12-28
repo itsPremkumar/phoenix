@@ -15,6 +15,8 @@ import { AlertTriangle, Check, RefreshCw } from "lucide-react";
 
 import { Btn, Field, inputCls } from "@/components/ui";
 import type { AsyncRead } from "@/lib/use-async-read";
+import type { BotSettingSection } from "@/lib/bot-settings";
+import type { SectionEditor } from "./section-editor";
 
 /** The section card: title, hint, and the loading/error/ok gate. */
 export function SettingsCard<T>(props: {
@@ -224,5 +226,18 @@ export function SaveBar(props: {
         </p>
       )}
     </div>
+  );
+}
+
+/** SaveBar wired to a section editor's state. */
+export function EditorSaveBar<S extends BotSettingSection>({ editor }: { editor: SectionEditor<S> }) {
+  return (
+    <SaveBar
+      dirty={editor.dirty}
+      saving={editor.saving}
+      saved={editor.saved}
+      error={editor.saveError}
+      onSave={() => void editor.save()}
+    />
   );
 }

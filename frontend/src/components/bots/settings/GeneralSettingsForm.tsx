@@ -16,7 +16,7 @@ import { useAsyncRead } from "@/lib/use-async-read";
 import type { BotProfile } from "@/types/bots";
 
 import { useSectionEditor } from "./section-editor";
-import { SaveBar, SettingsCard, TextField } from "./section-ui";
+import { EditorSaveBar, SettingsCard, TextField } from "./section-ui";
 
 /**
  * One general-settings text control.
@@ -133,13 +133,7 @@ export function GeneralSettingsForm({
         />
       </div>
 
-      <SaveBar
-        dirty={editor.dirty}
-        saving={editor.saving}
-        saved={editor.saved}
-        error={editor.saveError}
-        onSave={() => void editor.save()}
-      />
+      <EditorSaveBar editor={editor} />
     </SettingsCard>
   );
 }

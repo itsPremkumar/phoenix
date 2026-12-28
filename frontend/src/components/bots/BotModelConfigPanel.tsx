@@ -148,6 +148,14 @@ function OrderedList({
     onChange(next);
   };
 
+  const updateValue = (index: number, value: string) => {
+    const next = [...items];
+    const current = next[index];
+    if (current === undefined) return;
+    next[index] = { ...current, value };
+    onChange(next);
+  };
+
   const atCap = items.length >= max;
 
   return (
@@ -163,11 +171,7 @@ function OrderedList({
               className={inputCls}
               value={item.value}
               disabled={disabled}
-              onChange={(e) => {
-                const next = [...items];
-                next[index] = { ...item, value: e.target.value };
-                onChange(next);
-              }}
+              onChange={(e) => updateValue(index, e.target.value)}
             >
               {!options.includes(item.value) && <option value={item.value}>{item.value}</option>}
               {options.map((o) => (
@@ -182,11 +186,7 @@ function OrderedList({
               value={item.value}
               placeholder={placeholder}
               disabled={disabled}
-              onChange={(e) => {
-                const next = [...items];
-                next[index] = { ...item, value: e.target.value };
-                onChange(next);
-              }}
+              onChange={(e) => updateValue(index, e.target.value)}
             />
           )}
           <button
