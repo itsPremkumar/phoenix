@@ -1,7 +1,6 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import type React from "react";
 import { useCallback, useEffect, useId, useState } from "react";
 import { probeAll, type Probe } from "@/lib/system";
 import { listCommands, searchCommands, commandCategories, executeCommand, type SlashCommand } from "@/lib/commands";
@@ -9,6 +8,7 @@ import { fetchMcpConfig, setMcpServerEnabled, addMcpServer, deleteMcpServer, res
 import { evaluatePlan, dispatchPlan, navigateBrowser } from "@/lib/plan";
 import { EmptyState, ErrorBox, NOT_REPORTED, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary, pageTabIds } from "@/components/patterns";
+import { pickSectionTab, SectionTabPanel } from "./section-tabs";
 import { followVisibility } from "@/lib/visibility";
 import { SystemMonitorSection } from "@/components/sections/SystemMonitorSection";
 import { AuditLogPanel } from "@/components/sections/AuditLogPanel";
@@ -28,22 +28,6 @@ const SYSTEM_TABS: ReadonlyArray<{ id: SystemTab; label: string }> = [
   { id: "tools", label: "Tools" },
 ];
 
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * Inactive panels are hidden, not unmounted: the monitor keeps its last
- * reading, a search keeps its query, and a half-written plan survives a look at
- * another domain. The strip and its panels share one id base through
- * `pageTabIds`, so each tab controls a panel that actually exists.
- */
-function SystemTabPanel(props: { id: SystemTab; active: boolean; baseId: string; children: React.ReactNode }) {
-  const ids = pageTabIds(props.baseId, props.id);
-  return (
-    <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} hidden={!props.active} className="space-y-4">
-      {props.children}
-    </div>
-  );
-}
 
 export function SystemSection(props: { threadId: string | null; browserActive: boolean | null }) {
   const [tab, setTab] = useState<SystemTab>("status");
@@ -154,8 +138,8 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
   const { flash } = useNoticeTimer(setNotice, 4000);
 
   const selectTab = (id: string) => {
-    const next = SYSTEM_TABS.find((item) => item.id === id);
-    if (next) setTab(next.id);
+    const next = pickSectionTab(SYSTEM_TABS, id);
+    if (next) setTab(next);
   };
 
   const onSearchCmds = async (q: string) => {
@@ -317,7 +301,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
         {notice && <Notice message={notice} />}
 
         {/* ── Status ───────────────────────────────────────────────────── */}
-        <SystemTabPanel id="status" active={tab === "status"} baseId={tabsBaseId}>
+        <SectionTabPanel id="status" active={tab === "status"} baseId={tabsBaseId}>
           <SettingsCard title={`Live capabilities (${capabilitySummary})`}>
             <div className="space-y-3 py-3">
               {probing && <p className="text-xs text-agent-ink-secondary animate-pulse">checking…</p>}
@@ -347,24 +331,24 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
               </StateBoundary>
             </div>
           </SettingsCard>
-        </SystemTabPanel>
+        </SectionTabPanel>
 
         {/* ── Host ─────────────────────────────────────────────────────── */}
-        <SystemTabPanel id="host" active={tab === "host"} baseId={tabsBaseId}>
+        <SectionTabPanel id="host" active={tab === "host"} baseId={tabsBaseId}>
           {/* Host resources — continuous backend monitor, RAM first. */}
           <div className="rounded-2xl border border-agent-line-subtle bg-agent-surface-panel p-4">
             <SystemMonitorSection />
           </div>
-        </SystemTabPanel>
+        </SectionTabPanel>
 
         {/* ── Audit ────────────────────────────────────────────────────── */}
-        <SystemTabPanel id="audit" active={tab === "audit"} baseId={tabsBaseId}>
+        <SectionTabPanel id="audit" active={tab === "audit"} baseId={tabsBaseId}>
           {/* Audit trail — the append-only record behind every run, tool and message. */}
           <AuditLogPanel />
-        </SystemTabPanel>
+        </SectionTabPanel>
 
         {/* ── Commands ─────────────────────────────────────────────────── */}
-        <SystemTabPanel id="commands" active={tab === "commands"} baseId={tabsBaseId}>
+        <SectionTabPanel id="commands" active={tab === "commands"} baseId={tabsBaseId}>
           <SettingsCard
             title={`Shortcut commands (${commandsLoading || commandsError ? NOT_REPORTED : commands.length})`}
             description="Type /help in chat, or run one here. Shortcuts do multi-step chores in one tap."
@@ -416,10 +400,10 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
               </div>
             )}
           </SettingsCard>
-        </SystemTabPanel>
+        </SectionTabPanel>
 
         {/* ── Connections ─────────────────────────────────────────────── */}
-        <SystemTabPanel id="connections" active={tab === "connections"} baseId={tabsBaseId}>
+        <SectionTabPanel id="connections" active={tab === "connections"} baseId={tabsBaseId}>
           <SettingsCard
             title={`App connections (${serversLoading || serversError ? NOT_REPORTED : servers.length})`}
             description="Connect external apps (search, docs, dev tools…) so the agent can use them. Needs admin rights."
@@ -488,10 +472,10 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
               </Field>
             </div>
           </SettingsCard>
-        </SystemTabPanel>
+        </SectionTabPanel>
 
         {/* ── Tools ────────────────────────────────────────────────────── */}
-        <SystemTabPanel id="tools" active={tab === "tools"} baseId={tabsBaseId}>
+        <SectionTabPanel id="tools" active={tab === "tools"} baseId={tabsBaseId}>
           {/* Strategic planner */}
           <SettingsCard
             title="Strategic planner"
@@ -546,7 +530,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
               {browserOut && <pre className="text-xs font-mono whitespace-pre-wrap max-h-48 overflow-y-auto rounded-xl bg-agent-surface-raised p-3">{browserOut}</pre>}
             </div>
           </SettingsCard>
-        </SystemTabPanel>
+        </SectionTabPanel>
 
         <ConfirmDialog
           open={confirming !== null}

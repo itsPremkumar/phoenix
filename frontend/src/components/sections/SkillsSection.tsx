@@ -6,6 +6,7 @@ import { useCallback, useEffect, useId, useState } from "react";
 import { listSkills, setSkillEnabled, reloadSkills, installSkill, listProposals, approveProposal, rejectProposal, type Skill, type SkillProposal } from "@/lib/skills";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList, Field, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary, pageTabIds } from "@/components/patterns";
+import { pickSectionTab, SectionTabPanel } from "./section-tabs";
 import { errMsg } from "@/lib/http";
 import { Search, RefreshCw, Download } from "lucide-react";
 
@@ -38,27 +39,6 @@ function skillsTabLabel(id: SkillsTab): string {
   return SKILLS_TABS.find((item) => item.id === id)?.label ?? id;
 }
 
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * The strip and its panels share one id base through `pageTabIds`, so each tab
- * controls a panel that actually exists and each panel is named by its tab.
- * Inactive panels are hidden, not unmounted: the search text, the install name
- * and a half-reviewed proposal survive a look at another tab.
- */
-function SkillsTabPanel(props: {
-  id: SkillsTab;
-  active: boolean;
-  baseId: string;
-  children: React.ReactNode;
-}) {
-  const ids = pageTabIds(props.baseId, props.id);
-  return (
-    <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} hidden={!props.active} className="space-y-4">
-      {props.children}
-    </div>
-  );
-}
 
 export function SkillsSection() {
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -122,8 +102,8 @@ export function SkillsSection() {
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
   const selectTab = (id: string) => {
-    const next = SKILLS_TABS.find((item) => item.id === id);
-    if (next) setTab(next.id);
+    const next = pickSectionTab(SKILLS_TABS, id);
+    if (next) setTab(next);
   };
 
   const retry = () => {
@@ -191,7 +171,7 @@ export function SkillsSection() {
         {notice && <Notice message={notice} />}
 
         {/* ── Skill library ───────────────────────────────────────────── */}
-        <SkillsTabPanel id="library" active={tab === "library"} baseId={tabsBaseId}>
+        <SectionTabPanel id="library" active={tab === "library"} baseId={tabsBaseId}>
           <SettingsCard
             title="Skill library"
             description="Every installed skill, with the source and version the server reports."
@@ -281,10 +261,10 @@ export function SkillsSection() {
               </Field>
             </div>
           </SettingsCard>
-        </SkillsTabPanel>
+        </SectionTabPanel>
 
         {/* ── Proposals ───────────────────────────────────────────────── */}
-        <SkillsTabPanel id="proposals" active={tab === "proposals"} baseId={tabsBaseId}>
+        <SectionTabPanel id="proposals" active={tab === "proposals"} baseId={tabsBaseId}>
           <SettingsCard title="Proposals">
             <div className="py-3 space-y-2">
               <p className="text-xs font-semibold">
@@ -311,7 +291,7 @@ export function SkillsSection() {
               })}
             </div>
           </SettingsCard>
-        </SkillsTabPanel>
+        </SectionTabPanel>
       </div>
     </div>
   );

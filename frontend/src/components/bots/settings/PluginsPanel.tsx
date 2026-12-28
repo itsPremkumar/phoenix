@@ -20,13 +20,10 @@
  *    unreported state back as an empty selection.
  */
 
-import { useCallback, useEffect, useState } from "react";
-import { Check, Loader2, RefreshCw } from "lucide-react";
+import { useState } from "react";
 
-import { Btn } from "@/components/ui";
 import { pluginCatalogueFailure } from "@/lib/bot-hub-reads";
 import { errMsg } from "@/lib/http";
-import { type AsyncRead, settleRead } from "@/lib/use-async-read";
 import {
   fetchPluginsSettings,
   mergeNames,
@@ -36,17 +33,15 @@ import {
   type PluginsSettings,
 } from "@/lib/bot-tools-settings";
 import {
-  SelectionToggleRow,
+  SelectionRows,
+  SelectionSaveBar,
   SettingsActionMessages,
   SettingsPanelError,
+  SettingsPanelHeader,
   SettingsPanelLoading,
   SettingsSearchInput,
+  useSettingsPanelResource,
 } from "./settings-panel-shared";
-
-type Phase =
-  | { kind: "loading" }
-  | { kind: "error"; reason: string }
-  | { kind: "ready"; settings: PluginsSettings };
 
 export interface PluginsPanelProps {
   /** Bot name, path-encoded by the client. */
@@ -68,35 +63,15 @@ export function PluginsPanel({
   catalogueLoading = false,
   catalogueError = null,
 }: PluginsPanelProps) {
-  const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [draft, setDraft] = useState<string[] | null>(null);
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-
-  const land = useCallback((read: AsyncRead<PluginsSettings>) => {
-    if (read.state === "ok") setPhase({ kind: "ready", settings: read.value });
-    else if (read.state === "error") setPhase({ kind: "error", reason: read.reason });
-  }, []);
-
-  // Action-driven re-read: the loading resets belong to the event that asks
-  // for them, not to the mount effect (whose initial state is already loading).
-  const reload = useCallback(async () => {
-    setPhase({ kind: "loading" });
-    setActionError(null);
-    setNotice(null);
-    setDraft(null);
-    await settleRead(() => fetchPluginsSettings(name), () => false, land);
-  }, [name, land]);
-
-  useEffect(() => {
-    let live = true;
-    void settleRead(() => fetchPluginsSettings(name), () => !live, land);
-    return () => {
-      live = false;
-    };
-  }, [name, land]);
+  const { phase, setPhase, actionError, setActionError, notice, setNotice, reload } =
+    useSettingsPanelResource<PluginsSettings>({
+      name,
+      load: fetchPluginsSettings,
+      resetDrafts: () => setDraft(null),
+    });
 
   const query = search.trim().toLowerCase();
 
@@ -144,17 +119,12 @@ export function PluginsPanel({
 
   return (
     <section className="space-y-4 rounded-xl border border-border/60 bg-card/40 p-4" data-panel="plugins">
-      <header className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Plugins</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Plugins this bot may use. A plugin the Gateway did not report is never assumed enabled.
-          </p>
-        </div>
-        <Btn variant="ghost" onClick={() => void reload()} disabled={saving}>
-          <RefreshCw className="size-3" /> Refresh
-        </Btn>
-      </header>
+      <SettingsPanelHeader
+        title="Plugins"
+        description="Plugins this bot may use. A plugin the Gateway did not report is never assumed enabled."
+        onRefresh={() => void reload()}
+        refreshDisabled={saving}
+      />
 
       {baseline === null && (
         <p className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 px-3 py-2 text-xs text-agent-status-attention">
@@ -194,37 +164,21 @@ export function PluginsPanel({
       ) : filtered.length === 0 ? (
         <p className="text-xs italic text-muted-foreground">Nothing matches â€œ{search.trim()}â€.</p>
       ) : (
-        <ul className="space-y-1">
-          {filtered.map((plugin) => {
-            const checked = selected?.includes(plugin) ?? false;
-            return (
-              <SelectionToggleRow
-                key={plugin}
-                item={plugin}
-                reported={baseline}
-                checked={checked}
-                disabled={saving}
-                ariaLabel={`${checked ? "Disable" : "Enable"} plugin ${plugin}`}
-                onToggle={(enabled) => {
-                  setNotice(null);
-                  setActionError(null);
-                  setDraft(toggleSelection(selected, plugin, enabled));
-                }}
-              />
-            );
-          })}
-        </ul>
+        <SelectionRows
+          items={filtered}
+          reported={baseline}
+          selected={selected}
+          disabled={saving}
+          ariaLabel={(plugin, checked) => `${checked ? "Disable" : "Enable"} plugin ${plugin}`}
+          onToggle={(plugin, enabled) => {
+            setNotice(null);
+            setActionError(null);
+            setDraft(toggleSelection(selected, plugin, enabled));
+          }}
+        />
       )}
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-3">
-        <Btn onClick={() => void save()} disabled={!dirty || saving}>
-          {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
-          {saving ? "Saving" : "Save changes"}
-        </Btn>
-        <span className="text-xs text-muted-foreground">
-          {dirty ? "Your changes replace the stored selection." : "No changes to save."}
-        </span>
-      </div>
+      <SelectionSaveBar dirty={dirty} saving={saving} onSave={() => void save()} />
 
       <p className="text-xs text-muted-foreground">
         Version {settings.version ?? "not reported"} Â· updated {settings.updated_at ?? "not reported"}

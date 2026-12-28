@@ -1,13 +1,13 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import type React from "react";
 import { useCallback, useEffect, useId, useState } from "react";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { listScheduledTasks, createScheduledTask, pauseTask, resumeTask, triggerTask, deleteTask, taskRuns, previewCron, describeSchedule, type ScheduledTask } from "@/lib/scheduled";
 import { browserTimezone } from "@/lib/time";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary, pageTabIds } from "@/components/patterns";
+import { pickSectionTab, SectionTabPanel } from "./section-tabs";
 import { errMsg } from "@/lib/http";
 import { optStr } from "@/lib/api-envelope";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
@@ -34,22 +34,6 @@ const SCHEDULED_TABS: ReadonlyArray<{ id: ScheduledTab; label: string }> = [
   { id: "history", label: "Run history" },
 ];
 
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * Inactive panels are hidden, not unmounted: a half-written schedule, the cron
- * preview and the selected run history all survive a look at another tab. The
- * strip and its panels share one id base through `pageTabIds`, so each tab
- * controls a panel that actually exists.
- */
-function ScheduledTabPanel(props: { id: ScheduledTab; active: boolean; baseId: string; children: React.ReactNode }) {
-  const ids = pageTabIds(props.baseId, props.id);
-  return (
-    <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} hidden={!props.active} className="space-y-4">
-      {props.children}
-    </div>
-  );
-}
 
 /**
  * The schedule line's next-run words.
@@ -213,8 +197,8 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
   const selectTab = (id: string) => {
-    const next = SCHEDULED_TABS.find((item) => item.id === id);
-    if (next) setTab(next.id);
+    const next = pickSectionTab(SCHEDULED_TABS, id);
+    if (next) setTab(next);
   };
 
   const runs = runsFor === null ? null : runsByTask[runsFor] ?? null;
@@ -263,7 +247,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
         {notice && <Notice message={notice} />}
 
         {/* ── Schedules ─────────────────────────────────────────────────── */}
-        <ScheduledTabPanel id="schedules" active={tab === "schedules"} baseId={tabsBaseId}>
+        <SectionTabPanel id="schedules" active={tab === "schedules"} baseId={tabsBaseId}>
           <SettingsCard title="Schedules" description="Each run happens on its own — trigger one manually any time.">
             <div className="py-3">
               <StateBoundary
@@ -334,10 +318,10 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
               </StateBoundary>
             </div>
           </SettingsCard>
-        </ScheduledTabPanel>
+        </SectionTabPanel>
 
         {/* ── New schedule ──────────────────────────────────────────────── */}
-        <ScheduledTabPanel id="new" active={tab === "new"} baseId={tabsBaseId}>
+        <SectionTabPanel id="new" active={tab === "new"} baseId={tabsBaseId}>
           <SettingsCard title="New schedule" description="Title it, say who should do it and what to do, then choose when it repeats.">
             <div className="space-y-3 py-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -388,10 +372,10 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
               </div>
             </div>
           </SettingsCard>
-        </ScheduledTabPanel>
+        </SectionTabPanel>
 
         {/* ── Run history ───────────────────────────────────────────────── */}
-        <ScheduledTabPanel id="history" active={tab === "history"} baseId={tabsBaseId}>
+        <SectionTabPanel id="history" active={tab === "history"} baseId={tabsBaseId}>
           <SettingsCard title="Run history" description="Every recorded run for the selected schedule, exactly as the Gateway returned it.">
             <div className="space-y-3 py-3">
               {runsFor === null ? (
@@ -433,7 +417,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
               )}
             </div>
           </SettingsCard>
-        </ScheduledTabPanel>
+        </SectionTabPanel>
 
         <ConfirmDialog
           open={deleteTarget !== null}

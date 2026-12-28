@@ -11,6 +11,7 @@ import {
   StateBoundary,
   pageTabIds,
 } from "@/components/patterns";
+import { pickSectionTab, SectionTabPanel } from "./section-tabs";
 import { Badge, Btn, ErrorBox, SkeletonList, StatCard } from "@/components/ui";
 import {
   fetchOverview,
@@ -253,27 +254,6 @@ const OVERVIEW_TABS: ReadonlyArray<{ id: OverviewTab; label: string }> = [
   { id: "attention", label: "Attention" },
 ];
 
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * The strip and its panels share one id base through `pageTabIds`, so each tab
- * controls a panel that actually exists and each panel is named by its tab.
- * Inactive panels are hidden, not unmounted: the filter text and the retained
- * snapshot survive a look at another tab.
- */
-function OverviewTabPanel(props: {
-  id: OverviewTab;
-  active: boolean;
-  baseId: string;
-  children: ReactNode;
-}) {
-  const ids = pageTabIds(props.baseId, props.id);
-  return (
-    <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} hidden={!props.active} className="space-y-4">
-      {props.children}
-    </div>
-  );
-}
 
 /** The domains a snapshot measures, in the order the loading sentence names them. */
 const OVERVIEW_DOMAINS: readonly OverviewDomainId[] = [
@@ -368,8 +348,8 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
   const selectTab = (id: string) => {
-    const next = OVERVIEW_TABS.find((item) => item.id === id);
-    if (next) setTab(next.id);
+    const next = pickSectionTab(OVERVIEW_TABS, id);
+    if (next) setTab(next);
   };
 
   return (
@@ -406,7 +386,7 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
         {loadError && <ErrorBox message={loadError} onRetry={reload} />}
 
         {/* ── Atlas: the map of every workspace view ───────────────────── */}
-        <OverviewTabPanel id="atlas" active={tab === "atlas"} baseId={tabsBaseId}>
+        <SectionTabPanel id="atlas" active={tab === "atlas"} baseId={tabsBaseId}>
           <SettingsCard title="Find a view" description="Filter by a view's name, its blurb or its group.">
             <div className="flex flex-wrap items-center gap-2 py-3">
               <Search className="size-3.5 shrink-0 text-agent-ink-tertiary" aria-hidden="true" />
@@ -463,10 +443,10 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
               );
             })
           )}
-        </OverviewTabPanel>
+        </SectionTabPanel>
 
         {/* ── Snapshot: what the live read measured ───────────────────── */}
-        <OverviewTabPanel id="snapshot" active={tab === "snapshot"} baseId={tabsBaseId}>
+        <SectionTabPanel id="snapshot" active={tab === "snapshot"} baseId={tabsBaseId}>
           <section className="space-y-3 rounded-2xl border border-agent-line-subtle bg-agent-surface-card p-4">
             <div className="flex flex-wrap items-center gap-2">
               <Compass className="size-4 text-agent-ink-primary" aria-hidden="true" />
@@ -505,10 +485,10 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
               <strong>attention border</strong> = that subsystem did not answer, reason shown.
             </p>
           </section>
-        </OverviewTabPanel>
+        </SectionTabPanel>
 
         {/* ── Attention: the reads that did not answer ────────────────── */}
-        <OverviewTabPanel id="attention" active={tab === "attention"} baseId={tabsBaseId}>
+        <SectionTabPanel id="attention" active={tab === "attention"} baseId={tabsBaseId}>
           <SettingsCard
             title="Unanswered subsystems"
             description="Every read that failed is named here with the server's reason; the rest of the snapshot stays live."
@@ -550,7 +530,7 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
               })}
             </div>
           </SettingsCard>
-        </OverviewTabPanel>
+        </SectionTabPanel>
       </div>
     </div>
   );

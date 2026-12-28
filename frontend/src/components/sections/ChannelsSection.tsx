@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { channelStatus, restartChannel, listProviders, listConnections, connectProvider, disconnectConnection, activateChannel, saveChannelRuntimeConfig, larkStatus, type ChannelProviderCatalog, type ChannelProvider } from "@/lib/channels";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { pickSectionTab } from "./section-tabs";
 import { errMsg } from "@/lib/http";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { RefreshCw, PlugZap, Unplug } from "lucide-react";
@@ -224,8 +225,8 @@ export function ChannelsSection() {
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
   const selectTab = (id: string) => {
-    const next = CHANNELS_TABS.find((item) => item.id === id);
-    if (next) setTab(next.id);
+    const next = pickSectionTab(CHANNELS_TABS, id);
+    if (next) setTab(next);
   };
 
   const retry = () => {

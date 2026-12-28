@@ -24,12 +24,11 @@
  *    answer.
  */
 
-import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Check, Download, Loader2, RefreshCw } from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle, Download, Loader2 } from "lucide-react";
 
 import { Btn } from "@/components/ui";
 import { errMsg } from "@/lib/http";
-import { type AsyncRead, settleRead } from "@/lib/use-async-read";
 import {
   fetchToolsSettings,
   installAvailability,
@@ -41,17 +40,15 @@ import {
 } from "@/lib/bot-tools-settings";
 import { installSkill as defaultInstallSkill } from "@/lib/skills";
 import {
-  SelectionToggleRow,
+  SelectionRows,
+  SelectionSaveBar,
   SettingsActionMessages,
   SettingsPanelError,
+  SettingsPanelHeader,
   SettingsPanelLoading,
   SettingsSearchInput,
+  useSettingsPanelResource,
 } from "./settings-panel-shared";
-
-type Phase =
-  | { kind: "loading" }
-  | { kind: "error"; reason: string }
-  | { kind: "ready"; settings: ToolsSettings };
 
 export interface ToolsSkillsPanelProps {
   /** Bot name, path-encoded by the client. */
@@ -75,7 +72,6 @@ export function ToolsSkillsPanel({
   availableSkills,
   onInstallSkill,
 }: ToolsSkillsPanelProps) {
-  const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [draftToolsets, setDraftToolsets] = useState<string[] | null>(null);
   const [draftSkills, setDraftSkills] = useState<string[] | null>(null);
   const [search, setSearch] = useState("");
@@ -83,32 +79,15 @@ export function ToolsSkillsPanel({
   const [hubSearch, setHubSearch] = useState("");
   const [installing, setInstalling] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-
-  const land = useCallback((read: AsyncRead<ToolsSettings>) => {
-    if (read.state === "ok") setPhase({ kind: "ready", settings: read.value });
-    else if (read.state === "error") setPhase({ kind: "error", reason: read.reason });
-  }, []);
-
-  // Action-driven re-read: the loading resets belong to the event that asks
-  // for them, not to the mount effect (whose initial state is already loading).
-  const reload = useCallback(async () => {
-    setPhase({ kind: "loading" });
-    setActionError(null);
-    setNotice(null);
-    setDraftToolsets(null);
-    setDraftSkills(null);
-    await settleRead(() => fetchToolsSettings(name), () => false, land);
-  }, [name, land]);
-
-  useEffect(() => {
-    let live = true;
-    void settleRead(() => fetchToolsSettings(name), () => !live, land);
-    return () => {
-      live = false;
-    };
-  }, [name, land]);
+  const { phase, setPhase, actionError, setActionError, notice, setNotice, reload } =
+    useSettingsPanelResource<ToolsSettings>({
+      name,
+      load: fetchToolsSettings,
+      resetDrafts: () => {
+        setDraftToolsets(null);
+        setDraftSkills(null);
+      },
+    });
 
   // The repo's install route exists (lib/skills.ts); a caller without one
   // passes null and gets the honest disabled state below.
@@ -197,18 +176,12 @@ export function ToolsSkillsPanel({
 
   return (
     <section className="space-y-4 rounded-xl border border-border/60 bg-card/40 p-4" data-panel="tools-skills">
-      <header className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tools &amp; skills</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            What this bot may use. The Gateway&apos;s stored selection is the only source of truth; a list it did not
-            report is not an empty one.
-          </p>
-        </div>
-        <Btn variant="ghost" onClick={() => void reload()} disabled={saving}>
-          <RefreshCw className="size-3" /> Refresh
-        </Btn>
-      </header>
+      <SettingsPanelHeader
+        title="Tools & skills"
+        description="What this bot may use. The Gateway's stored selection is the only source of truth; a list it did not report is not an empty one."
+        onRefresh={() => void reload()}
+        refreshDisabled={saving}
+      />
 
       <div className="flex gap-1.5" role="tablist" aria-label="Tools and skills views">
         <TabButton active={tab === "lists"} onClick={() => setTab("lists")}>
@@ -249,15 +222,7 @@ export function ToolsSkillsPanel({
             onToggle={(item, on) => edit(() => setDraftSkills(toggleSelection(selectedSkills, item, on)))}
           />
 
-          <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-3">
-            <Btn onClick={() => void save()} disabled={!dirty || saving}>
-              {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
-              {saving ? "Saving" : "Save changes"}
-            </Btn>
-            <span className="text-xs text-muted-foreground">
-              {dirty ? "Your changes replace the stored selection." : "No changes to save."}
-            </span>
-          </div>
+          <SelectionSaveBar dirty={dirty} saving={saving} onSave={() => void save()} />
 
           <p className="text-xs text-muted-foreground">
             Version {settings.version ?? "not reported"} Â· updated {settings.updated_at ?? "not reported"}
@@ -368,22 +333,15 @@ function NameList({
       ) : filtered.length === 0 ? (
         <p className="mt-1 text-xs italic text-muted-foreground">Nothing matches the search.</p>
       ) : (
-        <ul className="mt-1.5 space-y-1">
-          {filtered.map((item) => {
-            const checked = selected?.includes(item) ?? false;
-            return (
-              <SelectionToggleRow
-                key={item}
-                item={item}
-                reported={reported}
-                checked={checked}
-                disabled={disabled}
-                ariaLabel={`${checked ? "Disable" : "Enable"} ${item}`}
-                onToggle={(enabled) => onToggle(item, enabled)}
-              />
-            );
-          })}
-        </ul>
+        <SelectionRows
+          items={filtered}
+          reported={reported}
+          selected={selected}
+          disabled={disabled}
+          ariaLabel={(item, checked) => `${checked ? "Disable" : "Enable"} ${item}`}
+          onToggle={onToggle}
+          className="mt-1.5 space-y-1"
+        />
       )}
     </div>
   );

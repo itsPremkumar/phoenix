@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Loader2, RefreshCw, Save, Search } from "lucide-react";
+import { AlertTriangle, Check, Loader2, RefreshCw, Save, Search } from "lucide-react";
 
 import { Btn, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
@@ -9,6 +9,59 @@ import { type AsyncRead, settleRead } from "@/lib/use-async-read";
 import { reportedState } from "@/lib/bot-tools-settings";
 
 export type Phase = { kind: "loading" } | { kind: "error"; reason: string } | { kind: "ready" };
+
+export type SettingsResourcePhase<T> =
+  | { kind: "loading" }
+  | { kind: "error"; reason: string }
+  | { kind: "ready"; settings: T };
+
+/**
+ * Shared async load/reload state for per-bot settings panels that keep local
+ * draft state and use settleRead's stale-response guard.
+ */
+export function useSettingsPanelResource<T>({
+  name,
+  load,
+  resetDrafts,
+}: {
+  name: string;
+  load: (name: string) => Promise<T>;
+  resetDrafts: () => void;
+}) {
+  const [phase, setPhase] = useState<SettingsResourcePhase<T>>({ kind: "loading" });
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  const resetRef = useRef(resetDrafts);
+  resetRef.current = resetDrafts;
+
+  const land = useCallback((read: AsyncRead<T>) => {
+    if (read.state === "ok") setPhase({ kind: "ready", settings: read.value });
+    else if (read.state === "error") setPhase({ kind: "error", reason: read.reason });
+  }, []);
+
+  // Action-driven re-read: the loading resets belong to the event that asks
+  // for them, not to the mount effect (whose initial state is already loading).
+  const reload = useCallback(async () => {
+    setPhase({ kind: "loading" });
+    setActionError(null);
+    setNotice(null);
+    resetRef.current();
+    await settleRead(() => loadRef.current(name), () => false, land);
+  }, [name, land]);
+
+  useEffect(() => {
+    let live = true;
+    void settleRead(() => loadRef.current(name), () => !live, land);
+    return () => {
+      live = false;
+    };
+  }, [name, land]);
+
+  return { phase, setPhase, actionError, setActionError, notice, setNotice, reload };
+}
 
 type BotSettingsDraftOptions<TSettings, TDraft, TPayload> = {
   name: string;
@@ -352,5 +405,88 @@ export function SelectionToggleRow({
         {state}
       </span>
     </li>
+  );
+}
+
+export function SettingsPanelHeader({
+  title,
+  description,
+  onRefresh,
+  refreshDisabled,
+}: {
+  title: string;
+  description: string;
+  onRefresh: () => void;
+  refreshDisabled?: boolean;
+}) {
+  return (
+    <header className="flex flex-wrap items-start justify-between gap-2">
+      <div>
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h2>
+        <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
+      </div>
+      <Btn variant="ghost" onClick={onRefresh} disabled={refreshDisabled}>
+        <RefreshCw className="size-3" /> Refresh
+      </Btn>
+    </header>
+  );
+}
+
+export function SelectionSaveBar({
+  dirty,
+  saving,
+  onSave,
+}: {
+  dirty: boolean;
+  saving: boolean;
+  onSave: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-3">
+      <Btn onClick={onSave} disabled={!dirty || saving}>
+        {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+        {saving ? "Saving" : "Save changes"}
+      </Btn>
+      <span className="text-xs text-muted-foreground">
+        {dirty ? "Your changes replace the stored selection." : "No changes to save."}
+      </span>
+    </div>
+  );
+}
+
+export function SelectionRows({
+  items,
+  reported,
+  selected,
+  disabled,
+  ariaLabel,
+  onToggle,
+  className,
+}: {
+  items: string[];
+  reported: readonly string[] | null;
+  selected: string[] | null;
+  disabled: boolean;
+  ariaLabel: (item: string, checked: boolean) => string;
+  onToggle: (item: string, enabled: boolean) => void;
+  className?: string;
+}) {
+  return (
+    <ul className={className ?? "space-y-1"}>
+      {items.map((item) => {
+        const checked = selected?.includes(item) ?? false;
+        return (
+          <SelectionToggleRow
+            key={item}
+            item={item}
+            reported={reported}
+            checked={checked}
+            disabled={disabled}
+            ariaLabel={ariaLabel(item, checked)}
+            onToggle={(enabled) => onToggle(item, enabled)}
+          />
+        );
+      })}
+    </ul>
   );
 }

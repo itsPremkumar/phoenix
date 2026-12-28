@@ -1,11 +1,11 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import type React from "react";
 import { useCallback, useEffect, useId, useState } from "react";
 import { listAgents, createAgent, updateAgent, deleteAgent, fetchUserProfile, saveUserProfile, type CustomAgent } from "@/lib/agents";
 import { EmptyState, ErrorBox, Notice, Btn, Field, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary, pageTabIds } from "@/components/patterns";
+import { pickSectionTab, SectionTabPanel } from "./section-tabs";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { isAgentsApiDisabled, serverReason, AGENTS_API_DISABLED_VIEW } from "@/lib/server-reasons";
 import { Plus, Trash2, RefreshCw } from "lucide-react";
@@ -21,22 +21,6 @@ const AGENTS_TABS: ReadonlyArray<{ id: AgentsTab; label: string }> = [
   { id: "about", label: "About you" },
 ];
 
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * Inactive panels are hidden, not unmounted: a half-written agent form and an
- * unsaved profile edit survive a look at the other tab. The strip and its
- * panels share one id base through `pageTabIds`, so each tab controls a panel
- * that actually exists and each panel is named by its tab.
- */
-function AgentsTabPanel(props: { id: AgentsTab; active: boolean; baseId: string; children: React.ReactNode }) {
-  const ids = pageTabIds(props.baseId, props.id);
-  return (
-    <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} hidden={!props.active} className="space-y-4">
-      {props.children}
-    </div>
-  );
-}
 
 export function AgentsSection(props: { enabled: boolean | null }) {
   const [agents, setAgents] = useState<CustomAgent[]>([]);
@@ -121,8 +105,8 @@ export function AgentsSection(props: { enabled: boolean | null }) {
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
   const selectTab = (id: string) => {
-    const next = AGENTS_TABS.find((item) => item.id === id);
-    if (next) setTab(next.id);
+    const next = pickSectionTab(AGENTS_TABS, id);
+    if (next) setTab(next);
   };
 
   if (!props.enabled || disabledByConfig) {
@@ -203,7 +187,7 @@ export function AgentsSection(props: { enabled: boolean | null }) {
         {error && <ErrorBox message={error} onRetry={() => void load()} />}
         {notice && <Notice message={notice} />}
 
-        <AgentsTabPanel id="agents" active={tab === "agents"} baseId={tabsBaseId}>
+        <SectionTabPanel id="agents" active={tab === "agents"} baseId={tabsBaseId}>
           {showForm && (
             <SettingsCard
               title="New agent"
@@ -249,9 +233,9 @@ export function AgentsSection(props: { enabled: boolean | null }) {
               </StateBoundary>
             </div>
           </SettingsCard>
-        </AgentsTabPanel>
+        </SectionTabPanel>
 
-        <AgentsTabPanel id="about" active={tab === "about"} baseId={tabsBaseId}>
+        <SectionTabPanel id="about" active={tab === "about"} baseId={tabsBaseId}>
           <SettingsCard
             title="About you (USER.md)"
             description="One profile injected into every custom agent — background, preferences, how to address you."
@@ -270,7 +254,7 @@ export function AgentsSection(props: { enabled: boolean | null }) {
               </StateBoundary>
             </div>
           </SettingsCard>
-        </AgentsTabPanel>
+        </SectionTabPanel>
       </div>
     </div>
   );

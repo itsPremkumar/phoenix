@@ -1,6 +1,5 @@
 "use client";
 
-import type React from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { listThreadRuns, cancelRun, formatTokenCount, type RunInfo } from "@/lib/runs";
 import {
@@ -12,6 +11,7 @@ import {
 } from "@/lib/runs-inspector";
 import { EmptyState, Badge, Btn, SkeletonList } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary, pageTabIds } from "@/components/patterns";
+import { pickSectionTab, SectionTabPanel } from "./section-tabs";
 import { errMsg } from "@/lib/http";
 import { absoluteStamp } from "@/lib/time";
 import { AlertTriangle, Ban, Check, RefreshCw, FileDiff, MessagesSquare, Cpu } from "lucide-react";
@@ -142,27 +142,6 @@ const RUNS_TABS: ReadonlyArray<{ id: RunsTab; label: string }> = [
   { id: "inspector", label: "Inspector" },
 ];
 
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * The strip and its panels share one id base through `pageTabIds`, so each tab
- * controls a panel that actually exists and each panel is named by its tab.
- * Inactive panels are hidden, not unmounted: the embedded inspector's reads and
- * its half-read state survive a look at another tab.
- */
-function RunsTabPanel(props: {
-  id: RunsTab;
-  active: boolean;
-  baseId: string;
-  children: React.ReactNode;
-}) {
-  const ids = pageTabIds(props.baseId, props.id);
-  return (
-    <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} hidden={!props.active} className="space-y-4">
-      {props.children}
-    </div>
-  );
-}
 
 /** One run list, shared by the history and active tabs. */
 function RunCardList(props: {
@@ -446,8 +425,8 @@ export function RunsSection(props: { threadId: string | null }) {
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
   const selectTab = (id: string) => {
-    const next = RUNS_TABS.find((item) => item.id === id);
-    if (next) setTab(next.id);
+    const next = pickSectionTab(RUNS_TABS, id);
+    if (next) setTab(next);
   };
 
   return (
@@ -500,7 +479,7 @@ export function RunsSection(props: { threadId: string | null }) {
         ) : (
           <>
             {/* ── The full list ─────────────────────────────────────────── */}
-            <RunsTabPanel id="history" active={tab === "history"} baseId={tabsBaseId}>
+            <SectionTabPanel id="history" active={tab === "history"} baseId={tabsBaseId}>
               <SettingsCard
                 title="Run history"
                 description="Pick one to see its measured tokens and cost, replay it step by step (including an errors-only view), and the files it changed — or stop a run that is still going."
@@ -529,10 +508,10 @@ export function RunsSection(props: { threadId: string | null }) {
                   </StateBoundary>
                 </div>
               </SettingsCard>
-            </RunsTabPanel>
+            </SectionTabPanel>
 
             {/* ── The runs still going ──────────────────────────────────── */}
-            <RunsTabPanel id="active" active={tab === "active"} baseId={tabsBaseId}>
+            <SectionTabPanel id="active" active={tab === "active"} baseId={tabsBaseId}>
               <SettingsCard
                 title="Active runs"
                 description="Runs the Gateway still reports as running or pending. Stopping one sends the same request as the history list; its status changes only on a re-read."
@@ -561,10 +540,10 @@ export function RunsSection(props: { threadId: string | null }) {
                   </StateBoundary>
                 </div>
               </SettingsCard>
-            </RunsTabPanel>
+            </SectionTabPanel>
 
             {/* ── One run's story ───────────────────────────────────────── */}
-            <RunsTabPanel id="inspector" active={tab === "inspector"} baseId={tabsBaseId}>
+            <SectionTabPanel id="inspector" active={tab === "inspector"} baseId={tabsBaseId}>
               {!selected ? (
                 <EmptyState title="Select a run" hint="Click any run in Run history or Active runs to inspect it." />
               ) : (
@@ -588,7 +567,7 @@ export function RunsSection(props: { threadId: string | null }) {
                   <RunReplayControls threadId={props.threadId} runId={selected.run_id} />
                 </>
               )}
-            </RunsTabPanel>
+            </SectionTabPanel>
           </>
         )}
       </div>

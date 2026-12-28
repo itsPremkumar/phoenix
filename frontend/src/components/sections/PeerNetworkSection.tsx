@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { Badge, Btn, EmptyState, ErrorBox, Field, Notice, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { pickSectionTab } from "./section-tabs";
 import { followVisibility } from "@/lib/visibility";
 import {
   createPeerConversation,
@@ -388,8 +389,8 @@ export function PeerNetworkSection() {
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
   const selectTab = (id: string) => {
-    const next = PEER_TABS.find((item) => item.id === id);
-    if (next) setTab(next.id);
+    const next = pickSectionTab(PEER_TABS, id);
+    if (next) setTab(next);
   };
 
   return (
