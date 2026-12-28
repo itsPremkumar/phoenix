@@ -107,11 +107,7 @@ impl Environment for LocalEnvironment {
     }
 
     fn run(&self, request: &ExecRequest) -> Result<ExecOutcome, EnvironmentError> {
-        if request.program.trim().is_empty() {
-            return Err(EnvironmentError::Refused(
-                "the program must not be empty".into(),
-            ));
-        }
+        validate_program(request)?;
         let mut command = std::process::Command::new(&request.program);
         command.args(&request.args);
         if let Some(cwd) = &request.cwd {
@@ -125,21 +121,13 @@ impl Environment for LocalEnvironment {
         let output = command
             .output()
             .map_err(|error| EnvironmentError::Failed(error.to_string()))?;
-        let mut text = String::from_utf8_lossy(&output.stdout).to_string();
-        if !output.stderr.is_empty() {
-            text.push_str(&String::from_utf8_lossy(&output.stderr));
-        }
-        let truncated = text.len() > request.max_output_bytes;
-        if truncated {
-            text.truncate(request.max_output_bytes);
-        }
-        Ok(ExecOutcome {
-            session_id: String::new(),
-            output: text,
-            running: false,
-            exit_code: output.status.code(),
-            truncated,
-        })
+        let text = collect_command_output(&output);
+        Ok(build_exec_outcome(
+            String::new(),
+            text,
+            output.status.code(),
+            request.max_output_bytes,
+        ))
     }
 
     fn write_stdin(&self, session: &str, _data: &str) -> Result<String, EnvironmentError> {
@@ -257,37 +245,26 @@ impl Environment for DockerEnvironment {
     }
 
     fn run(&self, request: &ExecRequest) -> Result<ExecOutcome, EnvironmentError> {
-        if request.program.trim().is_empty() {
-            return Err(EnvironmentError::Refused(
-                "the program must not be empty".into(),
-            ));
-        }
+        validate_program(request)?;
         if !self.runtime_available() {
             return Err(EnvironmentError::Unavailable(self.id.clone()));
         }
-        let _ = run_runtime(
+        if run_runtime(
             &self.runtime,
             &self.create_arguments(),
             Duration::from_secs(30),
-        );
-        let output = run_runtime(
+        )
+        .is_err()
+        {
+            // Container may already exist; exec below reports any real failure.
+        }
+        execute_runtime_request(
+            &self.id,
             &self.runtime,
             &self.exec_arguments(request),
-            Duration::from_secs(request.yield_time_ms.max(1) / 1000 + 1),
+            request,
+            self.container.clone(),
         )
-        .map_err(|error| EnvironmentError::Failed(error.to_string()))?;
-        let mut text = output.0;
-        let truncated = text.len() > request.max_output_bytes;
-        if truncated {
-            text.truncate(request.max_output_bytes);
-        }
-        Ok(ExecOutcome {
-            session_id: self.container.clone(),
-            output: text,
-            running: false,
-            exit_code: output.1,
-            truncated,
-        })
     }
 
     fn write_stdin(&self, session: &str, _data: &str) -> Result<String, EnvironmentError> {
@@ -429,36 +406,17 @@ impl Environment for SshEnvironment {
     }
 
     fn run(&self, request: &ExecRequest) -> Result<ExecOutcome, EnvironmentError> {
-        if request.program.trim().is_empty() {
-            return Err(EnvironmentError::Refused(
-                "the program must not be empty".into(),
-            ));
-        }
-        if !self.is_available() {
-            return Err(EnvironmentError::Unavailable(self.id.clone()));
-        }
         let mut request = request.clone();
         if request.cwd.is_none() {
             request.cwd = Some(self.working_dir.clone());
         }
-        let output = run_runtime(
+        execute_runtime_request(
+            &self.id,
             &self.ssh_program,
             &self.arguments(&request),
-            Duration::from_secs(request.yield_time_ms.max(1) / 1000 + 1),
+            &request,
+            String::new(),
         )
-        .map_err(EnvironmentError::Failed)?;
-        let mut text = output.0;
-        let truncated = text.len() > request.max_output_bytes;
-        if truncated {
-            text.truncate(request.max_output_bytes);
-        }
-        Ok(ExecOutcome {
-            session_id: String::new(),
-            output: text,
-            running: false,
-            exit_code: output.1,
-            truncated,
-        })
     }
 
     fn write_stdin(&self, session: &str, _data: &str) -> Result<String, EnvironmentError> {
@@ -555,32 +513,13 @@ impl Environment for SingularityEnvironment {
     }
 
     fn run(&self, request: &ExecRequest) -> Result<ExecOutcome, EnvironmentError> {
-        if request.program.trim().is_empty() {
-            return Err(EnvironmentError::Refused(
-                "the program must not be empty".into(),
-            ));
-        }
-        if !self.runtime_available() {
-            return Err(EnvironmentError::Unavailable(self.id.clone()));
-        }
-        let output = run_runtime(
+        execute_runtime_request(
+            &self.id,
             &self.runtime,
             &self.exec_arguments(request),
-            Duration::from_secs(request.yield_time_ms.max(1) / 1000 + 1),
+            request,
+            String::new(),
         )
-        .map_err(EnvironmentError::Failed)?;
-        let mut text = output.0;
-        let truncated = text.len() > request.max_output_bytes;
-        if truncated {
-            text.truncate(request.max_output_bytes);
-        }
-        Ok(ExecOutcome {
-            session_id: String::new(),
-            output: text,
-            running: false,
-            exit_code: output.1,
-            truncated,
-        })
     }
 
     fn write_stdin(&self, session: &str, _data: &str) -> Result<String, EnvironmentError> {
@@ -759,6 +698,65 @@ fn which(program: &str) -> Option<PathBuf> {
     None
 }
 
+fn validate_program(request: &ExecRequest) -> Result<(), EnvironmentError> {
+    if request.program.trim().is_empty() {
+        return Err(EnvironmentError::Refused(
+            "the program must not be empty".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn collect_command_output(output: &std::process::Output) -> String {
+    let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+    if !output.stderr.is_empty() {
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+    }
+    text
+}
+
+fn build_exec_outcome(
+    session_id: String,
+    mut output: String,
+    exit_code: Option<i32>,
+    max_output_bytes: usize,
+) -> ExecOutcome {
+    let truncated = output.len() > max_output_bytes;
+    if truncated {
+        output.truncate(max_output_bytes);
+    }
+    ExecOutcome {
+        session_id,
+        output,
+        running: false,
+        exit_code,
+        truncated,
+    }
+}
+
+fn execute_runtime_request(
+    env_id: &str,
+    runtime: &str,
+    args: &[String],
+    request: &ExecRequest,
+    session_id: String,
+) -> Result<ExecOutcome, EnvironmentError> {
+    validate_program(request)?;
+    if which(runtime).is_none() {
+        return Err(EnvironmentError::Unavailable(env_id.to_string()));
+    }
+    let timeout =
+        Duration::from_millis(request.yield_time_ms.max(1)).saturating_add(Duration::from_secs(1));
+    let (text, exit_code) =
+        run_runtime(runtime, args, timeout).map_err(EnvironmentError::Failed)?;
+    Ok(build_exec_outcome(
+        session_id,
+        text,
+        exit_code,
+        request.max_output_bytes,
+    ))
+}
+
 fn run_runtime(
     runtime: &str,
     args: &[String],
@@ -768,10 +766,7 @@ fn run_runtime(
     let mut command = std::process::Command::new(program);
     command.args(args);
     let output = command.output().map_err(|error| error.to_string())?;
-    let mut text = String::from_utf8_lossy(&output.stdout).to_string();
-    if !output.stderr.is_empty() {
-        text.push_str(&String::from_utf8_lossy(&output.stderr));
-    }
+    let text = collect_command_output(&output);
     let _ = timeout;
     Ok((text, output.status.code()))
 }

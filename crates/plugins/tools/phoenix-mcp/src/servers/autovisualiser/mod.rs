@@ -76,6 +76,41 @@ fn validation_err(msg: impl Into<String>) -> ErrorData {
     ErrorData::new(ErrorCode::INVALID_PARAMS, msg.into(), None)
 }
 
+fn json_array_len(data: &Value, key: &str) -> usize {
+    data.get(key).and_then(Value::as_array).map_or(0, Vec::len)
+}
+
+fn json_str_or<'a>(data: &'a Value, key: &str, default: &'a str) -> &'a str {
+    data.get(key).and_then(Value::as_str).unwrap_or(default)
+}
+
+fn render_template(template: &str, replacements: &[(&str, &str)]) -> String {
+    const BASE_CSS: &str =
+        include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
+    const BRIDGE_JS: &str =
+        include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
+
+    let mut html = template.to_string();
+    for (placeholder, content) in replacements {
+        html = html.replace(placeholder, content);
+    }
+    html.replace("{{MCP_APP_BASE_CSS}}", BASE_CSS)
+        .replace("{{MCP_APP_BRIDGE}}", BRIDGE_JS)
+}
+
+fn serialize_ui_result<T: Serialize>(
+    value: T,
+    uri: &str,
+    fallback: impl FnOnce(&Value) -> Result<String, ErrorData>,
+) -> Result<CallToolResult, ErrorData> {
+    let data = serde_json::to_value(value)
+        .map_err(|e| validation_err(format!("Invalid parameters: {e}")))?;
+    let text_fallback = fallback(&data)?;
+    let mut result = CallToolResult::structured(data);
+    result.content = vec![ContentBlock::text(text_fallback)];
+    Ok(result.with_meta(Some(ui_resource_meta(uri))))
+}
+
 fn lenient_data<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -605,132 +640,77 @@ impl AutoVisualiserRouter {
     }
 
     fn get_template_html(&self, uri: &str) -> Result<String, ErrorData> {
+        const CHART_MIN: &str =
+            include_str!("../../../../../../../assets/visualiser/assets/chart.min.js");
+        const D3_MIN: &str =
+            include_str!("../../../../../../../assets/visualiser/assets/d3.min.js");
+
         match uri {
-            "ui://autovisualiser/chart" => {
-                const TEMPLATE: &str =
-                    include_str!("../../../../../../../assets/visualiser/chart_template.html");
-                const CHART_MIN: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/chart.min.js");
-                const BASE_CSS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
-                const BRIDGE_JS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
-                Ok(TEMPLATE
-                    .replace("{{CHART_MIN}}", CHART_MIN)
-                    .replace("{{MCP_APP_BASE_CSS}}", BASE_CSS)
-                    .replace("{{MCP_APP_BRIDGE}}", BRIDGE_JS))
-            }
-            "ui://autovisualiser/sankey" => {
-                const TEMPLATE: &str =
-                    include_str!("../../../../../../../assets/visualiser/sankey_template.html");
-                const D3_MIN: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/d3.min.js");
-                const D3_SANKEY: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/d3.sankey.min.js");
-                const BASE_CSS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
-                const BRIDGE_JS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
-                Ok(TEMPLATE
-                    .replace("{{D3_MIN}}", D3_MIN)
-                    .replace("{{D3_SANKY}}", D3_SANKEY)
-                    .replace("{{MCP_APP_BASE_CSS}}", BASE_CSS)
-                    .replace("{{MCP_APP_BRIDGE}}", BRIDGE_JS))
-            }
-            "ui://autovisualiser/radar" => {
-                const TEMPLATE: &str =
-                    include_str!("../../../../../../../assets/visualiser/radar_template.html");
-                const CHART_MIN: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/chart.min.js");
-                const BASE_CSS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
-                const BRIDGE_JS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
-                Ok(TEMPLATE
-                    .replace("{{CHART_MIN}}", CHART_MIN)
-                    .replace("{{MCP_APP_BASE_CSS}}", BASE_CSS)
-                    .replace("{{MCP_APP_BRIDGE}}", BRIDGE_JS))
-            }
-            "ui://autovisualiser/donut" => {
-                const TEMPLATE: &str =
-                    include_str!("../../../../../../../assets/visualiser/donut_template.html");
-                const CHART_MIN: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/chart.min.js");
-                const BASE_CSS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
-                const BRIDGE_JS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
-                Ok(TEMPLATE
-                    .replace("{{CHART_MIN}}", CHART_MIN)
-                    .replace("{{MCP_APP_BASE_CSS}}", BASE_CSS)
-                    .replace("{{MCP_APP_BRIDGE}}", BRIDGE_JS))
-            }
-            "ui://autovisualiser/treemap" => {
-                const TEMPLATE: &str =
-                    include_str!("../../../../../../../assets/visualiser/treemap_template.html");
-                const D3_MIN: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/d3.min.js");
-                const BASE_CSS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
-                const BRIDGE_JS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
-                Ok(TEMPLATE
-                    .replace("{{D3_MIN}}", D3_MIN)
-                    .replace("{{MCP_APP_BASE_CSS}}", BASE_CSS)
-                    .replace("{{MCP_APP_BRIDGE}}", BRIDGE_JS))
-            }
-            "ui://autovisualiser/chord" => {
-                const TEMPLATE: &str =
-                    include_str!("../../../../../../../assets/visualiser/chord_template.html");
-                const D3_MIN: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/d3.min.js");
-                const BASE_CSS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
-                const BRIDGE_JS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
-                Ok(TEMPLATE
-                    .replace("{{D3_MIN}}", D3_MIN)
-                    .replace("{{MCP_APP_BASE_CSS}}", BASE_CSS)
-                    .replace("{{MCP_APP_BRIDGE}}", BRIDGE_JS))
-            }
-            "ui://autovisualiser/map" => {
-                const TEMPLATE: &str =
-                    include_str!("../../../../../../../assets/visualiser/map_template.html");
-                const LEAFLET_JS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/leaflet.min.js");
-                const LEAFLET_CSS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/leaflet.min.css");
-                const MARKERCLUSTER_JS: &str = include_str!(
-                    "../../../../../../../assets/visualiser/assets/leaflet.markercluster.min.js"
-                );
-                const BASE_CSS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
-                const BRIDGE_JS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
-                Ok(TEMPLATE
-                    .replace("{{LEAFLET_JS}}", LEAFLET_JS)
-                    .replace("{{LEAFLET_CSS}}", LEAFLET_CSS)
-                    .replace("{{MARKERCLUSTER_JS}}", MARKERCLUSTER_JS)
-                    .replace("{{MCP_APP_BASE_CSS}}", BASE_CSS)
-                    .replace("{{MCP_APP_BRIDGE}}", BRIDGE_JS))
-            }
-            "ui://autovisualiser/mermaid" => {
-                const TEMPLATE: &str =
-                    include_str!("../../../../../../../assets/visualiser/mermaid_template.html");
-                const MERMAID_MIN: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mermaid.min.js");
-                const BASE_CSS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
-                const BRIDGE_JS: &str =
-                    include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
-                Ok(TEMPLATE
-                    .replace("{{MERMAID_MIN}}", MERMAID_MIN)
-                    .replace("{{MCP_APP_BASE_CSS}}", BASE_CSS)
-                    .replace("{{MCP_APP_BRIDGE}}", BRIDGE_JS))
-            }
+            "ui://autovisualiser/chart" => Ok(render_template(
+                include_str!("../../../../../../../assets/visualiser/chart_template.html"),
+                &[("{{CHART_MIN}}", CHART_MIN)],
+            )),
+            "ui://autovisualiser/sankey" => Ok(render_template(
+                include_str!("../../../../../../../assets/visualiser/sankey_template.html"),
+                &[
+                    ("{{D3_MIN}}", D3_MIN),
+                    (
+                        "{{D3_SANKY}}",
+                        include_str!(
+                            "../../../../../../../assets/visualiser/assets/d3.sankey.min.js"
+                        ),
+                    ),
+                ],
+            )),
+            "ui://autovisualiser/radar" => Ok(render_template(
+                include_str!("../../../../../../../assets/visualiser/radar_template.html"),
+                &[("{{CHART_MIN}}", CHART_MIN)],
+            )),
+            "ui://autovisualiser/donut" => Ok(render_template(
+                include_str!("../../../../../../../assets/visualiser/donut_template.html"),
+                &[("{{CHART_MIN}}", CHART_MIN)],
+            )),
+            "ui://autovisualiser/treemap" => Ok(render_template(
+                include_str!("../../../../../../../assets/visualiser/treemap_template.html"),
+                &[("{{D3_MIN}}", D3_MIN)],
+            )),
+            "ui://autovisualiser/chord" => Ok(render_template(
+                include_str!("../../../../../../../assets/visualiser/chord_template.html"),
+                &[("{{D3_MIN}}", D3_MIN)],
+            )),
+            "ui://autovisualiser/map" => Ok(render_template(
+                include_str!("../../../../../../../assets/visualiser/map_template.html"),
+                &[
+                    (
+                        "{{LEAFLET_JS}}",
+                        include_str!(
+                            "../../../../../../../assets/visualiser/assets/leaflet.min.js"
+                        ),
+                    ),
+                    (
+                        "{{LEAFLET_CSS}}",
+                        include_str!(
+                            "../../../../../../../assets/visualiser/assets/leaflet.min.css"
+                        ),
+                    ),
+                    (
+                        "{{MARKERCLUSTER_JS}}",
+                        include_str!(
+                            "../../../../../../../assets/visualiser/assets/leaflet.markercluster.min.js"
+                        ),
+                    ),
+                ],
+            )),
+            "ui://autovisualiser/mermaid" => Ok(render_template(
+                include_str!("../../../../../../../assets/visualiser/mermaid_template.html"),
+                &[(
+                    "{{MERMAID_MIN}}",
+                    include_str!("../../../../../../../assets/visualiser/assets/mermaid.min.js"),
+                )],
+            )),
             _ => Err(ErrorData::new(
                 ErrorCode::INVALID_REQUEST,
-                format!("Unknown resource URI: {}", uri),
+                format!("Unknown resource URI: {uri}"),
                 None,
             )),
         }
@@ -766,29 +746,13 @@ Example:
     ) -> Result<CallToolResult, ErrorData> {
         let inner = params.0;
         inner.data.validate()?;
-        let data = serde_json::to_value(inner.data)
-            .map_err(|e| validation_err(format!("Invalid parameters: {e}")))?;
-
-        let node_count = data
-            .get("nodes")
-            .and_then(|v| v.as_array())
-            .map(|a| a.len())
-            .unwrap_or(0);
-        let link_count = data
-            .get("links")
-            .and_then(|v| v.as_array())
-            .map(|a| a.len())
-            .unwrap_or(0);
-        let text_fallback = format!(
-            "sankey diagram: {} node(s), {} link(s)",
-            node_count, link_count
-        );
-
-        let mut result = CallToolResult::structured(data);
-        result.content = vec![ContentBlock::text(text_fallback)];
-        result = result.with_meta(Some(ui_resource_meta("ui://autovisualiser/sankey")));
-
-        Ok(result)
+        serialize_ui_result(inner.data, "ui://autovisualiser/sankey", |data| {
+            Ok(format!(
+                "sankey diagram: {} node(s), {} link(s)",
+                json_array_len(data, "nodes"),
+                json_array_len(data, "links")
+            ))
+        })
     }
 
     #[tool(
@@ -821,29 +785,13 @@ Example:
     ) -> Result<CallToolResult, ErrorData> {
         let inner = params.0;
         inner.data.validate()?;
-        let data = serde_json::to_value(inner.data)
-            .map_err(|e| validation_err(format!("Invalid parameters: {e}")))?;
-
-        let label_count = data
-            .get("labels")
-            .and_then(|v| v.as_array())
-            .map(|a| a.len())
-            .unwrap_or(0);
-        let dataset_count = data
-            .get("datasets")
-            .and_then(|v| v.as_array())
-            .map(|a| a.len())
-            .unwrap_or(0);
-        let text_fallback = format!(
-            "radar chart: {} dimension(s), {} dataset(s)",
-            label_count, dataset_count
-        );
-
-        let mut result = CallToolResult::structured(data);
-        result.content = vec![ContentBlock::text(text_fallback)];
-        result = result.with_meta(Some(ui_resource_meta("ui://autovisualiser/radar")));
-
-        Ok(result)
+        serialize_ui_result(inner.data, "ui://autovisualiser/radar", |data| {
+            Ok(format!(
+                "radar chart: {} dimension(s), {} dataset(s)",
+                json_array_len(data, "labels"),
+                json_array_len(data, "datasets")
+            ))
+        })
     }
 
     #[tool(
@@ -891,31 +839,19 @@ Example multiple charts (array of chart objects):
     ) -> Result<CallToolResult, ErrorData> {
         let inner = params.0;
         validate_donut_charts(&inner.data)?;
-        let data = serde_json::to_value(inner.data)
-            .map_err(|e| validation_err(format!("Invalid parameters: {e}")))?;
-
-        let charts = data.as_array().ok_or_else(|| {
-            ErrorData::new(
-                ErrorCode::INVALID_PARAMS,
-                "The 'data' parameter must be an array.".to_string(),
-                None,
-            )
-        })?;
-        let text_fallback = if charts.len() == 1 {
-            let title = charts[0]
-                .get("title")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Untitled");
-            format!("donut/pie chart: \"{}\"", title)
-        } else {
-            format!("donut/pie chart: {} chart(s)", charts.len())
-        };
-
-        let mut result = CallToolResult::structured(data);
-        result.content = vec![ContentBlock::text(text_fallback)];
-        result = result.with_meta(Some(ui_resource_meta("ui://autovisualiser/donut")));
-
-        Ok(result)
+        serialize_ui_result(inner.data, "ui://autovisualiser/donut", |data| {
+            let charts = data
+                .as_array()
+                .ok_or_else(|| validation_err("The 'data' parameter must be an array."))?;
+            let text = match charts.as_slice() {
+                [single] => {
+                    let title = json_str_or(single, "title", "Untitled");
+                    format!("donut/pie chart: \"{title}\"")
+                }
+                _ => format!("donut/pie chart: {} chart(s)", charts.len()),
+            };
+            Ok(text)
+        })
     }
 
     #[tool(
@@ -950,25 +886,13 @@ Example:
     ) -> Result<CallToolResult, ErrorData> {
         let inner = params.0;
         inner.data.validate()?;
-        let data = serde_json::to_value(inner.data)
-            .map_err(|e| validation_err(format!("Invalid parameters: {e}")))?;
-
-        let root_name = data.get("name").and_then(|v| v.as_str()).unwrap_or("Root");
-        let child_count = data
-            .get("children")
-            .and_then(|v| v.as_array())
-            .map(|a| a.len())
-            .unwrap_or(0);
-        let text_fallback = format!(
-            "treemap: \"{}\" with {} top-level children",
-            root_name, child_count
-        );
-
-        let mut result = CallToolResult::structured(data);
-        result.content = vec![ContentBlock::text(text_fallback)];
-        result = result.with_meta(Some(ui_resource_meta("ui://autovisualiser/treemap")));
-
-        Ok(result)
+        serialize_ui_result(inner.data, "ui://autovisualiser/treemap", |data| {
+            Ok(format!(
+                "treemap: \"{}\" with {} top-level children",
+                json_str_or(data, "name", "Root"),
+                json_array_len(data, "children")
+            ))
+        })
     }
 
     #[tool(
@@ -997,21 +921,12 @@ Example:
     ) -> Result<CallToolResult, ErrorData> {
         let inner = params.0;
         inner.data.validate()?;
-        let data = serde_json::to_value(inner.data)
-            .map_err(|e| validation_err(format!("Invalid parameters: {e}")))?;
-
-        let entity_count = data
-            .get("labels")
-            .and_then(|v| v.as_array())
-            .map(|a| a.len())
-            .unwrap_or(0);
-        let text_fallback = format!("chord diagram: {} entities", entity_count);
-
-        let mut result = CallToolResult::structured(data);
-        result.content = vec![ContentBlock::text(text_fallback)];
-        result = result.with_meta(Some(ui_resource_meta("ui://autovisualiser/chord")));
-
-        Ok(result)
+        serialize_ui_result(inner.data, "ui://autovisualiser/chord", |data| {
+            Ok(format!(
+                "chord diagram: {} entities",
+                json_array_len(data, "labels")
+            ))
+        })
     }
 
     #[tool(
@@ -1054,25 +969,13 @@ Example:
     ) -> Result<CallToolResult, ErrorData> {
         let inner = params.0;
         inner.data.validate()?;
-        let data = serde_json::to_value(inner.data)
-            .map_err(|e| validation_err(format!("Invalid parameters: {e}")))?;
-
-        let title = data
-            .get("title")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Interactive Map");
-        let marker_count = data
-            .get("markers")
-            .and_then(|v| v.as_array())
-            .map(|a| a.len())
-            .unwrap_or(0);
-        let text_fallback = format!("map: \"{}\" with {} marker(s)", title, marker_count);
-
-        let mut result = CallToolResult::structured(data);
-        result.content = vec![ContentBlock::text(text_fallback)];
-        result = result.with_meta(Some(ui_resource_meta("ui://autovisualiser/map")));
-
-        Ok(result)
+        serialize_ui_result(inner.data, "ui://autovisualiser/map", |data| {
+            Ok(format!(
+                "map: \"{}\" with {} marker(s)",
+                json_str_or(data, "title", "Interactive Map"),
+                json_array_len(data, "markers")
+            ))
+        })
     }
 
     #[tool(
@@ -1094,24 +997,17 @@ graph TD;
         &self,
         params: Parameters<RenderMermaidParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let mermaid_code = &params.0.mermaid_code;
-
-        let first_line = mermaid_code.lines().next().unwrap_or("diagram").trim();
-        let text_fallback = format!("mermaid diagram: {}", first_line);
-
-        let data = serde_json::to_value(&params.0).map_err(|e| {
-            ErrorData::new(
-                ErrorCode::INVALID_PARAMS,
-                format!("Invalid parameters: {}", e),
-                None,
-            )
-        })?;
-
-        let mut result = CallToolResult::structured(data);
-        result.content = vec![ContentBlock::text(text_fallback)];
-        result = result.with_meta(Some(ui_resource_meta("ui://autovisualiser/mermaid")));
-
-        Ok(result)
+        let first_line = params
+            .0
+            .mermaid_code
+            .lines()
+            .next()
+            .unwrap_or("diagram")
+            .trim()
+            .to_string();
+        serialize_ui_result(&params.0, "ui://autovisualiser/mermaid", |_| {
+            Ok(format!("mermaid diagram: {first_line}"))
+        })
     }
 
     #[tool(
@@ -1138,29 +1034,14 @@ Example:
     ) -> Result<CallToolResult, ErrorData> {
         let inner = params.0;
         inner.data.validate()?;
-        let data = serde_json::to_value(inner.data)
-            .map_err(|e| validation_err(format!("Invalid parameters: {e}")))?;
-
-        let chart_type = data.get("type").and_then(|v| v.as_str()).unwrap_or("chart");
-        let title = data
-            .get("title")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Untitled");
-        let dataset_count = data
-            .get("datasets")
-            .and_then(|v| v.as_array())
-            .map(|a| a.len())
-            .unwrap_or(0);
-        let text_fallback = format!(
-            "{} chart: \"{}\" with {} dataset(s)",
-            chart_type, title, dataset_count
-        );
-
-        let mut result = CallToolResult::structured(data);
-        result.content = vec![ContentBlock::text(text_fallback)];
-        result = result.with_meta(Some(ui_resource_meta("ui://autovisualiser/chart")));
-
-        Ok(result)
+        serialize_ui_result(inner.data, "ui://autovisualiser/chart", |data| {
+            Ok(format!(
+                "{} chart: \"{}\" with {} dataset(s)",
+                json_str_or(data, "type", "chart"),
+                json_str_or(data, "title", "Untitled"),
+                json_array_len(data, "datasets")
+            ))
+        })
     }
 }
 
@@ -1775,12 +1656,11 @@ mod validation_tests {
         assert!(data.validate().is_err());
     }
 
-    #[test]
-    fn map_rejects_invalid_lat() {
-        let data = MapData {
+    fn single_marker_map(lat: f64, lng: f64) -> MapData {
+        MapData {
             markers: vec![MapMarker {
-                lat: 91.0,
-                lng: 0.0,
+                lat,
+                lng,
                 name: None,
                 value: None,
                 description: None,
@@ -1796,33 +1676,19 @@ mod validation_tests {
             clustering: None,
             cluster_radius: None,
             auto_fit: None,
-        };
+        }
+    }
+
+    #[test]
+    fn map_rejects_invalid_lat() {
+        let data = single_marker_map(91.0, 0.0);
         let err = data.validate().unwrap_err();
         assert!(err.message.contains("latitude"));
     }
 
     #[test]
     fn map_rejects_invalid_lng() {
-        let data = MapData {
-            markers: vec![MapMarker {
-                lat: 0.0,
-                lng: 200.0,
-                name: None,
-                value: None,
-                description: None,
-                popup: None,
-                color: None,
-                label: None,
-                use_default_icon: None,
-            }],
-            title: None,
-            subtitle: None,
-            center: None,
-            zoom: None,
-            clustering: None,
-            cluster_radius: None,
-            auto_fit: None,
-        };
+        let data = single_marker_map(0.0, 200.0);
         let err = data.validate().unwrap_err();
         assert!(err.message.contains("longitude"));
     }

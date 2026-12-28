@@ -30,27 +30,61 @@ pub trait ToolHandler: Send + Sync {
     fn call<'a>(&self, request: HandlerRequest<'a>) -> HandlerFuture<'a>;
 }
 
-macro_rules! builtin_handler {
-    ($struct_name:ident, [$($tool:expr),+ $(,)?], $body:path) => {
-        struct $struct_name;
+macro_rules! dispatch_handler {
+    (args $method:ident, $request:ident) => {
+        $request.registry.$method($request.arguments).await
+    };
+    (args_sync $method:ident, $request:ident) => {
+        $request.registry.$method($request.arguments)
+    };
+    (invocation $method:ident, $request:ident) => {
+        $request
+            .registry
+            .$method($request.arguments, $request.invocation)
+            .await
+    };
+    (custom $body:ident, $request:ident) => {
+        $body($request).await
+    };
+}
 
-        impl ToolHandler for $struct_name {
-            fn names(&self) -> &'static [&'static str] {
-                const NAMES: &'static [&'static str] = &[$($tool),+];
-                NAMES
-            }
+macro_rules! builtin_handlers {
+    (
+        $(
+            $(#[$meta:meta])*
+            $struct_name:ident => [$($tool:expr),+ $(,)?] => $kind:ident $target:ident
+        ),* $(,)?
+    ) => {
+        $(
+            $(#[$meta])*
+            struct $struct_name;
 
-            fn call<'a>(&self, request: HandlerRequest<'a>) -> HandlerFuture<'a> {
-                Box::pin(async move { $body(request).await })
-            }
-        }
+            $(#[$meta])*
+            impl ToolHandler for $struct_name {
+                fn names(&self) -> &'static [&'static str] {
+                    const NAMES: &'static [&'static str] = &[$($tool),+];
+                    NAMES
+                }
 
-        impl $struct_name {
-            fn instance() -> Box<dyn ToolHandler> {
-                Box::new($struct_name)
+                fn call<'a>(&self, request: HandlerRequest<'a>) -> HandlerFuture<'a> {
+                    Box::pin(async move { dispatch_handler!($kind $target, request) })
+                }
             }
+        )*
+
+        fn all() -> Vec<Box<dyn ToolHandler>> {
+            vec![
+                $(
+                    $(#[$meta])*
+                    boxed_handler($struct_name),
+                )*
+            ]
         }
     };
+}
+
+fn boxed_handler(handler: impl ToolHandler + 'static) -> Box<dyn ToolHandler> {
+    Box::new(handler)
 }
 
 async fn read_files(request: HandlerRequest<'_>) -> ToolOutput {
@@ -61,34 +95,6 @@ async fn read_files(request: HandlerRequest<'_>) -> ToolOutput {
         ..
     } = request;
     registry.execute_fs_read(name, arguments).await
-}
-
-async fn write_file(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        invocation,
-        ..
-    } = request;
-    registry.execute_fs_write(arguments, invocation).await
-}
-
-async fn make_directory(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_fs_mkdir(arguments).await
-}
-
-async fn copy_path(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_fs_copy(arguments).await
 }
 
 async fn apply_patch(request: HandlerRequest<'_>) -> ToolOutput {
@@ -102,150 +108,6 @@ async fn apply_patch(request: HandlerRequest<'_>) -> ToolOutput {
     registry
         .execute_apply_patch(arguments, patch_delta, invocation)
         .await
-}
-
-async fn load_skill(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_skill(arguments).await
-}
-
-async fn find_files(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_fs_find(arguments).await
-}
-
-async fn grep_files(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_fs_grep(arguments).await
-}
-
-async fn view_image(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_view_image(arguments).await
-}
-
-async fn update_plan(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_update_plan(arguments).await
-}
-
-async fn memory_read(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_memory_read(arguments).await
-}
-
-async fn memory_write(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_memory_write(arguments).await
-}
-
-async fn memory_search(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_memory_search(arguments).await
-}
-
-async fn memory_tree(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_memory_tree(arguments).await
-}
-
-async fn memory_forget(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_memory_forget(arguments).await
-}
-
-async fn memory_outcome(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_memory_outcome(arguments).await
-}
-
-async fn memory_belief(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_memory_belief(arguments).await
-}
-
-async fn memory_experience(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_memory_experience(arguments).await
-}
-
-async fn memory_consequence(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_memory_consequence(arguments).await
-}
-
-async fn memory_preference(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_memory_preference(arguments).await
-}
-
-async fn session_search(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_session_search(arguments).await
 }
 
 async fn list_agents(request: HandlerRequest<'_>) -> ToolOutput {
@@ -268,109 +130,6 @@ async fn send_message(request: HandlerRequest<'_>) -> ToolOutput {
     crate::sessions::send_message(registry, arguments, invocation).await
 }
 
-async fn cronjob_manage(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        invocation,
-        ..
-    } = request;
-    registry.execute_cronjob_manage(arguments, invocation).await
-}
-
-async fn web_search(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_web_search(arguments).await
-}
-
-async fn web_extract(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_web_extract(arguments).await
-}
-
-async fn web_crawl(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_web_crawl(arguments).await
-}
-
-async fn web_archive(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_web_archive(arguments).await
-}
-
-async fn web_sources(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_web_sources(arguments).await
-}
-
-async fn web_browse(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_web_browse(arguments).await
-}
-
-async fn image_generate(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_image_generate(arguments).await
-}
-
-#[cfg(feature = "multimodal")]
-async fn vision_analyze(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_vision_analyze(arguments).await
-}
-
-#[cfg(feature = "multimodal")]
-async fn text_to_speech(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_text_to_speech(arguments).await
-}
-
-#[cfg(feature = "multimodal")]
-async fn transcribe_audio(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_transcribe_audio(arguments).await
-}
-
 async fn browser(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
@@ -389,26 +148,6 @@ async fn browser(request: HandlerRequest<'_>) -> ToolOutput {
     }
 }
 
-#[cfg(feature = "computer")]
-async fn computer_observe(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_computer_observe(arguments).await
-}
-
-#[cfg(feature = "computer")]
-async fn computer_act(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_computer_act(arguments).await
-}
-
 async fn utility(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
@@ -417,79 +156,6 @@ async fn utility(request: HandlerRequest<'_>) -> ToolOutput {
         ..
     } = request;
     crate::utility::execute(name, arguments, registry.jail())
-}
-
-async fn deep_research(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_deep_research(arguments).await
-}
-
-async fn checkpoint(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_checkpoint(arguments).await
-}
-
-async fn code_index(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_code_index(arguments).await
-}
-
-async fn execute_code(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_code(arguments).await
-}
-
-async fn capability(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_capability(arguments).await
-}
-
-async fn mixture(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_mixture(arguments).await
-}
-
-async fn council(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_council(arguments).await
-}
-
-async fn shell_exec(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        invocation,
-        ..
-    } = request;
-    registry.execute_shell(arguments, invocation).await
 }
 
 async fn exec_command(request: HandlerRequest<'_>) -> ToolOutput {
@@ -511,15 +177,6 @@ async fn exec_command(request: HandlerRequest<'_>) -> ToolOutput {
         .await
 }
 
-async fn write_stdin(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_write_stdin(arguments).await
-}
-
 async fn request_permissions(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         arguments,
@@ -536,24 +193,6 @@ async fn process_manage(request: HandlerRequest<'_>) -> ToolOutput {
         ..
     } = request;
     crate::process::execute(registry, arguments).await
-}
-
-async fn tool_search(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_tool_search(arguments)
-}
-
-async fn tool_describe(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest {
-        registry,
-        arguments,
-        ..
-    } = request;
-    registry.execute_tool_describe(arguments)
 }
 
 async fn tool_call(request: HandlerRequest<'_>) -> ToolOutput {
@@ -582,50 +221,45 @@ async fn code_mode(request: HandlerRequest<'_>) -> ToolOutput {
         .await
 }
 
-builtin_handler!(FsRead, ["fs_read", "fs_list_dir"], read_files);
-builtin_handler!(FsWrite, ["fs_write"], write_file);
-builtin_handler!(FsMkdir, ["fs_mkdir"], make_directory);
-builtin_handler!(FsCopy, ["fs_copy"], copy_path);
-builtin_handler!(ApplyPatch, ["apply_patch"], apply_patch);
-builtin_handler!(Skill, ["skill"], load_skill);
-builtin_handler!(FsFind, ["fs_find"], find_files);
-builtin_handler!(FsGrep, ["fs_grep"], grep_files);
-builtin_handler!(ViewImage, ["view_image"], view_image);
-builtin_handler!(UpdatePlan, ["update_plan"], update_plan);
-builtin_handler!(MemoryRead, ["memory_read"], memory_read);
-builtin_handler!(MemorySearch, ["memory_search"], memory_search);
-builtin_handler!(MemoryTree, ["memory_tree"], memory_tree);
-builtin_handler!(MemoryWrite, ["memory_write"], memory_write);
-builtin_handler!(MemoryForget, ["memory_forget"], memory_forget);
-builtin_handler!(MemoryOutcome, ["memory_outcome"], memory_outcome);
-builtin_handler!(MemoryBelief, ["memory_belief"], memory_belief);
-builtin_handler!(MemoryExperience, ["memory_experience"], memory_experience);
-builtin_handler!(
-    MemoryConsequence,
-    ["memory_consequence"],
-    memory_consequence
-);
-builtin_handler!(MemoryPreference, ["memory_preference"], memory_preference);
-builtin_handler!(SessionSearch, ["session_search"], session_search);
-builtin_handler!(ListAgents, ["list_agents"], list_agents);
-builtin_handler!(SendMessage, ["send_message"], send_message);
-builtin_handler!(CronjobManage, ["cronjob_manage"], cronjob_manage);
-builtin_handler!(WebSearch, ["web_search"], web_search);
-builtin_handler!(WebExtract, ["web_extract"], web_extract);
-builtin_handler!(WebCrawl, ["web_crawl"], web_crawl);
-builtin_handler!(WebArchive, ["web_archive"], web_archive);
-builtin_handler!(WebSources, ["web_sources"], web_sources);
-builtin_handler!(WebBrowse, ["web_browse"], web_browse);
-builtin_handler!(ImageGenerate, ["image_generate"], image_generate);
-#[cfg(feature = "multimodal")]
-builtin_handler!(VisionAnalyze, [crate::vision::VISION_TOOL], vision_analyze);
-#[cfg(feature = "multimodal")]
-builtin_handler!(TextToSpeech, [crate::audio::TTS_TOOL], text_to_speech);
-#[cfg(feature = "multimodal")]
-builtin_handler!(TranscribeAudio, [crate::audio::STT_TOOL], transcribe_audio);
-builtin_handler!(
-    Browser,
-    [
+builtin_handlers! {
+    FsRead => ["fs_read", "fs_list_dir"] => custom read_files,
+    FsWrite => ["fs_write"] => invocation execute_fs_write,
+    FsMkdir => ["fs_mkdir"] => args execute_fs_mkdir,
+    FsCopy => ["fs_copy"] => args execute_fs_copy,
+    ApplyPatch => ["apply_patch"] => custom apply_patch,
+    Skill => ["skill"] => args execute_skill,
+    FsFind => ["fs_find"] => args execute_fs_find,
+    FsGrep => ["fs_grep"] => args execute_fs_grep,
+    ViewImage => ["view_image"] => args execute_view_image,
+    UpdatePlan => ["update_plan"] => args execute_update_plan,
+    MemoryRead => ["memory_read"] => args execute_memory_read,
+    MemorySearch => ["memory_search"] => args execute_memory_search,
+    MemoryTree => ["memory_tree"] => args execute_memory_tree,
+    MemoryWrite => ["memory_write"] => args execute_memory_write,
+    MemoryForget => ["memory_forget"] => args execute_memory_forget,
+    MemoryOutcome => ["memory_outcome"] => args execute_memory_outcome,
+    MemoryBelief => ["memory_belief"] => args execute_memory_belief,
+    MemoryExperience => ["memory_experience"] => args execute_memory_experience,
+    MemoryConsequence => ["memory_consequence"] => args execute_memory_consequence,
+    MemoryPreference => ["memory_preference"] => args execute_memory_preference,
+    SessionSearch => ["session_search"] => args execute_session_search,
+    ListAgents => ["list_agents"] => custom list_agents,
+    SendMessage => ["send_message"] => custom send_message,
+    CronjobManage => ["cronjob_manage"] => invocation execute_cronjob_manage,
+    WebSearch => ["web_search"] => args execute_web_search,
+    WebExtract => ["web_extract"] => args execute_web_extract,
+    WebCrawl => ["web_crawl"] => args execute_web_crawl,
+    WebArchive => ["web_archive"] => args execute_web_archive,
+    WebSources => ["web_sources"] => args execute_web_sources,
+    WebBrowse => ["web_browse"] => args execute_web_browse,
+    ImageGenerate => ["image_generate"] => args execute_image_generate,
+    #[cfg(feature = "multimodal")]
+    VisionAnalyze => [crate::vision::VISION_TOOL] => args execute_vision_analyze,
+    #[cfg(feature = "multimodal")]
+    TextToSpeech => [crate::audio::TTS_TOOL] => args execute_text_to_speech,
+    #[cfg(feature = "multimodal")]
+    TranscribeAudio => [crate::audio::STT_TOOL] => args execute_transcribe_audio,
+    Browser => [
         crate::browser::NAVIGATE_TOOL,
         crate::browser::CLICK_TOOL,
         crate::browser::TYPE_TOOL,
@@ -641,12 +275,8 @@ builtin_handler!(
         crate::browser::CONSOLE_TOOL,
         crate::browser::DIALOG_TOOL,
         crate::browser::CDP_TOOL,
-    ],
-    browser
-);
-builtin_handler!(
-    Utility,
-    [
+    ] => custom browser,
+    Utility => [
         crate::utility::FS_STAT_TOOL,
         crate::utility::FS_MOVE_TOOL,
         crate::utility::FS_DELETE_TOOL,
@@ -658,114 +288,28 @@ builtin_handler!(
         crate::utility::TIME_TOOL,
         crate::utility::UUID_TOOL,
         crate::utility::URL_TOOL,
-    ],
-    utility
-);
-builtin_handler!(DeepResearch, ["deep_research"], deep_research);
-#[cfg(feature = "computer")]
-builtin_handler!(ComputerObserve, ["computer_observe"], computer_observe);
-#[cfg(feature = "computer")]
-builtin_handler!(ComputerAct, ["computer_act"], computer_act);
-builtin_handler!(Checkpoint, ["checkpoint"], checkpoint);
-builtin_handler!(CodeIndex, ["code_index"], code_index);
-builtin_handler!(
-    ExecuteCode,
-    [crate::code_exec::EXECUTE_CODE_TOOL],
-    execute_code
-);
-builtin_handler!(Capability, ["capability"], capability);
-builtin_handler!(Mixture, ["mixture"], mixture);
-builtin_handler!(Council, ["council"], council);
-builtin_handler!(ShellExec, ["shell_exec"], shell_exec);
-builtin_handler!(ExecCommand, ["exec_command"], exec_command);
-builtin_handler!(WriteStdin, ["write_stdin"], write_stdin);
-builtin_handler!(
-    RequestPermissions,
-    ["request_permissions"],
-    request_permissions
-);
-builtin_handler!(
-    ProcessManage,
-    [crate::process::PROCESS_MANAGE_TOOL],
-    process_manage
-);
-builtin_handler!(
-    ToolSearch,
-    [crate::tool_search::TOOL_SEARCH_NAME],
-    tool_search
-);
-builtin_handler!(
-    ToolDescribe,
-    [crate::tool_search::TOOL_DESCRIBE_NAME],
-    tool_describe
-);
-builtin_handler!(ToolCall, [crate::tool_search::TOOL_CALL_NAME], tool_call);
-#[cfg(feature = "code-mode")]
-builtin_handler!(CodeMode, [crate::code_mode::CODE_MODE_TOOL], code_mode);
-
-fn all() -> Vec<Box<dyn ToolHandler>> {
-    vec![
-        FsRead::instance(),
-        FsWrite::instance(),
-        FsMkdir::instance(),
-        FsCopy::instance(),
-        ApplyPatch::instance(),
-        Skill::instance(),
-        FsFind::instance(),
-        FsGrep::instance(),
-        ViewImage::instance(),
-        UpdatePlan::instance(),
-        MemoryRead::instance(),
-        MemorySearch::instance(),
-        MemoryTree::instance(),
-        MemoryWrite::instance(),
-        MemoryForget::instance(),
-        MemoryOutcome::instance(),
-        MemoryBelief::instance(),
-        MemoryExperience::instance(),
-        MemoryConsequence::instance(),
-        MemoryPreference::instance(),
-        SessionSearch::instance(),
-        ListAgents::instance(),
-        SendMessage::instance(),
-        CronjobManage::instance(),
-        WebSearch::instance(),
-        WebExtract::instance(),
-        WebCrawl::instance(),
-        WebArchive::instance(),
-        WebSources::instance(),
-        WebBrowse::instance(),
-        ImageGenerate::instance(),
-        #[cfg(feature = "multimodal")]
-        VisionAnalyze::instance(),
-        #[cfg(feature = "multimodal")]
-        TextToSpeech::instance(),
-        #[cfg(feature = "multimodal")]
-        TranscribeAudio::instance(),
-        Browser::instance(),
-        Utility::instance(),
-        #[cfg(feature = "computer")]
-        ComputerObserve::instance(),
-        #[cfg(feature = "computer")]
-        ComputerAct::instance(),
-        DeepResearch::instance(),
-        Checkpoint::instance(),
-        CodeIndex::instance(),
-        ExecuteCode::instance(),
-        Capability::instance(),
-        Mixture::instance(),
-        Council::instance(),
-        ShellExec::instance(),
-        ExecCommand::instance(),
-        WriteStdin::instance(),
-        RequestPermissions::instance(),
-        ProcessManage::instance(),
-        ToolSearch::instance(),
-        ToolDescribe::instance(),
-        ToolCall::instance(),
-        #[cfg(feature = "code-mode")]
-        CodeMode::instance(),
-    ]
+    ] => custom utility,
+    #[cfg(feature = "computer")]
+    ComputerObserve => ["computer_observe"] => args execute_computer_observe,
+    #[cfg(feature = "computer")]
+    ComputerAct => ["computer_act"] => args execute_computer_act,
+    DeepResearch => ["deep_research"] => args execute_deep_research,
+    Checkpoint => ["checkpoint"] => args execute_checkpoint,
+    CodeIndex => ["code_index"] => args execute_code_index,
+    ExecuteCode => [crate::code_exec::EXECUTE_CODE_TOOL] => args execute_code,
+    Capability => ["capability"] => args execute_capability,
+    Mixture => ["mixture"] => args execute_mixture,
+    Council => ["council"] => args execute_council,
+    ShellExec => ["shell_exec"] => invocation execute_shell,
+    ExecCommand => ["exec_command"] => custom exec_command,
+    WriteStdin => ["write_stdin"] => args execute_write_stdin,
+    RequestPermissions => ["request_permissions"] => custom request_permissions,
+    ProcessManage => [crate::process::PROCESS_MANAGE_TOOL] => custom process_manage,
+    ToolSearch => [crate::tool_search::TOOL_SEARCH_NAME] => args_sync execute_tool_search,
+    ToolDescribe => [crate::tool_search::TOOL_DESCRIBE_NAME] => args_sync execute_tool_describe,
+    ToolCall => [crate::tool_search::TOOL_CALL_NAME] => custom tool_call,
+    #[cfg(feature = "code-mode")]
+    CodeMode => [crate::code_mode::CODE_MODE_TOOL] => custom code_mode,
 }
 
 pub fn builtin_handler(name: &str) -> Option<&'static dyn ToolHandler> {
