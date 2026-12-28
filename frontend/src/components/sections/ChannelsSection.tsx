@@ -7,6 +7,7 @@ import { channelStatus, restartChannel, listProviders, listConnections, connectP
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { pickSectionTab } from "./section-tabs";
+import { SectionTabPanel } from "./SectionTabPanel";
 import { errMsg } from "@/lib/http";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { RefreshCw, PlugZap, Unplug } from "lucide-react";
@@ -26,19 +27,7 @@ function channelsTabLabel(id: ChannelsTab): string {
   return CHANNELS_TABS.find((item) => item.id === id)?.label ?? id;
 }
 
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * Inactive panels are hidden, not unmounted: the provider being configured and
- * its half-written credential values survive a look at another tab.
- */
-function ChannelsTabPanel(props: { id: ChannelsTab; active: boolean; children: React.ReactNode }) {
-  return (
-    <div role="tabpanel" aria-label={channelsTabLabel(props.id)} hidden={!props.active} className="space-y-4">
-      {props.children}
-    </div>
-  );
-}
+
 
 export function ChannelsSection() {
   const [channels, setChannels] = useState<Array<{ name: string; enabled: boolean; connected: boolean; status: string }>>([]);
@@ -287,7 +276,7 @@ export function ChannelsSection() {
         {connectInfo && <Notice message={connectInfo} />}
 
         {/* ── Channel roster ──────────────────────────────────────────── */}
-        <ChannelsTabPanel id="roster" active={tab === "roster"}>
+        <SectionTabPanel label="Channel roster" active={tab === "roster"} className="space-y-4">
           <SettingsCard title="Channel roster" description="What the Gateway knows about each chat channel and whether it is running.">
             <div className="py-3 space-y-2">
               {readBoundary({
@@ -337,10 +326,10 @@ export function ChannelsSection() {
               })}
             </div>
           </SettingsCard>
-        </ChannelsTabPanel>
+        </SectionTabPanel>
 
         {/* ── Chat apps ───────────────────────────────────────────────── */}
-        <ChannelsTabPanel id="apps" active={tab === "apps"}>
+        <SectionTabPanel label="Chat apps" active={tab === "apps"} className="space-y-4">
           <SettingsCard title="Chat apps" description="Connect an app below — some need a code or a browser confirmation.">
             <div className="py-3 space-y-3">
               <p className="text-xs font-semibold">Connect a chat app ({providers.length})</p>
@@ -448,10 +437,10 @@ export function ChannelsSection() {
               })}
             </div>
           </SettingsCard>
-        </ChannelsTabPanel>
+        </SectionTabPanel>
 
         {/* ── Active links ────────────────────────────────────────────── */}
-        <ChannelsTabPanel id="links" active={tab === "links"}>
+        <SectionTabPanel label="Active links" active={tab === "links"} className="space-y-4">
           <SettingsCard title="Active links" description="Connections the Gateway currently holds open for this install.">
             <div className="py-3">
               {readBoundary({
@@ -490,10 +479,10 @@ export function ChannelsSection() {
               })}
             </div>
           </SettingsCard>
-        </ChannelsTabPanel>
+        </SectionTabPanel>
 
         {/* ── Feishu / Lark ───────────────────────────────────────────── */}
-        <ChannelsTabPanel id="lark" active={tab === "lark"}>
+        <SectionTabPanel label="Feishu / Lark" active={tab === "lark"} className="space-y-4">
           <SettingsCard title="Feishu / Lark" description="The status the Gateway reported for the Feishu / Lark channel.">
             <div className="py-3">
               {readBoundary({
@@ -515,7 +504,7 @@ export function ChannelsSection() {
               })}
             </div>
           </SettingsCard>
-        </ChannelsTabPanel>
+        </SectionTabPanel>
       </div>
 
       <ConfirmDialog

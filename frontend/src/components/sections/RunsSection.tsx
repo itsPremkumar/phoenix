@@ -167,6 +167,46 @@ function RunCardList(props: {
   );
 }
 
+/** A run-list card with the shared loading/error/empty boundary. */
+function RunsListCard(props: {
+  title: string;
+  description: string;
+  runs: RunInfo[];
+  loading: boolean;
+  error: string | null;
+  emptyTitle: string;
+  emptyHint: string;
+  skeletonRows: number;
+  selected: RunInfo | null;
+  cancelling: string | null;
+  onRetry: () => void;
+  onSelect: (run: RunInfo) => void;
+  onCancel: (run: RunInfo) => void;
+}) {
+  return (
+    <SettingsCard title={props.title} description={props.description}>
+      <div className="py-3">
+        <StateBoundary
+          loading={props.loading}
+          error={props.error}
+          empty={props.runs.length === 0}
+          emptyState={<EmptyState title={props.emptyTitle} hint={props.emptyHint} />}
+          skeleton={<SkeletonList rows={props.skeletonRows} />}
+          onRetry={props.onRetry}
+        >
+          <RunCardList
+            runs={props.runs}
+            selected={props.selected}
+            cancelling={props.cancelling}
+            onSelect={props.onSelect}
+            onCancel={props.onCancel}
+          />
+        </StateBoundary>
+      </div>
+    </SettingsCard>
+  );
+}
+
 /**
  * The selected run's glance: the two tiles the list read can answer, above the
  * inspector that tells the full story.
@@ -478,68 +518,42 @@ export function RunsSection(props: { threadId: string | null }) {
           <EmptyState title="No conversation selected" hint="Start or pick a chat first — its runs will appear here." />
         ) : (
           <>
-            {/* ── The full list ─────────────────────────────────────────── */}
+            {/* -- The full list ----------------------------------------------------- */}
             <SectionTabPanel id="history" active={tab === "history"} baseId={tabsBaseId}>
-              <SettingsCard
+              <RunsListCard
                 title="Run history"
                 description="Pick one to see its measured tokens and cost, replay it step by step (including an errors-only view), and the files it changed — or stop a run that is still going."
-              >
-                <div className="py-3">
-                  <StateBoundary
-                    loading={loading}
-                    error={error}
-                    empty={runs.length === 0}
-                    emptyState={
-                      <EmptyState
-                        title="No runs yet"
-                        hint="Send a message in Chat and each agent response will be listed here."
-                      />
-                    }
-                    skeleton={<SkeletonList rows={5} />}
-                    onRetry={() => void load()}
-                  >
-                    <RunCardList
-                      runs={runs}
-                      selected={selected}
-                      cancelling={cancelling}
-                      onSelect={(run) => void inspect(run)}
-                      onCancel={(run) => void onCancel(run)}
-                    />
-                  </StateBoundary>
-                </div>
-              </SettingsCard>
+                runs={runs}
+                loading={loading}
+                error={error}
+                emptyTitle="No runs yet"
+                emptyHint="Send a message in Chat and each agent response will be listed here."
+                skeletonRows={5}
+                selected={selected}
+                cancelling={cancelling}
+                onRetry={() => void load()}
+                onSelect={(run) => void inspect(run)}
+                onCancel={(run) => void onCancel(run)}
+              />
             </SectionTabPanel>
 
-            {/* ── The runs still going ──────────────────────────────────── */}
+            {/* -- The runs still going ----------------------------------------------- */}
             <SectionTabPanel id="active" active={tab === "active"} baseId={tabsBaseId}>
-              <SettingsCard
+              <RunsListCard
                 title="Active runs"
                 description="Runs the Gateway still reports as running or pending. Stopping one sends the same request as the history list; its status changes only on a re-read."
-              >
-                <div className="py-3">
-                  <StateBoundary
-                    loading={loading}
-                    error={error}
-                    empty={activeRuns.length === 0}
-                    emptyState={
-                      <EmptyState
-                        title="No active runs"
-                        hint="Nothing is running or pending right now. Every run stays in Run history."
-                      />
-                    }
-                    skeleton={<SkeletonList rows={3} />}
-                    onRetry={() => void load()}
-                  >
-                    <RunCardList
-                      runs={activeRuns}
-                      selected={selected}
-                      cancelling={cancelling}
-                      onSelect={(run) => void inspect(run)}
-                      onCancel={(run) => void onCancel(run)}
-                    />
-                  </StateBoundary>
-                </div>
-              </SettingsCard>
+                runs={activeRuns}
+                loading={loading}
+                error={error}
+                emptyTitle="No active runs"
+                emptyHint="Nothing is running or pending right now. Every run stays in Run history."
+                skeletonRows={3}
+                selected={selected}
+                cancelling={cancelling}
+                onRetry={() => void load()}
+                onSelect={(run) => void inspect(run)}
+                onCancel={(run) => void onCancel(run)}
+              />
             </SectionTabPanel>
 
             {/* ── One run's story ───────────────────────────────────────── */}

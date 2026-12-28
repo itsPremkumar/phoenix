@@ -5,7 +5,6 @@
 // while this view describes independently installed Alpha peers and delivery
 // receipts across the free local-first network.
 
-import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
@@ -25,6 +24,7 @@ import {
 import { Badge, Btn, EmptyState, ErrorBox, Field, Notice, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { pickSectionTab } from "./section-tabs";
+import { SectionTabPanel } from "./SectionTabPanel";
 import { followVisibility } from "@/lib/visibility";
 import {
   createPeerConversation,
@@ -69,25 +69,7 @@ const PEER_TABS: ReadonlyArray<{ id: PeerTab; label: string }> = [
   { id: "sessions", label: "Sessions" },
 ];
 
-/** The one label source: the tab strip and each panel's `aria-label` read it. */
-function tabLabel(id: PeerTab): string {
-  return PEER_TABS.find((item) => item.id === id)?.label ?? id;
-}
 
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * Inactive panels are hidden, not unmounted: a half-written message, the
- * selected conversation, and the revealed pairing code survive a look at
- * another domain.
- */
-function PeerTabPanel(props: { id: PeerTab; active: boolean; children: React.ReactNode }) {
-  return (
-    <div role="tabpanel" aria-label={tabLabel(props.id)} hidden={!props.active} className="space-y-4">
-      {props.children}
-    </div>
-  );
-}
 
 function peerLabel(peer: Peer): string {
   return peer.name || peer.agent_id;
@@ -226,37 +208,35 @@ export function PeerNetworkSection() {
     );
   }, [peers, search]);
 
-  const runDiscover = async () => {
+  const runBusy = async (fn: () => Promise<void>) => {
     setBusy(true);
     try {
+      await fn();
+    } catch (cause) {
+      setError(errMsg(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runDiscover = () =>
+    runBusy(async () => {
       const discovered = await discoverPeers();
       setPeers(discovered);
       setNotice(`Discovery pass completed. The Gateway reported ${discovered.length} peer${discovered.length === 1 ? "" : "s"}.`);
       setError(null);
-    } catch (cause) {
-      setError(errMsg(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
-  const runPublishGitHub = async () => {
-    setBusy(true);
-    try {
+  const runPublishGitHub = () =>
+    runBusy(async () => {
       await publishPeerCardToGitHub();
       setNotice("Agent Card published to the configured free GitHub rendezvous repository.");
       setError(null);
-    } catch (cause) {
-      setError(errMsg(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   const runPair = async () => {
     if (!pairForm.endpoint.trim() || !pairForm.pairing_code.trim()) return;
-    setBusy(true);
-    try {
+    await runBusy(async () => {
       const peer = await pairPeer({
         endpoint: pairForm.endpoint.trim(),
         pairing_code: pairForm.pairing_code.trim(),
@@ -265,38 +245,22 @@ export function PeerNetworkSection() {
       setNotice(`Paired with ${peerLabel(peer)}. The credential stays out of the Agent Card.`);
       setPairForm({ endpoint: "", pairing_code: "", expected_agent_id: "" });
       await refresh(true);
-    } catch (cause) {
-      setError(errMsg(cause));
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
-  const runTrust = async (peer: Peer, trust: "blocked" | "discovered") => {
-    setBusy(true);
-    try {
+  const runTrust = (peer: Peer, trust: "blocked" | "discovered") =>
+    runBusy(async () => {
       await setPeerTrust(peer.agent_id, trust);
       setNotice(`${peerLabel(peer)} is now marked ${trust}.`);
       await refresh(true);
-    } catch (cause) {
-      setError(errMsg(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
-  const runRotateCode = async () => {
-    setBusy(true);
-    try {
+  const runRotateCode = () =>
+    runBusy(async () => {
       await rotatePairingCode();
       setNotice("Pairing code rotated. Pair each peer again before sending messages.");
       await refresh(true);
-    } catch (cause) {
-      setError(errMsg(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   const toggleParticipant = (agentId: string) => {
     setConversationForm((form) => ({
@@ -309,8 +273,7 @@ export function PeerNetworkSection() {
 
   const runCreateConversation = async () => {
     if (conversationForm.participants.length === 0) return;
-    setBusy(true);
-    try {
+    await runBusy(async () => {
       const conversation = await createPeerConversation({
         title: conversationForm.title,
         mode: conversationForm.mode,
@@ -320,17 +283,12 @@ export function PeerNetworkSection() {
       setSelectedConversationId(conversation.conversation_id);
       setNotice(`Conversation created: ${conversation.title}.`);
       setError(null);
-    } catch (cause) {
-      setError(errMsg(cause));
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   const runSend = async () => {
     if (!selectedConversationId || !messageText.trim()) return;
-    setBusy(true);
-    try {
+    await runBusy(async () => {
       const sent = await sendPeerMessage({
         conversation_id: selectedConversationId,
         text: messageText.trim(),
@@ -340,11 +298,7 @@ export function PeerNetworkSection() {
       setMessageText("");
       setNotice(`Message ${sent.status}. Delivery receipts are shown per recipient.`);
       setError(null);
-    } catch (cause) {
-      setError(errMsg(cause));
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   const runRead = async (message: PeerMessage) => {
@@ -427,7 +381,7 @@ export function PeerNetworkSection() {
         {error && <ErrorBox message={`Phoenix Network: ${error}`} onRetry={() => void refresh()} />}
 
         {/* ── Network ─────────────────────────────────────────────────── */}
-        <PeerTabPanel id="network" active={tab === "network"}>
+        <SectionTabPanel label="Network" active={tab === "network"} className="space-y-4">
           <SettingsCard
             title="This installation"
             description="The identity the Gateway reported for this peer plane."
@@ -496,15 +450,15 @@ export function PeerNetworkSection() {
               </SettingsRow>
             </SettingsCard>
           )}
-        </PeerTabPanel>
+        </SectionTabPanel>
 
         {/* ── Connect ─────────────────────────────────────────────────── */}
-        <PeerTabPanel id="connect" active={tab === "connect"}>
+        <SectionTabPanel label="Connect" active={tab === "connect"} className="space-y-4">
           <PeerConnectPanel status={status} onConnected={handleConnected} />
-        </PeerTabPanel>
+        </SectionTabPanel>
 
         {/* ── Peers ───────────────────────────────────────────────────── */}
-        <PeerTabPanel id="peers" active={tab === "peers"}>
+        <SectionTabPanel label="Peers" active={tab === "peers"} className="space-y-4">
           <SettingsCard title="Discovered peers" description="Untrusted cards are visible; pair before sending.">
             <div className="space-y-3 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -573,10 +527,10 @@ export function PeerNetworkSection() {
               <Btn disabled={busy || !pairForm.endpoint.trim() || !pairForm.pairing_code.trim()} onClick={() => void runPair()}><ShieldCheck className="size-3.5" /> Pair peer</Btn>
             </div>
           </SettingsCard>
-        </PeerTabPanel>
+        </SectionTabPanel>
 
         {/* ── Sessions ────────────────────────────────────────────────── */}
-        <PeerTabPanel id="sessions" active={tab === "sessions"}>
+        <SectionTabPanel label="Sessions" active={tab === "sessions"} className="space-y-4">
           <SettingsCard title="Create a communication topology" description="A conversation is a topology plus its participants.">
             <div className="space-y-3 py-3">
               <div className="grid gap-2 md:grid-cols-2">
@@ -637,7 +591,7 @@ export function PeerNetworkSection() {
               </div>
             </SettingsCard>
           )}
-        </PeerTabPanel>
+        </SectionTabPanel>
 
         <ConfirmDialog
           open={confirmPublish}

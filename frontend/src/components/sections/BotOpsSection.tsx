@@ -130,42 +130,22 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
    * instead of swapping cards for skeletons, which would unmount the handoff
    * and match forms and drop keyboard focus mid-typing.
    */
-  const loadChart = useCallback(async (opts?: { refresh?: boolean }) => {
-    if (!opts?.refresh) setRead("chart", { loading: true, error: null });
-    try {
-      setChart(await orgChart());
-      setRead("chart", { loading: false, error: null });
-    } catch (e) {
-      setRead("chart", { loading: false, error: errMsg(e) });
-    }
-  }, [setRead]);
-  const loadHealth = useCallback(async (opts?: { refresh?: boolean }) => {
-    if (!opts?.refresh) setRead("health", { loading: true, error: null });
-    try {
-      setHealth(await fleetHealth());
-      setRead("health", { loading: false, error: null });
-    } catch (e) {
-      setRead("health", { loading: false, error: errMsg(e) });
-    }
-  }, [setRead]);
-  const loadKill = useCallback(async (opts?: { refresh?: boolean }) => {
-    if (!opts?.refresh) setRead("kill", { loading: true, error: null });
-    try {
-      setKill(await killSwitchState());
-      setRead("kill", { loading: false, error: null });
-    } catch (e) {
-      setRead("kill", { loading: false, error: errMsg(e) });
-    }
-  }, [setRead]);
-  const loadEvents = useCallback(async (opts?: { refresh?: boolean }) => {
-    if (!opts?.refresh) setRead("events", { loading: true, error: null });
-    try {
-      setEvents(await orgEvents(20));
-      setRead("events", { loading: false, error: null });
-    } catch (e) {
-      setRead("events", { loading: false, error: errMsg(e) });
-    }
-  }, [setRead]);
+  const loadRead = useCallback(
+    async <T,>(id: ReadId, read: () => Promise<T>, apply: (value: T) => void, opts?: { refresh?: boolean }) => {
+      if (!opts?.refresh) setRead(id, { loading: true, error: null });
+      try {
+        apply(await read());
+        setRead(id, { loading: false, error: null });
+      } catch (e) {
+        setRead(id, { loading: false, error: errMsg(e) });
+      }
+    },
+    [setRead],
+  );
+  const loadChart = useCallback((opts?: { refresh?: boolean }) => loadRead("chart", orgChart, setChart, opts), [loadRead]);
+  const loadHealth = useCallback((opts?: { refresh?: boolean }) => loadRead("health", fleetHealth, setHealth, opts), [loadRead]);
+  const loadKill = useCallback((opts?: { refresh?: boolean }) => loadRead("kill", killSwitchState, setKill, opts), [loadRead]);
+  const loadEvents = useCallback((opts?: { refresh?: boolean }) => loadRead("events", () => orgEvents(20), setEvents, opts), [loadRead]);
   const loadAll = useCallback(async (opts?: { refresh?: boolean }) => {
     await Promise.all([loadChart(opts), loadHealth(opts), loadKill(opts), loadEvents(opts)]);
   }, [loadChart, loadHealth, loadKill, loadEvents]);
