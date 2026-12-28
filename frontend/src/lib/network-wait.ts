@@ -1,4 +1,5 @@
 import { get } from "./http";
+import { rec, str, strOrNull, bool, boolOrNull, numOrNull } from "./coerce";
 
 /**
  * One thread's internet-outage timeline.
@@ -98,33 +99,7 @@ export interface ThreadNetworkWaits {
   returned_waits: number | null;
 }
 
-type Rec = Record<string, unknown>;
 
-function rec(value: unknown): Rec {
-  return value && typeof value === "object" ? (value as Rec) : {};
-}
-
-function str(value: unknown, fallback = ""): string {
-  return typeof value === "string" ? value : fallback;
-}
-
-function strOrNull(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
-}
-
-function bool(value: unknown): boolean {
-  return Boolean(value);
-}
-
-function boolOrNull(value: unknown): boolean | null {
-  return typeof value === "boolean" ? value : null;
-}
-
-/** A finite number, or `null`. `0` is never invented out of an absent field. */
-function numOrNull(value: unknown): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value)) return null;
-  return value;
-}
 
 function toWait(value: unknown): ThreadNetworkWait {
   const r = rec(value);

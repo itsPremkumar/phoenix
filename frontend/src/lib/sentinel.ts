@@ -22,6 +22,7 @@
 // handoffs, and 0 for every pass count. The mappers below read `state` and
 // `body` together and keep an absent body count absent (`null`), never `0`.
 import { get, send, pick, failureText as sharedFailureText } from "./http";
+import { numOrNull, strOrNull } from "./coerce";
 
 /** The gateway's window for every capped Sentinel read. */
 const MAX_ANALYTICS_LIMIT = 200;
@@ -39,19 +40,9 @@ function records(value: unknown): Array<Record<string, unknown>> {
   return Array.isArray(value) ? value.filter(isRecord) : [];
 }
 
-function numOrNull(v: unknown): number | null {
-  if (typeof v === "boolean") return null;
-  if (typeof v === "number" && Number.isFinite(v) && v >= 0) return v;
-  return null;
-}
-
 function intOrZero(v: unknown): number {
   const n = numOrNull(v);
   return n === null ? 0 : Math.floor(n);
-}
-
-function strOrNull(v: unknown): string | null {
-  return typeof v === "string" && v !== "" ? v : null;
 }
 
 function countMap(v: unknown): Record<string, number> {

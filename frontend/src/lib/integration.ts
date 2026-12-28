@@ -1,16 +1,6 @@
 import { get } from "./http";
 import { optStr as envelopeOptStr, optNum, optBool, text } from "./api-envelope";
-
-type Rec = Record<string, unknown>;
-
-function rec(v: unknown): Rec {
-  return v && typeof v === "object" ? (v as Rec) : {};
-}
-
-function num(v: unknown, fallback = 0): number {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
+import { rec, num, type Rec } from "./coerce";
 
 /** Wired/excluded counts for one manifest section (tools, routers, ...). */
 export interface ClassCoverage {

@@ -1,4 +1,5 @@
 import { ApiClientError } from "./api-client";
+import { equalJitterBackoffMs } from "./coerce";
 
 /**
  * Idempotent HTTP admission for thread-scoped run creation.
@@ -92,9 +93,7 @@ const DEFAULT_MAX_DELAY_MS = 4000;
 
 /** Equal-jitter backoff for attempt `n` (1-based): see the module doc. */
 function backoffMs(attempt: number, base: number, cap: number): number {
-  const ceiling = Math.min(cap, base * 2 ** Math.max(0, attempt - 1));
-  const half = Math.floor(ceiling / 2);
-  return half + Math.floor(Math.random() * half);
+  return equalJitterBackoffMs(attempt, base, cap);
 }
 
 /**

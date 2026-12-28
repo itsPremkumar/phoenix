@@ -28,6 +28,7 @@
 
 import { asRecord } from "./api-envelope";
 import { get, send } from "./http";
+import { looksLikeRawKey } from "./coerce";
 
 /* ── Approval modes ─────────────────────────────────────────────────────── */
 
@@ -67,12 +68,7 @@ function isSecretField(name: string): boolean {
   );
 }
 
-/** A value that looks like a raw provider key, whatever field it hides in. */
-const RAW_KEY_VALUE = /^(?:sk|pk|rk|ak)-[A-Za-z0-9_-]{8,}$|^xox[abp]-[A-Za-z0-9-]{8,}$|^gh[pousr]_[A-Za-z0-9]{8,}$|^glpat-[A-Za-z0-9_-]{8,}$/;
 
-function looksLikeRawKey(value: string): boolean {
-  return RAW_KEY_VALUE.test(value.trim());
-}
 
 /**
  * Recursively drop credential-shaped fields and raw-key-shaped strings.

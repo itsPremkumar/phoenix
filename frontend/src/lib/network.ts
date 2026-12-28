@@ -1,4 +1,5 @@
 import { get, send } from "./http";
+import { rec, str, strOrNull, bool, boolOrNull, numOrNull } from "./coerce";
 
 /**
  * The Gateway's connectivity surface.
@@ -124,35 +125,7 @@ export interface Connectivity {
   notes: string[];
 }
 
-type Rec = Record<string, unknown>;
 
-function rec(value: unknown): Rec {
-  return value && typeof value === "object" ? (value as Rec) : {};
-}
-
-function str(value: unknown, fallback = ""): string {
-  return typeof value === "string" ? value : fallback;
-}
-
-/** A string, or `null` when the server did not send one. Never a placeholder. */
-function strOrNull(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
-}
-
-function bool(value: unknown): boolean {
-  return Boolean(value);
-}
-
-/** `true`/`false`, or `null` when the server measured nothing. */
-function boolOrNull(value: unknown): boolean | null {
-  return typeof value === "boolean" ? value : null;
-}
-
-/** A finite number, or `null`. `0` and `NaN` are never invented from absent data. */
-function numOrNull(value: unknown): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value)) return null;
-  return value;
-}
 
 function toTarget(value: unknown): ConnectivityTarget {
   const r = rec(value);

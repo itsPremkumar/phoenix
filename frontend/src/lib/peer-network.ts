@@ -5,6 +5,7 @@ import { get, send, asList, pick } from "./http";
 // Local `record()` semantics were "a nested object, or {}" — the canonical
 // `objectOr`. (api-envelope's own `record` returns null instead; not this.)
 import { objectOr as record, text } from "./api-envelope";
+import { fieldStr as str, fieldNullableStr as nullableStr, fieldNumOrNull as numOrNull } from "./coerce";
 
 export type PeerConversationMode =
   | "direct"
@@ -158,15 +159,7 @@ export interface PeerMessage {
   deliveries: PeerDelivery[];
 }
 
-function str(record: Record<string, unknown>, key: string, fallback = ""): string {
-  const value = record[key];
-  return typeof value === "string" ? value : fallback;
-}
 
-function nullableStr(record: Record<string, unknown>, key: string): string | null {
-  const value = record[key];
-  return typeof value === "string" ? value : null;
-}
 
 function nullableRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -250,10 +243,7 @@ function toConversation(raw: Record<string, unknown>): PeerConversation {
   };
 }
 
-function numOrNull(record: Record<string, unknown>, key: string): number | null {
-  const value = record[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
+
 
 function toDelivery(raw: Record<string, unknown>): PeerDelivery {
   return {

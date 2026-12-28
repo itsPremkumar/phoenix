@@ -14,6 +14,7 @@
 //     `body`. Counts keep a reported 0; an absent count is null, never 0.
 //   * `last_run` is null when no pass was recorded, never a zero-signal run.
 import { get, send, pick } from "./http";
+import { numOrNull as countOrNull, strOrNull } from "./coerce";
 
 /** The newest Sentinel pass, as `/autonomy/status` summarises it. */
 export interface SentinelLastRun {
@@ -83,14 +84,7 @@ export interface SentinelSignals {
   count: number;
 }
 
-/** A finite non-negative count: a reported 0 is a measurement and survives. */
-function countOrNull(v: unknown): number | null {
-  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
-}
 
-function strOrNull(v: unknown): string | null {
-  return typeof v === "string" && v !== "" ? v : null;
-}
 
 function record(v: unknown): Record<string, unknown> {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};

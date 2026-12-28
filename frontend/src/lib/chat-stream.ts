@@ -1,4 +1,5 @@
 import { apiFetch, ApiClientError } from "./api-client";
+import { equalJitterBackoffMs } from "./coerce";
 import {
   createSseDecoder,
   createSseState,
@@ -84,12 +85,7 @@ export type StreamReconnectStatus = {
  * lockstep, which a deterministic backoff would guarantee.
  */
 function rejoinDelayMs(attempt: number): number {
-  const ceiling = Math.min(
-    REJOIN_MAX_DELAY_MS,
-    REJOIN_BASE_DELAY_MS * 2 ** Math.max(0, attempt - 1),
-  );
-  const half = Math.floor(ceiling / 2);
-  return half + Math.floor(Math.random() * half);
+  return equalJitterBackoffMs(attempt, REJOIN_BASE_DELAY_MS, REJOIN_MAX_DELAY_MS);
 }
 
 function waitForReconnect(delay: number, signal: AbortSignal): Promise<void> {

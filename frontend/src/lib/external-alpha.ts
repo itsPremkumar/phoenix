@@ -29,6 +29,7 @@
 //     cookie auth, base-URL normalisation and the shared error shape.
 import { get, asList, pick } from "./http";
 import { objectOr as record, text } from "./api-envelope";
+import { fieldStr as str, fieldNullableStr as nullableStr, fieldNumOrNull as numOrNull } from "./coerce";
 
 export type TranscriptRole = "peer_message" | "local_reply" | "local_event";
 
@@ -193,15 +194,7 @@ export interface PeerEventSnapshot {
   count: number;
 }
 
-function str(record: Record<string, unknown>, key: string, fallback = ""): string {
-  const value = record[key];
-  return typeof value === "string" ? value : fallback;
-}
 
-function nullableStr(record: Record<string, unknown>, key: string): string | null {
-  const value = record[key];
-  return typeof value === "string" ? value : null;
-}
 
 /**
  * A finite number, or `0` when the field was absent.
@@ -215,17 +208,7 @@ function num(record: Record<string, unknown>, key: string): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
-/**
- * A finite number, or `null` when the field was absent.
- *
- * Used for counts and `retention_days`: an absent count reads as "nothing
- * happened", and an absent `retention_days` reads as "this peer keeps no
- * history". Both are claims about a measurement that was never taken.
- */
-function numOrNull(record: Record<string, unknown>, key: string): number | null {
-  const value = record[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
+
 
 function strings(value: unknown): string[] {
   return asList({ items: value }, ["items"]).map((item) => text(item));
