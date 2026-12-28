@@ -25,7 +25,6 @@ import {
 } from "@/lib/supervisor";
 import type {
   SentinelReport,
-  SentinelSignals,
 } from "@/lib/supervisor";
 import { severityTone } from "@/lib/sentinel";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
@@ -40,7 +39,7 @@ import {
 import { errMsg } from "@/lib/http";
 import { RefreshCw, Play, ShieldAlert, Radar } from "lucide-react";
 import { SectionTabPanelById } from "./SectionTabPanel";
-import { PassHistoryTableHead, useAsyncResource, useSectionTabs } from "./sentinelFormat";
+import { PassHistoryTableHead, PassStateBadge, useAsyncResource, useManualAsyncResource, useSectionTabs } from "./sentinelFormat";
 
 /** A count the server did not report is unknown, never zero. */
 function fmtCount(value: number | null): string {
@@ -286,9 +285,7 @@ function HistoryPanel(_props: { refreshKey: number }) {
                         <tr className="border-t border-agent-line-subtle align-top">
                           <td className="py-1.5 pr-3">{fmtMoment(entry.recorded_at)}</td>
                           <td className="py-1.5 pr-3">
-                            <Badge tone={entry.state === "completed" ? "green" : "gray"}>
-                              {entry.state ?? "not reported"}
-                            </Badge>
+                            <PassStateBadge state={entry.state} />
                           </td>
                           <td className="py-1.5 pr-3">{fmtMoment(entry.finished_at)}</td>
                           <td className="py-1.5 pr-3 tabular-nums">{fmtCount(entry.signals)}</td>
@@ -355,21 +352,7 @@ function HistoryPanel(_props: { refreshKey: number }) {
 /* ══ Persisted signals ═════════════════════════════════════════════ */
 
 function SignalsPanel() {
-  const [signals, setSignals] = useState<SentinelSignals | null>(null);
-  const [signalsError, setSignalsError] = useState<string | null>(null);
-  const [loadingSignals, setLoadingSignals] = useState(false);
-
-  const observeSignals = async () => {
-    setLoadingSignals(true);
-    try {
-      setSignals(await getSentinelSignals());
-      setSignalsError(null);
-    } catch (e) {
-      setSignalsError(errMsg(e));
-    } finally {
-      setLoadingSignals(false);
-    }
-  };
+  const { value: signals, error: signalsError, loading: loadingSignals, load: observeSignals } = useManualAsyncResource(getSentinelSignals, errMsg);
 
   return (
     <SettingsCard

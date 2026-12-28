@@ -10,6 +10,7 @@ import { pickSectionTab } from "./section-tabs";
 import { SectionTabPanel } from "./SectionTabPanel";
 import { errMsg } from "@/lib/http";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { sectionTabLabel } from "./section-helpers";
 import { RefreshCw, PlugZap, Unplug } from "lucide-react";
 
 /** The page's real domains: the roster, the connectable apps, the live links, the Lark status. */
@@ -22,10 +23,7 @@ const CHANNELS_TABS: ReadonlyArray<{ id: ChannelsTab; label: string }> = [
   { id: "lark", label: "Feishu / Lark" },
 ];
 
-/** The one label source: the tab strip and each panel's `aria-label` read it. */
-function channelsTabLabel(id: ChannelsTab): string {
-  return CHANNELS_TABS.find((item) => item.id === id)?.label ?? id;
-}
+
 
 
 
@@ -102,13 +100,11 @@ export function ChannelsSection() {
     setBusyActions(next);
   };
 
-  const onActivate = async (providerId: string) => {
-    const key = busyKey("activate", providerId);
+  /** Run a mutating action under its own busy lock, then reload on success. */
+  const runAction = async (key: string, work: () => Promise<void>) => {
     if (!beginAction(key)) return;
     try {
-      const res = await activateChannel(providerId);
-      const health = typeof res["health"] === "string" ? res["health"] : "unknown";
-      flash(res["health"] === "unavailable" ? "Adapter registered but unhealthy — check the credentials." : `Adapter live (health: ${health}). Delivery starts immediately.`);
+      await work();
       await load();
     } catch (e) {
       setActionError(errMsg(e));
@@ -117,50 +113,32 @@ export function ChannelsSection() {
     }
   };
 
-  const onConnect = async (providerId: string) => {
-    const key = busyKey("connect", providerId);
-    if (!beginAction(key)) return;
-    try {
+  const onActivate = async (providerId: string) =>
+    runAction(busyKey("activate", providerId), async () => {
+      const res = await activateChannel(providerId);
+      const health = typeof res["health"] === "string" ? res["health"] : "unknown";
+      flash(res["health"] === "unavailable" ? "Adapter registered but unhealthy — check the credentials." : `Adapter live (health: ${health}). Delivery starts immediately.`);
+    });
+
+  const onConnect = async (providerId: string) =>
+    runAction(busyKey("connect", providerId), async () => {
       const res = await connectProvider(providerId);
       const url = typeof res["url"] === "string" ? res["url"] : typeof res["auth_url"] === "string" ? res["auth_url"] : null;
       const code = typeof res["code"] === "string" ? res["code"] : typeof res["pairing_code"] === "string" ? res["pairing_code"] : null;
       setConnectInfo(url ? `Open this link to finish connecting: ${url}` : code ? `Enter this code in the app: ${code}` : "Follow the provider's instructions, then refresh this page.");
-      await load();
-    } catch (e) {
-      setActionError(errMsg(e));
-    } finally {
-      endAction(key);
-    }
-  };
+    });
 
-  const onRestart = async (name: string) => {
-    const key = busyKey("restart", name);
-    if (!beginAction(key)) return;
-    try {
-      const message = await restartChannel(name);
-      flash(message);
-      await load();
-    } catch (e) {
-      setActionError(errMsg(e));
-    } finally {
-      endAction(key);
-    }
-  };
+  const onRestart = async (name: string) =>
+    runAction(busyKey("restart", name), async () => {
+      flash(await restartChannel(name));
+    });
 
-  const onDisconnect = async (connectionId: string) => {
-    const key = busyKey("unplug", connectionId);
-    if (!beginAction(key)) return;
-    try {
+  const onDisconnect = async (connectionId: string) =>
+    runAction(busyKey("unplug", connectionId), async () => {
       // Success is confirmed by the re-read, not painted optimistically: a 2xx
       // on the DELETE is followed by load() so the list reflects the server.
       await disconnectConnection(connectionId);
-      await load();
-    } catch (e) {
-      setActionError(errMsg(e));
-    } finally {
-      endAction(key);
-    }
-  };
+    });
 
   // Runtime credentials live here because the backend runtime-config route
   // does: the catalog read carries both the field specs and the current
@@ -178,10 +156,8 @@ export function ChannelsSection() {
     }
   };
 
-  const onSaveRuntimeConfig = async (p: ChannelProvider) => {
-    const key = busyKey("configure", p.id);
-    if (!beginAction(key)) return;
-    try {
+  const onSaveRuntimeConfig = async (p: ChannelProvider) =>
+    runAction(busyKey("configure", p.id), async () => {
       const saved = await saveChannelRuntimeConfig(p.id, configValues);
       const label = p.name || p.id;
       flash(
@@ -190,13 +166,7 @@ export function ChannelsSection() {
           : `${label} credentials saved, but the provider still reports itself as not linked.`,
       );
       setConfiguringId(null);
-      await load();
-    } catch (e) {
-      setActionError(errMsg(e));
-    } finally {
-      endAction(key);
-    }
-  };
+    });
 
   const runningChannels = channels.filter((c) => c.connected).length;
 
@@ -267,7 +237,7 @@ export function ChannelsSection() {
 
         {failedDomains.length > 0 && (
           <ErrorBox
-            message={`Some reads failed: ${failedDomains.map((domain) => `${channelsTabLabel(domain)} (${readErrors[domain]})`).join("; ")}`}
+            message={`Some reads failed: ${failedDomains.map((domain) => `${sectionTabLabel(CHANNELS_TABS, domain)} (${readErrors[domain]})`).join("; ")}`}
             onRetry={() => void load()}
           />
         )}

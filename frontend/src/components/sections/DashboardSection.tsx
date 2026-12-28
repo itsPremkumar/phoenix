@@ -8,6 +8,7 @@ import { AgentStatusPanel } from "@/components/AgentStatusPanel";
 import { Section, EmptyState, ErrorBox, StatCard, Btn, Badge, SkeletonList } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { optStr } from "@/lib/api-envelope";
+import { runLoad } from "./section-helpers";
 import { RefreshCw, ShieldCheck } from "lucide-react";
 
 function Bar(props: { label: string; value: number; max: number }) {
@@ -35,25 +36,13 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [s, r, u, v] = await Promise.all([
-        fetchConsoleStats(),
-        fetchConsoleRuns(15),
-        fetchConsoleUsage(),
-        fetchOpsVersion(),
-      ]);
+    await runLoad(setLoading, setError, () => Promise.all([fetchConsoleStats(), fetchConsoleRuns(15), fetchConsoleUsage(), fetchOpsVersion()]), ([s, r, u, v]) => {
       setStats(s);
       setRuns(r);
       setSeries(u.series.slice(-14));
       setByModel(u.byModel.slice(0, 8));
       setVersion(v);
-    } catch (e) {
-      setError(errMsg(e));
-    } finally {
-      setLoading(false);
-    }
+    });
   }, []);
 
   useEffect(() => {
@@ -210,20 +199,20 @@ function UsageRecordsTable() {
   const [page, setPage] = useState(0);
 
   const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const next = await fetchConsoleUsageRecords();
-      setRows(next);
-      setPage(0);
-    } catch (e) {
-      // A failed read is not an empty list: clear the rows so stale data is
-      // never presented as the answer to this request.
-      setRows(null);
-      setError(errMsg(e));
-    } finally {
-      setLoading(false);
-    }
+    await runLoad(
+      setLoading,
+      setError,
+      fetchConsoleUsageRecords,
+      (next) => {
+        setRows(next);
+        setPage(0);
+      },
+      () => {
+        // A failed read is not an empty list: clear the rows so stale data is
+        // never presented as the answer to this request.
+        setRows(null);
+      },
+    );
   }, []);
 
   useEffect(() => {

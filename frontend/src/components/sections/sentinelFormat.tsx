@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { useNoticeTimer } from "@/lib/use-notice";
+import { Badge, ErrorBox, SkeletonList } from "@/components/ui";
+import { SettingsCard, StateBoundary } from "@/components/patterns";
 
 export function formatByKind(byKind: Record<string, number>): string {
   return Object.entries(byKind)
@@ -26,6 +29,15 @@ export function PassHistoryTableHead() {
         <th scope="col" className="py-1 pr-3">Checked</th>
       </tr>
     </thead>
+  );
+}
+
+/** Pass state badge used by Sentinel/Supervisor history rows. */
+export function PassStateBadge({ state }: { state: string | null | undefined }) {
+  return (
+    <Badge tone={state === "completed" ? "green" : "gray"}>
+      {state ?? "not reported"}
+    </Badge>
   );
 }
 
@@ -77,4 +89,73 @@ export function useAsyncResource<T>(
     })();
   }, [load]);
   return { value, setValue, error, setError, loading, load };
+}
+
+/**
+ * Manual-load variant (no auto-load on mount) for "Read ..." panels.
+ * Same load/error/loading semantics as useAsyncResource.
+ */
+export function useManualAsyncResource<T>(
+  loader: () => Promise<T>,
+  formatError: (e: unknown) => string,
+) {
+  const [value, setValue] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const loaderRef = useRef(loader);
+  const formatRef = useRef(formatError);
+  loaderRef.current = loader;
+  formatRef.current = formatError;
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      setValue(await loaderRef.current());
+      setError(null);
+    } catch (e) {
+      setError(formatRef.current(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  return { value, error, loading, load };
+}
+
+/**
+ * Shared SettingsCard + StateBoundary shell for Sentinel/Supervisor ledger panels.
+ * Preserves existing loading/error/refresh rendering; callers supply exact conditions.
+ */
+export function LedgerPanel<T>(props: {
+  title: string;
+  description: string;
+  value: T | null;
+  error: string | null;
+  loading: boolean;
+  onRetry: () => void;
+  unavailableMessage: (error: string) => string;
+  refreshErrorMessage: (error: string) => string;
+  skeletonRows?: number;
+  contentClassName?: string;
+  children: (value: T) => ReactNode;
+}) {
+  const skeletonRows = props.skeletonRows ?? 2;
+  const contentClassName = props.contentClassName ?? "space-y-2";
+  return (
+    <SettingsCard title={props.title} description={props.description}>
+      <div className={`${contentClassName} py-3`}>
+        <StateBoundary
+          loading={props.loading}
+          skeleton={<SkeletonList rows={skeletonRows} />}
+          error={!props.value && props.error ? props.unavailableMessage(props.error) : null}
+          onRetry={props.onRetry}
+        >
+          {props.value ? (
+            <div className={contentClassName}>
+              {props.error && <ErrorBox message={props.refreshErrorMessage(props.error)} onRetry={props.onRetry} />}
+              {props.children(props.value)}
+            </div>
+          ) : null}
+        </StateBoundary>
+      </div>
+    </SettingsCard>
+  );
 }

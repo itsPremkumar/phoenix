@@ -528,18 +528,17 @@ export function GroupProfilePanel(props: {
             />
           )}
         </div>
-        {linksError ? (
-          <ErrorBox
-            message={`Links unavailable — failed to load, not empty. (${linksError})`}
-            onRetry={() => void loadLinks()}
-          />
-        ) : links === null ? (
-          <p className="text-[11px] text-muted-foreground">Reading this group&rsquo;s links…</p>
-        ) : links.length === 0 ? (
-          <p className="text-[11px] text-muted-foreground">No links yet.</p>
-        ) : (
+        <ReadState
+          error={linksError}
+          errorMessage={`Links unavailable — failed to load, not empty. (${linksError})`}
+          onRetry={() => void loadLinks()}
+          loading={links === null}
+          loadingLabel="Reading this group’s links…"
+          empty={(links?.length ?? 0) === 0}
+          emptyLabel="No links yet."
+        >
           <div className="space-y-1">
-            {links.map((link) => {
+            {(links ?? []).map((link) => {
               const href = safeHref(link.url);
               return (
                 <div key={link.link_id} className="flex items-center gap-2 text-[11px] rounded-lg bg-muted/40 px-2 py-1.5">
@@ -582,7 +581,7 @@ export function GroupProfilePanel(props: {
               );
             })}
           </div>
-        )}
+        </ReadState>
 
         {editingLinks && (
           <div className="space-y-1.5 pt-1 border-t border-border/50">
@@ -639,15 +638,17 @@ export function GroupProfilePanel(props: {
             />
           )}
         </div>
-        {goalsError ? (
-          <ErrorBox message={`Goals unavailable — failed to load, not empty. (${goalsError})`} onRetry={() => void loadGoals()} />
-        ) : goals === null ? (
-          <p className="text-[11px] text-muted-foreground">Reading this group&rsquo;s goals…</p>
-        ) : goals.length === 0 ? (
-          <p className="text-[11px] text-muted-foreground">No goals recorded.</p>
-        ) : (
+        <ReadState
+          error={goalsError}
+          errorMessage={`Goals unavailable — failed to load, not empty. (${goalsError})`}
+          onRetry={() => void loadGoals()}
+          loading={goals === null}
+          loadingLabel="Reading this group’s goals…"
+          empty={(goals?.length ?? 0) === 0}
+          emptyLabel="No goals recorded."
+        >
           <div className="space-y-1">
-            {goals.map((goal) => {
+            {(goals ?? []).map((goal) => {
               const done = goal.status === "completed" || (goal.progress ?? 0) >= 100;
               return (
                 <div key={goal.goal_id} className="flex items-start gap-2 text-[11px] rounded-lg bg-muted/40 px-2 py-1.5">
@@ -662,19 +663,11 @@ export function GroupProfilePanel(props: {
                       aria-label={done ? `Reopen goal ${goal.title}` : `Complete goal ${goal.title}`}
                       title={done ? "Mark as not completed" : "Mark as completed"}
                     >
-                      {done ? (
-                        <CheckCircle2 className="size-3.5 text-emerald-500" aria-hidden="true" />
-                      ) : (
-                        <Circle className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                      )}
+                      <GoalStatusIcon done={done} />
                     </button>
                   ) : (
                     <span className="mt-0.5 shrink-0">
-                      {done ? (
-                        <CheckCircle2 className="size-3.5 text-emerald-500" aria-hidden="true" />
-                      ) : (
-                        <Circle className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                      )}
+                      <GoalStatusIcon done={done} />
                     </span>
                   )}
                   <span className="flex-1 min-w-0">
@@ -686,7 +679,7 @@ export function GroupProfilePanel(props: {
               );
             })}
           </div>
-        )}
+        </ReadState>
         {editingGoals && (
           <div className="flex gap-2 pt-1 border-t border-border/50">
             <input
@@ -831,6 +824,30 @@ function SectionEditToggle(props: {
     </Btn>
   );
 }
+function ReadState(props: {
+  error: string | null;
+  errorMessage: string;
+  onRetry: () => void;
+  loading: boolean;
+  loadingLabel: string;
+  empty: boolean;
+  emptyLabel: string;
+  children: React.ReactNode;
+}) {
+  if (props.error) return <ErrorBox message={props.errorMessage} onRetry={props.onRetry} />;
+  if (props.loading) return <p className="text-[11px] text-muted-foreground">{props.loadingLabel}</p>;
+  if (props.empty) return <p className="text-[11px] text-muted-foreground">{props.emptyLabel}</p>;
+  return <>{props.children}</>;
+}
+
+function GoalStatusIcon(props: { done: boolean }) {
+  return props.done ? (
+    <CheckCircle2 className="size-3.5 text-emerald-500" aria-hidden="true" />
+  ) : (
+    <Circle className="size-3.5 text-muted-foreground" aria-hidden="true" />
+  );
+}
+
 function fieldLabel(field: string): string {
   return field.replace(/_/g, " ");
 }

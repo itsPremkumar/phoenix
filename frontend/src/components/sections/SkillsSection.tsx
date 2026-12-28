@@ -8,6 +8,7 @@ import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList, Field, inputCls
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary, pageTabIds } from "@/components/patterns";
 import { pickSectionTab, SectionTabPanel } from "./section-tabs";
 import { errMsg } from "@/lib/http";
+import { runLoad, sectionTabLabel } from "./section-helpers";
 import { Search, RefreshCw, Download } from "lucide-react";
 
 /**
@@ -34,10 +35,7 @@ const SKILLS_TABS: ReadonlyArray<{ id: SkillsTab; label: string }> = [
   { id: "proposals", label: "Proposals" },
 ];
 
-/** The one label source: the tab strip and each panel's `aria-label` read it. */
-function skillsTabLabel(id: SkillsTab): string {
-  return SKILLS_TABS.find((item) => item.id === id)?.label ?? id;
-}
+
 
 
 export function SkillsSection() {
@@ -56,17 +54,10 @@ export function SkillsSection() {
   const tabsBaseId = useId();
 
   const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [s, p] = await Promise.all([listSkills(), listProposals()]);
+    await runLoad(setLoading, setError, () => Promise.all([listSkills(), listProposals()]), ([s, p]) => {
       setSkills(s);
       setProposals(p);
-    } catch (e) {
-      setError(errMsg(e));
-    } finally {
-      setLoading(false);
-    }
+    });
   }, []);
 
   useEffect(() => {
@@ -140,8 +131,8 @@ export function SkillsSection() {
      a count of zero, and a stale count beside a failed read is not one either. */
   const readAnswered = !loading && error === null;
   const tabItems = [
-    { id: "library", label: skillsTabLabel("library"), count: readAnswered ? skills.length : null },
-    { id: "proposals", label: skillsTabLabel("proposals"), count: readAnswered ? proposals.length : null },
+    { id: "library", label: sectionTabLabel(SKILLS_TABS, "library"), count: readAnswered ? skills.length : null },
+    { id: "proposals", label: sectionTabLabel(SKILLS_TABS, "proposals"), count: readAnswered ? proposals.length : null },
   ];
 
   return (
