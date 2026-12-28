@@ -3,14 +3,16 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use serde_json::Value;
-use tokio::process::Command;
 
 use crate::error::{HarnessError, Result};
 use crate::spec::{Install, InstallMode, RunOutcome, RunRequest, Substrate};
 use crate::surface::codex_surface;
 use crate::tree::{self, HarnessTree, SurfaceSpec};
 
-use super::{clip, sanitize, TRUNC_FMT};
+use super::{
+    build_install, clip, current_env, finalize_rendered_trajectory, finalize_run_outcome,
+    invoke_cli_stream, prepare_run_workspace, read_cached_trajectory, sanitize,
+};
 
 pub const CODEX_ROOT_ENTRIES: &[&str] = &["AGENTS.md", ".agents", "scripts", ".codex"];
 
@@ -138,28 +140,13 @@ impl Substrate for CodexSubstrate {
                 }
             }
         }
-        let mut skills: BTreeMap<String, String> = BTreeMap::new();
-        for name in tree::skill_names(&self.surface, tree) {
-            if let Some(body) = tree.get(&format!("{}/{name}/SKILL.md", self.surface.skill_dir)) {
-                skills.insert(name, body.clone());
-            }
-        }
-        let mut subagents: BTreeMap<String, String> = BTreeMap::new();
-        for name in tree::subagent_names(&self.surface, tree) {
-            if let Some(body) = tree.get(&format!("sub_agents/{name}/AGENT.md")) {
-                subagents.insert(name, body.clone());
-            }
-        }
-
-        Ok(Install {
-            fingerprint: crate::report::harness_fingerprint(&staging),
-            staging_dir: staged,
+        Ok(build_install(
+            &self.surface,
+            tree,
+            staging,
+            Some(staged),
             system_prompt,
-            skills,
-            subagents,
-            hooks: Vec::new(),
-            extras: BTreeMap::new(),
-        })
+        ))
     }
 
     fn run_root(&self, run_id: &str) -> PathBuf {
@@ -172,62 +159,34 @@ impl Substrate for CodexSubstrate {
             HarnessError::Substrate("no model is configured for the Codex substrate".to_string())
         })?;
         let run_dir = self.run_root(&request.run_id);
-        let _ = std::fs::remove_dir_all(&run_dir);
-        std::fs::create_dir_all(&run_dir)?;
-        let workspace = run_dir.join("workspace");
-        std::fs::create_dir_all(&workspace)?;
-        copy_tree(&install.staging_dir, &workspace)?;
-
-        let stream_path = run_dir.join("stream.jsonl");
+        let workspace = prepare_run_workspace(&run_dir, &install.staging_dir)?;
         let argv = self.exec_argv(&request.task_ref, &workspace, &model);
         let env = self.exec_env(&current_env());
-        let output = super::run_with_deadline(
-            Command::new(&argv[0])
-                .args(&argv[1..])
-                .current_dir(&workspace)
-                .envs(&env),
+        let (stream_path, _stdout) = invoke_cli_stream(
+            &run_dir,
+            &workspace,
+            &argv,
+            &env,
             request.timeout,
             "the codex CLI",
+            false,
         )
         .await?;
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        let _ = std::fs::write(&stream_path, &stdout);
-        if !output.status.success() && stdout.trim().is_empty() {
-            return Err(HarnessError::Substrate(format!(
-                "the codex CLI exited with {}: {}",
-                output.status,
-                stderr.lines().rev().take(3).collect::<Vec<_>>().join(" | ")
-            )));
-        }
 
         let trajectory = render_events(&stream_path, 50_000, 200_000, 2000);
         let deliverable = final_message(&stream_path);
-        let _ = std::fs::write(run_dir.join("trajectory.md"), &trajectory);
-        let _ = std::fs::write(run_dir.join("deliverable.md"), &deliverable);
-
-        Ok(RunOutcome {
+        // The codex stream does not expose a measured cost here (AL-06).
+        Ok(finalize_run_outcome(
             run_dir,
-            deliverable,
             trajectory,
-            files: Vec::new(),
-            // The codex stream does not expose a measured cost here (AL-06).
-            cost_usd: 0.0,
-            cost_unknown: true,
-            wall_s: started.elapsed().as_secs_f64(),
-        })
+            deliverable,
+            None,
+            started,
+        ))
     }
 
     fn read_trajectory(&self, run_dir: &Path, obs_trunc: usize) -> Result<String> {
-        let path = run_dir.join("trajectory.md");
-        if path.is_file() {
-            return Ok(std::fs::read_to_string(path)?);
-        }
-        let stream = run_dir.join("stream.jsonl");
-        if stream.is_file() {
-            return Ok(render_events(&stream, obs_trunc, 200_000, 2000));
-        }
-        Ok("(no parseable events in trajectory)".to_string())
+        read_cached_trajectory(run_dir, obs_trunc, 2000, render_events)
     }
 
     async fn preflight(&self) -> Result<()> {
@@ -587,19 +546,7 @@ pub fn render_events(path: &Path, obs_trunc: usize, max_chars: usize, args_trunc
             lines.push(format!("[ERROR] {}", clip(&message, 1000)));
         }
     }
-    let rendered = lines.join("\n").trim().to_string();
-    if rendered.is_empty() {
-        return "(no parseable events in trajectory)".to_string();
-    }
-    if rendered.chars().count() > max_chars {
-        let total = rendered.chars().count();
-        let kept: String = rendered.chars().take(max_chars).collect();
-        return format!(
-            "{kept}\n{}",
-            TRUNC_FMT.replace("{n}", &total.saturating_sub(max_chars).to_string())
-        );
-    }
-    rendered
+    finalize_rendered_trajectory(&lines, max_chars)
 }
 
 pub fn final_message(path: &Path) -> String {
@@ -630,10 +577,6 @@ pub fn final_message(path: &Path) -> String {
         }
     }
     last
-}
-
-fn current_env() -> BTreeMap<String, String> {
-    std::env::vars().collect()
 }
 
 fn short_id() -> String {

@@ -41,68 +41,61 @@ pub struct DatasetRoots {
     pub workbuddy: std::path::PathBuf,
 }
 
-pub fn discover_jobbench(root: std::path::PathBuf) -> Result<BTreeMap<String, String>> {
+fn discover_nested_tasks(
+    root: &Path,
+    dataset_name: &str,
+    pattern: &str,
+    drop_tail: usize,
+) -> Result<BTreeMap<String, String>> {
     let mut tasks = BTreeMap::new();
     if !root.is_dir() {
         return Err(HarnessError::Config(format!(
-            "the JobBench dataset is not at {}",
+            "the {dataset_name} dataset is not at {}",
             root.display()
         )));
     }
-    for entry in glob_files(&root, "*/*/task_folder/TASK_INSTRUCTIONS.txt") {
-        let Ok(rel) = entry.strip_prefix(&root) else {
+    for entry in glob_files(root, pattern) {
+        let Ok(rel) = entry.strip_prefix(root) else {
             continue;
         };
         let parts: Vec<String> = rel
             .components()
             .map(|component| component.as_os_str().to_string_lossy().into_owned())
             .collect();
-        if parts.len() < 3 {
+        let Some(domain) = parts.first().cloned() else {
+            continue;
+        };
+        let Some(id_len) = parts.len().checked_sub(drop_tail) else {
+            continue;
+        };
+        if id_len == 0 {
             continue;
         }
-        let id = parts[..parts.len() - 2].join("/");
-        let domain = parts[0].clone();
-        tasks.insert(id, domain);
+        let Some(id_parts) = parts.get(..id_len) else {
+            continue;
+        };
+        tasks.insert(id_parts.join("/"), domain);
     }
     if tasks.is_empty() {
         return Err(HarnessError::Config(format!(
-            "no JobBench tasks found at {}",
+            "no {dataset_name} tasks found at {}",
             root.display()
         )));
     }
     Ok(tasks)
 }
 
+pub fn discover_jobbench(root: std::path::PathBuf) -> Result<BTreeMap<String, String>> {
+    discover_nested_tasks(
+        &root,
+        "JobBench",
+        "*/*/task_folder/TASK_INSTRUCTIONS.txt",
+        2,
+    )
+}
+
 pub fn discover_lab(root: std::path::PathBuf) -> Result<BTreeMap<String, String>> {
-    let mut tasks = BTreeMap::new();
-    if !root.is_dir() {
-        return Err(HarnessError::Config(format!(
-            "the LAB dataset is not at {}",
-            root.display()
-        )));
-    }
-    for entry in glob_files(&root, "*/*/task.json") {
-        let Ok(rel) = entry.strip_prefix(&root) else {
-            continue;
-        };
-        let parts: Vec<String> = rel
-            .components()
-            .map(|component| component.as_os_str().to_string_lossy().into_owned())
-            .collect();
-        if parts.len() < 2 {
-            continue;
-        }
-        let id = parts[..parts.len() - 1].join("/");
-        let domain = parts[0].clone();
-        tasks.insert(id, domain);
-    }
-    if tasks.is_empty() {
-        return Err(HarnessError::Config(format!(
-            "no LAB tasks found at {}",
-            root.display()
-        )));
-    }
-    Ok(tasks)
+    discover_nested_tasks(&root, "LAB", "*/*/task.json", 1)
 }
 
 pub fn discover_workbuddy(

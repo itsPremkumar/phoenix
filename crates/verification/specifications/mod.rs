@@ -78,53 +78,211 @@ pub fn generate_for_critical_function(
         }
     };
 
-    let (precondition, postcondition, loop_invariants, flags, confidence) = match criticality {
-        CriticalityReason::Arithmetic => arithmetic_specification(source, category.clone()),
-        CriticalityReason::Unsafe => unsafe_specification(source, category.clone()),
-        CriticalityReason::Ffi => ffi_specification(source, category.clone()),
-        CriticalityReason::Concurrency => concurrency_specification(source, category.clone()),
-        CriticalityReason::Invariant => invariant_specification(source, category.clone()),
-        CriticalityReason::Model => model_specification(source, category.clone()),
-        CriticalityReason::Performance => performance_specification(source, category.clone()),
-        CriticalityReason::Security => security_specification(source, category.clone()),
-        CriticalityReason::Configuration => (
-            None,
-            None,
-            Vec::new(),
-            SpecificationFlags::NeedsManualReview,
-            0.3,
-        ),
-        CriticalityReason::Other(_) => (
-            None,
-            None,
-            Vec::new(),
-            SpecificationFlags::NeedsManualReview,
-            0.3,
-        ),
+    let candidate = match criticality {
+        CriticalityReason::Arithmetic => arithmetic_specification(source),
+        CriticalityReason::Unsafe => unsafe_specification(source),
+        CriticalityReason::Ffi => pattern_specification(source, &FFI_SPEC_TEMPLATE),
+        CriticalityReason::Concurrency => pattern_specification(source, &CONCURRENCY_SPEC_TEMPLATE),
+        CriticalityReason::Invariant => pattern_specification(source, &INVARIANT_SPEC_TEMPLATE),
+        CriticalityReason::Model => pattern_specification(source, &MODEL_SPEC_TEMPLATE),
+        CriticalityReason::Performance => pattern_specification(source, &PERFORMANCE_SPEC_TEMPLATE),
+        CriticalityReason::Security => pattern_specification(source, &SECURITY_SPEC_TEMPLATE),
+        CriticalityReason::Configuration | CriticalityReason::Other(_) => SpecCandidate {
+            precondition: None,
+            postcondition: None,
+            loop_invariants: Vec::new(),
+            flags: SpecificationFlags::NeedsManualReview,
+            confidence: 0.3,
+        },
     };
 
     Some(AutoSpecification {
         path: function_path.to_string(),
-        precondition,
-        postcondition,
-        loop_invariants,
+        precondition: candidate.precondition,
+        postcondition: candidate.postcondition,
+        loop_invariants: candidate.loop_invariants,
         category,
-        confidence,
-        generation_flags: flags,
+        confidence: candidate.confidence,
+        generation_flags: candidate.flags,
     })
 }
 
+struct SpecCandidate {
+    precondition: Option<String>,
+    postcondition: Option<String>,
+    loop_invariants: Vec<String>,
+    flags: SpecificationFlags,
+    confidence: f64,
+}
+
+struct PatternRule {
+    needles: &'static [&'static str],
+    invariants: &'static [&'static str],
+    override_meta: Option<(SpecificationFlags, f64)>,
+}
+
+struct SpecTemplate {
+    default_flags: SpecificationFlags,
+    default_confidence: f64,
+    precondition: &'static str,
+    postcondition: &'static str,
+    rules: &'static [PatternRule],
+}
+
+const FFI_SPEC_TEMPLATE: SpecTemplate = SpecTemplate {
+    default_flags: SpecificationFlags::Comparative,
+    default_confidence: 0.5,
+    precondition: "/* Precondition: OS/C FFI arguments are valid */",
+    postcondition: "/* Postcondition: FFI call completed without corruption */",
+    rules: &[
+        PatternRule {
+            needles: &["c_str", "c_char", "c_types"],
+            invariants: &[
+                "/* FFI invariant: C string is null-terminated */",
+                "/* FFI invariant: C function does not mutate Phoenix state */",
+            ],
+            override_meta: Some((SpecificationFlags::HighConfidence, 0.8)),
+        },
+        PatternRule {
+            needles: &["os_str", "os_string"],
+            invariants: &["/* OS string invariant: valid OS encoding */"],
+            override_meta: None,
+        },
+    ],
+};
+
+const CONCURRENCY_SPEC_TEMPLATE: SpecTemplate = SpecTemplate {
+    default_flags: SpecificationFlags::PatternBased,
+    default_confidence: 0.5,
+    precondition: "/* Precondition: proper synchronization primitives are initialized */",
+    postcondition: "/* Postcondition: locks are released, state is consistent */",
+    rules: &[
+        PatternRule {
+            needles: &["Mutex", "mutex"],
+            invariants: &[
+                "/* Concurrency invariant: mutex is held exclusively when accessed */",
+                "/* Concurrency invariant: mutex is released on all exit paths */",
+            ],
+            override_meta: Some((SpecificationFlags::NeedsManualReview, 0.6)),
+        },
+        PatternRule {
+            needles: &["atomic", "Atomic"],
+            invariants: &["/* Concurrency invariant: atomic operation is linearizable */"],
+            override_meta: Some((SpecificationFlags::HighConfidence, 0.75)),
+        },
+        PatternRule {
+            needles: &["RwLock", "rwlock"],
+            invariants: &["/* Concurrency invariant: RwLock write lock is exclusive */"],
+            override_meta: None,
+        },
+    ],
+};
+
+const INVARIANT_SPEC_TEMPLATE: SpecTemplate = SpecTemplate {
+    default_flags: SpecificationFlags::PatternBased,
+    default_confidence: 0.5,
+    precondition: "/* Precondition: invariant holds on entry */",
+    postcondition: "/* Postcondition: invariant holds on exit */",
+    rules: &[
+        PatternRule {
+            needles: &["invariant", "Invariant"],
+            invariants: &["/* Documented invariant: see code comments */"],
+            override_meta: Some((SpecificationFlags::PatternBased, 0.7)),
+        },
+        PatternRule {
+            needles: &["assert"],
+            invariants: &["/* Assertion-backed invariant */"],
+            override_meta: None,
+        },
+    ],
+};
+
+const MODEL_SPEC_TEMPLATE: SpecTemplate = SpecTemplate {
+    default_flags: SpecificationFlags::PatternBased,
+    default_confidence: 0.4,
+    precondition: "/* Precondition: model inputs are valid */",
+    postcondition: "/* Postcondition: model output is consistent with input */",
+    rules: &[
+        PatternRule {
+            needles: &["model", "Model"],
+            invariants: &["/* Model invariant: input preprocessing is deterministic */"],
+            override_meta: None,
+        },
+        PatternRule {
+            needles: &["prompt", "Prompt"],
+            invariants: &["/* Model invariant: prompt handling is side-effect free */"],
+            override_meta: None,
+        },
+    ],
+};
+
+const PERFORMANCE_SPEC_TEMPLATE: SpecTemplate = SpecTemplate {
+    default_flags: SpecificationFlags::PatternBased,
+    default_confidence: 0.4,
+    precondition: "/* Precondition: inputs are within expected performance bounds */",
+    postcondition: "/* Postcondition: execution time within expected bounds */",
+    rules: &[PatternRule {
+        needles: &["loop", "Loop"],
+        invariants: &["/* Performance invariant: loop termination is guaranteed */"],
+        override_meta: None,
+    }],
+};
+
+const SECURITY_SPEC_TEMPLATE: SpecTemplate = SpecTemplate {
+    default_flags: SpecificationFlags::PatternBased,
+    default_confidence: 0.5,
+    precondition: "/* Precondition: security checks are performed */",
+    postcondition: "/* Postcondition: no security violations detected */",
+    rules: &[
+        PatternRule {
+            needles: &["sanitize", "Sanitize"],
+            invariants: &["/* Security invariant: input is validated/sanitized */"],
+            override_meta: None,
+        },
+        PatternRule {
+            needles: &["validate", "Validate"],
+            invariants: &["/* Security invariant: input validation is performed */"],
+            override_meta: None,
+        },
+    ],
+};
+
+/// Generate specification candidates from a declarative pattern template.
+fn pattern_specification(source: &str, template: &SpecTemplate) -> SpecCandidate {
+    let mut invariants = Vec::new();
+    let mut flags = template.default_flags.clone();
+    let mut confidence = template.default_confidence;
+
+    for rule in template.rules {
+        if rule.needles.iter().any(|needle| source.contains(needle)) {
+            invariants.extend(rule.invariants.iter().map(|inv| (*inv).to_string()));
+            if let Some((rule_flags, rule_confidence)) = &rule.override_meta {
+                flags = rule_flags.clone();
+                confidence = *rule_confidence;
+            }
+        }
+    }
+
+    let (precondition, postcondition) = if invariants.is_empty() {
+        (None, None)
+    } else {
+        (
+            Some(template.precondition.to_string()),
+            Some(template.postcondition.to_string()),
+        )
+    };
+
+    SpecCandidate {
+        precondition,
+        postcondition,
+        loop_invariants: invariants,
+        flags,
+        confidence,
+    }
+}
+
 /// Generate arithmetic specification candidates.
-fn arithmetic_specification(
-    source: &str,
-    _category: SpecificationCategory,
-) -> (
-    Option<String>,
-    Option<String>,
-    Vec<String>,
-    SpecificationFlags,
-    f64,
-) {
+fn arithmetic_specification(source: &str) -> SpecCandidate {
     let mut invariants = Vec::new();
     let mut flags = SpecificationFlags::PatternBased;
     let mut confidence = 0.7;
@@ -152,32 +310,37 @@ fn arithmetic_specification(
             confidence = 0.85;
         }
 
-        (precondition, postcondition, invariants, flags, confidence)
+        SpecCandidate {
+            precondition,
+            postcondition,
+            loop_invariants: invariants,
+            flags,
+            confidence,
+        }
     } else if has_explicit_params {
         // Normal function without explicit wrapping - still generate candidates
-        (
-            Some("/* Precondition: inputs are valid numeric values */".to_string()),
-            Some("/* Postcondition: result is consistent with inputs */".to_string()),
-            invariants,
-            SpecificationFlags::PatternBased,
-            0.5,
-        )
+        SpecCandidate {
+            precondition: Some("/* Precondition: inputs are valid numeric values */".to_string()),
+            postcondition: Some(
+                "/* Postcondition: result is consistent with inputs */".to_string(),
+            ),
+            loop_invariants: invariants,
+            flags: SpecificationFlags::PatternBased,
+            confidence: 0.5,
+        }
     } else {
-        (None, None, invariants, flags, confidence)
+        SpecCandidate {
+            precondition: None,
+            postcondition: None,
+            loop_invariants: invariants,
+            flags,
+            confidence,
+        }
     }
 }
 
 /// Generate unsafe code specification candidates.
-fn unsafe_specification(
-    source: &str,
-    _category: SpecificationCategory,
-) -> (
-    Option<String>,
-    Option<String>,
-    Vec<String>,
-    SpecificationFlags,
-    f64,
-) {
+fn unsafe_specification(source: &str) -> SpecCandidate {
     let mut invariants = Vec::new();
     let mut flags = SpecificationFlags::PatternBased;
     let mut confidence = 0.6;
@@ -210,283 +373,22 @@ fn unsafe_specification(
         invariants.push("/* FFI invariant: foreign function respects its contract */".to_string());
     }
 
-    let precondition = if is_unsafe_fn || has_raw_ptr || has_ffi {
-        Some("/* Precondition: all safety invariants established */".to_string())
+    let (precondition, postcondition) = if is_unsafe_fn || has_raw_ptr || has_ffi {
+        (
+            Some("/* Precondition: all safety invariants established */".to_string()),
+            Some("/* Postcondition: all safety invariants restored */".to_string()),
+        )
     } else {
-        None
+        (None, None)
     };
 
-    let postcondition = if is_unsafe_fn || has_raw_ptr || has_ffi {
-        Some("/* Postcondition: all safety invariants restored */".to_string())
-    } else {
-        None
-    };
-
-    (precondition, postcondition, invariants, flags, confidence)
-}
-
-/// Generate FFI specification candidates.
-fn ffi_specification(
-    source: &str,
-    _category: SpecificationCategory,
-) -> (
-    Option<String>,
-    Option<String>,
-    Vec<String>,
-    SpecificationFlags,
-    f64,
-) {
-    let mut invariants = Vec::new();
-    let mut flags = SpecificationFlags::Comparative;
-    let mut confidence = 0.5;
-
-    // Check for C FFI patterns
-    let has_c_ffi =
-        source.contains("c_str") || source.contains("c_char") || source.contains("c_types");
-
-    // Check for OsString/OsVec patterns
-    let has_os_str = source.contains("os_str") || source.contains("os_string");
-
-    if has_c_ffi {
-        invariants.push("/* FFI invariant: C string is null-terminated */".to_string());
-        invariants
-            .push("/* FFI invariant: C function does not mutate Phoenix state */".to_string());
-        flags = SpecificationFlags::HighConfidence;
-        confidence = 0.8;
+    SpecCandidate {
+        precondition,
+        postcondition,
+        loop_invariants: invariants,
+        flags,
+        confidence,
     }
-
-    if has_os_str {
-        invariants.push("/* OS string invariant: valid OS encoding */".to_string());
-    }
-
-    let precondition = if has_c_ffi || has_os_str {
-        Some("/* Precondition: OS/C FFI arguments are valid */".to_string())
-    } else {
-        None
-    };
-
-    let postcondition = if has_c_ffi || has_os_str {
-        Some("/* Postcondition: FFI call completed without corruption */".to_string())
-    } else {
-        None
-    };
-
-    (precondition, postcondition, invariants, flags, confidence)
-}
-
-/// Generate concurrency specification candidates.
-fn concurrency_specification(
-    source: &str,
-    _category: SpecificationCategory,
-) -> (
-    Option<String>,
-    Option<String>,
-    Vec<String>,
-    SpecificationFlags,
-    f64,
-) {
-    let mut invariants = Vec::new();
-    let mut flags = SpecificationFlags::PatternBased;
-    let mut confidence = 0.5;
-
-    // Check for mutex patterns
-    let has_mutex = source.contains("Mutex") || source.contains("mutex");
-
-    // Check for atomic operations
-    let has_atomic = source.contains("atomic") || source.contains("Atomic");
-
-    // Check for RwLock patterns
-    let has_rwlock = source.contains("RwLock") || source.contains("rwlock");
-
-    if has_mutex {
-        invariants.push(
-            "/* Concurrency invariant: mutex is held exclusively when accessed */".to_string(),
-        );
-        invariants
-            .push("/* Concurrency invariant: mutex is released on all exit paths */".to_string());
-        flags = SpecificationFlags::NeedsManualReview;
-        confidence = 0.6;
-    }
-
-    if has_atomic {
-        invariants
-            .push("/* Concurrency invariant: atomic operation is linearizable */".to_string());
-        flags = SpecificationFlags::HighConfidence;
-        confidence = 0.75;
-    }
-
-    if has_rwlock {
-        invariants.push("/* Concurrency invariant: RwLock write lock is exclusive */".to_string());
-    }
-
-    let precondition = if has_mutex || has_atomic || has_rwlock {
-        Some("/* Precondition: proper synchronization primitives are initialized */".to_string())
-    } else {
-        None
-    };
-
-    let postcondition = if has_mutex || has_atomic || has_rwlock {
-        Some("/* Postcondition: locks are released, state is consistent */".to_string())
-    } else {
-        None
-    };
-
-    (precondition, postcondition, invariants, flags, confidence)
-}
-
-/// Generate invariant specification candidates.
-fn invariant_specification(
-    source: &str,
-    _category: SpecificationCategory,
-) -> (
-    Option<String>,
-    Option<String>,
-    Vec<String>,
-    SpecificationFlags,
-    f64,
-) {
-    let mut invariants = Vec::new();
-    let flags = SpecificationFlags::PatternBased;
-    let mut confidence = 0.5;
-
-    // Look for common invariant patterns in the source
-    // e.g., "assert!", "maintain", "ensure" comments
-
-    if source.contains("invariant") || source.contains("Invariant") {
-        invariants.push("/* Documented invariant: see code comments */".to_string());
-        confidence = 0.7;
-    }
-
-    if source.contains("assert") {
-        invariants.push("/* Assertion-backed invariant */".to_string());
-    }
-
-    let precondition = if !invariants.is_empty() {
-        Some("/* Precondition: invariant holds on entry */".to_string())
-    } else {
-        None
-    };
-
-    let postcondition = if !invariants.is_empty() {
-        Some("/* Postcondition: invariant holds on exit */".to_string())
-    } else {
-        None
-    };
-
-    (precondition, postcondition, invariants, flags, confidence)
-}
-
-/// Generate model-related specification candidates.
-fn model_specification(
-    source: &str,
-    _category: SpecificationCategory,
-) -> (
-    Option<String>,
-    Option<String>,
-    Vec<String>,
-    SpecificationFlags,
-    f64,
-) {
-    let mut invariants = Vec::new();
-    let flags = SpecificationFlags::PatternBased;
-    let confidence = 0.4;
-
-    // Model-related patterns
-    if source.contains("model") || source.contains("Model") {
-        invariants.push("/* Model invariant: input preprocessing is deterministic */".to_string());
-    }
-
-    if source.contains("prompt") || source.contains("Prompt") {
-        invariants.push("/* Model invariant: prompt handling is side-effect free */".to_string());
-    }
-
-    let precondition = if !invariants.is_empty() {
-        Some("/* Precondition: model inputs are valid */".to_string())
-    } else {
-        None
-    };
-
-    let postcondition = if !invariants.is_empty() {
-        Some("/* Postcondition: model output is consistent with input */".to_string())
-    } else {
-        None
-    };
-
-    (precondition, postcondition, invariants, flags, confidence)
-}
-
-/// Generate performance-related specification candidates.
-fn performance_specification(
-    source: &str,
-    _category: SpecificationCategory,
-) -> (
-    Option<String>,
-    Option<String>,
-    Vec<String>,
-    SpecificationFlags,
-    f64,
-) {
-    let mut invariants = Vec::new();
-    let flags = SpecificationFlags::PatternBased;
-    let confidence = 0.4;
-
-    // Look for performance-critical patterns
-    if source.contains("loop") || source.contains("Loop") {
-        invariants.push("/* Performance invariant: loop termination is guaranteed */".to_string());
-    }
-
-    let precondition = if !invariants.is_empty() {
-        Some("/* Precondition: inputs are within expected performance bounds */".to_string())
-    } else {
-        None
-    };
-
-    let postcondition = if !invariants.is_empty() {
-        Some("/* Postcondition: execution time within expected bounds */".to_string())
-    } else {
-        None
-    };
-
-    (precondition, postcondition, invariants, flags, confidence)
-}
-
-/// Generate security-related specification candidates.
-fn security_specification(
-    source: &str,
-    _category: SpecificationCategory,
-) -> (
-    Option<String>,
-    Option<String>,
-    Vec<String>,
-    SpecificationFlags,
-    f64,
-) {
-    let mut invariants = Vec::new();
-    let flags = SpecificationFlags::PatternBased;
-    let confidence = 0.5;
-
-    // Security-focused patterns
-    if source.contains("sanitize") || source.contains("Sanitize") {
-        invariants.push("/* Security invariant: input is validated/sanitized */".to_string());
-    }
-
-    if source.contains("validate") || source.contains("Validate") {
-        invariants.push("/* Security invariant: input validation is performed */".to_string());
-    }
-
-    let precondition = if !invariants.is_empty() {
-        Some("/* Precondition: security checks are performed */".to_string())
-    } else {
-        None
-    };
-
-    let postcondition = if !invariants.is_empty() {
-        Some("/* Postcondition: no security violations detected */".to_string())
-    } else {
-        None
-    };
-
-    (precondition, postcondition, invariants, flags, confidence)
 }
 
 /// Extract the function source from a larger source file.

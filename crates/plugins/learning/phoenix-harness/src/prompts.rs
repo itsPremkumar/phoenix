@@ -690,146 +690,66 @@ struct SurfaceText {
     tts_surface: String,
 }
 
-fn surface_text(surface: &SurfaceSpec) -> SurfaceText {
-    match surface.name.as_str() {
-        "phoenix" => {
-            let inv = fill(
-                INV_TEMPLATE,
-                &[(
-                    "{LOOP_LEVER}",
-                    "hook in `phoenix-hooks.json` -- for example, preventing exit before a \
-                     {deliverable} exists",
-                )],
-            );
-            let dom = fill(
-                DOM_TEMPLATE,
-                &[(
-                    "{TRIGGER_SENTENCE}",
-                    "A skill exists only once its name appears in the always-on text: write that \
-                     trigger line in the same edit.",
-                )],
-            );
-            SurfaceText {
-                surface_md: SURFACE_PHOENIX,
-                inv,
-                dom,
-                tts_surface: format!(
-                    "{}\n\n{}\n\n{}",
-                    TTS_SURFACE_HEAD_OPENCODE,
-                    surface_part(
-                        SURFACE_PHOENIX,
-                        "THREE RULES THAT DISCARD",
-                        Some("THE DELIVERABLE'S SHAPE")
-                    ),
-                    surface_part(SURFACE_PHOENIX, "# HOW TO MAKE A CHANGE", None)
-                ),
-            }
-        }
-        "opencode" => {
-            let inv = fill(
-                INV_TEMPLATE,
-                &[(
-                    "{LOOP_LEVER}",
-                    "`plugin/<name>.ts` hook -- for example, preventing exit before a \
-                     {deliverable} exists",
-                )],
-            );
-            let dom = fill(
-                DOM_TEMPLATE,
-                &[(
-                    "{TRIGGER_SENTENCE}",
-                    "A skill exists only once its name appears in the always-on text: write that \
-                     trigger line in the same edit.",
-                )],
-            );
-            SurfaceText {
-                surface_md: SURFACE_OPENCODE,
-                inv,
-                dom,
-                tts_surface: format!(
-                    "{}\n\n{}\n\n{}",
-                    TTS_SURFACE_HEAD_OPENCODE,
-                    surface_part(
-                        SURFACE_OPENCODE,
-                        "THREE RULES THAT DISCARD",
-                        Some("THE DELIVERABLE'S SHAPE")
-                    ),
-                    surface_part(SURFACE_OPENCODE, "# HOW TO MAKE A CHANGE", None)
-                ),
-            }
-        }
-        "codex" => {
-            let inv = fill(
-                INV_TEMPLATE,
-                &[(
-                    "{LOOP_LEVER}",
-                    "hook in `.codex/hooks.json` -- for example, blocking a finish before a \
-                     {deliverable} exists, with a corrective reason",
-                )],
-            );
-            let dom = fill(
-                DOM_TEMPLATE,
-                &[(
-                    "{TRIGGER_SENTENCE}",
-                    "A skill exists only once its name appears in `AGENTS.md` as a trigger: write \
-                     that trigger line in the same edit.",
-                )],
-            );
-            SurfaceText {
-                surface_md: SURFACE_CODEX,
-                inv,
-                dom,
-                tts_surface: format!(
-                    "{}\n\n{}\n\n{}",
-                    TTS_SURFACE_HEAD_CODEX,
-                    surface_part(
-                        SURFACE_CODEX,
-                        "A skill only exists",
-                        Some("THE DELIVERABLE'S SHAPE")
-                    ),
-                    surface_part(SURFACE_CODEX, "# HOW TO MAKE A CHANGE", None)
-                ),
-            }
-        }
-        other => {
-            let inv = fill(
-                INV_TEMPLATE,
-                &[(
-                    "{LOOP_LEVER}",
-                    "hook -- for example, preventing exit before a {deliverable} exists",
-                )],
-            );
-            let dom = fill(
-                DOM_TEMPLATE,
-                &[(
-                    "{TRIGGER_SENTENCE}",
-                    "A skill exists only once its name appears in the always-on text: write that \
-                     trigger line in the same edit.",
-                )],
-            );
-            SurfaceText {
-                surface_md: SURFACE_PHOENIX,
-                inv,
-                dom,
-                tts_surface: format!(
-                    "{}\n\n{}\n\n{}",
-                    TTS_SURFACE_HEAD_OPENCODE,
-                    surface_part(
-                        SURFACE_PHOENIX,
-                        "THREE RULES THAT DISCARD",
-                        Some("THE DELIVERABLE'S SHAPE")
-                    ),
-                    surface_part(SURFACE_PHOENIX, "# HOW TO MAKE A CHANGE", None)
-                ),
-            }
-            .named(other)
-        }
+const ALWAYS_ON_TRIGGER_SENTENCE: &str = "A skill exists only once its name appears in the \
+     always-on text: write that trigger line in the same edit.";
+
+fn build_surface_text(
+    surface_md: &'static str,
+    loop_lever: &str,
+    trigger_sentence: &str,
+    tts_head: &str,
+    rules_start: &str,
+) -> SurfaceText {
+    let inv = fill(INV_TEMPLATE, &[("{LOOP_LEVER}", loop_lever)]);
+    let dom = fill(DOM_TEMPLATE, &[("{TRIGGER_SENTENCE}", trigger_sentence)]);
+    let tts_surface = format!(
+        "{}\n\n{}\n\n{}",
+        tts_head,
+        surface_part(surface_md, rules_start, Some("THE DELIVERABLE'S SHAPE")),
+        surface_part(surface_md, "# HOW TO MAKE A CHANGE", None),
+    );
+    SurfaceText {
+        surface_md,
+        inv,
+        dom,
+        tts_surface,
     }
 }
 
-impl SurfaceText {
-    fn named(self, _name: &str) -> Self {
-        self
+fn surface_text(surface: &SurfaceSpec) -> SurfaceText {
+    match surface.name.as_str() {
+        "phoenix" => build_surface_text(
+            SURFACE_PHOENIX,
+            "hook in `phoenix-hooks.json` -- for example, preventing exit before a \
+             {deliverable} exists",
+            ALWAYS_ON_TRIGGER_SENTENCE,
+            TTS_SURFACE_HEAD_OPENCODE,
+            "THREE RULES THAT DISCARD",
+        ),
+        "opencode" => build_surface_text(
+            SURFACE_OPENCODE,
+            "`plugin/<name>.ts` hook -- for example, preventing exit before a \
+             {deliverable} exists",
+            ALWAYS_ON_TRIGGER_SENTENCE,
+            TTS_SURFACE_HEAD_OPENCODE,
+            "THREE RULES THAT DISCARD",
+        ),
+        "codex" => build_surface_text(
+            SURFACE_CODEX,
+            "hook in `.codex/hooks.json` -- for example, blocking a finish before a \
+             {deliverable} exists, with a corrective reason",
+            "A skill exists only once its name appears in `AGENTS.md` as a trigger: write \
+             that trigger line in the same edit.",
+            TTS_SURFACE_HEAD_CODEX,
+            "A skill only exists",
+        ),
+        _ => build_surface_text(
+            SURFACE_PHOENIX,
+            "hook -- for example, preventing exit before a {deliverable} exists",
+            ALWAYS_ON_TRIGGER_SENTENCE,
+            TTS_SURFACE_HEAD_OPENCODE,
+            "THREE RULES THAT DISCARD",
+        ),
     }
 }
 
@@ -868,6 +788,49 @@ fn checks_block(prompts: &BenchPrompts) -> String {
     } else {
         format!("# WHAT CORRECTNESS MEANS FOR THIS WORK\n\n{body}")
     }
+}
+
+fn fill_domain_template(template: &str, domain_word: &str) -> String {
+    let upper = domain_word.to_uppercase();
+    fill(
+        template,
+        &[
+            ("{domain_word}", domain_word),
+            ("{DOMAIN_WORD_UPPER}", upper.as_str()),
+        ],
+    )
+}
+
+fn push_yardstick_and_tail(parts: &mut Vec<String>, prompts: &BenchPrompts, surface_block: String) {
+    if !prompts.yardstick.trim().is_empty() {
+        parts.push(format!(
+            "# WHAT GOOD PROCESS LOOKS LIKE HERE\n\n{}",
+            prompts.yardstick.trim()
+        ));
+    }
+    parts.push(ANSWER_FREE.to_string());
+    parts.push(EVIDENCE_BOUNDARY.to_string());
+    parts.push(surface_block);
+}
+
+fn select_anonymity(pool_kind: &str) -> &'static str {
+    if pool_kind == "mixed" {
+        POOL_MIXED_SELECT
+    } else {
+        POOL_FINALS_SELECT
+    }
+}
+
+fn select_looking_at(prompts: &BenchPrompts, assets_note: &str, lead: &str) -> String {
+    format!(
+        "# WHAT YOU ARE LOOKING AT\n\n{lead}    context/task.md              the request, verbatim\n    \
+         context/source/             the material the work was done from\n    \
+         context/candidates/<id>.md  what that run PRODUCED -- the {}, rendered\n{}\nYou are \
+         choosing between ARTIFACTS. You are not told how any of them was produced and you \
+         cannot see the runs that made them, so judge each one on what it is, against the \
+         request and the source -- never on how impressive or thorough it sounds.",
+        prompts.deliverable_word, assets_note
+    )
 }
 
 pub fn propose(
@@ -950,27 +913,10 @@ pub fn propose(
         work_block(prompts),
         lens_block(prompts),
         block,
-        {
-            let upper = prompts.domain_word.to_uppercase();
-            fill(
-                GENERALIZE,
-                &[
-                    ("{domain_word}", prompts.domain_word.as_str()),
-                    ("{DOMAIN_WORD_UPPER}", upper.as_str()),
-                ],
-            )
-        },
+        fill_domain_template(GENERALIZE, &prompts.domain_word),
         how,
     ];
-    if !prompts.yardstick.trim().is_empty() {
-        parts.push(format!(
-            "# WHAT GOOD PROCESS LOOKS LIKE HERE\n\n{}",
-            prompts.yardstick.trim()
-        ));
-    }
-    parts.push(ANSWER_FREE.to_string());
-    parts.push(EVIDENCE_BOUNDARY.to_string());
-    parts.push(text.surface_md.to_string());
+    push_yardstick_and_tail(&mut parts, prompts, text.surface_md.to_string());
     tidy(&parts.join("\n\n"))
 }
 
@@ -1020,28 +966,11 @@ fn tts_propose(
         work_block(prompts),
         lens_block(prompts),
         block,
-        {
-            let upper = prompts.domain_word.to_uppercase();
-            fill(
-                TTS_GENERALIZE,
-                &[
-                    ("{domain_word}", prompts.domain_word.as_str()),
-                    ("{DOMAIN_WORD_UPPER}", upper.as_str()),
-                ],
-            )
-        },
+        fill_domain_template(TTS_GENERALIZE, &prompts.domain_word),
         TTS_HOW.to_string(),
         where_text,
     ];
-    if !prompts.yardstick.trim().is_empty() {
-        parts.push(format!(
-            "# WHAT GOOD PROCESS LOOKS LIKE HERE\n\n{}",
-            prompts.yardstick.trim()
-        ));
-    }
-    parts.push(ANSWER_FREE.to_string());
-    parts.push(EVIDENCE_BOUNDARY.to_string());
-    parts.push(text.tts_surface.clone());
+    push_yardstick_and_tail(&mut parts, prompts, text.tts_surface.clone());
     tidy(&parts.join("\n\n"))
 }
 
@@ -1099,15 +1028,7 @@ pub fn aggregate(prompts: &BenchPrompts, surface: &SurfaceSpec, k: usize, index:
              harness you can defend."
         ));
     }
-    if !prompts.yardstick.trim().is_empty() {
-        parts.push(format!(
-            "# WHAT GOOD PROCESS LOOKS LIKE HERE\n\n{}",
-            prompts.yardstick.trim()
-        ));
-    }
-    parts.push(ANSWER_FREE.to_string());
-    parts.push(EVIDENCE_BOUNDARY.to_string());
-    parts.push(text.surface_md.to_string());
+    push_yardstick_and_tail(&mut parts, prompts, text.surface_md.to_string());
     let base_pattern = if k > 1 {
         "base rollouts"
     } else {
@@ -1170,15 +1091,7 @@ fn tts_aggregate(prompts: &BenchPrompts, text: &SurfaceText, k: usize, index: us
              commit to the harness you can defend."
         ));
     }
-    if !prompts.yardstick.trim().is_empty() {
-        parts.push(format!(
-            "# WHAT GOOD PROCESS LOOKS LIKE HERE\n\n{}",
-            prompts.yardstick.trim()
-        ));
-    }
-    parts.push(ANSWER_FREE.to_string());
-    parts.push(EVIDENCE_BOUNDARY.to_string());
-    parts.push(text.tts_surface.clone());
+    push_yardstick_and_tail(&mut parts, prompts, text.tts_surface.clone());
     parts.push(
         "# NOTES FORMAT\n\nIn your single `<notes>` block, one line per decision:\n\n    \
          kept|revised|dropped -> <which edit> -> <the evidence: what the trajectories showed, \
@@ -1244,11 +1157,7 @@ pub fn select(prompts: &BenchPrompts, n: usize, pool_kind: &str, assets_note: &s
     if prompts.prompt_pack == "tts" {
         return tts_select(prompts, n, pool_kind, assets_note);
     }
-    let anonymity = if pool_kind == "mixed" {
-        POOL_MIXED_SELECT
-    } else {
-        POOL_FINALS_SELECT
-    };
+    let anonymity = select_anonymity(pool_kind);
     let mut parts: Vec<String> = vec![
         format!(
             "You are choosing which of {n} candidate answers should be delivered to the person who \
@@ -1257,15 +1166,7 @@ pub fn select(prompts: &BenchPrompts, n: usize, pool_kind: &str, assets_note: &s
         work_block(prompts),
         lens_block(prompts),
         anonymity.to_string(),
-        format!(
-            "# WHAT YOU ARE LOOKING AT\n\n    context/task.md              the request, verbatim\n    \
-             context/source/             the material the work was done from\n    \
-             context/candidates/<id>.md  what that run PRODUCED -- the {}, rendered\n{}\nYou are \
-             choosing between ARTIFACTS. You are not told how any of them was produced and you \
-             cannot see the runs that made them, so judge each one on what it is, against the \
-             request and the source -- never on how impressive or thorough it sounds.",
-            prompts.deliverable_word, assets_note
-        ),
+        select_looking_at(prompts, assets_note, ""),
     ];
     let mut criteria = String::new();
     if !prompts.selection_lead.trim().is_empty() {
@@ -1333,11 +1234,7 @@ pub fn select(prompts: &BenchPrompts, n: usize, pool_kind: &str, assets_note: &s
 }
 
 fn tts_select(prompts: &BenchPrompts, n: usize, pool_kind: &str, assets_note: &str) -> String {
-    let anonymity = if pool_kind == "mixed" {
-        POOL_MIXED_SELECT
-    } else {
-        POOL_FINALS_SELECT
-    };
+    let anonymity = select_anonymity(pool_kind);
     let parts: Vec<String> = vec![
         format!(
             "You are choosing which of {n} candidate ANSWERS to a workplace task should be \
@@ -1345,15 +1242,10 @@ fn tts_select(prompts: &BenchPrompts, n: usize, pool_kind: &str, assets_note: &s
         ),
         work_block(prompts),
         anonymity.to_string(),
-        format!(
-            "# WHAT YOU ARE LOOKING AT\n\nEach candidate is what one agent run produced for the \
-             SAME task, in full.\n\n    context/task.md              the request, verbatim\n    \
-             context/source/             the material the work was done from\n    \
-             context/candidates/<id>.md  what that run PRODUCED -- the {}, rendered\n{}\nYou are \
-             choosing between ARTIFACTS. You are not told how any of them was produced and you \
-             cannot see the runs that made them, so judge each one on what it is, against the \
-             request and the source -- never on how impressive or thorough it sounds.",
-            prompts.deliverable_word, assets_note
+        select_looking_at(
+            prompts,
+            assets_note,
+            "Each candidate is what one agent run produced for the SAME task, in full.\n\n",
         ),
         format!(
             "# HOW TO DECIDE, IN THIS ORDER\n\n1. COVERAGE. Is every {} the instructions name \

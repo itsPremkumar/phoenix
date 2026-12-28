@@ -1,17 +1,18 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 use async_trait::async_trait;
 use serde_json::Value;
-use tokio::process::Command;
 
 use crate::error::{HarnessError, Result};
 use crate::spec::{Install, InstallMode, RunOutcome, RunRequest, Substrate};
 use crate::surface::opencode_surface;
 use crate::tree::{self, HarnessTree, SurfaceSpec};
 
-use super::{clip, sanitize, TRUNC_FMT};
+use super::{
+    build_install, clip, current_env, finalize_rendered_trajectory, finalize_run_outcome,
+    invoke_cli_stream, prepare_run_workspace, read_cached_trajectory, sanitize,
+};
 
 pub const OUTPUT_TOKEN_MAX: u32 = 64_000;
 
@@ -349,28 +350,13 @@ impl Substrate for OpenCodeSubstrate {
             )?;
         }
 
-        let mut skills: BTreeMap<String, String> = BTreeMap::new();
-        for name in tree::skill_names(&self.surface, tree) {
-            if let Some(body) = tree.get(&format!("{}/{name}/SKILL.md", self.surface.skill_dir)) {
-                skills.insert(name, body.clone());
-            }
-        }
-        let mut subagents: BTreeMap<String, String> = BTreeMap::new();
-        for name in tree::subagent_names(&self.surface, tree) {
-            if let Some(body) = tree.get(&format!("sub_agents/{name}/AGENT.md")) {
-                subagents.insert(name, body.clone());
-            }
-        }
-
-        Ok(Install {
-            fingerprint: crate::report::harness_fingerprint(&staging),
-            staging_dir: staging,
+        Ok(build_install(
+            &self.surface,
+            tree,
+            staging,
+            None,
             system_prompt,
-            skills,
-            subagents,
-            hooks: Vec::new(),
-            extras: BTreeMap::new(),
-        })
+        ))
     }
 
     fn run_root(&self, run_id: &str) -> PathBuf {
@@ -383,66 +369,34 @@ impl Substrate for OpenCodeSubstrate {
             HarnessError::Substrate("no model is configured for the OpenCode substrate".to_string())
         })?;
         let run_dir = self.run_root(&request.run_id);
-        let _ = std::fs::remove_dir_all(&run_dir);
-        std::fs::create_dir_all(&run_dir)?;
-        let workspace = run_dir.join("workspace");
-        std::fs::create_dir_all(&workspace)?;
-
-        copy_tree(&install.staging_dir, &workspace)?;
-
-        let stream_path = run_dir.join("stream.jsonl");
+        let workspace = prepare_run_workspace(&run_dir, &install.staging_dir)?;
         let argv = self.run_argv(&request.task_ref, &workspace, &model, "harness");
         let env = self.run_env(&current_env(), &workspace, &[]);
-
-        let output = super::run_with_deadline(
-            Command::new(&argv[0])
-                .args(&argv[1..])
-                .current_dir(&workspace)
-                .envs(&env)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped()),
+        let (stream_path, stdout) = invoke_cli_stream(
+            &run_dir,
+            &workspace,
+            &argv,
+            &env,
             request.timeout,
             "OpenCode",
+            true,
         )
         .await?;
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        let _ = std::fs::write(&stream_path, &stdout);
-        if !output.status.success() && stdout.trim().is_empty() {
-            return Err(HarnessError::Substrate(format!(
-                "OpenCode exited with {}: {}",
-                output.status,
-                stderr.lines().rev().take(3).collect::<Vec<_>>().join(" | ")
-            )));
-        }
 
         let trajectory = render_events(&stream_path, 50_000, 200_000, 400);
         let deliverable = final_message(&stdout);
-        let _ = std::fs::write(run_dir.join("trajectory.md"), &trajectory);
-        let _ = std::fs::write(run_dir.join("deliverable.md"), &deliverable);
-
         let cost = super::stream_cost(&stdout);
-        Ok(RunOutcome {
+        Ok(finalize_run_outcome(
             run_dir,
-            deliverable,
             trajectory,
-            files: Vec::new(),
-            cost_usd: cost.unwrap_or(0.0),
-            cost_unknown: cost.is_none(),
-            wall_s: started.elapsed().as_secs_f64(),
-        })
+            deliverable,
+            cost,
+            started,
+        ))
     }
 
     fn read_trajectory(&self, run_dir: &Path, obs_trunc: usize) -> Result<String> {
-        let path = run_dir.join("trajectory.md");
-        if path.is_file() {
-            return Ok(std::fs::read_to_string(path)?);
-        }
-        let stream = run_dir.join("stream.jsonl");
-        if stream.is_file() {
-            return Ok(render_events(&stream, obs_trunc, 200_000, 400));
-        }
-        Ok("(no parseable events in trajectory)".to_string())
+        read_cached_trajectory(run_dir, obs_trunc, 400, render_events)
     }
 
     async fn preflight(&self) -> Result<()> {
@@ -586,19 +540,7 @@ pub fn render_events(path: &Path, obs_trunc: usize, max_chars: usize, args_trunc
             _ => {}
         }
     }
-    let rendered = lines.join("\n").trim().to_string();
-    if rendered.is_empty() {
-        return "(no parseable events in trajectory)".to_string();
-    }
-    if rendered.chars().count() > max_chars {
-        let total = rendered.chars().count();
-        let kept: String = rendered.chars().take(max_chars).collect();
-        return format!(
-            "{kept}\n{}",
-            TRUNC_FMT.replace("{n}", &total.saturating_sub(max_chars).to_string())
-        );
-    }
-    rendered
+    finalize_rendered_trajectory(&lines, max_chars)
 }
 
 pub fn final_message(stdout: &str) -> String {
@@ -627,10 +569,6 @@ pub fn final_message(stdout: &str) -> String {
     texts.join("\n\n")
 }
 
-fn current_env() -> BTreeMap<String, String> {
-    std::env::vars().collect()
-}
-
 fn short_id(root: &Path) -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -647,8 +585,6 @@ fn short_id(root: &Path) -> String {
         count ^ nanos as u64
     )
 }
-
-use crate::fs_util::copy_tree;
 
 #[cfg(test)]
 mod tests {
