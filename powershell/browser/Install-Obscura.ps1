@@ -23,6 +23,7 @@
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+. (Join-Path $PSScriptRoot '..\shared\Phoenix.Asset.ps1')
 
 $Version = '0.2.9'
 $AssetName = 'obscura-x86_64-windows.zip'
@@ -30,33 +31,13 @@ $AssetUrl = "https://github.com/h4ckf0r0day/obscura/releases/download/v$Version/
 $AssetSha256 = '3f0b770e5eee4aa2f3de8c0fff871cab47f5ec3c315312f7659b420acc9554e9'
 $AssetSize = 72908826
 
-if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
-    throw "Obscura $Version is pinned only for Windows x64; this host is $([Environment]::OSVersion.Platform) $($env:PROCESSOR_ARCHITECTURE)."
-}
-if (-not $env:PHOENIX_BROWSER_INSTALL_ROOT -and -not $env:LOCALAPPDATA) {
-    throw 'LOCALAPPDATA is not set; set PHOENIX_BROWSER_INSTALL_ROOT to choose the install root.'
-}
-$InstallRoot = if ($env:PHOENIX_BROWSER_INSTALL_ROOT) { $env:PHOENIX_BROWSER_INSTALL_ROOT } else { Join-Path $env:LOCALAPPDATA 'phoenix\browser' }
+Assert-PhoenixWindowsX64Asset -ProductName 'Obscura' -Version $Version
+$InstallRoot = Resolve-PhoenixBrowserInstallRoot
 $ToolDir = Join-Path $InstallRoot 'obscura'
 $Downloads = Join-Path $ToolDir '.downloads'
 $InstallDir = Join-Path $ToolDir $Version
 $Binary = Join-Path $InstallDir 'obscura.exe'
 $Marker = Join-Path $InstallDir '.installed'
-
-function Get-Sha256([string]$Path) {
-    (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
-}
-
-function Assert-Asset([string]$Path) {
-    $actual = Get-Sha256 $Path
-    if ($actual -ne $AssetSha256) {
-        throw "SHA-256 mismatch for $AssetName`: expected $AssetSha256, got $actual ($Path)"
-    }
-    $size = (Get-Item -LiteralPath $Path).Length
-    if ($size -ne $AssetSize) {
-        throw "Size mismatch for $AssetName`: expected $AssetSize bytes, got $size ($Path)"
-    }
-}
 
 $null = New-Item -ItemType Directory -Force -Path $ToolDir, $Downloads
 
@@ -69,15 +50,8 @@ if ((Test-Path -LiteralPath $Binary -PathType Leaf) -and
 }
 
 $Staged = Join-Path $Downloads $AssetName
-if ((Test-Path -LiteralPath $Staged) -and ((Get-Sha256 $Staged) -eq $AssetSha256)) {
-    [Console]::Error.WriteLine("reusing verified download $AssetName")
-}
-else {
-    if (Test-Path -LiteralPath $Staged) { Remove-Item -LiteralPath $Staged -Force }
-    [Console]::Error.WriteLine("downloading $AssetUrl")
-    Invoke-WebRequest -Uri $AssetUrl -OutFile $Staged -UseBasicParsing
-    Assert-Asset $Staged
-}
+Resolve-PhoenixVerifiedDownload -Path $Staged -Uri $AssetUrl -Name $AssetName `
+    -Sha256 $AssetSha256 -Size $AssetSize
 
 # Extract next to the target, then swap in, so a failed extraction never leaves
 # a half-installed engine behind.

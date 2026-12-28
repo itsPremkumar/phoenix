@@ -22,29 +22,21 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-
-if (-not $Root) {
-    $Root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
-}
-$Root = (Resolve-Path -LiteralPath $Root).Path
+. (Join-Path $PSScriptRoot '..\lib\qa-source-scan.ps1')
+$Root = Resolve-QaRoot -Root $Root -ScriptPath $MyInvocation.MyCommand.Path
 if (-not $ScanPath) { $ScanPath = Join-Path $Root 'powershell' }
 if (-not $SettingsPath) { $SettingsPath = Join-Path $Root 'config/psscriptanalyzer-settings.psd1' }
 if (-not $BaselinePath) { $BaselinePath = Join-Path $Root 'config/psscriptanalyzer-baseline.json' }
 
 $failures = @()
 
+function Get-RelativePath([string]$full) {
+    Get-QaRelativePath -Root $Root -FullPath $full -TrimOutsideRoot
+}
+
 function Add-Failure([string]$message) {
     $script:failures += $message
     Write-Host "  FAIL  $message"
-}
-
-function Get-RelativePath([string]$full) {
-    $normalized = $full.Replace('\', '/')
-    $rootNormalized = $Root.Replace('\', '/').TrimEnd('/')
-    if ($normalized.StartsWith($rootNormalized + '/', [System.StringComparison]::OrdinalIgnoreCase)) {
-        return $normalized.Substring($rootNormalized.Length + 1)
-    }
-    return $normalized.TrimStart('/')
 }
 
 # ------------------------------------------------------------------ version pin

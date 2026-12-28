@@ -30,37 +30,14 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-
-if (-not $Root) {
-    $Root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
-}
-$Root = (Resolve-Path -LiteralPath $Root).Path
+. (Join-Path $PSScriptRoot '..\lib\qa-source-scan.ps1')
+$Root = Resolve-QaRoot -Root $Root -ScriptPath $MyInvocation.MyCommand.Path
 
 $constPattern     = '(?m)(?:pub\s+)?const\s+(\w+)\s*:\s*&(?:\s*''static\s*)?str\s*=\s*"([^"]+)"'
-$implPattern      = '(?m)^impl[^\r\n]*\bPhoenixPlugin\s+for\s+(\w+)[^\r\n]*\{'
-$activatePattern  = '(?m)async\s+fn\s+activate\s*\([^)]*\)[^{]*\{'
 $toolImplPattern  = '(?ms)impl[^\r\n]*\bPhoenixTool\s+for\s+(\w+)[^\r\n]*\{(?<body>.*?)^\}'
-$stringPattern    = '"([^"]+)"'
 $maxEvidence      = 8
 
-function Get-RelativePath([string]$full) {
-    return $full.Substring($Root.Length + 1).Replace('\', '/')
-}
-
-# Shared "production text" + balanced-block helpers: one definition for both
-# QA gates (see powershell/qa/lib/qa-source-scan.ps1).
-. (Join-Path $PSScriptRoot '..\lib\qa-source-scan.ps1')
-
-function Resolve-Artifact([string]$expression, [hashtable]$constants) {
-    $value = $expression.Trim()
-    $string = [regex]::Match($value, $stringPattern)
-    if ($string.Success) { return $string.Groups[1].Value }
-    $ident = [regex]::Match($value, '(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)\s*$')
-    if ($ident.Success -and $constants.ContainsKey($ident.Groups[1].Value)) {
-        return $constants[$ident.Groups[1].Value]
-    }
-    return $null
-}
+$implPattern = Get-QaPluginImplementationPattern
 
 function Get-CratePrefix([string]$relativePath) {
     $marker = '/src/'
@@ -70,17 +47,7 @@ function Get-CratePrefix([string]$relativePath) {
 }
 
 # ------------------------------------------------------------------ sources
-$rustFiles = @(Get-ChildItem -LiteralPath (Join-Path $Root 'crates') -Recurse -File -Filter '*.rs' |
-    Where-Object { $_.FullName -notmatch '[\\/](tests?|examples|benches)([\\/]|$)' })
-
-$rustSources = @()
-foreach ($file in $rustFiles) {
-    $rustSources += [pscustomobject]@{
-        Rel  = Get-RelativePath $file.FullName
-        Full = $file.FullName
-        Text = Get-ProductionText $file.FullName
-    }
-}
+$rustSources = @(Get-QaPluginRustSource -Root $Root)
 
 # Frontend and config call sites are real consumers of plugin HTTP surfaces.
 # The checker's own output is NOT a call site: it contains every plugin id and
@@ -97,11 +64,11 @@ foreach ($pattern in @('*.ts', '*.tsx', '*.json', '*.toml', '*.yaml', '*.yml')) 
             # by construction (reachability, plugin-format, mirror triage,
             # delete-gate, status). None is a real code/UI call site; counting
             # any of them makes the gate self-fulfilling.
-            $relCandidate = Get-RelativePath $file.FullName
+            $relCandidate = Get-QaRelativePath -Root $Root -FullPath $file.FullName
             if ([System.IO.Path]::GetFullPath($file.FullName) -eq $reportFull) { continue }
             if ($relCandidate -like 'qa/*.json') { continue }
             $callSiteSources += [pscustomobject]@{
-                Rel  = Get-RelativePath $file.FullName
+                Rel  = Get-QaRelativePath -Root $Root -FullPath $file.FullName
                 Full = $file.FullName
                 Text = Get-Content -LiteralPath $file.FullName -Raw
             }
@@ -111,100 +78,32 @@ foreach ($pattern in @('*.ts', '*.tsx', '*.json', '*.toml', '*.yaml', '*.yml')) 
 
 # Tool names live in `PhoenixTool::spec()`, often in a sibling file of the
 # crate. Resolve the whole workspace once instead of rescanning per plugin.
-$toolNameByType = @{}
-foreach ($source in $rustSources) {
-    foreach ($match in [regex]::Matches($source.Text, $toolImplPattern)) {
-        $typeName = $match.Groups[1].Value
-        if ($toolNameByType.ContainsKey($typeName)) { continue }
-        $spec = [regex]::Match($match.Groups['body'].Value, 'ToolSpec::new\(\s*"([^"]+)"')
-        if ($spec.Success) { $toolNameByType[$typeName] = $spec.Groups[1].Value }
-    }
-}
+$toolNameByType = Get-QaPluginToolNamesByType -Sources $rustSources `
+    -ToolImplementationPattern $toolImplPattern
 
 # --------------------------------------------------------- plugin definitions
 $definitions = @{}
-foreach ($source in $rustSources) {
-    $constants = @{}
-    foreach ($match in [regex]::Matches($source.Text, $constPattern)) {
-        $constants[$match.Groups[1].Value] = $match.Groups[2].Value
-    }
-
-    foreach ($match in [regex]::Matches($source.Text, $implPattern)) {
-        $typeName = $match.Groups[1].Value
-        $open = $match.Index + $match.Length - 1
-        $implBody = Get-BracedBlock $source.Text $open
-        if (-not $implBody) { continue }
-
-        $id = $null
-        foreach ($definition in [regex]::Matches($source.Text, $constPattern)) {
-            if ($definition.Groups[1].Value -eq 'ID') {
-                $id = $definition.Groups[2].Value
-                break
-            }
-        }
-        # IDs are often built through a const or a qualified const rather than
-        # a literal, and the manifest is built in the inherent impl (`new()`),
-        # not in the PhoenixPlugin impl. Check both scopes.
-        $manifestScopes = @($implBody)
-        $inherent = [regex]::Match($source.Text, '(?m)^impl\s+' + [regex]::Escape($typeName) + '\s*\{')
-        if ($inherent.Success) {
-            $inherentBody = Get-BracedBlock $source.Text ($inherent.Index + $inherent.Length - 1)
-            if ($inherentBody) { $manifestScopes += $inherentBody }
-        }
-        foreach ($scope in $manifestScopes) {
-            if ($id) { break }
-            $manifestCall = [regex]::Match($scope, 'PluginManifest::new\s*\(')
-            if (-not $manifestCall.Success) { continue }
-            $parenAt = $scope.IndexOf('(', $manifestCall.Index)
-            $call = Get-ParenBlock $scope $parenAt
-            $firstArg = [regex]::Match($call, '\(\s*([^,)]+)')
-            if ($firstArg.Success) { $id = Resolve-Artifact $firstArg.Groups[1].Value $constants }
-        }
-        if (-not $id) { continue }
-
-        $services = [System.Collections.Generic.List[string]]::new()
-        $tools = [System.Collections.Generic.List[string]]::new()
-        $routes = [System.Collections.Generic.List[string]]::new()
-        $toolTypes = [System.Collections.Generic.List[string]]::new()
-
-        $activate = [regex]::Match($implBody, $activatePattern)
-        $activateBody = ''
-        if ($activate.Success) {
-            $activateBody = Get-BracedBlock $implBody ($activate.Index + $activate.Length - 1)
-        }
-
-        foreach ($call in [regex]::Matches($activateBody, 'register_service\s*\(([^,;)]*)')) {
-            $artifact = Resolve-Artifact $call.Groups[1].Value $constants
-            if ($artifact) { $services.Add($artifact) }
-        }
-        foreach ($call in [regex]::Matches($activateBody, 'register_required_route\s*\(([^;]*)\)')) {
-            $artifact = Resolve-Artifact $call.Groups[1].Value $constants
-            if ($artifact) { $routes.Add(($artifact -replace '\{\}', $id)) }
-        }
-        foreach ($call in [regex]::Matches($activateBody, 'register_tool\s*\(([^;]*)')) {
-            $typeMatch = [regex]::Match($call.Groups[1].Value, 'Arc::new\s*\(\s*([A-Za-z_]\w*)')
-            if (-not $typeMatch.Success) { continue }
-            $toolTypes.Add($typeMatch.Groups[1].Value)
-            if ($toolNameByType.ContainsKey($typeMatch.Groups[1].Value)) {
-                $tools.Add($toolNameByType[$typeMatch.Groups[1].Value])
-            }
-        }
+foreach ($plugin in @(Get-QaPluginImplementation -Sources $rustSources `
+        -ImplementationPattern $implPattern -ConstantPattern $constPattern)) {
+        $source = $plugin.Source
+        $typeName = $plugin.TypeName
+        $registrations = Get-QaPluginRegistration -ActivationBody $plugin.ActivationBody `
+            -Constants $plugin.Constants -PluginId $plugin.Id -ToolNameByType $toolNameByType
 
         if (-not $definitions.ContainsKey($typeName)) {
             $definitions[$typeName] = [pscustomobject]@{
-                Id        = $id
+                Id        = $plugin.Id
                 Type      = $typeName
                 File      = $source.Rel
-                Line      = ($source.Text.Substring(0, $match.Index).Split("`n").Count)
+                Line      = $plugin.Line
                 Crate     = Get-CratePrefix $source.Rel
-                Services  = @($services | Select-Object -Unique)
-                Tools     = @($tools | Select-Object -Unique)
-                ToolTypes = @($toolTypes | Select-Object -Unique)
-                Routes    = @($routes | Select-Object -Unique)
+                Services  = @($registrations.Services | Select-Object -Unique)
+                Tools     = @($registrations.Tools | Select-Object -Unique)
+                ToolTypes = @($registrations.ToolTypes | Select-Object -Unique)
+                Routes    = @($registrations.Routes | Select-Object -Unique)
             }
         }
     }
-}
 
 # --------------------------------------------------- PluginSet registrations
 $registrations = @{}       # type name -> list of "file:line"
@@ -221,7 +120,7 @@ foreach ($source in $rustSources) {
         # Resolve from the call's own arguments. A nearest-name window would
         # attribute unrelated plugins in the same function to the wrong type.
         $open = $match.Index + $match.Length - 1
-        $callText = if ($source.Text[$open] -eq '(') { Get-ParenBlock $source.Text $open } else { '' }
+        $callText = if ($source.Text[$open] -eq '(') { Get-BalancedSourceBlock $source.Text $open '(' ')' } else { '' }
         $bestType = $null
         $bestLength = 0
         foreach ($typeName in $knownTypes) {
@@ -365,7 +264,7 @@ $plugins = @()
 $unreachable = @()
 $libraryOnly = @()
 $familyTemplates = @()
-$reportRel = Get-RelativePath $reportPath
+$reportRel = Get-QaRelativePath -Root $Root -FullPath $reportPath
 
 foreach ($typeName in ($knownTypes | Sort-Object)) {
     $definition = $definitions[$typeName]
@@ -445,7 +344,7 @@ foreach ($typeName in ($knownTypes | Sort-Object)) {
 # checks at the end of this file still fail on any unconsumed plugin and on
 # any unresolved site, waived or not.
 $waiverPath = Join-Path $reportDir 'registration-waivers.json'
-$waiverRel = Get-RelativePath $waiverPath
+$waiverRel = Get-QaRelativePath -Root $Root -FullPath $waiverPath
 $requiredWaiverFields = @('site', 'reason', 'dynamic_factory_evidence', 'runtime_smoke', 'expires')
 $waiverRecords = @()
 $waiverPresent = Test-Path -LiteralPath $waiverPath
@@ -627,7 +526,7 @@ if ($unresolved.Count -gt 0) {
     foreach ($site in ($unresolved | Select-Object -Unique)) { Write-Host "    $site" }
 }
 Write-Host "  Governance triage: reachable=$($classificationCounts.reachable), family_template=$($classificationCounts.family_template), library_only=$($classificationCounts.library_only), unconsumed=$($classificationCounts.unconsumed); waivers active=$($governance.waiver_registry.active) expired=$($governance.waiver_registry.expired) invalid=$($governance.waiver_registry.invalid)"
-Write-Host "  Report: $(Get-RelativePath $reportPath)"
+Write-Host "  Report: $(Get-QaRelativePath -Root $Root -FullPath $reportPath)"
 
 if ($ReportOnly) { exit 0 }
 $blockingUnresolved = @($unresolvedGovernance | Where-Object { $_.blocking } | ForEach-Object { $_.site } | Select-Object -Unique)

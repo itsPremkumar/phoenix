@@ -71,6 +71,58 @@ foreach ($entry in @(@('NodeVersion', $script:NodeVersion), @('BunVersion', $scr
   if ([string]::IsNullOrWhiteSpace($entry[1])) { throw "$($entry[0]) is empty; fix config/versions.json or its PHOENIX_*_VERSION override" }
 }
 
+# Environment-value readers used by scripts with optional overrides. Keep the
+# blank-value and boolean parsing rules consistent across those callers.
+function Get-PhoenixOptionalEnvironmentValue {
+    param([Parameter(Mandatory)][string]$Name)
+    $value = [Environment]::GetEnvironmentVariable($Name)
+    if ([string]::IsNullOrWhiteSpace($value)) { return '' }
+    return ([string]$value).Trim()
+}
+
+function Get-PhoenixBooleanEnvironmentValue {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][bool]$Default
+    )
+    $value = Get-PhoenixOptionalEnvironmentValue -Name $Name
+    if ([string]::IsNullOrWhiteSpace($value)) { return $Default }
+    return $value -notin @('0', 'false', 'False', 'no', 'No', 'off', 'OFF')
+}
+
+function Resolve-PhoenixSharePort {
+    param([int]$Port = 0)
+    if ($Port -gt 0) { return $Port }
+    $configuredPort = Get-PhoenixOptionalEnvironmentValue -Name 'PHOENIX_SHARE_PORT'
+    if (-not $configuredPort) { $configuredPort = Get-PhoenixOptionalEnvironmentValue -Name 'PHOENIX_PORT' }
+    if ($configuredPort) { return [int]$configuredPort }
+    return $script:PhoenixPort
+}
+
+function Resolve-PhoenixShareHost {
+    param([string]$LocalHost = '')
+    if (-not [string]::IsNullOrWhiteSpace($LocalHost)) { return $LocalHost }
+    $configuredHost = Get-PhoenixOptionalEnvironmentValue -Name 'PHOENIX_SHARE_HOST'
+    if ($configuredHost) { return $configuredHost }
+    return $script:PhoenixHost
+}
+
+function Resolve-PhoenixShareRouteName {
+    param([string]$RouteName = '', [string]$Default = '')
+    if (-not [string]::IsNullOrWhiteSpace($RouteName)) { return $RouteName }
+    $configuredName = Get-PhoenixOptionalEnvironmentValue -Name 'OPENTUNNEL_ROUTE_NAME'
+    if ($configuredName) { return $configuredName }
+    return $Default
+}
+
+function Resolve-PhoenixShareLocalUrl {
+    param([string]$LocalUrl = '', [string]$LocalHost, [int]$Port)
+    if (-not [string]::IsNullOrWhiteSpace($LocalUrl)) { return $LocalUrl }
+    $configuredUrl = Get-PhoenixOptionalEnvironmentValue -Name 'PHOENIX_SHARE_LOCAL_URL'
+    if ($configuredUrl) { return $configuredUrl }
+    return "http://$($LocalHost):$Port"
+}
+
 # URL helpers. Each one derives its scheme, host and port from the config file.
 function Get-PhoenixUrl {
     "http://$($script:PhoenixHost):$($script:PhoenixPort)"

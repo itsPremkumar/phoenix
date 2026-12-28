@@ -41,11 +41,8 @@ $ErrorActionPreference = 'Stop'
 # Pinned so CI and local runs classify files identically. Bump only together
 # with a reviewed regeneration of the format baseline.
 $FormatterPackage = '@surrealdb/surql-fmt@0.1.0-beta.3'
-
-if (-not $Root) {
-    $Root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
-}
-$Root = (Resolve-Path -LiteralPath $Root).Path
+. (Join-Path $PSScriptRoot '..\lib\qa-source-scan.ps1')
+$Root = Resolve-QaRoot -Root $Root -ScriptPath $MyInvocation.MyCommand.Path
 if (-not $Migrations) { $Migrations = Join-Path $Root 'crates/platform/storage/phoenix-storage-schema/migrations' }
 if (-not $FormatBaseline) { $FormatBaseline = Join-Path $Root 'powershell/qa/surrealql-format-baseline.json' }
 if (-not $RustAllowlist) { $RustAllowlist = Join-Path $Root 'powershell/qa/rust-surrealql-allowlist.json' }
@@ -58,12 +55,7 @@ function Add-Failure([string]$message) {
 }
 
 function Get-RelativePath([string]$full) {
-    $normalized = $full.Replace('\', '/')
-    $rootNormalized = $Root.Replace('\', '/').TrimEnd('/')
-    if ($normalized.StartsWith($rootNormalized + '/', [System.StringComparison]::OrdinalIgnoreCase)) {
-        return $normalized.Substring($rootNormalized.Length + 1)
-    }
-    return $normalized.TrimStart('/')
+    Get-QaRelativePath -Root $Root -FullPath $full -TrimOutsideRoot
 }
 
 try {

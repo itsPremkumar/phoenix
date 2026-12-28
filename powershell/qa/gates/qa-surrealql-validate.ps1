@@ -30,11 +30,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-
-if (-not $Root) {
-    $Root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
-}
-$Root = (Resolve-Path -LiteralPath $Root).Path
+. (Join-Path $PSScriptRoot '..\lib\qa-source-scan.ps1')
+$Root = Resolve-QaRoot -Root $Root -ScriptPath $MyInvocation.MyCommand.Path
 if (-not $Migrations) { $Migrations = Join-Path $Root 'crates/platform/storage/phoenix-storage-schema/migrations' }
 if (-not $Allowlist) { $Allowlist = Join-Path $Root 'powershell/qa/surrealql-validate-allowlist.json' }
 
@@ -42,12 +39,7 @@ if (-not $Allowlist) { $Allowlist = Join-Path $Root 'powershell/qa/surrealql-val
 . (Join-Path $Root 'powershell/shared/Phoenix.Surreal.ps1')
 
 function Get-RelativePath([string]$full) {
-    $normalized = $full.Replace('\', '/')
-    $rootNormalized = $Root.Replace('\', '/').TrimEnd('/')
-    if ($normalized.StartsWith($rootNormalized + '/', [System.StringComparison]::OrdinalIgnoreCase)) {
-        return $normalized.Substring($rootNormalized.Length + 1)
-    }
-    return $normalized.TrimStart('/')
+    Get-QaRelativePath -Root $Root -FullPath $full -TrimOutsideRoot
 }
 
 # Vendor drops and test fixtures are not production SurrealQL; everything else

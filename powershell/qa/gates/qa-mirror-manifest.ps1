@@ -27,20 +27,14 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-
-if (-not $Root) {
-    $Root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
-}
-$Root = (Resolve-Path -LiteralPath $Root).Path
+. (Join-Path $PSScriptRoot '..\lib\qa-source-scan.ps1')
+$Root = Resolve-QaRoot -Root $Root -ScriptPath $MyInvocation.MyCommand.Path
 # One output file only: manifest, triage decisions and staged_plan are all
 # sections of the same report. There is no separate triage file.
 if (-not $Out) { $Out = Join-Path $Root 'qa/mirror-manifest.json' }
 
 function Get-RelativePath([string]$full) {
-    if ($full.StartsWith($Root, [System.StringComparison]::OrdinalIgnoreCase)) {
-        return $full.Substring($Root.Length + 1).Replace('\', '/')
-    }
-    return $full.Replace('\', '/')
+    Get-QaRelativePath -Root $Root -FullPath $full
 }
 
 function Normalize-Relative([string]$value) {

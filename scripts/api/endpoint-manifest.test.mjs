@@ -79,6 +79,26 @@ pub fn router() -> Router {
   }
 });
 
+test("uses plugin route registrations as namespace mounts", () => {
+  const root = fixture({
+    [LIB]: `use axum::{routing::get, Router};
+fn activate(context: &PluginContext) {
+    context.register_required_route(
+        "/api/plugins/demo/v1",
+        Router::new().route("/items", get(list))
+    );
+}
+`,
+  });
+  try {
+    const manifest = generate(root);
+    assert.deepEqual(endpointKeys(manifest), ["GET /api/plugins/demo/v1/items"]);
+    assert.equal(manifest.unresolved.length, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("keeps every method when several are registered on one path", () => {
   const root = fixture({
     [LIB]: `use axum::{routing::{delete, get, post}, Router};

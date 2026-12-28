@@ -1,19 +1,16 @@
 # Plain-assertion tests for powershell/shared/Phoenix.Build.ps1.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $PSScriptRoot 'Phoenix.TestSupport.ps1')
 . (Join-Path $root 'powershell/shared/Phoenix.Config.ps1')
 . (Join-Path $root 'powershell/shared/Phoenix.Build.ps1')
 
-function Assert-Equal($Actual, $Expected, $Label) {
-    if ($Actual -ne $Expected) { throw "ASSERT FAIL [$Label]: expected '$Expected', got '$Actual'" }
-    Write-Host "ok - $Label"
-}
 
 # Job-count formula: floor((GB - 2) / 2.5) clamped to [1, 16], 0 RAM -> 1.
-Assert-Equal (Get-SafeJobCount -RamBytesOverride 0) 1 "zero RAM falls back to 1"
-Assert-Equal (Get-SafeJobCount -RamBytesOverride (4 * 1GB)) 1 "4 GB clamps to 1"
-Assert-Equal (Get-SafeJobCount -RamBytesOverride (8 * 1GB)) 2 "8 GB gives 2"
-Assert-Equal (Get-SafeJobCount -RamBytesOverride (64 * 1GB)) 16 "64 GB caps at 16"
+Assert-PhoenixEqual (Get-SafeJobCount -RamBytesOverride 0) 1 "zero RAM falls back to 1"
+Assert-PhoenixEqual (Get-SafeJobCount -RamBytesOverride (4 * 1GB)) 1 "4 GB clamps to 1"
+Assert-PhoenixEqual (Get-SafeJobCount -RamBytesOverride (8 * 1GB)) 2 "8 GB gives 2"
+Assert-PhoenixEqual (Get-SafeJobCount -RamBytesOverride (64 * 1GB)) 16 "64 GB caps at 16"
 
 # sccache neutralization empties both env vars.
 $env:RUSTC_WRAPPER = 'sccache'
@@ -34,16 +31,16 @@ try {
     $spaced = 'with space'
     $valid = 'valid-target'
     $resolved = Resolve-PhoenixBuildTargetDir -Candidates @($spaced, $valid)
-    Assert-Equal $resolved $valid "spaced candidate skipped, valid candidate returned"
-    Assert-Equal (Test-Path $spaced) $false 'skipped path was not created'
-    Assert-Equal @(Get-ChildItem -LiteralPath $valid -Force).Count 0 'probe file cleaned up'
+    Assert-PhoenixEqual $resolved $valid "spaced candidate skipped, valid candidate returned"
+    Assert-PhoenixEqual (Test-Path $spaced) $false 'skipped path was not created'
+    Assert-PhoenixEqual @(Get-ChildItem -LiteralPath $valid -Force).Count 0 'probe file cleaned up'
     $sentinel = Join-Path $valid '.phoenix-write-probe'
     Set-Content -LiteralPath $sentinel -Value 'operator'
-    Assert-Equal (Resolve-PhoenixBuildTargetDir -Candidates @($valid)) $valid 'repeat probe'
-    Assert-Equal (Get-Content -LiteralPath $sentinel) 'operator' 'preserves pre-existing file'
+    Assert-PhoenixEqual (Resolve-PhoenixBuildTargetDir -Candidates @($valid)) $valid 'repeat probe'
+    Assert-PhoenixEqual (Get-Content -LiteralPath $sentinel) 'operator' 'preserves pre-existing file'
     $rejected = $false
     try { Get-PhoenixCargoTarget -Override $spaced } catch { $rejected = $_.Exception.Message -match 'space-free' }
-    Assert-Equal $rejected $true 'explicit whitespace path rejected'
+    Assert-PhoenixEqual $rejected $true 'explicit whitespace path rejected'
 } finally {
     Pop-Location
     if ($fixture.Parent.FullName -ne (Get-Item -LiteralPath ([IO.Path]::GetTempPath())).FullName.TrimEnd('\','/')) {

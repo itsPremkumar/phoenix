@@ -25,11 +25,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-
-if (-not $Root) {
-    $Root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
-}
-$Root = (Resolve-Path -LiteralPath $Root).Path
+. (Join-Path $PSScriptRoot '..\lib\qa-source-scan.ps1')
+$Root = Resolve-QaRoot -Root $Root -ScriptPath $MyInvocation.MyCommand.Path
 if (-not $Baseline) { $Baseline = Join-Path $Root 'qa/plugin-format-ledger.json' }
 if (-not $Out) { $Out = $Baseline }
 if (-not $Migrations) { $Migrations = Join-Path $Root 'docs/PLUGIN_MIGRATIONS.md' }
@@ -37,140 +34,49 @@ if (-not $StatusDoc) { $StatusDoc = Join-Path $Root 'docs/STATUS.md' }
 if (-not $StatusJson) { $StatusJson = Join-Path $Root 'qa/status.json' }
 
 $constPattern    = '(?m)(?:pub\s+)?const\s+(\w+)\s*:\s*&(?:\s*''static\s*)?str\s*=\s*"([^"]+)"'
-$implPattern     = '(?m)^impl[^\r\n]*\bPhoenixPlugin\s+for\s+(\w+)[^\r\n]*\{'
-$activatePattern = '(?m)async\s+fn\s+activate\s*\([^)]*\)[^{]*\{'
 $toolImplPattern = '(?ms)impl[^\r\n]*\bPhoenixTool\s+for\s+(\w+)[^\r\n]*\{(?<body>.*?)^\}'
-$stringPattern   = '"([^"]+)"'
 
-# Shared "production text" + balanced-block helpers: one definition for both
-# QA gates (see powershell/qa/lib/qa-source-scan.ps1).
-. (Join-Path $PSScriptRoot '..\lib\qa-source-scan.ps1')
-
-function Get-RelativePath([string]$full) {
-    if ($full.StartsWith($Root, [System.StringComparison]::OrdinalIgnoreCase)) {
-        return $full.Substring($Root.Length + 1).Replace('\', '/')
-    }
-    return $full.Replace('\', '/')
-}
-
-function Resolve-Artifact([string]$expression, [hashtable]$constants) {
-    $value = $expression.Trim()
-    $string = [regex]::Match($value, $stringPattern)
-    if ($string.Success) { return $string.Groups[1].Value }
-    $ident = [regex]::Match($value, '(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)\s*$')
-    if ($ident.Success -and $constants.ContainsKey($ident.Groups[1].Value)) {
-        return $constants[$ident.Groups[1].Value]
-    }
-    return $null
-}
-
-function Get-PropertyValue([object]$source, [string]$name, $default) {
-    if ($null -eq $source) { return $default }
-    $property = $source.PSObject.Properties[$name]
-    if ($null -eq $property -or $null -eq $property.Value) { return $default }
-    return $property.Value
-}
+$implPattern = Get-QaPluginImplementationPattern
 
 # ------------------------------------------------------------------ sources
-$rustFiles = @(Get-ChildItem -LiteralPath (Join-Path $Root 'crates') -Recurse -File -Filter '*.rs' |
-    Where-Object { $_.FullName -notmatch '[\\/](tests?|examples|benches)([\\/]|$)' })
-$rustSources = @()
-foreach ($file in $rustFiles) {
-    $rustSources += [pscustomobject]@{ Rel = Get-RelativePath $file.FullName; Text = Get-ProductionText $file.FullName }
-}
+$rustSources = @(Get-QaPluginRustSource -Root $Root)
 
-$toolNameByType = @{}
-foreach ($source in $rustSources) {
-    foreach ($match in [regex]::Matches($source.Text, $toolImplPattern)) {
-        $typeName = $match.Groups[1].Value
-        if ($toolNameByType.ContainsKey($typeName)) { continue }
-        $spec = [regex]::Match($match.Groups['body'].Value, 'ToolSpec::new\(\s*"([^"]+)"')
-        if ($spec.Success) { $toolNameByType[$typeName] = $spec.Groups[1].Value }
-    }
-}
+$toolNameByType = Get-QaPluginToolNamesByType -Sources $rustSources `
+    -ToolImplementationPattern $toolImplPattern
 
 # ------------------------------------------------------ plugin surfaces
 $currentItems = [System.Collections.Generic.List[object]]::new()
-$pluginCount = 0
-foreach ($source in $rustSources) {
-    $constants = @{}
-    foreach ($match in [regex]::Matches($source.Text, $constPattern)) {
-        $constants[$match.Groups[1].Value] = $match.Groups[2].Value
-    }
-    foreach ($match in [regex]::Matches($source.Text, $implPattern)) {
-        $typeName = $match.Groups[1].Value
-        $open = $match.Index + $match.Length - 1
-        $implBody = Get-BracedBlock $source.Text $open
-        if (-not $implBody) { continue }
+$pluginImplementations = @(Get-QaPluginImplementation -Sources $rustSources `
+    -ImplementationPattern $implPattern -ConstantPattern $constPattern)
+$pluginCount = $pluginImplementations.Count
+foreach ($plugin in $pluginImplementations) {
+    $source = $plugin.Source
+    $id = $plugin.Id
+    $registrations = Get-QaPluginRegistration -ActivationBody $plugin.ActivationBody `
+        -Constants $plugin.Constants -PluginId $id -ToolNameByType $toolNameByType
+    $values = [System.Collections.Generic.List[string]]::new()
+    $values.Add($id) | Out-Null
+    foreach ($value in $registrations.Routes) { $values.Add($value) | Out-Null }
+    foreach ($value in $registrations.Tools) { $values.Add($value) | Out-Null }
+    foreach ($value in $registrations.Services) { $values.Add($value) | Out-Null }
+    foreach ($value in $registrations.Health) { $values.Add($value) | Out-Null }
 
-        $id = $null
-        foreach ($definition in [regex]::Matches($source.Text, $constPattern)) {
-            if ($definition.Groups[1].Value -eq 'ID') { $id = $definition.Groups[2].Value; break }
-        }
-        $manifestScopes = @($implBody)
-        $inherent = [regex]::Match($source.Text, '(?m)^impl\s+' + [regex]::Escape($typeName) + '\s*\{')
-        if ($inherent.Success) {
-            $inherentBody = Get-BracedBlock $source.Text ($inherent.Index + $inherent.Length - 1)
-            if ($inherentBody) { $manifestScopes += $inherentBody }
-        }
-        foreach ($scope in $manifestScopes) {
-            if ($id) { break }
-            $manifestCall = [regex]::Match($scope, 'PluginManifest::new\s*\(')
-            if (-not $manifestCall.Success) { continue }
-            $call = Get-ParenBlock $scope ($scope.IndexOf('(', $manifestCall.Index))
-            $firstArg = [regex]::Match($call, '\(\s*([^,)]+)')
-            if ($firstArg.Success) { $id = Resolve-Artifact $firstArg.Groups[1].Value $constants }
-        }
-        if (-not $id) { continue }
-        $pluginCount++
-
-        $activate = [regex]::Match($implBody, $activatePattern)
-        $activateBody = ''
-        if ($activate.Success) {
-            $activateBody = Get-BracedBlock $implBody ($activate.Index + $activate.Length - 1)
-        }
-
-        $values = [System.Collections.Generic.List[string]]::new()
-        $values.Add($id) | Out-Null
-
-        foreach ($call in [regex]::Matches($activateBody, 'register_required_route\s*\(([^;]*)\)')) {
-            $artifact = Resolve-Artifact $call.Groups[1].Value $constants
-            if ($artifact) { $values.Add(($artifact -replace '\{\}', $id)) | Out-Null }
-        }
-        foreach ($call in [regex]::Matches($activateBody, 'register_tool\s*\(([^;]*)')) {
-            $typeMatch = [regex]::Match($call.Groups[1].Value, 'Arc::new\s*\(\s*([A-Za-z_]\w*)')
-            if (-not $typeMatch.Success) { continue }
-            $toolType = $typeMatch.Groups[1].Value
-            if ($toolNameByType.ContainsKey($toolType)) { $values.Add($toolNameByType[$toolType]) | Out-Null }
-        }
-        foreach ($call in [regex]::Matches($activateBody, 'register_service\s*\(([^,;)]*)')) {
-            $artifact = Resolve-Artifact $call.Groups[1].Value $constants
-            if ($artifact) { $values.Add($artifact) | Out-Null }
-        }
-        foreach ($call in [regex]::Matches($activateBody, 'register_health(?:_check|_probe)?\s*\(\s*"([^"]+)"')) {
-            $values.Add($call.Groups[1].Value) | Out-Null
-        }
-        foreach ($call in [regex]::Matches($activateBody, '"(/[^"]*health[^"]*)"')) {
-            $values.Add($call.Groups[1].Value) | Out-Null
-        }
-
-        $kinds = @('plugin_id', 'route', 'tool', 'service', 'health_endpoint')
-        foreach ($kind in $kinds) {
-            foreach ($value in ($values | Select-Object -Unique)) {
-                $isRoute = $value -match '^/'
-                $isHealth = $value -match 'health'
-                $kindMatches = switch ($kind) {
-                    'plugin_id'      { $value -match '^phoenix\.' }
-                    'route'          { $isRoute -and -not $isHealth }
-                    'health_endpoint' { $isRoute -and $isHealth }
-                    'tool'           { (-not $isRoute) -and $toolNameByType.Values -contains $value }
-                    'service'        { (-not $isRoute) -and $value -notmatch '^phoenix\.' -and $toolNameByType.Values -notcontains $value }
-                }
-                if ($kindMatches) {
-                    $currentItems.Add([pscustomobject][ordered]@{
-                        kind = $kind; value = $value; plugin = $id; source = $source.Rel
-                    }) | Out-Null
-                }
+    $kinds = @('plugin_id', 'route', 'tool', 'service', 'health_endpoint')
+    foreach ($kind in $kinds) {
+        foreach ($value in ($values | Select-Object -Unique)) {
+            $isRoute = $value -match '^/'
+            $isHealth = $value -match 'health'
+            $kindMatches = switch ($kind) {
+                'plugin_id'      { $value -match '^phoenix\.' }
+                'route'          { $isRoute -and -not $isHealth }
+                'health_endpoint' { $isRoute -and $isHealth }
+                'tool'           { (-not $isRoute) -and $toolNameByType.Values -contains $value }
+                'service'        { (-not $isRoute) -and $value -notmatch '^phoenix\.' -and $toolNameByType.Values -notcontains $value }
+            }
+            if ($kindMatches) {
+                $currentItems.Add([pscustomobject][ordered]@{
+                    kind = $kind; value = $value; plugin = $id; source = $source.Rel
+                }) | Out-Null
             }
         }
     }
@@ -198,13 +104,13 @@ if (Test-Path -LiteralPath $Baseline) {
 $removed = @()
 foreach ($item in $baselineItems) {
     if ($null -eq $item) { continue }
-    $kind = [string](Get-PropertyValue $item 'kind' '')
-    $value = [string](Get-PropertyValue $item 'value' '')
+    $kind = [string](Get-QaPropertyValue -Source $item -Name 'kind' -Default '')
+    $value = [string](Get-QaPropertyValue -Source $item -Name 'value' -Default '')
     if ([string]::IsNullOrWhiteSpace($kind) -or [string]::IsNullOrWhiteSpace($value)) { continue }
     if (-not $currentByKey.ContainsKey("$kind|$value")) {
         $removed += [pscustomobject][ordered]@{
             kind = $kind; value = $value
-            plugin = [string](Get-PropertyValue $item 'plugin' '')
+            plugin = [string](Get-QaPropertyValue -Source $item -Name 'plugin' -Default '')
         }
     }
 }
@@ -233,7 +139,7 @@ foreach ($item in $removed) {
         (($_ -split '\s*->\s*')[0].Trim([char]0x60)) -ieq $item.value
     }).Count -gt 0
     if (-not $found) {
-        $failures += "removed $($item.kind) '$($item.value)' has no migration entry in $(Get-RelativePath $Migrations)"
+        $failures += "removed $($item.kind) '$($item.value)' has no migration entry in $(Get-QaRelativePath -Root $Root -FullPath $Migrations)"
     }
 }
 
@@ -243,18 +149,18 @@ if (Test-Path -LiteralPath $StatusDoc) {
     $docText = Get-Content -LiteralPath $StatusDoc -Raw
     if ($docText -notmatch 'GENERATED by scripts/production-inventory\.mjs' -or
         $docText -notmatch 'DO NOT HAND-EDIT') {
-        $failures += "$(Get-RelativePath $StatusDoc) is missing the generated banner"
+        $failures += "$(Get-QaRelativePath -Root $Root -FullPath $StatusDoc) is missing the generated banner"
     }
     if (Test-Path -LiteralPath $StatusJson) {
         try {
             $statusRaw = Get-Content -LiteralPath $StatusJson -Raw | ConvertFrom-Json
-            $stamp = [string](Get-PropertyValue $statusRaw 'generated_utc' '')
+            $stamp = [string](Get-QaPropertyValue -Source $statusRaw -Name 'generated_utc' -Default '')
             if ([string]::IsNullOrWhiteSpace($stamp) -or -not $docText.Contains($stamp)) {
-                $failures += "$(Get-RelativePath $StatusDoc) does not match $(Get-RelativePath $StatusJson) generated_utc"
+                $failures += "$(Get-QaRelativePath -Root $Root -FullPath $StatusDoc) does not match $(Get-QaRelativePath -Root $Root -FullPath $StatusJson) generated_utc"
             }
         }
         catch {
-            $failures += "$(Get-RelativePath $StatusJson) is unparseable JSON"
+            $failures += "$(Get-QaRelativePath -Root $Root -FullPath $StatusJson) is unparseable JSON"
         }
     }
 }
@@ -282,7 +188,7 @@ $ledger = [pscustomobject][ordered]@{
     checker        = 'scripts/qa-plugin-format.ps1'
     generated_utc  = [DateTime]::UtcNow.ToString('o')
     method         = 'Source snapshot of PhoenixPlugin IDs, register_required_route/register_tool/register_service, health endpoints and ToolSpec names; cfg(test) code excluded; removals compared to the previous ledger and required to have a docs/PLUGIN_MIGRATIONS.md entry'
-    baseline       = Get-RelativePath $Baseline
+    baseline       = Get-QaRelativePath -Root $Root -FullPath $Baseline
     summary        = [pscustomobject][ordered]@{
         rust_files_scanned = $rustSources.Count
         plugin_definitions = $pluginCount
@@ -296,7 +202,7 @@ $ledger = [pscustomobject][ordered]@{
     items    = @($ledgerItems)
 }
 
-$ledgerRel = Get-RelativePath $Out
+$ledgerRel = Get-QaRelativePath -Root $Root -FullPath $Out
 $outDir = Split-Path -Parent $Out
 if (-not (Test-Path -LiteralPath $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
 $ledger | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $Out -Encoding utf8

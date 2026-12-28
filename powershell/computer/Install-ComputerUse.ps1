@@ -22,6 +22,7 @@
 # wraps; see docs/user/COMPUTER_USE.md.
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '..\shared\Phoenix.Asset.ps1')
 
 $Version = '0.3.2'
 $AssetName = 'computer-use-windows-x64.zip'
@@ -29,9 +30,7 @@ $AssetUrl = "https://github.com/lindoelio/computer-use/releases/download/v$Versi
 $AssetSha256 = 'c41173c6d16a97b6454d5ebc386c98260a14d33789bbabbb7364ddff6386ea11'
 $AssetSize = 1700674
 
-if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
-    throw "computer-use $Version is pinned only for Windows x64; this host is $([Environment]::OSVersion.Platform) $($env:PROCESSOR_ARCHITECTURE)."
-}
+Assert-PhoenixWindowsX64Asset -ProductName 'computer-use' -Version $Version
 if (-not $env:PHOENIX_COMPUTER_USE_INSTALL_ROOT -and -not $env:LOCALAPPDATA) {
     throw 'LOCALAPPDATA is not set; set PHOENIX_COMPUTER_USE_INSTALL_ROOT to choose the install root.'
 }
@@ -39,21 +38,6 @@ $InstallRoot = if ($env:PHOENIX_COMPUTER_USE_INSTALL_ROOT) { $env:PHOENIX_COMPUT
 $InstallDir = Join-Path $InstallRoot $Version
 $Binary = Join-Path $InstallDir 'computer-use.exe'
 $Marker = Join-Path $InstallDir '.installed'
-
-function Get-Sha256([string]$Path) {
-    (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
-}
-
-function Assert-Asset([string]$Path) {
-    $actual = Get-Sha256 $Path
-    if ($actual -ne $AssetSha256) {
-        throw "SHA-256 mismatch for $AssetName`: expected $AssetSha256, got $actual ($Path)"
-    }
-    $size = (Get-Item -LiteralPath $Path).Length
-    if ($size -ne $AssetSize) {
-        throw "Size mismatch for $AssetName`: expected $AssetSize bytes, got $size ($Path)"
-    }
-}
 
 # The marker records both the verified archive hash and the extracted binary
 # hash, so a cached install is only trusted when the binary still matches what
@@ -70,7 +54,7 @@ function Read-Marker([string]$Path) {
 if ((Test-Path -LiteralPath $Binary -PathType Leaf) -and (Test-Path -LiteralPath $Marker -PathType Leaf)) {
     $recorded = Read-Marker $Marker
     if ($recorded['archive-sha256'] -eq $AssetSha256 -and
-        $recorded['binary-sha256'] -eq (Get-Sha256 $Binary)) {
+        $recorded['binary-sha256'] -eq (Get-PhoenixFileSha256 -Path $Binary)) {
         [Console]::Error.WriteLine("cached computer-use $Version")
         $Binary
         exit 0
@@ -84,9 +68,8 @@ try {
     $null = New-Item -ItemType Directory -Force -Path $TempDir, $Staging
     $Downloaded = Join-Path $TempDir $AssetName
 
-    [Console]::Error.WriteLine("downloading $AssetUrl")
-    Invoke-WebRequest -Uri $AssetUrl -OutFile $Downloaded -UseBasicParsing
-    Assert-Asset $Downloaded
+    Resolve-PhoenixVerifiedDownload -Path $Downloaded -Uri $AssetUrl -Name $AssetName `
+        -Sha256 $AssetSha256 -Size $AssetSize
 
     [Console]::Error.WriteLine("extracting computer-use $Version")
     Expand-Archive -LiteralPath $Downloaded -DestinationPath $Staging -Force
@@ -102,7 +85,7 @@ try {
     Get-ChildItem -LiteralPath $Staging -Force | Move-Item -Destination $InstallDir -Force
     Set-Content -LiteralPath $Marker -Encoding Ascii -Value @(
         "archive-sha256=$AssetSha256",
-        "binary-sha256=$(Get-Sha256 $Binary)"
+        "binary-sha256=$(Get-PhoenixFileSha256 -Path $Binary)"
     )
 }
 finally {

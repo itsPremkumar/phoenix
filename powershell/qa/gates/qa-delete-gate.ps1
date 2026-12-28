@@ -39,10 +39,8 @@ foreach ($argument in @($Extra)) {
     if ($argument -match '^-{0,2}check[-_]?all$') { $CheckAll = $true }
 }
 
-if (-not $Root) {
-    $Root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
-}
-$Root = (Resolve-Path -LiteralPath $Root).Path
+. (Join-Path $PSScriptRoot '..\lib\qa-source-scan.ps1')
+$Root = Resolve-QaRoot -Root $Root -ScriptPath $MyInvocation.MyCommand.Path
 $gateDir = Join-Path $Root 'qa/delete-gate'
 $summaryPath = Join-Path $Root 'qa/delete-gate-check-all.json'
 
@@ -51,17 +49,11 @@ if (-not (Test-Path -LiteralPath $gateDir)) {
 }
 
 function Get-RelativePath([string]$full) {
-    if ($full.StartsWith($Root, [System.StringComparison]::OrdinalIgnoreCase)) {
-        return $full.Substring($Root.Length + 1).Replace('\', '/')
-    }
-    return $full.Replace('\', '/')
+    Get-QaRelativePath -Root $Root -FullPath $full
 }
 
 function Get-Property([object]$source, [string]$name, $default) {
-    if ($null -eq $source) { return $default }
-    $property = $source.PSObject.Properties[$name]
-    if ($null -eq $property -or $null -eq $property.Value) { return $default }
-    return $property.Value
+    Get-QaPropertyValue -Source $source -Name $name -Default $default
 }
 
 function As-Array($value) {

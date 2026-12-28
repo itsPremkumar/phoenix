@@ -263,13 +263,19 @@ function parseFile(root, file) {
   const nests = [];
   const merges = [];
 
-  for (const match of mask.matchAll(/\.route\s*\(/g)) {
-    const open = match.index + match[0].length - 1;
-    const close = matching(mask, open, "(", ")");
-    if (close === null) continue;
+  const collectCallSites = (pattern, visit) => {
+    for (const match of mask.matchAll(pattern)) {
+      const open = match.index + match[0].length - 1;
+      const close = matching(mask, open, "(", ")");
+      if (close === null) continue;
+      visit({ match, open, close });
+    }
+  };
+
+  collectCallSites(/\.route\s*\(/g, ({ match, open, close }) => {
     const args = splitTopLevel(mask, open + 1, close);
     const [pathRange, methodRange] = args;
-    if (!pathRange || !methodRange) continue;
+    if (!pathRange || !methodRange) return;
     const path = resolvePathArg(text, pathRange[0], pathRange[1], constants);
     const methods = extractMethods(mask, methodRange[0], methodRange[1]);
     const fn = enclosingFunction(functions, match.index);
@@ -284,90 +290,63 @@ function parseFile(root, file) {
       methodProblems: methods.unresolved,
       functionId: fn?.id ?? null,
     });
-  }
+  });
 
-  for (const match of mask.matchAll(/\.nest\s*\(/g)) {
-    const open = match.index + match[0].length - 1;
-    const close = matching(mask, open, "(", ")");
-    if (close === null) continue;
-    const args = splitTopLevel(mask, open + 1, close);
-    const [prefixRange, targetRange] = args;
-    if (!prefixRange || !targetRange) continue;
-    const prefix = resolvePathArg(text, prefixRange[0], prefixRange[1], constants);
-    const fn = enclosingFunction(functions, match.index);
-    nests.push({
-      file: rel,
-      line: lineAt(text, match.index),
-      index: match.index,
-      open,
-      close,
-      prefix: prefix.path,
-      prefixKind: prefix.kind,
-      prefixExpression: prefix.expression,
-      targetExpression: text.slice(targetRange[0], targetRange[1]).trim().replace(/\s+/g, " "),
-      functionId: fn?.id ?? null,
+  const collectNamespaceMounts = (pattern) => {
+    collectCallSites(pattern, ({ match, open, close }) => {
+      const args = splitTopLevel(mask, open + 1, close);
+      const [prefixRange, targetRange] = args;
+      if (!prefixRange || !targetRange) return;
+      const prefix = resolvePathArg(text, prefixRange[0], prefixRange[1], constants);
+      const fn = enclosingFunction(functions, match.index);
+      nests.push({
+        file: rel,
+        line: lineAt(text, match.index),
+        index: match.index,
+        open,
+        close,
+        prefix: prefix.path,
+        prefixKind: prefix.kind,
+        prefixExpression: prefix.expression,
+        targetExpression: text.slice(targetRange[0], targetRange[1]).trim().replace(/\s+/g, " "),
+        functionId: fn?.id ?? null,
+      });
     });
-  }
+  };
+
+  collectNamespaceMounts(/\.nest\s*\(/g);
 
   // Plugin route registration is a namespace mount for the contributed
-  // router: `.register_route(NAMESPACE, router(...))`. It is not axum, but it
-  // is the only static information that turns relative plugin routes into
-  // real paths, so it is followed exactly like a nest.
-  for (const match of mask.matchAll(/\.register_(?:required_)?route\s*\(/g)) {
-    const open = match.index + match[0].length - 1;
-    const close = matching(mask, open, "(", ")");
-    if (close === null) continue;
-    const args = splitTopLevel(mask, open + 1, close);
-    const [prefixRange, targetRange] = args;
-    if (!prefixRange || !targetRange) continue;
-    const prefix = resolvePathArg(text, prefixRange[0], prefixRange[1], constants);
-    const fn = enclosingFunction(functions, match.index);
-    nests.push({
-      file: rel,
-      line: lineAt(text, match.index),
-      index: match.index,
-      open,
-      close,
-      prefix: prefix.path,
-      prefixKind: prefix.kind,
-      prefixExpression: prefix.expression,
-      targetExpression: text.slice(targetRange[0], targetRange[1]).trim().replace(/\s+/g, " "),
-      functionId: fn?.id ?? null,
-    });
-  }
+  // router. It turns relative plugin routes into real paths, so it is followed
+  // through the same mount parser used for Axum's `.nest` calls.
+  collectNamespaceMounts(/\.register_(?:required_)?route\s*\(/g);
 
-  for (const match of mask.matchAll(/\.merge\s*\(/g)) {
-    const open = match.index + match[0].length - 1;
-    const close = matching(mask, open, "(", ")");
-    if (close === null) continue;
-    const fn = enclosingFunction(functions, match.index);
-    if (!fn) continue;
-    merges.push({
-      file: rel,
-      line: lineAt(text, match.index),
-      functionId: fn.id,
-      expression: text.slice(open + 1, close).trim().replace(/\s+/g, " "),
+  const collectMerges = (pattern, expressionFor) => {
+    collectCallSites(pattern, ({ match, open, close }) => {
+      const fn = enclosingFunction(functions, match.index);
+      if (!fn) return;
+      const expression = expressionFor(open, close);
+      if (expression === null) return;
+      merges.push({
+        file: rel,
+        line: lineAt(text, match.index),
+        functionId: fn.id,
+        expression,
+      });
     });
-  }
+  };
+
+  collectMerges(/\.merge\s*\(/g, (open, close) =>
+    text.slice(open + 1, close).trim().replace(/\s+/g, " "),
+  );
 
   // `merge_route_group!("name", routes::x::router())` is the parity router's
   // merge macro; follow its router argument like a `.merge(...)`.
-  for (const match of mask.matchAll(/\bmerge_route_group\s*!\s*\(/g)) {
-    const open = match.index + match[0].length - 1;
-    const close = matching(mask, open, "(", ")");
-    if (close === null) continue;
-    const fn = enclosingFunction(functions, match.index);
-    if (!fn) continue;
+  collectMerges(/\bmerge_route_group\s*!\s*\(/g, (open, close) => {
     const args = splitTopLevel(mask, open + 1, close);
     const target = args[1];
-    if (!target) continue;
-    merges.push({
-      file: rel,
-      line: lineAt(text, match.index),
-      functionId: fn.id,
-      expression: text.slice(target[0], target[1]).trim().replace(/\s+/g, " "),
-    });
-  }
+    return target ? text.slice(target[0], target[1]).trim().replace(/\s+/g, " ") : null;
+  });
 
   return { file: rel, text, mask, constants, functions, routes, nests, merges };
 }

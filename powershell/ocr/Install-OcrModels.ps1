@@ -26,6 +26,7 @@
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+. (Join-Path $PSScriptRoot '..\shared\Phoenix.Asset.ps1')
 
 $osPlatform = [System.Runtime.InteropServices.OSPlatform]
 $isWindowsOs = [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform($osPlatform::Windows)
@@ -80,27 +81,12 @@ $LegacyDownloads = @(
     'ppocrv5_en_dict.txt'
 )
 
-function Get-Sha256([string]$Path) {
-    (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
-}
-
-function Assert-Asset([string]$Path, [hashtable]$Asset) {
-    $actual = Get-Sha256 $Path
-    if ($actual -ne $Asset.Sha256) {
-        throw "SHA-256 mismatch for $($Asset.Name): expected $($Asset.Sha256), got $actual ($Path)"
-    }
-    $size = (Get-Item -LiteralPath $Path).Length
-    if ($size -ne $Asset.Size) {
-        throw "Size mismatch for $($Asset.Name): expected $($Asset.Size) bytes, got $size ($Path)"
-    }
-}
-
 $null = New-Item -ItemType Directory -Force -Path $Root, $Downloads
 
 foreach ($asset in $Assets) {
     $final = Join-Path $Root $asset.Target
     if (Test-Path -LiteralPath $final) {
-        if ((Get-Sha256 $final) -eq $asset.Sha256) {
+        if ((Get-PhoenixFileSha256 -Path $final) -eq $asset.Sha256) {
             [Console]::Error.WriteLine("cached $($asset.Target)")
             continue
         }
@@ -108,18 +94,11 @@ foreach ($asset in $Assets) {
     }
 
     $staged = Join-Path $Downloads $asset.Name
-    if ((Test-Path -LiteralPath $staged) -and ((Get-Sha256 $staged) -eq $asset.Sha256)) {
-        [Console]::Error.WriteLine("reusing verified download $($asset.Name)")
-    }
-    else {
-        if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force }
-        [Console]::Error.WriteLine("downloading $($asset.Url)")
-        Invoke-WebRequest -Uri $asset.Url -OutFile $staged -UseBasicParsing
-        Assert-Asset $staged $asset
-    }
+    Resolve-PhoenixVerifiedDownload -Path $staged -Uri $asset.Url -Name $asset.Name `
+        -Sha256 $asset.Sha256 -Size $asset.Size
 
     Copy-Item -LiteralPath $staged -Destination $final -Force
-    Assert-Asset $final $asset
+    Assert-PhoenixAsset -Path $final -Name $asset.Name -Sha256 $asset.Sha256 -Size $asset.Size
     [Console]::Error.WriteLine("installed $($asset.Target)")
 }
 

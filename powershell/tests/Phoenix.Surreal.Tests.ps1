@@ -1,15 +1,12 @@
 # Plain-assertion tests for powershell/shared/Phoenix.Surreal.ps1.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $PSScriptRoot 'Phoenix.TestSupport.ps1')
 . (Join-Path $root 'powershell/shared/Phoenix.Config.ps1')
 . (Join-Path $root 'powershell/shared/Phoenix.Console.ps1')
 . (Join-Path $root 'powershell/shared/Phoenix.DotEnv.ps1')
 . (Join-Path $root 'powershell/shared/Phoenix.Surreal.ps1')
 
-function Assert-Equal($Actual, $Expected, $Label) {
-    if ($Actual -ne $Expected) { throw "ASSERT FAIL [$Label]: expected '$Expected', got '$Actual'" }
-    Write-Host "ok - $Label"
-}
 function Assert-True($Value, $Label) {
     if (-not $Value) { throw "ASSERT FAIL [$Label]" }
     Write-Host "ok - $Label"
@@ -22,13 +19,13 @@ function Assert-False($Value, $Label) {
 # Get-EndpointAuthority strips the scheme and any path.
 $surrealAuthority = "$($script:PhoenixHost):$($script:SurrealPort)"
 $phoenixAuthority = "$($script:PhoenixHost):$($script:PhoenixPort)"
-Assert-Equal (Get-EndpointAuthority -Endpoint "$(Get-SurrealUrl)/some/path") $surrealAuthority "scheme and path stripped"
-Assert-Equal (Get-EndpointAuthority -Endpoint (Get-PhoenixUrl)) $phoenixAuthority "scheme stripped without path"
+Assert-PhoenixEqual (Get-EndpointAuthority -Endpoint "$(Get-SurrealUrl)/some/path") $surrealAuthority "scheme and path stripped"
+Assert-PhoenixEqual (Get-EndpointAuthority -Endpoint (Get-PhoenixUrl)) $phoenixAuthority "scheme stripped without path"
 
 # The CLI import/export speak HTTP even when the store endpoint is ws(s).
-Assert-Equal (ConvertTo-SurrealHttpEndpoint -Endpoint 'ws://127.0.0.1:8000') 'http://127.0.0.1:8000' 'ws endpoint becomes http'
-Assert-Equal (ConvertTo-SurrealHttpEndpoint -Endpoint 'wss://db.example.com:8443') 'https://db.example.com:8443' 'wss endpoint becomes https'
-Assert-Equal (ConvertTo-SurrealHttpEndpoint -Endpoint 'http://127.0.0.1:8000/some/path?q=1#frag') 'http://127.0.0.1:8000' 'path, query and fragment are cleared'
+Assert-PhoenixEqual (ConvertTo-SurrealHttpEndpoint -Endpoint 'ws://127.0.0.1:8000') 'http://127.0.0.1:8000' 'ws endpoint becomes http'
+Assert-PhoenixEqual (ConvertTo-SurrealHttpEndpoint -Endpoint 'wss://db.example.com:8443') 'https://db.example.com:8443' 'wss endpoint becomes https'
+Assert-PhoenixEqual (ConvertTo-SurrealHttpEndpoint -Endpoint 'http://127.0.0.1:8000/some/path?q=1#frag') 'http://127.0.0.1:8000' 'path, query and fragment are cleared'
 $badEndpoint = $null
 try { ConvertTo-SurrealHttpEndpoint -Endpoint 'not a uri' } catch { $badEndpoint = $_.Exception.Message }
 Assert-True ($badEndpoint -match 'absolute URI') 'a relative endpoint is rejected'
@@ -74,7 +71,7 @@ try {
     $pinnedExe = Join-Path $componentDir 'surreal-db.exe'
     New-Item -ItemType File -Path $pinnedExe | Out-Null
     $env:USERPROFILE = $fixtureRoot
-    Assert-Equal (Resolve-SurrealExe) $pinnedExe 'Resolve-SurrealExe returns the pinned component binary'
+    Assert-PhoenixEqual (Resolve-SurrealExe) $pinnedExe 'Resolve-SurrealExe returns the pinned component binary'
 
     Remove-Item -LiteralPath $pinnedExe -Force
     $unpinnedDir = Join-Path $fixtureRoot 'Program Files/SurrealDB'
@@ -114,19 +111,19 @@ finally {
 }
 
 # The /version body parser is strict about the SurrealDB prefix.
-Assert-Equal (ConvertFrom-SurrealVersionText -Text 'surrealdb-4.0.1') '4.0.1' 'surrealdb-4.0.1 parses to 4.0.1'
-Assert-Equal (ConvertFrom-SurrealVersionText -Text " surrealdb-4.0.1`n") '4.0.1' 'surrounding whitespace is tolerated'
+Assert-PhoenixEqual (ConvertFrom-SurrealVersionText -Text 'surrealdb-4.0.1') '4.0.1' 'surrealdb-4.0.1 parses to 4.0.1'
+Assert-PhoenixEqual (ConvertFrom-SurrealVersionText -Text " surrealdb-4.0.1`n") '4.0.1' 'surrounding whitespace is tolerated'
 Assert-False ((ConvertFrom-SurrealVersionText -Text 'surrealdb-4.0.10') -eq $script:SurrealVersion) 'surrealdb-4.0.10 is not the pinned version'
 Assert-True ($null -eq (ConvertFrom-SurrealVersionText -Text 'nginx-1.25.3')) 'a non-SurrealDB version body is rejected'
 
 # Start arguments always use an explicit surrealkv:// datastore URI, and the
 # URI is quoted for Start-Process when the path contains a space.
 $startArgs = @(Get-SurrealStartArguments -Prefix @('db') -Authority '127.0.0.1:8123' -DataPath 'C:\Users\Test User\data\phoenix.surrealdb')
-Assert-Equal $startArgs[0] 'db' 'start arguments keep the command prefix'
-Assert-Equal $startArgs[1] 'start' 'start arguments invoke start'
-Assert-Equal $startArgs[3] '127.0.0.1:8123' 'start arguments keep the bind authority'
-Assert-Equal $startArgs[4] 'surrealkv://C:/Users/Test User/data/phoenix.surrealdb' 'the datastore is a surrealkv URI with forward slashes'
-Assert-Equal (ConvertTo-NativeArgumentString -Arguments $startArgs) 'db start --bind 127.0.0.1:8123 "surrealkv://C:/Users/Test User/data/phoenix.surrealdb"' 'the datastore URI is quoted for Start-Process'
+Assert-PhoenixEqual $startArgs[0] 'db' 'start arguments keep the command prefix'
+Assert-PhoenixEqual $startArgs[1] 'start' 'start arguments invoke start'
+Assert-PhoenixEqual $startArgs[3] '127.0.0.1:8123' 'start arguments keep the bind authority'
+Assert-PhoenixEqual $startArgs[4] 'surrealkv://C:/Users/Test User/data/phoenix.surrealdb' 'the datastore is a surrealkv URI with forward slashes'
+Assert-PhoenixEqual (ConvertTo-NativeArgumentString -Arguments $startArgs) 'db start --bind 127.0.0.1:8123 "surrealkv://C:/Users/Test User/data/phoenix.surrealdb"' 'the datastore URI is quoted for Start-Process'
 
 $missingPath = $null
 try { $startArgs = Get-SurrealStartArguments -Authority '127.0.0.1:8123' -DataPath '' } catch { $missingPath = $_.Exception.Message }
@@ -161,9 +158,9 @@ $savedTestPort = $env:PHOENIX_TEST_SURREAL_PORT
 try {
     $env:PHOENIX_TEST_SURREAL_PORT = ''
     $script:Endpoints = [pscustomobject]@{ test_surreal = 19002 }
-    Assert-Equal (Get-TestStorePort) 19002 'test store port comes from the endpoint authority'
+    Assert-PhoenixEqual (Get-TestStorePort) 19002 'test store port comes from the endpoint authority'
     $env:PHOENIX_TEST_SURREAL_PORT = '19001'
-    Assert-Equal (Get-TestStorePort) 19001 'test store port honors the environment override'
+    Assert-PhoenixEqual (Get-TestStorePort) 19001 'test store port honors the environment override'
 }
 finally {
     $script:Endpoints = $savedEndpoints

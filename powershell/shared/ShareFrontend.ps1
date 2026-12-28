@@ -1,4 +1,5 @@
-# Side-effect-free helpers for powershell/runtime/share-frontend.ps1.
+# Side-effect-free share helpers for powershell/runtime/share-frontend.ps1 and
+# powershell/runtime/container-engine.ps1.
 #
 # Dot-source this file from a script or a test. It reads no configuration,
 # runs no commands and changes nothing on the machine.
@@ -40,6 +41,20 @@ function New-KiriShareArguments {
     if (-not [string]::IsNullOrWhiteSpace($Name)) { $arguments += @('--name', $Name) }
     if (-not $NoAuth) { $arguments += @('--auth', $Auth) }
     return $arguments
+}
+
+# Checks the read-only `kiri share status --json` result used before either
+# share entry point starts a public tunnel.
+function Assert-KiriShareStatus {
+    param(
+        [int]$ExitCode,
+        [AllowNull()][string[]]$Output
+    )
+    if ($ExitCode -ne 0) { throw 'kiri share status failed. Run: kiri share login' }
+    $status = $Output | ConvertFrom-Json
+    if (-not $status.signed_in) {
+        throw 'Kiri Share is not signed in. Run: kiri share login (GitHub device sign-in), then retry.'
+    }
 }
 
 # Finds cloudflared without ever downloading it: explicit path, environment,

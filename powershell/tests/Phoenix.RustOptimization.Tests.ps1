@@ -1,12 +1,9 @@
 # Plain-assertion tests for powershell/build/Enable-RustOptimization.ps1.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $PSScriptRoot 'Phoenix.TestSupport.ps1')
 . (Join-Path $root 'powershell/build/Enable-RustOptimization.ps1')
 
-function Assert-Equal($Actual, $Expected, $Label) {
-    if ($Actual -ne $Expected) { throw "ASSERT FAIL [$Label]: expected '$Expected', got '$Actual'" }
-    Write-Host "ok - $Label"
-}
 
 function Assert-Contains($Haystack, $Needle, $Label) {
     # Literal substring: -like would treat [profile.dev] as a wildcard class.
@@ -45,7 +42,7 @@ debug = 0
 
     $before = Get-Content -Raw -LiteralPath $fixture
     $null = Show-RustOptimizationProfile -ConfigPath $fixture
-    Assert-Equal (Get-Content -Raw -LiteralPath $fixture) $before 'profile check does not modify the TOML file'
+    Assert-PhoenixEqual (Get-Content -Raw -LiteralPath $fixture) $before 'profile check does not modify the TOML file'
 }
 finally {
     Remove-Item -LiteralPath $fixture -Force -ErrorAction SilentlyContinue
@@ -57,7 +54,7 @@ $previousWrapper = $env:RUSTC_WRAPPER
 try {
     $env:RUSTC_WRAPPER = 'phoenix-test-sentinel'
     $null = Enable-RustOptimization 6>$null
-    Assert-Equal $env:RUSTC_WRAPPER 'phoenix-test-sentinel' 'RUSTC_WRAPPER unchanged without -Cache'
+    Assert-PhoenixEqual $env:RUSTC_WRAPPER 'phoenix-test-sentinel' 'RUSTC_WRAPPER unchanged without -Cache'
 }
 finally {
     if ($hadWrapper) { $env:RUSTC_WRAPPER = $previousWrapper }

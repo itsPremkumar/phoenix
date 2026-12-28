@@ -2,6 +2,61 @@
 # Moved from start.ps1 / dev-backend.ps1 (WMI detached launch) and
 # setup.ps1 (health-wait loop), behavior preserved.
 
+# Resolve optional CLI dependencies without letting a missing command interrupt
+# a provider's fallback selection.
+function Get-PhoenixCommandOrNull {
+    param([Parameter(Mandatory)][string]$Name)
+    try {
+        return Get-Command $Name -ErrorAction Stop
+    } catch {
+        return $null
+    }
+}
+
+function Test-PhoenixCommandAvailable {
+    param([Parameter(Mandatory)][string]$Name)
+    return $null -ne (Get-PhoenixCommandOrNull -Name $Name)
+}
+
+# Select the first installed command from a caller's ordered fallback list.
+function Resolve-PhoenixFirstAvailableCommand {
+    param(
+        [Parameter(Mandatory)][string[]]$Names,
+        [Parameter(Mandatory)][string]$UnavailableMessage
+    )
+    foreach ($name in $Names) {
+        if (Test-PhoenixCommandAvailable -Name $name) { return $name }
+    }
+    throw $UnavailableMessage
+}
+
+# Test the service's readiness endpoint using the canonical configured host.
+function Test-PhoenixReady {
+    param([Parameter(Mandatory)][int]$Port)
+    try {
+        $response = Invoke-WebRequest -Uri (Get-PhoenixReadyUrl -Port $Port) `
+            -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+        return ($response.StatusCode -eq 200)
+    } catch {
+        return $false
+    }
+}
+
+# Wait for a service readiness probe. Returns the successful attempt number, or
+# zero after all attempts. The caller may make its own final probe for logging.
+function Wait-PhoenixReady {
+    param(
+        [Parameter(Mandatory)][int]$Port,
+        [int]$Attempts = 30,
+        [int]$IntervalMilliseconds = 500
+    )
+    for ($i = 0; $i -lt $Attempts; $i++) {
+        Start-Sleep -Milliseconds $IntervalMilliseconds
+        if (Test-PhoenixReady -Port $Port) { return ($i + 1) }
+    }
+    return 0
+}
+
 # Launch detached through WMI so the child is parented by WmiPrvSE.exe and
 # survives harness/session restarts. Returns the Win32_ProcessCreate result;
 # Callers must check ReturnValue.

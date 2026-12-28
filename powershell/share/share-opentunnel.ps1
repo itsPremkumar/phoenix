@@ -63,64 +63,34 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot '..\shared\Phoenix.Config.ps1')
+. (Join-Path $PSScriptRoot '..\shared\Phoenix.Process.ps1')
 . (Join-Path $PSScriptRoot 'OpenTunnel.Defaults.ps1')
 
-function Get-OptionalEnv([string]$Name) {
-    $v = [Environment]::GetEnvironmentVariable($Name)
-    if ([string]::IsNullOrWhiteSpace($v)) { return '' }
-    return ([string]$v).Trim()
-}
-
-function Get-BoolEnv([string]$Name, [bool]$Default) {
-    $v = Get-OptionalEnv $Name
-    if ([string]::IsNullOrWhiteSpace($v)) { return $Default }
-    return $v -notin @('0', 'false', 'False', 'no', 'No', 'off', 'OFF')
-}
-
 # ---- Resolve dynamic config (all optional overrides) ----
-if ($Port -le 0) {
-    $envPort = Get-OptionalEnv 'PHOENIX_SHARE_PORT'
-    if (-not $envPort) { $envPort = Get-OptionalEnv 'PHOENIX_PORT' }
-    if ($envPort) { $Port = [int]$envPort } else { $Port = [int]$script:PhoenixPort }
-}
+$Port = Resolve-PhoenixSharePort -Port $Port
 if ($Port -lt 1 -or $Port -gt 65535) { throw "Port must be between 1 and 65535. Got: $Port" }
 
-if ([string]::IsNullOrWhiteSpace($LocalHost)) {
-    $LocalHost = Get-OptionalEnv 'PHOENIX_SHARE_HOST'
-    if (-not $LocalHost) { $LocalHost = [string]$script:PhoenixHost }
-}
-
-if ([string]::IsNullOrWhiteSpace($RouteName)) {
-    $RouteName = Get-OptionalEnv 'OPENTUNNEL_ROUTE_NAME'
-}
+$LocalHost = Resolve-PhoenixShareHost -LocalHost $LocalHost
+$RouteName = Resolve-PhoenixShareRouteName -RouteName $RouteName
 
 if ([string]::IsNullOrWhiteSpace($OpenTunnelBin)) {
-    $OpenTunnelBin = Get-OptionalEnv 'OPENTUNNEL_BIN'
+    $OpenTunnelBin = Get-PhoenixOptionalEnvironmentValue 'OPENTUNNEL_BIN'
     if (-not $OpenTunnelBin) { $OpenTunnelBin = 'opentunnel' }
 }
 
 if ($InstallMethod -eq 'auto') {
-    $envMethod = Get-OptionalEnv 'OPENTUNNEL_INSTALL_METHOD'
+    $envMethod = Get-PhoenixOptionalEnvironmentValue 'OPENTUNNEL_INSTALL_METHOD'
     if ($envMethod) { $InstallMethod = $envMethod }
 }
 
 if ($null -eq $AutoInstall) {
-    $AutoInstall = Get-BoolEnv 'OPENTUNNEL_AUTO_INSTALL' $true
+    $AutoInstall = Get-PhoenixBooleanEnvironmentValue 'OPENTUNNEL_AUTO_INSTALL' $true
 }
 
-$LocalUrl = Get-OptionalEnv 'PHOENIX_SHARE_LOCAL_URL'
-if (-not $LocalUrl) { $LocalUrl = "http://$($LocalHost):$Port" }
-
-function Test-CommandAvailable([string]$Name) {
-    try {
-        return $null -ne (Get-Command $Name -ErrorAction Stop)
-    } catch {
-        return $false
-    }
-}
+$LocalUrl = Resolve-PhoenixShareLocalUrl -LocalUrl $LocalUrl -LocalHost $LocalHost -Port $Port
 
 function Test-OpenTunnel([string]$Bin) {
-    return Test-CommandAvailable $Bin
+    return Test-PhoenixCommandAvailable -Name $Bin
 }
 
 function Invoke-OpenTunnel([string[]]$Arguments) {
@@ -136,26 +106,24 @@ function Invoke-OpenTunnel([string[]]$Arguments) {
 function Install-OpenTunnel() {
     $method = $InstallMethod
     if ($method -eq 'auto') {
-        if (Test-CommandAvailable 'npm') { $method = 'npm' }
-        elseif (Test-CommandAvailable 'cargo') { $method = 'cargo' }
-        elseif (Test-CommandAvailable 'npx') { $method = 'npx' }
-        else { throw 'No opentunnel install method available. Install npm or cargo, or set OPENTUNNEL_BIN.' }
+        $method = Resolve-PhoenixFirstAvailableCommand -Names @('npm', 'cargo', 'npx') `
+            -UnavailableMessage 'No opentunnel install method available. Install npm or cargo, or set OPENTUNNEL_BIN.'
     }
 
     Write-Host "[share] Installing OpenTunnel via $method..." -ForegroundColor Cyan
     switch ($method) {
         'npm' {
-            if (-not (Test-CommandAvailable 'npm')) { throw 'npm not found for OPENTUNNEL_INSTALL_METHOD=npm.' }
+            if (-not (Test-PhoenixCommandAvailable 'npm')) { throw 'npm not found for OPENTUNNEL_INSTALL_METHOD=npm.' }
             & npm install -g opentunnel
             if ($LASTEXITCODE -ne 0) { throw "npm install -g opentunnel failed with exit code $LASTEXITCODE" }
         }
         'cargo' {
-            if (-not (Test-CommandAvailable 'cargo')) { throw 'cargo not found for OPENTUNNEL_INSTALL_METHOD=cargo.' }
+            if (-not (Test-PhoenixCommandAvailable 'cargo')) { throw 'cargo not found for OPENTUNNEL_INSTALL_METHOD=cargo.' }
             & cargo install opentunnel-cli
             if ($LASTEXITCODE -ne 0) { throw "cargo install opentunnel-cli failed with exit code $LASTEXITCODE" }
         }
         'npx' {
-            if (-not (Test-CommandAvailable 'npx')) { throw 'npx not found for OPENTUNNEL_INSTALL_METHOD=npx.' }
+            if (-not (Test-PhoenixCommandAvailable 'npx')) { throw 'npx not found for OPENTUNNEL_INSTALL_METHOD=npx.' }
             # No persistent install; runtime will use npx.
             $script:UseNpx = $true
             Write-Host '[share] npx mode selected: opentunnel will be downloaded on demand (no global install).' -ForegroundColor Yellow
@@ -187,7 +155,7 @@ if (-not $script:UseNpx -and -not (Test-OpenTunnel $OpenTunnelBin)) {
 # Re-check after install unless npx mode.
 if (-not $script:UseNpx -and -not (Test-OpenTunnel $OpenTunnelBin)) {
     # Try npx fallback if available.
-    if (Test-CommandAvailable 'npx') {
+    if (Test-PhoenixCommandAvailable 'npx') {
         Write-Host "[share] '$OpenTunnelBin' not found on PATH; falling back to npx -y opentunnel." -ForegroundColor Yellow
         $script:UseNpx = $true
     } else {

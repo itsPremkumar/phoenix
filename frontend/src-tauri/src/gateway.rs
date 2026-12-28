@@ -663,6 +663,55 @@ mod tests {
         })
     }
 
+    fn assert_wait_decision(
+        listener_ready: bool,
+        child: ChildObservation,
+        waited: Duration,
+        timeout: Duration,
+        expected: WaitDecision,
+    ) {
+        assert_eq!(
+            classify_wait(listener_ready, child, waited, timeout),
+            expected
+        );
+    }
+
+    fn accept_probe_request(listener: &TcpListener) -> std::io::Result<TcpStream> {
+        let (mut stream, _) = listener.accept()?;
+        let mut request = [0_u8; 1024];
+        if stream.read(&mut request)? == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "the probe closed before sending its request",
+            ));
+        }
+        Ok(stream)
+    }
+
+    fn spawn_probe_server<F>(
+        respond: F,
+    ) -> std::io::Result<(String, std::thread::JoinHandle<std::io::Result<()>>)>
+    where
+        F: FnOnce(TcpStream) -> std::io::Result<()> + Send + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let endpoint = listener.local_addr()?.to_string();
+        let server = std::thread::spawn(move || respond(accept_probe_request(&listener)?));
+        Ok((endpoint, server))
+    }
+
+    fn assert_uninspectable_child_is_classified(listener_ready: bool) {
+        assert_wait_decision(
+            listener_ready,
+            ChildObservation::Uninspectable("access denied".to_string()),
+            Duration::from_secs(1),
+            Duration::from_secs(10),
+            WaitDecision::Failed(ReadinessFailure::ChildUninspectable {
+                detail: "access denied".to_string(),
+            }),
+        );
+    }
+
     #[test]
     fn a_matching_version_and_endpoint_are_adopted() {
         assert_eq!(
@@ -743,90 +792,62 @@ mod tests {
 
     #[test]
     fn readiness_before_the_deadline_keeps_waiting() {
-        assert_eq!(
-            classify_wait(
-                false,
-                ChildObservation::Running,
-                Duration::from_secs(1),
-                Duration::from_secs(10)
-            ),
-            WaitDecision::KeepWaiting
+        assert_wait_decision(
+            false,
+            ChildObservation::Running,
+            Duration::from_secs(1),
+            Duration::from_secs(10),
+            WaitDecision::KeepWaiting,
         );
     }
 
     #[test]
     fn the_readiness_timeout_is_classified() {
-        assert_eq!(
-            classify_wait(
-                false,
-                ChildObservation::Running,
-                Duration::from_secs(10),
-                Duration::from_secs(10)
-            ),
+        assert_wait_decision(
+            false,
+            ChildObservation::Running,
+            Duration::from_secs(10),
+            Duration::from_secs(10),
             WaitDecision::Failed(ReadinessFailure::TimedOut {
-                waited: Duration::from_secs(10)
-            })
+                waited: Duration::from_secs(10),
+            }),
         );
     }
 
     #[test]
     fn an_exited_child_is_classified_before_the_timeout() {
-        assert_eq!(
-            classify_wait(
-                false,
-                ChildObservation::Exited("exit status: 1".to_string()),
-                Duration::from_secs(1),
-                Duration::from_secs(10)
-            ),
+        assert_wait_decision(
+            false,
+            ChildObservation::Exited("exit status: 1".to_string()),
+            Duration::from_secs(1),
+            Duration::from_secs(10),
             WaitDecision::Failed(ReadinessFailure::ChildExited {
-                status: "exit status: 1".to_string()
-            })
+                status: "exit status: 1".to_string(),
+            }),
         );
     }
 
     #[test]
     fn an_uninspectable_child_is_classified() {
-        assert_eq!(
-            classify_wait(
-                false,
-                ChildObservation::Uninspectable("access denied".to_string()),
-                Duration::from_secs(1),
-                Duration::from_secs(10)
-            ),
-            WaitDecision::Failed(ReadinessFailure::ChildUninspectable {
-                detail: "access denied".to_string()
-            })
-        );
+        assert_uninspectable_child_is_classified(false);
     }
 
     #[test]
     fn a_ready_listener_does_not_hide_an_exited_child() {
-        assert_eq!(
-            classify_wait(
-                true,
-                ChildObservation::Exited("exit status: 1".to_string()),
-                Duration::from_secs(10),
-                Duration::from_secs(10)
-            ),
+        assert_wait_decision(
+            true,
+            ChildObservation::Exited("exit status: 1".to_string()),
+            Duration::from_secs(10),
+            Duration::from_secs(10),
             WaitDecision::Failed(ReadinessFailure::ChildExited {
-                status: "exit status: 1".to_string()
-            })
+                status: "exit status: 1".to_string(),
+            }),
         );
     }
 
     #[test]
     fn a_ready_listener_is_not_accepted_when_the_child_cannot_be_inspected() {
-        assert_eq!(
-            classify_wait(
-                true,
-                ChildObservation::Uninspectable("access denied".to_string()),
-                Duration::from_secs(1),
-                Duration::from_secs(10)
-            ),
-            WaitDecision::Failed(ReadinessFailure::ChildUninspectable {
-                detail: "access denied".to_string()
-            })
-        );
+        assert_uninspectable_child_is_classified(true);
     }
 
     #[test]
@@ -930,17 +951,7 @@ mod tests {
     fn a_live_listener_with_a_ready_payload_is_identified() -> std::io::Result<()> {
         use std::io::{Read, Write};
 
-        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-        let endpoint = listener.local_addr()?.to_string();
-        let server = std::thread::spawn(move || -> std::io::Result<()> {
-            let (mut stream, _) = listener.accept()?;
-            let mut request = [0_u8; 1024];
-            if stream.read(&mut request)? == 0 {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "the probe closed before sending its request",
-                ));
-            }
+        let (endpoint, server) = spawn_probe_server(|mut stream| {
             let body = "{\"status\":\"ready\",\"version\":\"0.1.0\"}";
             let response = format!(
                 "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
@@ -949,7 +960,7 @@ mod tests {
             );
             stream.write_all(response.as_bytes())?;
             Ok(())
-        });
+        })?;
         assert_eq!(
             super::probe_gateway(&endpoint),
             ProbeOutcome::Identified(GatewayIdentity {
@@ -1027,17 +1038,7 @@ mod tests {
 
     #[test]
     fn a_slow_stream_cannot_extend_the_readiness_deadline() -> std::io::Result<()> {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        let endpoint = listener.local_addr()?.to_string();
-        let server = std::thread::spawn(move || -> std::io::Result<()> {
-            let (mut stream, _) = listener.accept()?;
-            let mut request = [0_u8; 1024];
-            if stream.read(&mut request)? == 0 {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "the probe closed before sending its request",
-                ));
-            }
+        let (endpoint, server) = spawn_probe_server(|mut stream| {
             for _ in 0..100 {
                 match stream.write_all(b"x") {
                     Ok(()) => std::thread::sleep(Duration::from_millis(2)),
@@ -1055,7 +1056,7 @@ mod tests {
                 }
             }
             Ok(())
-        });
+        })?;
 
         let mut stream = TcpStream::connect(&endpoint)?;
         let result = exchange_with_timeout(&mut stream, &endpoint, Duration::from_millis(30));

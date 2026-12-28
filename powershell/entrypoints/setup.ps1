@@ -335,6 +335,16 @@ if (-not $SkipFrontend -and -not $NoBuild) {
 # ---------------------------------------------------------------------------
 # Backend
 # ---------------------------------------------------------------------------
+function Get-InstalledPhoenixExecutable {
+    $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+    $phoenixExe = Join-Path $cargoBin 'phoenix.exe'
+    if (-not (Test-Path -LiteralPath $phoenixExe)) {
+        $onPath = Get-Command phoenix.exe -ErrorAction SilentlyContinue
+        if ($onPath) { $phoenixExe = $onPath.Source }
+    }
+    return [pscustomobject]@{ CargoBin = $cargoBin; PhoenixExe = $phoenixExe }
+}
+
 $phoenixExe = ''
 if (-not $NoBuild) {
     Write-Step "Building & installing Phoenix backend (standalone SurrealDB server)"
@@ -349,12 +359,9 @@ if (-not $NoBuild) {
     cargo install --path crates/hosts/phoenix-cli --locked --force -j 1
     if ($LASTEXITCODE -ne 0) { throw "Locked Phoenix install failed (exit $LASTEXITCODE). Check the toolchain and Cargo.lock." }
 
-    $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
-    $phoenixExe = Join-Path $cargoBin 'phoenix.exe'
-    if (-not (Test-Path -LiteralPath $phoenixExe)) {
-        $onPath = Get-Command phoenix.exe -ErrorAction SilentlyContinue
-        if ($onPath) { $phoenixExe = $onPath.Source }
-    }
+    $installed = Get-InstalledPhoenixExecutable
+    $cargoBin = $installed.CargoBin
+    $phoenixExe = $installed.PhoenixExe
     if (-not (Test-Path -LiteralPath $phoenixExe)) {
         throw "phoenix.exe was not found after the install (looked in $cargoBin)."
     }
@@ -376,12 +383,9 @@ if (-not $NoBuild) {
     }
 }
 else {
-    $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
-    $phoenixExe = Join-Path $cargoBin 'phoenix.exe'
-    if (-not (Test-Path -LiteralPath $phoenixExe)) {
-        $onPath = Get-Command phoenix.exe -ErrorAction SilentlyContinue
-        if ($onPath) { $phoenixExe = $onPath.Source }
-    }
+    $installed = Get-InstalledPhoenixExecutable
+    $cargoBin = $installed.CargoBin
+    $phoenixExe = $installed.PhoenixExe
 }
 
 # ---------------------------------------------------------------------------

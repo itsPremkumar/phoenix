@@ -66,25 +66,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot '..\shared\Phoenix.Config.ps1')
+. (Join-Path $PSScriptRoot '..\shared\Phoenix.Process.ps1')
 
-function Get-OptionalEnv([string]$Name) {
-    $v = [Environment]::GetEnvironmentVariable($Name)
-    if ([string]::IsNullOrWhiteSpace($v)) { return '' }
-    return ([string]$v).Trim()
-}
-function Get-BoolEnv([string]$Name, [bool]$Default) {
-    $v = Get-OptionalEnv $Name
-    if ([string]::IsNullOrWhiteSpace($v)) { return $Default }
-    return $v -notin @('0', 'false', 'False', 'no', 'No', 'off', 'OFF')
-}
-function Get-CommandOrNull([string]$Name) {
-    try {
-        return Get-Command $Name -ErrorAction Stop
-    } catch {
-        return $null
-    }
-}
-function Test-CommandAvailable([string]$Name) { return $null -ne (Get-CommandOrNull $Name) }
 function Get-ProcessesOrEmpty([string]$Name) {
     try {
         return @(Get-Process -Name $Name -ErrorAction Stop)
@@ -95,24 +78,17 @@ function Get-ProcessesOrEmpty([string]$Name) {
 
 # Resolve dynamic config
 if ($Provider -eq 'auto') {
-    $p = Get-OptionalEnv 'PHOENIX_SHARE_PROVIDER'
+    $p = Get-PhoenixOptionalEnvironmentValue 'PHOENIX_SHARE_PROVIDER'
     if ($p) { $Provider = $p }
 }
-if ($Port -le 0) {
-    $envPort = Get-OptionalEnv 'PHOENIX_SHARE_PORT'
-    if (-not $envPort) { $envPort = Get-OptionalEnv 'PHOENIX_PORT' }
-    if ($envPort) { $Port = [int]$envPort } else { $Port = [int]$script:PhoenixPort }
-}
+$Port = Resolve-PhoenixSharePort -Port $Port
 if ($Port -lt 1 -or $Port -gt 65535) { throw "Port must be 1-65535. Got: $Port" }
-if ([string]::IsNullOrWhiteSpace($LocalHost)) {
-    $LocalHost = Get-OptionalEnv 'PHOENIX_SHARE_HOST'
-    if (-not $LocalHost) { $LocalHost = [string]$script:PhoenixHost }
-}
-if ([string]::IsNullOrWhiteSpace($RouteName)) { $RouteName = Get-OptionalEnv 'OPENTUNNEL_ROUTE_NAME' }
-if ([string]::IsNullOrWhiteSpace($OpenTunnelBin)) { $OpenTunnelBin = Get-OptionalEnv 'OPENTUNNEL_BIN'; if (-not $OpenTunnelBin) { $OpenTunnelBin = 'opentunnel' } }
-if ([string]::IsNullOrWhiteSpace($CloudflaredBin)) { $CloudflaredBin = Get-OptionalEnv 'CLOUDFLARED_BIN'; if (-not $CloudflaredBin) { $CloudflaredBin = 'cloudflared' } }
+$LocalHost = Resolve-PhoenixShareHost -LocalHost $LocalHost
+$RouteName = Resolve-PhoenixShareRouteName -RouteName $RouteName
+if ([string]::IsNullOrWhiteSpace($OpenTunnelBin)) { $OpenTunnelBin = Get-PhoenixOptionalEnvironmentValue 'OPENTUNNEL_BIN'; if (-not $OpenTunnelBin) { $OpenTunnelBin = 'opentunnel' } }
+if ([string]::IsNullOrWhiteSpace($CloudflaredBin)) { $CloudflaredBin = Get-PhoenixOptionalEnvironmentValue 'CLOUDFLARED_BIN'; if (-not $CloudflaredBin) { $CloudflaredBin = 'cloudflared' } }
 # Auto-detect common local install locations (no hardcoded requirement).
-if (-not (Test-CommandAvailable $CloudflaredBin)) {
+if (-not (Test-PhoenixCommandAvailable $CloudflaredBin)) {
     $cfCandidates = @(
         (Join-Path $env:USERPROFILE '.local\bin\cloudflared.exe'),
         (Join-Path $env:USERPROFILE '.local\bin\cloudflared')
@@ -125,15 +101,14 @@ if (-not (Test-CommandAvailable $CloudflaredBin)) {
     }
     foreach ($c in $cfCandidates) { if (Test-Path -LiteralPath $c) { $CloudflaredBin = $c; break } }
 }
-if ($InstallMethod -eq 'auto') { $m = Get-OptionalEnv 'PHOENIX_SHARE_INSTALL_METHOD'; if ($m) { $InstallMethod = $m } }
-if ($null -eq $AutoInstall) { $AutoInstall = Get-BoolEnv 'PHOENIX_SHARE_AUTO_INSTALL' $true }
+if ($InstallMethod -eq 'auto') { $m = Get-PhoenixOptionalEnvironmentValue 'PHOENIX_SHARE_INSTALL_METHOD'; if ($m) { $InstallMethod = $m } }
+if ($null -eq $AutoInstall) { $AutoInstall = Get-PhoenixBooleanEnvironmentValue 'PHOENIX_SHARE_AUTO_INSTALL' $true }
 
-$LocalUrl = Get-OptionalEnv 'PHOENIX_SHARE_LOCAL_URL'
-if (-not $LocalUrl) { $LocalUrl = "http://$($LocalHost):$Port" }
+$LocalUrl = Resolve-PhoenixShareLocalUrl -LocalUrl $LocalUrl -LocalHost $LocalHost -Port $Port
 
 function Get-ProviderState {
-    $otCmd = Get-CommandOrNull $OpenTunnelBin
-    $cfCmd = Get-CommandOrNull $CloudflaredBin
+    $otCmd = Get-PhoenixCommandOrNull $OpenTunnelBin
+    $cfCmd = Get-PhoenixCommandOrNull $CloudflaredBin
     $otProc = Get-ProcessesOrEmpty 'opentunnel'
     $cfProc = Get-ProcessesOrEmpty 'cloudflared'
     $cfConfig = Join-Path $env:USERPROFILE '.cloudflared'
@@ -164,7 +139,7 @@ function Show-Check {
     Write-Host "  config dir (~/.cloudflared): $($s.CloudflaredConfigDir)  $($s.CloudflaredConfigPath)"
     $tokenNames = @('CLOUDFLARE_TUNNEL_TOKEN','CF_TUNNEL_TOKEN','TUNNEL_TOKEN','OPENTUNNEL_API')
     foreach ($n in $tokenNames) {
-        $v = Get-OptionalEnv $n
+        $v = Get-PhoenixOptionalEnvironmentValue $n
         $set = -not [string]::IsNullOrWhiteSpace($v)
         Write-Host "  env $n set: $set"
     }
@@ -187,10 +162,8 @@ function Show-Check {
 function Install-OpenTunnelCli {
     $method = $InstallMethod
     if ($method -eq 'auto') {
-        if (Test-CommandAvailable 'npm') { $method = 'npm' }
-        elseif (Test-CommandAvailable 'cargo') { $method = 'cargo' }
-        elseif (Test-CommandAvailable 'npx') { $method = 'npx' }
-        else { throw 'No install method found (need npm/cargo/npx).' }
+        $method = Resolve-PhoenixFirstAvailableCommand -Names @('npm', 'cargo', 'npx') `
+            -UnavailableMessage 'No install method found (need npm/cargo/npx).'
     }
     Write-Host "[share] Installing OpenTunnel via $method..." -ForegroundColor Cyan
     switch ($method) {
@@ -204,7 +177,7 @@ function Install-OpenTunnelCli {
 function Install-CloudflaredCli {
     $method = $InstallMethod
     if ($method -eq 'auto') {
-        if (Test-CommandAvailable 'winget') { $method = 'winget' }
+        if (Test-PhoenixCommandAvailable 'winget') { $method = 'winget' }
         else { throw 'No auto install method for cloudflared found. Install manually: winget install --id Cloudflare.cloudflared' }
     }
     Write-Host "[share] Installing cloudflared via $method..." -ForegroundColor Cyan
@@ -219,15 +192,15 @@ $script:UseNpx = $false
 function Initialize-Provider([string]$p) {
     if ($p -eq 'opentunnel') {
         if ($InstallMethod -eq 'npx') { $script:UseNpx = $true; return }
-        if (-not (Test-CommandAvailable $OpenTunnelBin)) {
+        if (-not (Test-PhoenixCommandAvailable $OpenTunnelBin)) {
             if ($AutoInstall) { Install-OpenTunnelCli } else { throw "opentunnel not found. Install: npm install -g opentunnel" }
-            if (-not $script:UseNpx -and -not (Test-CommandAvailable $OpenTunnelBin) -and (Test-CommandAvailable 'npx')) { $script:UseNpx = $true; Write-Host '[share] Falling back to npx -y opentunnel.' -ForegroundColor Yellow }
+            if (-not $script:UseNpx -and -not (Test-PhoenixCommandAvailable $OpenTunnelBin) -and (Test-PhoenixCommandAvailable 'npx')) { $script:UseNpx = $true; Write-Host '[share] Falling back to npx -y opentunnel.' -ForegroundColor Yellow }
         }
     } elseif ($p -eq 'cloudflared') {
-        if (-not (Test-CommandAvailable $CloudflaredBin)) {
+        if (-not (Test-PhoenixCommandAvailable $CloudflaredBin)) {
             if ($AutoInstall) { Install-CloudflaredCli } else { throw "cloudflared not found. Install: winget install --id Cloudflare.cloudflared" }
         }
-        if (-not (Test-CommandAvailable $CloudflaredBin)) { throw 'cloudflared still not found after install. Open a new terminal or set CLOUDFLARED_BIN.' }
+        if (-not (Test-PhoenixCommandAvailable $CloudflaredBin)) { throw 'cloudflared still not found after install. Open a new terminal or set CLOUDFLARED_BIN.' }
     }
 }
 
@@ -306,10 +279,10 @@ switch ($Action) {
 
         # opentunnel
         # Windows-friendly fallback: official @opentunnel/client SDK helper (works when native CLI is unavailable).
-        $node = Get-CommandOrNull 'node'
+        $node = Get-PhoenixCommandOrNull 'node'
         $sdkHelper = Join-Path $PSScriptRoot 'start-opentunnel.ps1'
         $nativeWorks = $true
-        if (-not $script:UseNpx -and (Test-CommandAvailable $OpenTunnelBin)) {
+        if (-not $script:UseNpx -and (Test-PhoenixCommandAvailable $OpenTunnelBin)) {
             # npm shim on Windows may be present but broken (no native binary in release).
             $probe = & $OpenTunnelBin --version 2>&1 | Out-String
             if ($LASTEXITCODE -ne 0 -or $probe -match 'failed to install the right opentunnel CLI package') { $nativeWorks = $false }

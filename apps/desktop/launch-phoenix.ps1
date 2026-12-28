@@ -15,6 +15,7 @@ param(
 $ErrorActionPreference = 'SilentlyContinue'
 
 . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'powershell/shared/Phoenix.Config.ps1')
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'powershell/shared/Phoenix.Process.ps1')
 
 $appDataDir = Join-Path $env:APPDATA 'phoenix'
 $legacyBinDir = Join-Path $appDataDir 'bin'
@@ -88,19 +89,9 @@ function Test-Port {
     }
 }
 
-function Test-BackendReady {
-    try {
-        $response = Invoke-WebRequest -Uri (Get-PhoenixReadyUrl -Port $backendPort) `
-            -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
-        return ($response.StatusCode -eq 200)
-    } catch {
-        return $false
-    }
-}
-
 # 2. Ensure Backend Service is Running
 $backendPort = $script:PhoenixPort
-if (-not (Test-BackendReady)) {
+if (-not (Test-PhoenixReady -Port $backendPort)) {
     if (Test-Port -Port $backendPort) {
         Write-Log "Port $backendPort is open but Phoenix is not ready; waiting for /api/ready before starting another process."
     } else {
@@ -111,28 +102,22 @@ if (-not (Test-BackendReady)) {
     } elseif (Test-Port -Port $backendPort) {
         # A listener already owns the configured port. Give an in-progress
         # service startup time to become ready instead of launching a duplicate.
-        for ($i = 0; $i -lt 30; $i++) {
-            Start-Sleep -Milliseconds 500
-            if (Test-BackendReady) {
-                Write-Log "Backend became ready on port $backendPort after $(($i+1)*0.5) seconds."
-                break
-            }
+        $readyAttempt = Wait-PhoenixReady -Port $backendPort -Attempts 30 -IntervalMilliseconds 500
+        if ($readyAttempt -gt 0) {
+            Write-Log "Backend became ready on port $backendPort after $($readyAttempt * 0.5) seconds."
         }
-        if (-not (Test-BackendReady)) {
+        if (-not (Test-PhoenixReady -Port $backendPort)) {
             Write-Log "A process still owns port $backendPort but /api/ready did not become healthy; refusing to launch a duplicate Phoenix process."
         }
     } else {
         Write-Log "Starting '$phoenixExe' serve..."
         Start-Process -FilePath $phoenixExe -ArgumentList @('serve') -WorkingDirectory $binDir -WindowStyle Hidden
         # Wait up to 15 seconds for application readiness, not merely a bound socket.
-        for ($i = 0; $i -lt 30; $i++) {
-            Start-Sleep -Milliseconds 500
-            if (Test-BackendReady) {
-                Write-Log "Backend became ready on port $backendPort after $(($i+1)*0.5) seconds."
-                break
-            }
+        $readyAttempt = Wait-PhoenixReady -Port $backendPort -Attempts 30 -IntervalMilliseconds 500
+        if ($readyAttempt -gt 0) {
+            Write-Log "Backend became ready on port $backendPort after $($readyAttempt * 0.5) seconds."
         }
-        if (-not (Test-BackendReady)) {
+        if (-not (Test-PhoenixReady -Port $backendPort)) {
             Write-Log "Phoenix did not become ready on port $backendPort; inspect the Phoenix service logs."
         }
     }

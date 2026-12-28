@@ -32,23 +32,10 @@ $ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot '..\shared\Phoenix.Config.ps1')
 . (Join-Path $PSScriptRoot 'OpenTunnel.Defaults.ps1')
 
-function Get-OptionalEnv([string]$Name) {
-    $v = [Environment]::GetEnvironmentVariable($Name)
-    if ([string]::IsNullOrWhiteSpace($v)) { return '' }
-    return ([string]$v).Trim()
-}
-
-if ($Port -le 0) {
-    $envPort = Get-OptionalEnv 'PHOENIX_SHARE_PORT'
-    if (-not $envPort) { $envPort = Get-OptionalEnv 'PHOENIX_PORT' }
-    if ($envPort) { $Port = [int]$envPort } else { $Port = [int]$script:PhoenixPort }
-}
-if ([string]::IsNullOrWhiteSpace($LocalHost)) {
-    $LocalHost = Get-OptionalEnv 'PHOENIX_SHARE_HOST'
-    if (-not $LocalHost) { $LocalHost = [string]$script:PhoenixHost }
-}
-if ([string]::IsNullOrWhiteSpace($RouteName)) { $RouteName = Get-OptionalEnv 'OPENTUNNEL_ROUTE_NAME'; if (-not $RouteName) { $RouteName = 'phoenix' } }
-if ([string]::IsNullOrWhiteSpace($Api)) { $Api = Get-OptionalEnv 'OPENTUNNEL_API' }
+$Port = Resolve-PhoenixSharePort -Port $Port
+$LocalHost = Resolve-PhoenixShareHost -LocalHost $LocalHost
+$RouteName = Resolve-PhoenixShareRouteName -RouteName $RouteName -Default 'phoenix'
+if ([string]::IsNullOrWhiteSpace($Api)) { $Api = Get-PhoenixOptionalEnvironmentValue 'OPENTUNNEL_API' }
 if ([string]::IsNullOrWhiteSpace($Api)) { $Api = $script:OpenTunnelDefaultApi }
 
 $node = try { Get-Command node -ErrorAction Stop } catch { $null }

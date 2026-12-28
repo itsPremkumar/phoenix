@@ -61,11 +61,7 @@ if ($chosen -eq 'kiri') {
     if (-not (Get-Command kiri -CommandType Application)) { throw "The 'kiri' command is missing. Install Kiri first." }
     # Read-only probe: Kiri Share needs a signed-in Kiri Cloud account.
     $statusRaw = & kiri share status --json
-    if ($LASTEXITCODE -ne 0) { throw 'kiri share status failed. Run: kiri share login' }
-    $status = $statusRaw | ConvertFrom-Json
-    if (-not $status.signed_in) {
-        throw 'Kiri Share is not signed in. Run: kiri share login (GitHub device sign-in), then retry.'
-    }
+    Assert-KiriShareStatus -ExitCode $LASTEXITCODE -Output $statusRaw
     Write-Host "Sharing http://$($script:PhoenixHost):$Port through Kiri Share. Press Ctrl+C to stop."
     & kiri @arguments
     if ($LASTEXITCODE -ne 0) { throw "kiri share exited with code $LASTEXITCODE." }

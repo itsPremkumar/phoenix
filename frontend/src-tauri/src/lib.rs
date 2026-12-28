@@ -188,25 +188,24 @@ fn candidate_binaries(app: &tauri::AppHandle) -> Vec<PathBuf> {
     let mut list = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let sidecar = sidecar_binary_name();
-            list.push(dir.join(&sidecar));
-            list.push(dir.join("bin").join(&sidecar));
-            list.push(dir.join("phoenix"));
-            #[cfg(target_os = "windows")]
-            list.push(dir.join("phoenix.exe"));
+            append_bundled_binary_candidates(&mut list, dir);
         }
     }
     if let Ok(res_dir) = app.path().resource_dir() {
-        let sidecar = sidecar_binary_name();
-        list.push(res_dir.join(&sidecar));
-        list.push(res_dir.join("bin").join(&sidecar));
-        list.push(res_dir.join("phoenix"));
-        #[cfg(target_os = "windows")]
-        list.push(res_dir.join("phoenix.exe"));
+        append_bundled_binary_candidates(&mut list, &res_dir);
     }
     list.push(PathBuf::from("phoenix"));
     list.extend(repository_binary_candidates());
     list
+}
+
+fn append_bundled_binary_candidates(candidates: &mut Vec<PathBuf>, directory: &Path) {
+    let sidecar = sidecar_binary_name();
+    candidates.push(directory.join(&sidecar));
+    candidates.push(directory.join("bin").join(&sidecar));
+    candidates.push(directory.join("phoenix"));
+    #[cfg(target_os = "windows")]
+    candidates.push(directory.join("phoenix.exe"));
 }
 
 fn sidecar_binary_name() -> String {
@@ -287,20 +286,26 @@ fn absolute_from_current_dir(path: PathBuf) -> io::Result<PathBuf> {
     }
 }
 
+fn config_path_is_existing_file(config_path: &Path) -> io::Result<bool> {
+    if !config_path.exists() {
+        return Ok(false);
+    }
+    if config_path.is_file() {
+        return Ok(true);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "Phoenix config path exists and is not a file",
+    ))
+}
+
 fn ensure_desktop_config_file(
     config_path: &Path,
     template_path: &Path,
     workspace_dir: &Path,
 ) -> io::Result<()> {
-    if config_path.exists() {
-        return if config_path.is_file() {
-            Ok(())
-        } else {
-            Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Phoenix config path exists and is not a file",
-            ))
-        };
+    if config_path_is_existing_file(config_path)? {
+        return Ok(());
     }
 
     fs::create_dir_all(workspace_dir)?;
@@ -317,15 +322,8 @@ fn ensure_desktop_config_file(
 }
 
 fn write_config_once(config_path: &Path, contents: &[u8]) -> io::Result<()> {
-    if config_path.exists() {
-        return if config_path.is_file() {
-            Ok(())
-        } else {
-            Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Phoenix config path exists and is not a file",
-            ))
-        };
+    if config_path_is_existing_file(config_path)? {
+        return Ok(());
     }
     let parent = config_path.parent().ok_or_else(|| {
         io::Error::new(
@@ -877,9 +875,9 @@ fn terminate_tree(child: &mut Child) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        ensure_desktop_config_file, log_level, record_adopted, release_start, reserve_start,
-        restart_backend, startup_is_current, stop_backend, wait_for_exit, ExitAction,
-        ManagedGateway, ShutdownOutcome,
+        config_path_is_existing_file, ensure_desktop_config_file, log_level, record_adopted,
+        release_start, reserve_start, restart_backend, startup_is_current, stop_backend,
+        wait_for_exit, ExitAction, ManagedGateway, ShutdownOutcome,
     };
     use std::path::PathBuf;
     use std::process::Command;
@@ -909,6 +907,19 @@ mod tests {
                 log::debug!("Could not remove Phoenix desktop test directory: {error}");
             }
         }
+    }
+
+    fn assert_stop_marks_gateway_stopped(
+        gateway: ManagedGateway,
+        expected: ShutdownOutcome,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let state = Arc::new(Mutex::new(gateway));
+        assert_eq!(stop_backend(&state), expected);
+        let guard = state
+            .lock()
+            .map_err(|_| std::io::Error::other("the gateway state lock was poisoned"))?;
+        assert!(matches!(&*guard, ManagedGateway::Stopped));
+        Ok(())
     }
 
     #[test]
@@ -955,25 +966,30 @@ mod tests {
     }
 
     #[test]
+    fn bundled_gateway_candidate_order_is_shared_for_each_directory() {
+        let directory = Path::new("phoenix-bundle");
+        let sidecar = super::sidecar_binary_name();
+        let mut expected = vec![
+            directory.join(&sidecar),
+            directory.join("bin").join(&sidecar),
+            directory.join("phoenix"),
+        ];
+        #[cfg(target_os = "windows")]
+        expected.push(directory.join("phoenix.exe"));
+
+        let mut actual = Vec::new();
+        super::append_bundled_binary_candidates(&mut actual, directory);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn an_adopted_gateway_is_preserved_on_stop() -> Result<(), Box<dyn std::error::Error>> {
-        let state = Arc::new(Mutex::new(ManagedGateway::Adopted));
-        assert_eq!(stop_backend(&state), ShutdownOutcome::Preserved);
-        let guard = state
-            .lock()
-            .map_err(|_| std::io::Error::other("the gateway state lock was poisoned"))?;
-        assert!(matches!(&*guard, ManagedGateway::Stopped));
-        Ok(())
+        assert_stop_marks_gateway_stopped(ManagedGateway::Adopted, ShutdownOutcome::Preserved)
     }
 
     #[test]
     fn no_gateway_reports_nothing_to_stop() -> Result<(), Box<dyn std::error::Error>> {
-        let state = Arc::new(Mutex::new(ManagedGateway::None));
-        assert_eq!(stop_backend(&state), ShutdownOutcome::Nothing);
-        let guard = state
-            .lock()
-            .map_err(|_| std::io::Error::other("the gateway state lock was poisoned"))?;
-        assert!(matches!(&*guard, ManagedGateway::Stopped));
-        Ok(())
+        assert_stop_marks_gateway_stopped(ManagedGateway::None, ShutdownOutcome::Nothing)
     }
 
     #[test]
@@ -1118,6 +1134,25 @@ mod tests {
         std::fs::write(&config, "operator setting\n")?;
         ensure_desktop_config_file(&config, &template, &workspace)?;
         assert_eq!(std::fs::read_to_string(&config)?, "operator setting\n");
+        Ok(())
+    }
+
+    #[test]
+    fn config_path_validation_accepts_only_regular_files() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let temp = TestDirectory::new()?;
+        let missing = temp.0.join("missing.toml");
+        assert!(!config_path_is_existing_file(&missing)?);
+
+        let config = temp.0.join("phoenix.toml");
+        std::fs::write(&config, "server = {}\n")?;
+        assert!(config_path_is_existing_file(&config)?);
+
+        let error = config_path_is_existing_file(&temp.0)?;
+        assert!(matches!(
+            error,
+            Err(ref error) if error.kind() == std::io::ErrorKind::InvalidInput
+        ));
         Ok(())
     }
 }

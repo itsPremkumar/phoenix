@@ -14,9 +14,17 @@ function Assert-False($Value, $Label) {
     Write-Host "ok - $Label"
 }
 
-Assert-True ([bool](Get-Command Start-DetachedViaWmi -ErrorAction SilentlyContinue)) 'Start-DetachedViaWmi exists'
-Assert-True ([bool](Get-Command Wait-PhoenixHealth -ErrorAction SilentlyContinue)) 'Wait-PhoenixHealth exists'
-Assert-True ([bool](Get-Command Stop-BackendOnPort -ErrorAction SilentlyContinue)) 'Stop-BackendOnPort exists'
+Assert-True ([bool](Get-Command Start-DetachedViaWmi -ErrorAction Stop)) 'Start-DetachedViaWmi exists'
+Assert-True ([bool](Get-Command Wait-PhoenixHealth -ErrorAction Stop)) 'Wait-PhoenixHealth exists'
+Assert-True ([bool](Get-Command Stop-BackendOnPort -ErrorAction Stop)) 'Stop-BackendOnPort exists'
+Assert-True ([bool](Get-Command Wait-PhoenixReady -ErrorAction Stop)) 'Wait-PhoenixReady exists'
+Assert-True (Test-PhoenixCommandAvailable -Name 'Get-Location') 'PowerShell command lookup succeeds'
+$missingCommand = 'phoenix-command-missing-' + [guid]::NewGuid().ToString('N')
+Assert-False (Test-PhoenixCommandAvailable -Name $missingCommand) 'missing command lookup returns false'
+Assert-True ($null -eq (Get-PhoenixCommandOrNull -Name $missingCommand)) 'missing command lookup returns null'
+$shellName = [System.IO.Path]::GetFileName((Get-Process -Id $PID).Path)
+Assert-True ((Resolve-PhoenixFirstAvailableCommand -Names @($missingCommand, $shellName) `
+    -UnavailableMessage 'no command') -eq $shellName) 'first available command follows caller priority'
 
 # A closed port never becomes ready; attempts are bounded.
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -35,6 +43,13 @@ function Invoke-WebRequest {
 $ready = Wait-PhoenixHealth (Get-PhoenixHealthUrl) -Attempts 5 -TimeoutSec 1
 Assert-True $ready 'third-attempt 200 becomes ready'
 Assert-True ($script:attempts -eq 3) 'stopped at the first 200'
+
+# The desktop readiness loop shares its configured-port probe and returns the
+# attempt that first succeeded, while keeping the 500 ms cadence injectable.
+$script:attempts = 0
+$readyAttempt = Wait-PhoenixReady -Port $script:PhoenixPort -Attempts 5 -IntervalMilliseconds 1
+Assert-True ($readyAttempt -eq 3) 'readiness probe returns its first successful attempt'
+Assert-True ($script:attempts -eq 3) 'readiness loop stops at the first 200'
 
 Write-Host 'Phoenix.Process tests passed'
 
