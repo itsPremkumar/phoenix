@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 import { Button } from "../Button";
+import { useBackdropDismiss } from "./useBackdropDismiss";
 
 type SheetSide = "right" | "left";
 
@@ -37,21 +38,13 @@ export function Sheet({
   footer,
 }: SheetProps): React.ReactElement | null {
   const panelRef = React.useRef<HTMLDialogElement>(null);
-  const pressedOnBackdrop = React.useRef(false);
   const titleId = React.useId();
 
   useFocusTrap(panelRef, open, onClose);
   useScrollLock(open);
+  const { trackPress, closeFromBackdrop } = useBackdropDismiss(onClose);
 
   if (!open) return null;
-
-  const trackPress = (e: React.PointerEvent<HTMLButtonElement>) => {
-    pressedOnBackdrop.current = e.target === e.currentTarget;
-  };
-
-  const closeFromBackdrop = (e: React.MouseEvent<HTMLButtonElement>) => {
-    if (e.target === e.currentTarget && pressedOnBackdrop.current) onClose();
-  };
 
   return createPortal(
     <div
