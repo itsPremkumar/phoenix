@@ -1,6 +1,5 @@
 "use client";
 
-import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import {
   RECONCILE_VERDICTS,
@@ -19,6 +18,8 @@ import {
 } from "@/lib/side-effects";
 import { Badge, Btn, EmptyState, ErrorBox, Notice, SkeletonList, StatCard, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { SectionTabPanel } from "./SectionTabPanel";
+import { buildSectionTabItems, sectionTabLabel, selectSectionTab } from "./section-helpers";
 import { relTime } from "@/lib/time";
 import { RefreshCw, ScrollText } from "lucide-react";
 
@@ -135,21 +136,37 @@ const EFFECTS_TABS: ReadonlyArray<{ id: EffectsTab; label: string }> = [
 ];
 
 /** The one label source: the tab strip and each panel's `aria-label` read it. */
-function tabLabel(id: EffectsTab): string {
-  return EFFECTS_TABS.find((item) => item.id === id)?.label ?? id;
+function effectsTabLabel(id: EffectsTab): string {
+  return sectionTabLabel(EFFECTS_TABS, id);
 }
 
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * Inactive panels are hidden, not unmounted: the filters, the inspected entry
- * and a half-written verdict survive a look at another tab.
- */
-function EffectsTabPanel(props: { id: EffectsTab; active: boolean; children: React.ReactNode }) {
+/** A single status/level filter select row (same shape, different data). */
+function EffectsFilterRow<T extends string>(props: {
+  label: string;
+  description: string;
+  ariaLabel: string;
+  value: string;
+  onChange: (value: string) => void;
+  allLabel: string;
+  options: readonly T[];
+  widthClass: string;
+}) {
   return (
-    <div role="tabpanel" aria-label={tabLabel(props.id)} hidden={!props.active} className="space-y-4">
-      {props.children}
-    </div>
+    <SettingsRow label={props.label} description={props.description}>
+      <select
+        className={`${inputCls} ${props.widthClass}`}
+        value={props.value}
+        onChange={(e) => props.onChange(e.target.value)}
+        aria-label={props.ariaLabel}
+      >
+        <option value="">{props.allLabel}</option>
+        {props.options.map((value) => (
+          <option key={value} value={value}>
+            {value}
+          </option>
+        ))}
+      </select>
+    </SettingsRow>
   );
 }
 
@@ -459,18 +476,14 @@ export function EffectsSection() {
 
   /* A count appears only when its read actually answered: an absent list is not
      a count of zero, and a stale count beside a failed read is not one either. */
-  const tabCounts: Record<EffectsTab, number | null> = {
+  const tabItems = buildSectionTabItems(EFFECTS_TABS, {
     summary: summaryError === null && summary !== null ? summary.total : null,
     journal: listError === null && list !== null ? list.count : null,
     reconcile: null,
-  };
-  const tabItems = EFFECTS_TABS.map((item) => ({ id: item.id, label: item.label, count: tabCounts[item.id] }));
+  });
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
-  const selectTab = (id: string) => {
-    const next = EFFECTS_TABS.find((item) => item.id === id);
-    if (next) setTab(next.id);
-  };
+  const selectTab = (id: string) => selectSectionTab(EFFECTS_TABS, id, setTab);
 
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
@@ -494,7 +507,7 @@ export function EffectsSection() {
         {listError !== null && <Notice tone="warn" message={`The entry list read failed: ${listError}. The summary above is unaffected.`} />}
 
         {/* ── Summary ─────────────────────────────────────────────────── */}
-        <EffectsTabPanel id="summary" active={tab === "summary"}>
+        <SectionTabPanel label={effectsTabLabel("summary")} active={tab === "summary"} className="space-y-4">
           <SettingsCard
             title="Headline counts"
             description="GET /side-effects/summary, exactly as the Gateway reported it. An absent count reads 'not reported', never 0."
@@ -522,44 +535,34 @@ export function EffectsSection() {
               </StateBoundary>
             </div>
           </SettingsCard>
-        </EffectsTabPanel>
+        </SectionTabPanel>
 
         {/* ── Journal ─────────────────────────────────────────────────── */}
-        <EffectsTabPanel id="journal" active={tab === "journal"}>
+        <SectionTabPanel label={effectsTabLabel("journal")} active={tab === "journal"} className="space-y-4">
           <SettingsCard
             title="List filters"
             description="Narrow which rows the list read returns. The default is the reconciliation queue: status unknown."
           >
-            <SettingsRow label="Status" description="Only entries the ledger reports in this state.">
-              <select
-                className={`${inputCls} w-44`}
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                aria-label="Filter entries by status"
-              >
-                <option value="">all statuses</option>
-                {SIDE_EFFECT_STATUSES.map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </SettingsRow>
-            <SettingsRow label="Level" description="Only entries recorded at this risk level.">
-              <select
-                className={`${inputCls} w-44`}
-                value={levelFilter}
-                onChange={(e) => setLevelFilter(e.target.value)}
-                aria-label="Filter entries by level"
-              >
-                <option value="">all levels</option>
-                {SIDE_EFFECT_LEVELS.map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </SettingsRow>
+            <EffectsFilterRow
+              label="Status"
+              description="Only entries the ledger reports in this state."
+              ariaLabel="Filter entries by status"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              allLabel="all statuses"
+              options={SIDE_EFFECT_STATUSES}
+              widthClass="w-44"
+            />
+            <EffectsFilterRow
+              label="Level"
+              description="Only entries recorded at this risk level."
+              ariaLabel="Filter entries by level"
+              value={levelFilter}
+              onChange={setLevelFilter}
+              allLabel="all levels"
+              options={SIDE_EFFECT_LEVELS}
+              widthClass="w-44"
+            />
             <SettingsRow label="Page size" description="The list is bounded by this limit, not by the ledger's total.">
               <select
                 className={`${inputCls} w-28`}
@@ -629,10 +632,10 @@ export function EffectsSection() {
               </StateBoundary>
             </div>
           </SettingsCard>
-        </EffectsTabPanel>
+        </SectionTabPanel>
 
         {/* ── Reconcile ───────────────────────────────────────────────── */}
-        <EffectsTabPanel id="reconcile" active={tab === "reconcile"}>
+        <SectionTabPanel label={effectsTabLabel("reconcile")} active={tab === "reconcile"} className="space-y-4">
           <SettingsCard
             title="Entry detail and verdict"
             description="Recording a verdict never cancels, resumes or replays a run. A fresh read of the entry decides whether a form is offered."
@@ -663,7 +666,7 @@ export function EffectsSection() {
               )}
             </div>
           </SettingsCard>
-        </EffectsTabPanel>
+        </SectionTabPanel>
 
         {/* ── Routes ──────────────────────────────────────────────────── */}
         <SettingsCard title="Routes and scope" description="The API this screen reads and writes, and who decides what you see.">

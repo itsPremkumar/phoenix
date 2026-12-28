@@ -5,13 +5,12 @@ import { Compass, RefreshCw, Search } from "lucide-react";
 
 import {
   PageHeader,
-  PageTabs,
   SettingsCard,
   SettingsRow,
   StateBoundary,
-  pageTabIds,
 } from "@/components/patterns";
-import { pickSectionTab, SectionTabPanel } from "./section-tabs";
+import { SectionPageTabs, SectionTabPanel } from "./section-tabs";
+import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
 import { Badge, Btn, ErrorBox, SkeletonList, StatCard } from "@/components/ui";
 import {
   fetchOverview,
@@ -339,18 +338,14 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
 
   /* A count appears only when its read actually answered: an absent snapshot is
      not a count of zero, and a stale count beside a failed read is not one either. */
-  const tabCounts: Record<OverviewTab, number | null> = {
+  const tabItems = buildSectionTabItems(OVERVIEW_TABS, {
     atlas: totalCards,
     snapshot: hasSnapshot ? measured.length : null,
     attention: hasSnapshot ? failedNames.length : null,
-  };
-  const tabItems = OVERVIEW_TABS.map((item) => ({ id: item.id, label: item.label, count: tabCounts[item.id] }));
+  });
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
-  const selectTab = (id: string) => {
-    const next = pickSectionTab(OVERVIEW_TABS, id);
-    if (next) setTab(next);
-  };
+  const selectTab = (id: string) => selectSectionTab(OVERVIEW_TABS, id, setTab);
 
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
@@ -371,14 +366,12 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
             </Btn>
           }
           tabs={
-            <PageTabs
-              id={tabsBaseId}
-              aria-label="Overview domains"
+            <SectionPageTabs
+              baseId={tabsBaseId}
+              ariaLabel="Overview domains"
               items={tabItems}
               value={tab}
               onChange={selectTab}
-              variant="underline"
-              getPanelId={(tabId) => pageTabIds(tabsBaseId, tabId).panel}
             />
           }
         />

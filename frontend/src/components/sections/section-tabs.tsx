@@ -1,7 +1,7 @@
 "use client";
 
 import type React from "react";
-import { pageTabIds } from "@/components/patterns";
+import { PageTabs, pageTabIds } from "@/components/patterns";
 
 /** Resolve a tab id from a known list, preserving the list's typed id union. */
 export function pickSectionTab<T extends string>(
@@ -10,6 +10,27 @@ export function pickSectionTab<T extends string>(
 ): T | null {
   const next = items.find((item) => item.id === id);
   return next ? next.id : null;
+}
+
+/** Underline PageTabs wired to section tab panels via `pageTabIds`. */
+export function SectionPageTabs<T extends string>(props: {
+  baseId: string;
+  ariaLabel: string;
+  items: ReadonlyArray<{ id: T; label: string; count?: number | null }>;
+  value: T;
+  onChange: (id: string) => void;
+}) {
+  return (
+    <PageTabs
+      id={props.baseId}
+      aria-label={props.ariaLabel}
+      items={[...props.items]}
+      value={props.value}
+      onChange={props.onChange}
+      variant="underline"
+      getPanelId={(tabId) => pageTabIds(props.baseId, tabId).panel}
+    />
+  );
 }
 
 /**

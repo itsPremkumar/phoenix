@@ -6,8 +6,8 @@ import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { listScheduledTasks, createScheduledTask, pauseTask, resumeTask, triggerTask, deleteTask, taskRuns, previewCron, describeSchedule, type ScheduledTask } from "@/lib/scheduled";
 import { browserTimezone } from "@/lib/time";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, StateBoundary, pageTabIds } from "@/components/patterns";
-import { SectionTabPanel } from "./section-tabs";
+import { PageHeader, SettingsCard, StateBoundary } from "@/components/patterns";
+import { SectionPageTabs, SectionTabPanel } from "./section-tabs";
 import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
 import { useSectionLoad } from "./use-section-load";
 import { errMsg } from "@/lib/http";
@@ -225,14 +225,12 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
             </>
           }
           tabs={
-            <PageTabs
-              id={tabsBaseId}
-              aria-label="Scheduled domains"
+            <SectionPageTabs
+              baseId={tabsBaseId}
+              ariaLabel="Scheduled domains"
               items={tabItems}
               value={tab}
               onChange={selectTab}
-              variant="underline"
-              getPanelId={(tabId) => pageTabIds(tabsBaseId, tabId).panel}
             />
           }
         />
@@ -281,23 +279,20 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
                         <Btn variant="ghost" onClick={() => onRuns(t.id)}>
                           <History className="size-3.5" /> {runsFor === t.id && tab === "history" ? "Hide runs" : "Run history"}
                         </Btn>
-                        {t.status === "paused" ? (
-                          <Btn
-                            variant="ghost"
-                            disabled={actingOn === t.id}
-                            onClick={() => void act(t.id, () => resumeTask(t.id), "Resumed.")}
-                          >
-                            <Play className="size-3.5" /> Resume
-                          </Btn>
-                        ) : (
-                          <Btn
-                            variant="ghost"
-                            disabled={actingOn === t.id}
-                            onClick={() => void act(t.id, () => pauseTask(t.id), "Paused.")}
-                          >
-                            <Pause className="size-3.5" /> Pause
-                          </Btn>
-                        )}
+                        {(() => {
+                          const paused = t.status === "paused";
+                          const label = paused ? "Resume" : "Pause";
+                          const Icon = paused ? Play : Pause;
+                          return (
+                            <Btn
+                              variant="ghost"
+                              disabled={actingOn === t.id}
+                              onClick={() => void act(t.id, () => (paused ? resumeTask(t.id) : pauseTask(t.id)), paused ? "Resumed." : "Paused.")}
+                            >
+                              <Icon className="size-3.5" /> {label}
+                            </Btn>
+                          );
+                        })()}
                         <Btn
                           variant="danger"
                           disabled={actingOn === t.id}

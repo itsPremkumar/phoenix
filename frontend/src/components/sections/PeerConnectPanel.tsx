@@ -26,6 +26,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Check, Copy, Link2, QrCode, RefreshCw, ScanLine, ShieldAlert, Upload, X } from "lucide-react";
 import { Badge, Btn, ErrorBox, Field, Notice, inputCls } from "@/components/ui";
 import { PageTabs, pageTabIds } from "@/components/patterns";
+import { selectSectionTab } from "./section-helpers";
 import {
   buildInvite,
   pairPeer,
@@ -54,6 +55,11 @@ import { endpoints } from "@/lib/phoenix/endpoints";
 
 type Tab = "share" | "join";
 
+const CONNECT_TABS: ReadonlyArray<{ id: Tab; label: string }> = [
+  { id: "share", label: "Share this Phoenix" },
+  { id: "join", label: "Add a friend" },
+];
+
 export interface PeerConnectPanelProps {
   status: PeerNetworkStatus | null;
   /** Called after a successful redeem so the parent re-reads the peer list. */
@@ -72,13 +78,8 @@ export function PeerConnectPanel({ status, onConnected }: PeerConnectPanelProps)
   // The inner strip is the same tablist pattern as the page's, so a keyboard
   // user gets one consistent model. Both panels stay mounted: the minted invite
   // and a half-pasted connection string survive a look at the other one.
-  const tabItems = [
-    { id: "share", label: "Share this Phoenix" },
-    { id: "join", label: "Add a friend" },
-  ];
-  const selectTab = (id: string) => {
-    if (id === "share" || id === "join") setTab(id);
-  };
+  const tabItems = CONNECT_TABS.map((item) => ({ id: item.id, label: item.label }));
+  const selectTab = (id: string) => selectSectionTab(CONNECT_TABS, id, setTab);
 
   return (
     <div className="space-y-4">

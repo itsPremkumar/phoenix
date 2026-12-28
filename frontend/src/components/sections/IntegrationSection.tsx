@@ -14,6 +14,8 @@ import {
 } from "@/lib/integration";
 import { EmptyState, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { SectionTabPanel } from "./SectionTabPanel";
+import { buildSectionTabItems, sectionTabLabel, selectSectionTab } from "./section-helpers";
 import { errMsg } from "@/lib/http";
 import { RefreshCw, Plug, Blocks, Route, Layers, Radio, Cpu, Bus, Puzzle } from "lucide-react";
 
@@ -353,28 +355,14 @@ const INTEGRATION_TABS: ReadonlyArray<{ id: IntegrationTab; label: string }> = [
 ];
 
 /** The one label source: the tab strip and each panel's `aria-label` read it. */
-function tabLabel(id: IntegrationTab): string {
-  return INTEGRATION_TABS.find((item) => item.id === id)?.label ?? id;
+function integrationTabLabel(id: IntegrationTab): string {
+  return sectionTabLabel(INTEGRATION_TABS, id);
 }
 
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * Inactive panels are hidden, not unmounted: the plugin inventory read fires on
- * page open exactly as it always did, and a chosen capability kind filter
- * survives a look at another domain.
- */
-function IntegrationTabPanel(props: { id: IntegrationTab; active: boolean; children: React.ReactNode }) {
-  return (
-    <div
-      role="tabpanel"
-      aria-label={tabLabel(props.id)}
-      hidden={!props.active}
-      className="space-y-4"
-    >
-      {props.children}
-    </div>
-  );
+function kindFilterButtonClass(active: boolean, extra = ""): string {
+  return `px-2 py-0.5 rounded-lg text-xs font-semibold ${extra}${
+    active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"
+  }`.trim();
 }
 
 /** How the loops card cross-references manifest wiring against the runtime. */
@@ -446,19 +434,15 @@ export function IntegrationSection() {
   /* A count appears only when its read actually answered: an absent list is not
      a count of zero. Plugins own their read inside the panel, so their tab has
      no page-level count. */
-  const tabCounts: Record<IntegrationTab, number | null> = {
+  const tabItems = buildSectionTabItems(INTEGRATION_TABS, {
     coverage: coverageTabCount(health),
     runtime: health === null || !health.autonomy.reported ? null : health.autonomy.loops.length,
     capabilities: health === null || !health.capabilities_reported ? null : caps.length,
     plugins: null,
-  };
-  const tabItems = INTEGRATION_TABS.map((item) => ({ id: item.id, label: item.label, count: tabCounts[item.id] }));
+  });
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
-  const selectTab = (id: string) => {
-    const next = INTEGRATION_TABS.find((item) => item.id === id);
-    if (next) setTab(next.id);
-  };
+  const selectTab = (id: string) => selectSectionTab(INTEGRATION_TABS, id, setTab);
 
   const retry = () => { void load(); };
 
@@ -504,7 +488,7 @@ export function IntegrationSection() {
         {notice && <Notice message={notice} />}
 
         {/* ── Manifest coverage ─────────────────────────────────────────── */}
-        <IntegrationTabPanel id="coverage" active={tab === "coverage"}>
+        <SectionTabPanel label={integrationTabLabel("coverage")} active={tab === "coverage"} className="space-y-4">
           {healthBoundary(
             health !== null && (
               <>
@@ -585,10 +569,10 @@ export function IntegrationSection() {
             ),
             4,
           )}
-        </IntegrationTabPanel>
+        </SectionTabPanel>
 
         {/* ── Autonomy & event bus ──────────────────────────────────────── */}
-        <IntegrationTabPanel id="runtime" active={tab === "runtime"}>
+        <SectionTabPanel label={integrationTabLabel("runtime")} active={tab === "runtime"} className="space-y-4">
           {healthBoundary(
             health !== null && (
               <SettingsCard
@@ -602,10 +586,10 @@ export function IntegrationSection() {
             ),
             6,
           )}
-        </IntegrationTabPanel>
+        </SectionTabPanel>
 
         {/* ── Opt-in capabilities ───────────────────────────────────────── */}
-        <IntegrationTabPanel id="capabilities" active={tab === "capabilities"}>
+        <SectionTabPanel label={integrationTabLabel("capabilities")} active={tab === "capabilities"} className="space-y-4">
           {healthBoundary(
             health !== null && (
               <SettingsCard
@@ -623,9 +607,7 @@ export function IntegrationSection() {
                       type="button"
                       onClick={() => setKindFilter("all")}
                       aria-pressed={kindFilter === "all"}
-                      className={`px-2 py-0.5 rounded-lg text-xs font-semibold ${
-                        kindFilter === "all" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"
-                      }`}
+                      className={kindFilterButtonClass(kindFilter === "all")}
                     >
                       all
                     </button>
@@ -635,9 +617,7 @@ export function IntegrationSection() {
                         type="button"
                         onClick={() => setKindFilter(k)}
                         aria-pressed={kindFilter === k}
-                        className={`px-2 py-0.5 rounded-lg text-xs font-semibold capitalize ${
-                          kindFilter === k ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"
-                        }`}
+                        className={kindFilterButtonClass(kindFilter === k, "capitalize ")}
                       >
                         {k}
                       </button>
@@ -685,12 +665,12 @@ export function IntegrationSection() {
             ),
             4,
           )}
-        </IntegrationTabPanel>
+        </SectionTabPanel>
 
         {/* ── Plugins ───────────────────────────────────────────────────── */}
-        <IntegrationTabPanel id="plugins" active={tab === "plugins"}>
+        <SectionTabPanel label={integrationTabLabel("plugins")} active={tab === "plugins"} className="space-y-4">
           <PluginInventoryPanel />
-        </IntegrationTabPanel>
+        </SectionTabPanel>
       </div>
     </div>
   );

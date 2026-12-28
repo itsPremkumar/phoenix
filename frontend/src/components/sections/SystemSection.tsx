@@ -7,8 +7,8 @@ import { listCommands, searchCommands, commandCategories, executeCommand, type S
 import { fetchMcpConfig, setMcpServerEnabled, addMcpServer, deleteMcpServer, resetMcpCache, type McpServer } from "@/lib/mcp";
 import { evaluatePlan, dispatchPlan, navigateBrowser } from "@/lib/plan";
 import { EmptyState, ErrorBox, NOT_REPORTED, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary, pageTabIds } from "@/components/patterns";
-import { SectionTabPanel } from "./section-tabs";
+import { PageHeader, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { SectionPageTabs, SectionTabPanel } from "./section-tabs";
 import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
 import { followVisibility } from "@/lib/visibility";
 import { SystemMonitorSection } from "@/components/sections/SystemMonitorSection";
@@ -283,14 +283,12 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
             </>
           }
           tabs={
-            <PageTabs
-              id={tabsBaseId}
-              aria-label="System domains"
+            <SectionPageTabs
+              baseId={tabsBaseId}
+              ariaLabel="System domains"
               items={tabItems}
               value={tab}
               onChange={selectTab}
-              variant="underline"
-              getPanelId={(tabId) => pageTabIds(tabsBaseId, tabId).panel}
             />
           }
         />

@@ -10,8 +10,8 @@ import {
   type WorkspaceChanges,
 } from "@/lib/runs-inspector";
 import { EmptyState, Badge, Btn, SkeletonList } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, StateBoundary, pageTabIds } from "@/components/patterns";
-import { SectionTabPanel } from "./section-tabs";
+import { PageHeader, SettingsCard, StateBoundary } from "@/components/patterns";
+import { SectionPageTabs, SectionTabPanel } from "./section-tabs";
 import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
 import { errMsg } from "@/lib/http";
 import { absoluteStamp } from "@/lib/time";
@@ -486,14 +486,12 @@ export function RunsSection(props: { threadId: string | null }) {
           }
           tabs={
             props.threadId ? (
-              <PageTabs
-                id={tabsBaseId}
-                aria-label="Run domains"
+              <SectionPageTabs
+                baseId={tabsBaseId}
+                ariaLabel="Run domains"
                 items={tabItems}
                 value={tab}
                 onChange={selectTab}
-                variant="underline"
-                getPanelId={(tabId) => pageTabIds(tabsBaseId, tabId).panel}
               />
             ) : undefined
           }
