@@ -114,6 +114,104 @@ function when(value: string | null | undefined): string {
   return stampOr(value, "raw") ?? value;
 }
 
+/** Run a loader once on mount (and when its identity changes). */
+function useMountLoad(load: () => Promise<void>): void {
+  useEffect(() => {
+    // External read: the loader updates state only after the API answers.
+    void (async () => {
+      await load();
+    })();
+  }, [load]);
+}
+
+function useListLoad<T>(fetcher: () => Promise<T[]>) {
+  const [rows, setRows] = useState<T[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      setRows(await fetcher());
+      setError(null);
+    } catch (failure) {
+      setError(errMsg(failure));
+    } finally {
+      setLoading(false);
+    }
+  }, [fetcher]);
+  useMountLoad(load);
+  return { rows, setRows, error, setError, loading, setLoading, load };
+}
+
+function useBusyAction(setError: (value: string | null) => void) {
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const runBusyAction = useCallback(
+    async (id: string, work: () => Promise<void>) => {
+      setBusy(id);
+      setError(null);
+      try {
+        await work();
+      } catch (failure) {
+        setError(errMsg(failure));
+      } finally {
+        setBusy(null);
+      }
+    },
+    [setError],
+  );
+  return { notice, setNotice, busy, runBusyAction };
+}
+
+function ReloadRow({
+  onClick,
+  disabled,
+  label = "Refresh",
+  className,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  label?: string;
+  className?: string;
+}) {
+  return (
+    <div className={className ? `flex justify-end ${className}` : "flex justify-end"}>
+      <Btn variant="ghost" onClick={onClick} disabled={disabled}>
+        {label}
+      </Btn>
+    </div>
+  );
+}
+
+function ActionPanelShell({
+  title,
+  description,
+  loading,
+  error,
+  notice,
+  onReload,
+  children,
+}: {
+  title: string;
+  description: string;
+  loading: boolean;
+  error: string | null;
+  notice: string | null;
+  onReload: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <SettingsCard title={title} description={description}>
+      <div className="space-y-3 py-3">
+        <ReloadRow onClick={onReload} disabled={loading} />
+        {error && <ErrorBox message={error} onRetry={onReload} />}
+        {notice && <Notice message={notice} tone="neutral" />}
+        {loading ? <SkeletonList rows={2} /> : children}
+      </div>
+    </SettingsCard>
+  );
+}
+
 /* ══ Tools ═════════════════════════════════════════════════════════ */
 
 function ToolsPanel() {
@@ -159,12 +257,7 @@ function ToolsPanel() {
     setLoading(false);
   }, []);
 
-  useEffect(() => {
-    // External reads: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useMountLoad(load);
 
   const visibility = (name: string) => {
     if (!visible) return "not reported";
@@ -190,11 +283,7 @@ function ToolsPanel() {
       )}
 
       <SettingsCard title="Toolsets">
-        <div className="flex justify-end py-3">
-          <Btn variant="ghost" onClick={() => void load()} disabled={loading}>
-            Reload
-          </Btn>
-        </div>
+        <ReloadRow onClick={() => void load()} disabled={loading} label="Reload" className="py-3" />
         {groupsError !== null && toolsets.known.length === 0 ? (
           <p className="py-3 text-xs text-agent-ink-secondary">
             The toolset groups could not be read, so this list is unavailable - not empty.
@@ -283,81 +372,45 @@ function ToolsPanel() {
 /* ══ Approvals ═════════════════════════════════════════════════════ */
 
 function ApprovalsPanel() {
-  const [rows, setRows] = useState<PendingApproval[]>([]);
+  const { rows, setRows, error, setError, loading, load } = useListLoad(fetchApprovalReview);
   const [notes, setNotes] = useState<Record<string, string>>({});
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
   /** Revoke reasons, keyed by approval id; revoke is refused without one. */
   const [revokeReasons, setRevokeReasons] = useState<Record<string, string>>({});
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setRows(await fetchApprovalReview());
-      setError(null);
-    } catch (failure) {
-      setError(errMsg(failure));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  const { notice, setNotice, busy, runBusyAction } = useBusyAction(setError);
 
   const decide = useCallback(
     async (row: PendingApproval, allow: boolean, scope: "once" | "session") => {
-      setBusy(row.id);
-      setError(null);
-      try {
+      await runBusyAction(row.id, async () => {
         const decided = await decideApproval(row.id, allow, scope, notes[row.id]);
-        setRows((previous) => previous.map((entry) => entry.id === decided.id ? decided : entry));
+        setRows((previous) => previous.map((entry) => (entry.id === decided.id ? decided : entry)));
         setNotice(
           allow
             ? `Decision saved for \`${row.tool}\` ${scope === "session" ? "with a session grant on resume" : "for this call"}. No tool has run yet; resume is a separate step.`
             : `Denial saved for \`${row.tool}\`. Resume will report the refusal without executing the denied call.`,
         );
         await load();
-      } catch (failure) {
-        setError(errMsg(failure));
-      } finally {
-        setBusy(null);
-      }
+      });
     },
-    [load, notes],
+    [load, notes, runBusyAction, setNotice, setRows],
   );
 
   const resume = useCallback(
     async (row: PendingApproval) => {
-      setBusy(row.id);
-      setError(null);
-      try {
+      await runBusyAction(row.id, async () => {
         const resumed = await resumeApproval(row.id);
         if (resumed.run_id !== row.run_id || resumed.thread_id !== row.thread_id) {
           throw new Error("The runtime returned continuation for a different run. Refresh before retrying.");
         }
         setNotice(`The runtime completed continuation for \`${row.tool}\`. Inspect the run for its authoritative result.`);
         await load();
-      } catch (failure) {
-        setError(errMsg(failure));
-      } finally {
-        setBusy(null);
-      }
+      });
     },
-    [load],
+    [load, runBusyAction, setNotice],
   );
 
   const revoke = useCallback(
     async (row: PendingApproval) => {
-      setBusy(row.id);
-      setError(null);
-      try {
+      await runBusyAction(row.id, async () => {
         await revokeApproval(row.id, revokeReasons[row.id] ?? "");
         setRevokeReasons((previous) => {
           const next = { ...previous };
@@ -366,140 +419,123 @@ function ApprovalsPanel() {
         });
         setNotice(`Approval \`${row.tool}\` was revoked; the call will not run.`);
         await load();
-      } catch (failure) {
-        setError(errMsg(failure));
-      } finally {
-        setBusy(null);
-      }
+      });
     },
-    [load, revokeReasons],
+    [load, revokeReasons, runBusyAction, setNotice],
   );
 
   const expire = useCallback(
     async (row: PendingApproval) => {
-      setBusy(row.id);
-      setError(null);
-      try {
+      await runBusyAction(row.id, async () => {
         await expireApproval(row.id);
         setNotice(`Approval \`${row.tool}\` was marked expired.`);
         await load();
-      } catch (failure) {
-        setError(errMsg(failure));
-      } finally {
-        setBusy(null);
-      }
+      });
     },
-    [load],
+    [load, runBusyAction, setNotice],
   );
 
   return (
     <div className="space-y-4">
-      <SettingsCard
+      <ActionPanelShell
         title="Tool approval review"
         description="Each decision is bound to one call and expires. Deciding does not resume the run: resume is the separate, explicit step."
+        loading={loading}
+        error={error}
+        notice={notice}
+        onReload={() => void load()}
       >
-        <div className="space-y-3 py-3">
-          <div className="flex justify-end">
-            <Btn variant="ghost" onClick={() => void load()} disabled={loading}>
-              Refresh
-            </Btn>
-          </div>
-          {error && <ErrorBox message={error} onRetry={() => void load()} />}
-          {notice && <Notice message={notice} tone="neutral" />}
-          {loading ? (
-            <SkeletonList rows={2} />
-          ) : rows.length === 0 && error ? (
-            <Notice message="The approval list is unavailable; an error is not evidence that no calls are waiting." tone="neutral" />
-          ) : rows.length === 0 ? (
-            <EmptyState
-              title="No approvals waiting for review or continuation"
-              hint="Decided calls remain here until consumed. An unreadable list is reported as unavailable, not empty."
-            />
-          ) : (
-            <ul className="space-y-2">
-              {rows.map((row) => (
-                <li key={row.id} data-approval-id={row.id} className="space-y-1.5 rounded-xl border border-agent-line-subtle p-2.5 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <code className="font-semibold">{row.tool}</code>
-                      <Badge tone={row.risk === "read_only" ? "gray" : "amber"}>{row.risk}</Badge>
-                      <Badge tone="blue">{row.state}</Badge>
-                    </div>
-                    <span className="text-xs text-agent-ink-tertiary">
-                      expires {when(row.expires_at)}
-                    </span>
+        {rows.length === 0 && error ? (
+          <Notice message="The approval list is unavailable; an error is not evidence that no calls are waiting." tone="neutral" />
+        ) : rows.length === 0 ? (
+          <EmptyState
+            title="No approvals waiting for review or continuation"
+            hint="Decided calls remain here until consumed. An unreadable list is reported as unavailable, not empty."
+          />
+        ) : (
+          <ul className="space-y-2">
+            {rows.map((row) => (
+              <li key={row.id} data-approval-id={row.id} className="space-y-1.5 rounded-xl border border-agent-line-subtle p-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="font-semibold">{row.tool}</code>
+                    <Badge tone={row.risk === "read_only" ? "gray" : "amber"}>{row.risk}</Badge>
+                    <Badge tone="blue">{row.state}</Badge>
                   </div>
-                  <p className="text-agent-ink-secondary">{row.reason ?? "Reason not reported"}</p>
-                  <p className="font-mono text-xs text-agent-ink-secondary">
-                    call {row.call_id} · digest {row.argument_digest}
-                  </p>
-                  <p className="font-mono text-xs text-agent-ink-secondary">
-                    run {row.run_id} · thread {row.thread_id}
-                  </p>
-                  <div className="flex flex-wrap items-end gap-2">
-                    <Field label="Note (optional)" className="flex-1 min-w-48">
-                      <input
-                        className={inputCls}
-                        value={notes[row.id] ?? ""}
-                        onChange={(event) =>
-                          setNotes((previous) => ({ ...previous, [row.id]: event.target.value }))
-                        }
-                      />
-                    </Field>
-                    <Btn disabled={busy !== null || !canDecideApproval(row)} onClick={() => void decide(row, true, "once")}>
-                      Allow once
-                    </Btn>
+                  <span className="text-xs text-agent-ink-tertiary">
+                    expires {when(row.expires_at)}
+                  </span>
+                </div>
+                <p className="text-agent-ink-secondary">{row.reason ?? "Reason not reported"}</p>
+                <p className="font-mono text-xs text-agent-ink-secondary">
+                  call {row.call_id} · digest {row.argument_digest}
+                </p>
+                <p className="font-mono text-xs text-agent-ink-secondary">
+                  run {row.run_id} · thread {row.thread_id}
+                </p>
+                <div className="flex flex-wrap items-end gap-2">
+                  <Field label="Note (optional)" className="flex-1 min-w-48">
+                    <input
+                      className={inputCls}
+                      value={notes[row.id] ?? ""}
+                      onChange={(event) =>
+                        setNotes((previous) => ({ ...previous, [row.id]: event.target.value }))
+                      }
+                    />
+                  </Field>
+                  <Btn disabled={busy !== null || !canDecideApproval(row)} onClick={() => void decide(row, true, "once")}>
+                    Allow once
+                  </Btn>
+                  <Btn
+                    variant="ghost"
+                    disabled={busy !== null || !canDecideApproval(row)}
+                    onClick={() => void decide(row, true, "session")}
+                  >
+                    Allow for session
+                  </Btn>
+                  <Btn variant="danger" disabled={busy !== null || !canDecideApproval(row)} onClick={() => void decide(row, false, "once")}>
+                    Deny
+                  </Btn>
+                  <Btn variant="ghost" disabled={busy !== null || !canResumeApproval(row)} onClick={() => void resume(row)}>
+                    Resume run
+                  </Btn>
+                  {(row.state === "pending" || row.state === "approved") && (
                     <Btn
                       variant="ghost"
-                      disabled={busy !== null || !canDecideApproval(row)}
-                      onClick={() => void decide(row, true, "session")}
+                      disabled={busy !== null}
+                      onClick={() => void expire(row)}
+                      ariaLabel="Expire: mark this approval expired; the server refuses until its recorded expiry has passed"
                     >
-                      Allow for session
+                      Expire
                     </Btn>
-                    <Btn variant="danger" disabled={busy !== null || !canDecideApproval(row)} onClick={() => void decide(row, false, "once")}>
-                      Deny
-                    </Btn>
-                    <Btn variant="ghost" disabled={busy !== null || !canResumeApproval(row)} onClick={() => void resume(row)}>
-                      Resume run
-                    </Btn>
-                    {(row.state === "pending" || row.state === "approved") && (
-                      <Btn
-                        variant="ghost"
-                        disabled={busy !== null}
-                        onClick={() => void expire(row)}
-                        ariaLabel="Expire: mark this approval expired; the server refuses until its recorded expiry has passed"
-                      >
-                        Expire
-                      </Btn>
-                    )}
-                  </div>
-                  {row.state === "approved" && (
-                    <div className="flex flex-wrap items-end gap-2 border-t border-agent-line-subtle pt-2">
-                      <Field label="Revocation reason (required)" className="flex-1 min-w-48">
-                        <input
-                          className={inputCls}
-                          value={revokeReasons[row.id] ?? ""}
-                          onChange={(event) =>
-                            setRevokeReasons((previous) => ({ ...previous, [row.id]: event.target.value }))
-                          }
-                          placeholder="Why this approved call must not run"
-                        />
-                      </Field>
-                      <Btn
-                        variant="danger"
-                        disabled={busy !== null || !(revokeReasons[row.id] ?? "").trim()}
-                        onClick={() => void revoke(row)}
-                      >
-                        Revoke
-                      </Btn>
-                    </div>
                   )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </SettingsCard>
+                </div>
+                {row.state === "approved" && (
+                  <div className="flex flex-wrap items-end gap-2 border-t border-agent-line-subtle pt-2">
+                    <Field label="Revocation reason (required)" className="flex-1 min-w-48">
+                      <input
+                        className={inputCls}
+                        value={revokeReasons[row.id] ?? ""}
+                        onChange={(event) =>
+                          setRevokeReasons((previous) => ({ ...previous, [row.id]: event.target.value }))
+                        }
+                        placeholder="Why this approved call must not run"
+                      />
+                    </Field>
+                    <Btn
+                      variant="danger"
+                      disabled={busy !== null || !(revokeReasons[row.id] ?? "").trim()}
+                      onClick={() => void revoke(row)}
+                    >
+                      Revoke
+                    </Btn>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </ActionPanelShell>
     </div>
   );
 }
@@ -643,11 +679,7 @@ function LearningPanel() {
     }
   }, []);
 
-  useEffect(() => {
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useMountLoad(load);
 
   const stats = graph?.stats ?? {};
 
@@ -658,11 +690,7 @@ function LearningPanel() {
         description="A node is here only because it carries a real learning signal — a skill that shipped with the project is not something the agent learned."
       >
         <div className="space-y-3 py-3">
-          <div className="flex justify-end">
-            <Btn variant="ghost" onClick={() => void load()}>
-              Reload
-            </Btn>
-          </div>
+          <ReloadRow onClick={() => void load()} label="Reload" />
           <StateBoundary
             loading={!graph && !error}
             skeleton={<SkeletonList rows={2} />}
@@ -746,89 +774,55 @@ function LearningPanel() {
 /* ══ Recovery ══════════════════════════════════════════════════════ */
 
 function RecoveryPanel() {
-  const [runs, setRuns] = useState<RecoveryRun[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setRuns(await fetchRecoveryRuns());
-      setError(null);
-    } catch (failure) {
-      setError(errMsg(failure));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  const { rows: runs, error, setError, loading, load } = useListLoad(fetchRecoveryRuns);
+  const { notice, setNotice, busy, runBusyAction } = useBusyAction(setError);
 
   const resume = useCallback(
     async (run: RecoveryRun) => {
-      setBusy(run.id);
-      setError(null);
-      try {
+      await runBusyAction(run.id, async () => {
         await resumeRun(run.id);
         setNotice(`Resume requested for run ${run.id}. The run's own lifecycle decides the outcome.`);
         await load();
-      } catch (failure) {
-        setError(errMsg(failure));
-      } finally {
-        setBusy(null);
-      }
+      });
     },
-    [load],
+    [load, runBusyAction, setNotice],
   );
 
   return (
     <div className="space-y-4">
-      <SettingsCard
+      <ActionPanelShell
         title="Interrupted run recovery"
         description="A resume records the operator's intent; the run's own lifecycle still decides its terminal state."
+        loading={loading}
+        error={error}
+        notice={notice}
+        onReload={() => void load()}
       >
-        <div className="space-y-3 py-3">
-          <div className="flex justify-end">
-            <Btn variant="ghost" onClick={() => void load()} disabled={loading}>
-              Refresh
-            </Btn>
-          </div>
-          {error && <ErrorBox message={error} onRetry={() => void load()} />}
-          {notice && <Notice message={notice} tone="neutral" />}
-          {loading ? (
-            <SkeletonList rows={2} />
-          ) : runs.length === 0 ? (
-            <EmptyState
-              title="No active runs need recovery"
-              hint="Runs appear here only while they are non-terminal and were left behind by an earlier process."
-            />
-          ) : (
-            <ul className="divide-y divide-agent-line-subtle">
-              {runs.map((run) => (
-                <li key={run.id}>
-                  <SettingsRow
-                    label={run.id}
-                    description={`${run.latest_event?.kind ?? "no journal event"} · ${run.latest_event?.message ?? run.error ?? "No interruption detail"}`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <Badge tone="amber">{run.state}</Badge>
-                      <Btn disabled={busy !== null} onClick={() => void resume(run)}>
-                        {busy === run.id ? "Resuming…" : "Resume"}
-                      </Btn>
-                    </div>
-                  </SettingsRow>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </SettingsCard>
+        {runs.length === 0 ? (
+          <EmptyState
+            title="No active runs need recovery"
+            hint="Runs appear here only while they are non-terminal and were left behind by an earlier process."
+          />
+        ) : (
+          <ul className="divide-y divide-agent-line-subtle">
+            {runs.map((run) => (
+              <li key={run.id}>
+                <SettingsRow
+                  label={run.id}
+                  description={`${run.latest_event?.kind ?? "no journal event"} · ${run.latest_event?.message ?? run.error ?? "No interruption detail"}`}
+                >
+                  <div className="flex items-center gap-2">
+                    <Badge tone="amber">{run.state}</Badge>
+                    <Btn disabled={busy !== null} onClick={() => void resume(run)}>
+                      {busy === run.id ? "Resuming…" : "Resume"}
+                    </Btn>
+                  </div>
+                </SettingsRow>
+              </li>
+            ))}
+          </ul>
+        )}
+      </ActionPanelShell>
     </div>
   );
 }
