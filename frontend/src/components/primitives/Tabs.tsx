@@ -46,6 +46,86 @@ export const TAB_FOCUS =
 /** The treatment of a tab that cannot be selected. */
 export const TAB_DISABLED = "disabled:pointer-events-none disabled:opacity-50";
 
+/**
+ * Roving-tab-stop keyboard behavior shared by tab strips.
+ *
+ * Owns one tab stop: the selected tab is the roving index and every other is
+ * `-1`, so Tab enters the strip once and arrow keys move inside it. Arrows
+ * wrap, Home/End jump, disabled tabs are skipped, and activation follows focus
+ * (automatic activation) via `onChange`. The caller owns rendering.
+ */
+export function useRovingTabList<T extends TabItem,>(options: {
+  items: readonly T[];
+  value: string;
+  onChange: (id: T["id"]) => void;
+  /**
+   * Activation order. Default preserves focus-then-change (Tabs/PageTabs);
+   * AgentHubTabs uses change-then-focus.
+   */
+  activateOrder?: "focus-then-change" | "change-then-focus";
+}): {
+  tabRefs: React.MutableRefObject<Array<HTMLButtonElement | null>>;
+  rovingIndex: number;
+  handleKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void;
+} {
+  const { items, value, onChange, activateOrder = "focus-then-change" } = options;
+  const tabRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+  const selectedIndex = items.findIndex((item) => item.id === value);
+  const initialIndex = selectedIndex === -1 ? 0 : selectedIndex;
+
+  /** The next enabled tab from `from` in `step` direction, wrapping. */
+  const nextEnabled = (from: number, step: number): number => {
+    for (let offset = 1; offset <= items.length; offset += 1) {
+      const candidate = (((from + step * offset) % items.length) + items.length) % items.length;
+      const item = items[candidate];
+      if (item && !item.disabled) return candidate;
+    }
+    return -1;
+  };
+
+  // A strip with no selection still needs exactly one tab stop, and that stop
+  // must be a tab the keyboard can actually land on.
+  const rovingIndex = items[initialIndex]?.disabled ? nextEnabled(initialIndex, 1) : initialIndex;
+
+  const activate = (index: number) => {
+    if (index === -1) return;
+    const item = items[index];
+    if (!item) return;
+    if (activateOrder === "change-then-focus") {
+      onChange(item.id);
+      tabRefs.current[index]?.focus();
+    } else {
+      tabRefs.current[index]?.focus();
+      onChange(item.id);
+    }
+  };
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    switch (event.key) {
+      case "ArrowRight":
+        event.preventDefault();
+        activate(nextEnabled(rovingIndex, 1));
+        break;
+      case "ArrowLeft":
+        event.preventDefault();
+        activate(nextEnabled(rovingIndex, -1));
+        break;
+      case "Home":
+        event.preventDefault();
+        activate(nextEnabled(-1, 1));
+        break;
+      case "End":
+        event.preventDefault();
+        activate(nextEnabled(items.length, -1));
+        break;
+      default:
+        break;
+    }
+  };
+
+  return { tabRefs, rovingIndex, handleKeyDown };
+}
+
 interface TabsBaseProps {
   items: TabItem[];
   /** Id of the selected tab. When it matches nothing no tab claims selection. */
@@ -89,54 +169,7 @@ export function Tabs({
   className,
 }: TabsProps) {
   const baseId = React.useId();
-  const tabRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
-  const selectedIndex = items.findIndex((item) => item.id === value);
-  const initialIndex = selectedIndex === -1 ? 0 : selectedIndex;
-
-  /** The next enabled tab from `from` in `step` direction, wrapping. */
-  const nextEnabled = (from: number, step: number): number => {
-    for (let offset = 1; offset <= items.length; offset += 1) {
-      const candidate = (((from + step * offset) % items.length) + items.length) % items.length;
-      const item = items[candidate];
-      if (item && !item.disabled) return candidate;
-    }
-    return -1;
-  };
-
-  // A strip with no selection still needs exactly one tab stop, and that stop
-  // must be a tab the keyboard can actually land on.
-  const rovingIndex = items[initialIndex]?.disabled ? nextEnabled(initialIndex, 1) : initialIndex;
-
-  const activate = (index: number) => {
-    if (index === -1) return;
-    const item = items[index];
-    if (!item) return;
-    tabRefs.current[index]?.focus();
-    onChange(item.id);
-  };
-
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    switch (event.key) {
-      case "ArrowRight":
-        event.preventDefault();
-        activate(nextEnabled(rovingIndex, 1));
-        break;
-      case "ArrowLeft":
-        event.preventDefault();
-        activate(nextEnabled(rovingIndex, -1));
-        break;
-      case "Home":
-        event.preventDefault();
-        activate(nextEnabled(-1, 1));
-        break;
-      case "End":
-        event.preventDefault();
-        activate(nextEnabled(items.length, -1));
-        break;
-      default:
-        break;
-    }
-  };
+  const { tabRefs, rovingIndex, handleKeyDown } = useRovingTabList({ items, value, onChange });
 
   return (
     <div

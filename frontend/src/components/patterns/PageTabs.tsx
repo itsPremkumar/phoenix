@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
-import { TAB_DISABLED, TAB_FOCUS, TabCount, type TabItem } from "../primitives/Tabs";
+import { TAB_DISABLED, TAB_FOCUS, TabCount, type TabItem, useRovingTabList } from "../primitives/Tabs";
 
 /**
  * One entry in a `PageTabs` strip: the shared tab item. A count is a real
@@ -92,54 +92,7 @@ export function PageTabs({
 }: PageTabsProps): React.ReactElement {
   const generatedId = React.useId();
   const baseId = id ?? generatedId;
-  const tabRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
-  const selectedIndex = items.findIndex((item) => item.id === value);
-  const initialIndex = selectedIndex === -1 ? 0 : selectedIndex;
-
-  /** The next enabled tab from `from` in `step` direction, wrapping. */
-  const nextEnabled = (from: number, step: number): number => {
-    for (let offset = 1; offset <= items.length; offset += 1) {
-      const candidate = (((from + step * offset) % items.length) + items.length) % items.length;
-      const item = items[candidate];
-      if (item && !item.disabled) return candidate;
-    }
-    return -1;
-  };
-
-  // A strip with no selection still needs exactly one tab stop, and that stop
-  // must be a tab the keyboard can actually land on.
-  const rovingIndex = items[initialIndex]?.disabled ? nextEnabled(initialIndex, 1) : initialIndex;
-
-  const moveTo = (index: number) => {
-    if (index === -1) return;
-    const item = items[index];
-    if (!item) return;
-    tabRefs.current[index]?.focus();
-    onChange(item.id);
-  };
-
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    switch (event.key) {
-      case "ArrowRight":
-        event.preventDefault();
-        moveTo(nextEnabled(rovingIndex, 1));
-        break;
-      case "ArrowLeft":
-        event.preventDefault();
-        moveTo(nextEnabled(rovingIndex, -1));
-        break;
-      case "Home":
-        event.preventDefault();
-        moveTo(nextEnabled(-1, 1));
-        break;
-      case "End":
-        event.preventDefault();
-        moveTo(nextEnabled(items.length, -1));
-        break;
-      default:
-        break;
-    }
-  };
+  const { tabRefs, rovingIndex, handleKeyDown } = useRovingTabList({ items, value, onChange });
 
   return (
     <div
