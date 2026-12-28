@@ -18,18 +18,20 @@
  */
 
 import {
-  ChevronDown,
   Plus,
-  Code2,
   PanelRight,
 } from "lucide-react";
-import { type BotProfile, botDisplayName } from "@/types/bots";
-import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
+import { type BotProfile } from "@/types/bots";
 import type { Project } from "@/lib/projects";
 import type { WorkspaceView } from "@/lib/workspace-view";
 import { PresenceLine } from "@/components/chat-shell/Honest";
 import { BotDropdownMenu } from "@/components/chat-shell/BotDropdownMenu";
-import { ChatBreadcrumb, resolveHeaderPresence } from "@/components/chat/ChatBreadcrumb";
+import {
+  BotIdentityAvatar,
+  BotIdentityName,
+  ChatBreadcrumb,
+  resolveHeaderPresence,
+} from "@/components/chat/ChatBreadcrumb";
 import type { Thread } from "@/types/chat";
 
 export interface ChatHeaderProps {
@@ -92,28 +94,17 @@ export function ChatHeader(props: ChatHeaderProps) {
           onOpenView={onOpenView}
         >
           <div className="group flex min-w-0 max-w-full cursor-pointer items-center gap-3 rounded-2xl p-1.5 motion-safe:transition-colors motion-reduce:transition-none hover:bg-muted/50">
-            <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-primary/15 bg-primary/8 text-sm font-bold text-primary elev-1">
-              {bot?.avatar ? (
-                <span className="text-base">{bot.avatar}</span>
-              ) : bot ? (
-                <Code2 className="size-5 text-primary" />
-              ) : (
-                /* The default agent's own face, sized to sit inside the 40px
-                   tile the way an emoji avatar does. Decorative - the name and
-                   role sit beside it. */
-                <img
-                  src={DEFAULT_AGENT_AVATAR}
-                  alt=""
-                  className="size-11 rounded-2xl object-cover ring-1 ring-agent-line-subtle"
-                />
-              )}
-            </div>
+            <BotIdentityAvatar
+              bot={bot}
+              containerClassName="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-primary/15 bg-primary/8 text-sm font-bold text-primary elev-1"
+              imageClassName="size-11 rounded-2xl object-cover ring-1 ring-agent-line-subtle"
+            />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="font-semibold text-sm text-foreground truncate">
-                  {bot ? botDisplayName(bot) : DEFAULT_AGENT_NAME}
-                </span>
-                <ChevronDown className="size-3 text-muted-foreground group-hover:text-foreground motion-safe:transition-transform motion-reduce:transition-none" />
+                <BotIdentityName
+                  bot={bot}
+                  chevronClassName="size-3 text-muted-foreground group-hover:text-foreground motion-safe:transition-transform motion-reduce:transition-none"
+                />
                 <span className="shrink-0">
                   <PresenceLine view={presence} className="text-xs font-medium" />
                 </span>

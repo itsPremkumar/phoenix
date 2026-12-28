@@ -1,9 +1,7 @@
 "use client";
 
 import {
-  ChevronDown,
   Plus,
-  Code2,
   FileText,
   ListTodo,
   Brain,
@@ -12,14 +10,19 @@ import {
   MessageSquare,
 } from "lucide-react";
 import { type BotProfile, botDisplayName } from "@/types/bots";
-import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
+import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import type { Project } from "@/lib/projects";
 import { botDetailUrl, type WorkspaceView } from "@/lib/workspace-view";
 import { dedupeBots } from "@/lib/chat-shell";
 import { PresenceDot } from "./Honest";
 import { BotDropdownMenu } from "./BotDropdownMenu";
 import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
-import { ChatBreadcrumb, resolveHeaderPresence } from "@/components/chat/ChatBreadcrumb";
+import {
+  BotIdentityAvatar,
+  BotIdentityName,
+  ChatBreadcrumb,
+  resolveHeaderPresence,
+} from "@/components/chat/ChatBreadcrumb";
 import type { Thread } from "@/types/chat";
 
 export type WorkspaceContextTab = "conversation" | "files" | "tasks" | "knowledge" | "agent";
@@ -115,28 +118,17 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
           onOpenView={onOpenView}
         >
           <div className="flex items-center gap-3 p-1 rounded-2xl hover:bg-card/80 transition-colors cursor-pointer group">
-            <div className="size-10 rounded-2xl bg-gradient-to-br from-indigo-500/20 to-blue-500/20 text-primary border border-primary/30 flex items-center justify-center font-bold text-sm elev-1 shrink-0">
-              {bot?.avatar ? (
-                <span className="text-base">{bot.avatar}</span>
-              ) : bot ? (
-                <Code2 className="size-5 text-primary" />
-              ) : (
-                /* The default agent's own face: the lion, sized to sit inside
-                   the 40px tile the way an emoji avatar does. Decorative - the
-                   name and role sit beside it. */
-                <img
-                  src={DEFAULT_AGENT_AVATAR}
-                  alt=""
-                  className="size-10 rounded-md object-cover ring-1 ring-white/15"
-                />
-              )}
-            </div>
+            <BotIdentityAvatar
+              bot={bot}
+              containerClassName="size-10 rounded-2xl bg-gradient-to-br from-indigo-500/20 to-blue-500/20 text-primary border border-primary/30 flex items-center justify-center font-bold text-sm elev-1 shrink-0"
+              imageClassName="size-10 rounded-md object-cover ring-1 ring-white/15"
+            />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="font-semibold text-sm text-foreground truncate">
-                  {bot ? botDisplayName(bot) : DEFAULT_AGENT_NAME}
-                </span>
-                <ChevronDown className="size-3 text-muted-foreground group-hover:text-foreground transition-transform" />
+                <BotIdentityName
+                  bot={bot}
+                  chevronClassName="size-3 text-muted-foreground group-hover:text-foreground transition-transform"
+                />
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-500 shrink-0">
                   <PresenceDot view={presence} />
                   <span className="text-[11px]">

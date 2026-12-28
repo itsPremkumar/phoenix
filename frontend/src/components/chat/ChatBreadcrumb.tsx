@@ -1,8 +1,8 @@
 "use client";
 
-import { ChevronRight, FolderOpen, MessageSquare } from "lucide-react";
+import { ChevronDown, ChevronRight, Code2, FolderOpen, MessageSquare } from "lucide-react";
 import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
-import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
+import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import type { Project } from "@/lib/projects";
 import { botPresence, conversationTitle, projectStatusText } from "@/lib/chat-shell";
 import { BotGlyph, LeadGlyph, PresenceLine } from "@/components/chat-shell/Honest";
@@ -24,6 +24,49 @@ export function resolveHeaderPresence(bot: BotProfile | null) {
   return bot
     ? botPresence(bot)
     : { state: "unrecorded" as const, label: `${DEFAULT_AGENT_NAME} auto-routes`, raw: null };
+}
+
+/**
+ * The agent avatar tile content: emoji avatar, bot icon, or the default agent
+ * face. The container and default-image styling differ between headers, so they
+ * are passed in to keep each header's exact appearance.
+ */
+export function BotIdentityAvatar(props: {
+  bot: BotProfile | null;
+  containerClassName: string;
+  imageClassName: string;
+}) {
+  const { bot, containerClassName, imageClassName } = props;
+  return (
+    <div className={containerClassName}>
+      {bot?.avatar ? (
+        <span className="text-base">{bot.avatar}</span>
+      ) : bot ? (
+        <Code2 className="size-5 text-primary" />
+      ) : (
+        /* The default agent's own face, sized to sit inside the 40px tile the
+           way an emoji avatar does. Decorative - the name and role sit beside
+           it. */
+        <img src={DEFAULT_AGENT_AVATAR} alt="" className={imageClassName} />
+      )}
+    </div>
+  );
+}
+
+/** Bot display name + chevron used in the header identity trigger. */
+export function BotIdentityName(props: {
+  bot: BotProfile | null;
+  chevronClassName: string;
+}) {
+  const { bot, chevronClassName } = props;
+  return (
+    <>
+      <span className="font-semibold text-sm text-foreground truncate">
+        {bot ? botDisplayName(bot) : DEFAULT_AGENT_NAME}
+      </span>
+      <ChevronDown className={chevronClassName} />
+    </>
+  );
 }
 
 /**
