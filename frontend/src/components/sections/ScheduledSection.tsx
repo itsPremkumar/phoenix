@@ -1,13 +1,15 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { listScheduledTasks, createScheduledTask, pauseTask, resumeTask, triggerTask, deleteTask, taskRuns, previewCron, describeSchedule, type ScheduledTask } from "@/lib/scheduled";
 import { browserTimezone } from "@/lib/time";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary, pageTabIds } from "@/components/patterns";
-import { pickSectionTab, SectionTabPanel } from "./section-tabs";
+import { SectionTabPanel } from "./section-tabs";
+import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
+import { useSectionLoad } from "./use-section-load";
 import { errMsg } from "@/lib/http";
 import { optStr } from "@/lib/api-envelope";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
@@ -102,12 +104,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
     }
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useSectionLoad(load);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 
@@ -196,10 +193,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
   };
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
-  const selectTab = (id: string) => {
-    const next = pickSectionTab(SCHEDULED_TABS, id);
-    if (next) setTab(next);
-  };
+  const selectTab = (id: string) => selectSectionTab(SCHEDULED_TABS, id, setTab);
 
   const runs = runsFor === null ? null : runsByTask[runsFor] ?? null;
   const selectedTask = runsFor === null ? null : tasks.find((t) => t.id === runsFor) ?? null;
@@ -208,11 +202,11 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
   const schedulesCount = !loading && listError === null ? tasks.length : null;
   const loadedRuns = runsFor === null ? undefined : runsByTask[runsFor];
   const runsCount = loadedRuns !== undefined && loadingRunsFor === null && runsError === null ? loadedRuns.length : null;
-  const tabItems = SCHEDULED_TABS.map((item) => ({
-    id: item.id,
-    label: item.label,
-    count: item.id === "schedules" ? schedulesCount : item.id === "history" ? runsCount : null,
-  }));
+  const tabItems = buildSectionTabItems(SCHEDULED_TABS, {
+    schedules: schedulesCount,
+    new: null,
+    history: runsCount,
+  });
 
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">

@@ -2,13 +2,15 @@
 import { useNoticeTimer } from "@/lib/use-notice";
 
 import type React from "react";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import { listSkills, setSkillEnabled, reloadSkills, installSkill, listProposals, approveProposal, rejectProposal, type Skill, type SkillProposal } from "@/lib/skills";
-import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList, Field, inputCls } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary, pageTabIds } from "@/components/patterns";
+import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, inputCls } from "@/components/ui";
+import { PageHeader, PageTabs, SettingsCard, SettingsRow, pageTabIds } from "@/components/patterns";
+import { SectionReadBoundary } from "./SectionReadBoundary";
 import { SectionTabPanel } from "./section-tabs";
 import { errMsg } from "@/lib/http";
 import { buildSectionTabItems, runLoad, selectSectionTab } from "./section-helpers";
+import { useSectionLoad } from "./use-section-load";
 import { Search, RefreshCw, Download } from "lucide-react";
 
 /**
@@ -60,12 +62,7 @@ export function SkillsSection() {
     });
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useSectionLoad(load);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 
@@ -112,16 +109,17 @@ export function SkillsSection() {
     skeletonRows?: number;
     children: React.ReactNode;
   }) => (
-    <StateBoundary
-      loading={loading && !opts.hasData}
-      error={!opts.hasData ? error : null}
-      empty={!loading && error === null && (opts.empty ?? false)}
+    <SectionReadBoundary
+      loading={loading}
+      hasData={opts.hasData}
+      error={error}
+      empty={opts.empty}
       emptyState={opts.emptyState}
+      skeletonRows={opts.skeletonRows}
       onRetry={retry}
-      skeleton={<SkeletonList rows={opts.skeletonRows ?? 3} />}
     >
       {opts.children}
-    </StateBoundary>
+    </SectionReadBoundary>
   );
 
   /* A count appears only when its read actually answered: an absent list is not

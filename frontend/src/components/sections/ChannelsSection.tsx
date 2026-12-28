@@ -2,14 +2,16 @@
 import { useNoticeTimer } from "@/lib/use-notice";
 
 import type React from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { channelStatus, restartChannel, listProviders, listConnections, connectProvider, disconnectConnection, activateChannel, saveChannelRuntimeConfig, larkStatus, type ChannelProviderCatalog, type ChannelProvider } from "@/lib/channels";
-import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { EmptyState, ErrorBox, Notice, Btn, Badge } from "@/components/ui";
+import { PageHeader, PageTabs, SettingsCard, SettingsRow } from "@/components/patterns";
+import { SectionReadBoundary } from "./SectionReadBoundary";
 import { SectionTabPanel } from "./SectionTabPanel";
 import { errMsg } from "@/lib/http";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { buildSectionTabItems, sectionTabLabel, selectSectionTab } from "./section-helpers";
+import { useSectionLoad } from "./use-section-load";
 import { RefreshCw, PlugZap, Unplug } from "lucide-react";
 
 /** The page's real domains: the roster, the connectable apps, the live links, the Lark status. */
@@ -65,12 +67,7 @@ export function ChannelsSection() {
     setLoading(false);
   }, []);
 
-  useEffect(() => {
-    // External reads: the loader updates state only after the routes answer.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useSectionLoad(load);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 
@@ -203,16 +200,17 @@ export function ChannelsSection() {
     skeletonRows?: number;
     children: React.ReactNode;
   }) => (
-    <StateBoundary
-      loading={loading && !opts.hasData}
-      error={!opts.hasData ? (readErrors[opts.domain] ?? null) : null}
-      empty={!loading && readErrors[opts.domain] === undefined && (opts.empty ?? false)}
+    <SectionReadBoundary
+      loading={loading}
+      hasData={opts.hasData}
+      error={readErrors[opts.domain] ?? null}
+      empty={readErrors[opts.domain] === undefined && (opts.empty ?? false)}
       emptyState={opts.emptyState}
+      skeletonRows={opts.skeletonRows}
       onRetry={retry}
-      skeleton={<SkeletonList rows={opts.skeletonRows ?? 3} />}
     >
       {opts.children}
-    </StateBoundary>
+    </SectionReadBoundary>
   );
 
   const failedDomains = Object.keys(readErrors) as ChannelsTab[];

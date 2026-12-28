@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import { fetchConsoleStats, fetchConsoleRuns, fetchConsoleUsage, fetchConsoleUsageRecords, fetchOpsVersion, type ConsoleStats, type ConsoleRun, type UsageRecordRow, USAGE_RECORD_LIMIT } from "@/lib/workspace";
 import { fetchFleetWorkers, fetchAnomaliesStrict, type FleetWorker, recoverWorker } from "@/lib/supervision";
 import { formatCost, formatTokenCount } from "@/lib/runs";
@@ -9,6 +9,7 @@ import { Section, EmptyState, ErrorBox, StatCard, Btn, Badge, SkeletonList } fro
 import { errMsg } from "@/lib/http";
 import { optStr } from "@/lib/api-envelope";
 import { runLoad } from "./section-helpers";
+import { useSectionLoad } from "./use-section-load";
 import { RefreshCw, ShieldCheck } from "lucide-react";
 
 function Bar(props: { label: string; value: number; max: number }) {
@@ -45,12 +46,7 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
     });
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useSectionLoad(load);
 
   const maxTokens = Math.max(1, ...series.map((p) => p.tokens));
 
@@ -215,12 +211,7 @@ function UsageRecordsTable() {
     );
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useSectionLoad(load);
 
   const pageCount = rows ? Math.max(1, Math.ceil(rows.length / USAGE_PAGE_SIZE)) : 1;
   const current = Math.min(page, pageCount - 1);

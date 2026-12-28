@@ -8,7 +8,8 @@ import { fetchMcpConfig, setMcpServerEnabled, addMcpServer, deleteMcpServer, res
 import { evaluatePlan, dispatchPlan, navigateBrowser } from "@/lib/plan";
 import { EmptyState, ErrorBox, NOT_REPORTED, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary, pageTabIds } from "@/components/patterns";
-import { pickSectionTab, SectionTabPanel } from "./section-tabs";
+import { SectionTabPanel } from "./section-tabs";
+import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
 import { followVisibility } from "@/lib/visibility";
 import { SystemMonitorSection } from "@/components/sections/SystemMonitorSection";
 import { AuditLogPanel } from "@/components/sections/AuditLogPanel";
@@ -137,10 +138,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 
-  const selectTab = (id: string) => {
-    const next = pickSectionTab(SYSTEM_TABS, id);
-    if (next) setTab(next);
-  };
+  const selectTab = (id: string) => selectSectionTab(SYSTEM_TABS, id, setTab);
 
   const onSearchCmds = async (q: string) => {
     setCmdSearch(q);
@@ -266,7 +264,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
     connections: serversLoading || serversError !== null ? null : servers.length,
     tools: null,
   };
-  const tabItems = SYSTEM_TABS.map((item) => ({ id: item.id, label: item.label, count: tabCounts[item.id] }));
+  const tabItems = buildSectionTabItems(SYSTEM_TABS, tabCounts);
 
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">

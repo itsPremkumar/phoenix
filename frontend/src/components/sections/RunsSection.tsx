@@ -11,7 +11,8 @@ import {
 } from "@/lib/runs-inspector";
 import { EmptyState, Badge, Btn, SkeletonList } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary, pageTabIds } from "@/components/patterns";
-import { pickSectionTab, SectionTabPanel } from "./section-tabs";
+import { SectionTabPanel } from "./section-tabs";
+import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
 import { errMsg } from "@/lib/http";
 import { absoluteStamp } from "@/lib/time";
 import { AlertTriangle, Ban, Check, RefreshCw, FileDiff, MessagesSquare, Cpu } from "lucide-react";
@@ -461,13 +462,10 @@ export function RunsSection(props: { threadId: string | null }) {
     active: listAnswered ? activeRuns.length : null,
     inspector: null,
   };
-  const tabItems = RUNS_TABS.map((item) => ({ id: item.id, label: item.label, count: tabCounts[item.id] }));
+  const tabItems = buildSectionTabItems(RUNS_TABS, tabCounts);
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
-  const selectTab = (id: string) => {
-    const next = pickSectionTab(RUNS_TABS, id);
-    if (next) setTab(next);
-  };
+  const selectTab = (id: string) => selectSectionTab(RUNS_TABS, id, setTab);
 
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">

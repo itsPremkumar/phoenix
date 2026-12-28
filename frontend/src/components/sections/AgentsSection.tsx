@@ -5,7 +5,8 @@ import { useCallback, useEffect, useId, useState } from "react";
 import { listAgents, createAgent, updateAgent, deleteAgent, fetchUserProfile, saveUserProfile, type CustomAgent } from "@/lib/agents";
 import { EmptyState, ErrorBox, Notice, Btn, Field, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary, pageTabIds } from "@/components/patterns";
-import { pickSectionTab, SectionTabPanel } from "./section-tabs";
+import { SectionTabPanel } from "./section-tabs";
+import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { isAgentsApiDisabled, serverReason, AGENTS_API_DISABLED_VIEW } from "@/lib/server-reasons";
 import { Plus, Trash2, RefreshCw } from "lucide-react";
@@ -104,10 +105,7 @@ export function AgentsSection(props: { enabled: boolean | null }) {
   };
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
-  const selectTab = (id: string) => {
-    const next = pickSectionTab(AGENTS_TABS, id);
-    if (next) setTab(next);
-  };
+  const selectTab = (id: string) => selectSectionTab(AGENTS_TABS, id, setTab);
 
   if (!props.enabled || disabledByConfig) {
     // `enabled` is tri-state, and a live 403 refusal counts as "off" too.
@@ -141,11 +139,10 @@ export function AgentsSection(props: { enabled: boolean | null }) {
     );
   }
 
-  const tabItems = AGENTS_TABS.map((item) => ({
-    id: item.id,
-    label: item.label,
-    count: item.id === "agents" ? (loading || error !== null ? null : agents.length) : null,
-  }));
+  const tabItems = buildSectionTabItems(AGENTS_TABS, {
+    agents: loading || error !== null ? null : agents.length,
+    about: null,
+  });
 
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
