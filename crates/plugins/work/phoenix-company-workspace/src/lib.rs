@@ -420,25 +420,111 @@ impl CompanyWorkspace {
         self
     }
 
-    fn project_repo(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::ProjectRepository>> {
-        self.project_repo
-            .lock()
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, WorkspaceState> {
+        self.state.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn default_owner_members() -> Vec<Member> {
+        vec![Member {
+            id: "owner".to_string(),
+            name: "Operator".to_string(),
+            role: Role::Owner,
+        }]
+    }
+
+    fn get_company_entry<T: Clone>(
+        &self,
+        company_id: &str,
+        select: impl FnOnce(&WorkspaceState) -> &BTreeMap<String, T>,
+    ) -> Result<T, WorkspaceError> {
+        let state = self.lock_state();
+        select(&state)
+            .get(company_id)
+            .cloned()
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
+    }
+
+    fn ensure_bot_in_company(&self, company_id: &str, bot_id: &str) -> Result<(), WorkspaceError> {
+        let state = self.lock_state();
+        let owns_bot = state
+            .bots
+            .get(company_id)
+            .is_some_and(|bots| bots.iter().any(|bot| bot.id == bot_id));
+        if !owns_bot {
+            return Err(WorkspaceError::UnknownBot(bot_id.to_string()));
+        }
+        Ok(())
+    }
+
+    fn update_standalone_card(
+        &self,
+        company_id: &str,
+        card_id: &str,
+        mutate: impl FnOnce(&mut KanbanCard),
+    ) -> Result<KanbanCard, WorkspaceError> {
+        let mut state = self.lock_state();
+        let board = state
+            .boards
+            .get_mut(company_id)
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        let card = board
+            .cards
+            .iter_mut()
+            .find(|card| card.id == card_id)
+            .ok_or_else(|| WorkspaceError::UnknownCard(card_id.to_string()))?;
+        mutate(card);
+        Ok(card.clone())
+    }
+
+    fn append_room_message_locked(
+        state: &mut WorkspaceState,
+        company_id: &str,
+        room_name: &str,
+        sender: &str,
+        content: String,
+        kind: &str,
+    ) {
+        let sequence = state.next_sequence();
+        if let Some(rooms) = state.rooms.get_mut(company_id) {
+            if let Some(entry) = rooms.iter_mut().find(|entry| entry.room.name == room_name) {
+                entry.messages.push(
+                    ChatMessage::new(format!("msg-{sequence}"), sender, content, kind)
+                        .in_room(room_name),
+                );
+            }
+        }
+    }
+
+    fn mutate_automation_rules(
+        &self,
+        company_id: &str,
+        mutate: impl FnOnce(&mut AutomationRuleSet) -> Result<(), WorkspaceError>,
+    ) -> Result<AutomationRuleSet, WorkspaceError> {
+        let mut state = self.lock_state();
+        let set = state
+            .automation
+            .get_mut(company_id)
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        mutate(set)?;
+        Ok(set.clone())
+    }
+
+    fn clone_slot<T: Clone>(slot: &Mutex<Option<T>>) -> Option<T> {
+        slot.lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone()
+    }
+
+    fn project_repo(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::ProjectRepository>> {
+        Self::clone_slot(&self.project_repo)
     }
 
     fn kanban_repo(&self) -> Option<Arc<dyn phoenix_kanban::KanbanRepository>> {
-        self.kanban_repo
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone()
+        Self::clone_slot(&self.kanban_repo)
     }
 
     fn kanban_service(&self) -> Option<Arc<KanbanService>> {
-        self.kanban_service
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone()
+        Self::clone_slot(&self.kanban_service)
     }
 
     fn automation_writer(&self) -> Result<Arc<AutomationWriter>, WorkspaceError> {
@@ -462,17 +548,11 @@ impl CompanyWorkspace {
     }
 
     fn group_repo(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>> {
-        self.group_repo
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone()
+        Self::clone_slot(&self.group_repo)
     }
 
     fn message_repo(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>> {
-        self.message_repo
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone()
+        Self::clone_slot(&self.message_repo)
     }
 
     pub async fn sync_project_row(
@@ -1115,14 +1195,9 @@ impl CompanyWorkspace {
             state
                 .policies
                 .insert(company_id.clone(), CompanyPolicy::default());
-            state.members.insert(
-                company_id.clone(),
-                vec![Member {
-                    id: "owner".to_string(),
-                    name: "Operator".to_string(),
-                    role: Role::Owner,
-                }],
-            );
+            state
+                .members
+                .insert(company_id.clone(), Self::default_owner_members());
             state
                 .automation
                 .insert(company_id.clone(), AutomationRuleSet::shipped());
@@ -1276,12 +1351,7 @@ impl CompanyWorkspace {
     }
 
     pub fn bots(&self, company_id: &str) -> Result<Vec<Bot>, WorkspaceError> {
-        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        state
-            .bots
-            .get(company_id)
-            .cloned()
-            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
+        self.get_company_entry(company_id, |state| &state.bots)
     }
 
     pub fn set_bot_status(
@@ -1290,7 +1360,7 @@ impl CompanyWorkspace {
         bot_id: &str,
         status: BotStatus,
     ) -> Result<Bot, WorkspaceError> {
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let mut state = self.lock_state();
         let bots = state
             .bots
             .get_mut(company_id)
@@ -1304,12 +1374,7 @@ impl CompanyWorkspace {
     }
 
     pub fn projects(&self, company_id: &str) -> Result<Vec<Project>, WorkspaceError> {
-        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        state
-            .projects
-            .get(company_id)
-            .cloned()
-            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
+        self.get_company_entry(company_id, |state| &state.projects)
     }
 
     pub fn create_project(
@@ -1594,7 +1659,7 @@ impl CompanyWorkspace {
                 }
             }
         }
-        if let Some(service) = self.kanban_service() {
+        let moved = if let Some(service) = self.kanban_service() {
             let moved = service
                 .move_card(
                     &phoenix_kanban::storage::surrealdb::company_board(company_id),
@@ -1606,45 +1671,17 @@ impl CompanyWorkspace {
                 .await
                 .map_err(Self::kanban_error)?;
             self.refresh_board_projection(company_id).await;
-            self.push_audit(
-                company_id,
-                SYSTEM,
-                "card.moved",
-                &moved.id,
-                Some(status.as_str().to_string()),
-            );
-            self.emit(
-                company_id,
-                Event::CardMoved {
-                    card: moved.id.clone(),
-                    status: status.as_str().to_string(),
-                    actor: SYSTEM.to_string(),
-                },
-                EventContext {
-                    card: Some(moved.id.clone()),
-                    actor: Some(SYSTEM.to_string()),
-                    ..EventContext::default()
-                },
-            );
-            return Ok(moved);
-        }
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        let board = state
-            .boards
-            .get_mut(company_id)
-            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
-        let card = board
-            .cards
-            .iter_mut()
-            .find(|card| card.id == card_id)
-            .ok_or_else(|| WorkspaceError::UnknownCard(card_id.to_string()))?;
-        card.move_to(
-            status.clone(),
-            Some("moved from the workspace board".into()),
-        );
-        let moved = card.clone();
-        drop(state);
-        self.recalculate_workload(company_id);
+            moved
+        } else {
+            let moved = self.update_standalone_card(company_id, card_id, |card| {
+                card.move_to(
+                    status.clone(),
+                    Some("moved from the workspace board".into()),
+                );
+            })?;
+            self.recalculate_workload(company_id);
+            moved
+        };
         self.push_audit(
             company_id,
             SYSTEM,
@@ -1674,17 +1711,7 @@ impl CompanyWorkspace {
         card_id: &str,
         bot_id: &str,
     ) -> Result<KanbanCard, WorkspaceError> {
-        {
-            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-            let owns_bot = state
-                .bots
-                .get(company_id)
-                .map(|bots| bots.iter().any(|bot| bot.id == bot_id))
-                .unwrap_or(false);
-            if !owns_bot {
-                return Err(WorkspaceError::UnknownBot(bot_id.to_string()));
-            }
-        }
+        self.ensure_bot_in_company(company_id, bot_id)?;
         if let Some(service) = self.kanban_service() {
             let assigned = service
                 .update_card(
@@ -1708,31 +1735,16 @@ impl CompanyWorkspace {
             );
             return Ok(assigned);
         }
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        let board = state
-            .boards
-            .get_mut(company_id)
-            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
-        let card = board
-            .cards
-            .iter_mut()
-            .find(|card| card.id == card_id)
-            .ok_or_else(|| WorkspaceError::UnknownCard(card_id.to_string()))?;
-        card.assignee = Some(bot_id.to_string());
-        card.updated_at = Utc::now();
-        let assigned = card.clone();
-        drop(state);
+        let assigned = self.update_standalone_card(company_id, card_id, |card| {
+            card.assignee = Some(bot_id.to_string());
+            card.updated_at = Utc::now();
+        })?;
         self.recalculate_workload(company_id);
         Ok(assigned)
     }
 
     pub fn rooms(&self, company_id: &str) -> Result<Vec<CompanyRoom>, WorkspaceError> {
-        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        state
-            .rooms
-            .get(company_id)
-            .cloned()
-            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
+        self.get_company_entry(company_id, |state| &state.rooms)
     }
 
     pub fn room(&self, company_id: &str, name: &str) -> Result<CompanyRoom, WorkspaceError> {
@@ -1949,15 +1961,14 @@ impl CompanyWorkspace {
                 turn.speaker.clone(),
             )
         };
-        let sequence = state.next_sequence();
-        if let Some(rooms) = state.rooms.get_mut(&company_id) {
-            if let Some(entry) = rooms.iter_mut().find(|entry| entry.room.name == room) {
-                entry.messages.push(
-                    ChatMessage::new(format!("msg-{sequence}"), speaker, text, "session_turn")
-                        .in_room(room),
-                );
-            }
-        }
+        Self::append_room_message_locked(
+            &mut state,
+            &company_id,
+            &room,
+            &speaker,
+            text.to_string(),
+            "session_turn",
+        );
         state
             .sessions
             .get(session_id)
@@ -1974,7 +1985,7 @@ impl CompanyWorkspace {
         if text.is_empty() {
             return Err(WorkspaceError::Invalid("decision is empty".into()));
         }
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let mut state = self.lock_state();
         let session = state
             .sessions
             .get_mut(session_id)
@@ -1987,20 +1998,14 @@ impl CompanyWorkspace {
         session.status = "concluded".into();
         session.decision = Some(text.to_string());
         let (company_id, room) = (session.company_id.clone(), session.room.clone());
-        let sequence = state.next_sequence();
-        if let Some(rooms) = state.rooms.get_mut(&company_id) {
-            if let Some(entry) = rooms.iter_mut().find(|entry| entry.room.name == room) {
-                entry.messages.push(
-                    ChatMessage::new(
-                        format!("msg-{sequence}"),
-                        "system",
-                        format!("Decision: {text}"),
-                        "session_decision",
-                    )
-                    .in_room(room.clone()),
-                );
-            }
-        }
+        Self::append_room_message_locked(
+            &mut state,
+            &company_id,
+            &room,
+            "system",
+            format!("Decision: {text}"),
+            "session_decision",
+        );
         let concluded =
             state.sessions.get(session_id).cloned().ok_or_else(|| {
                 WorkspaceError::Invalid(format!("session {session_id} is unknown"))
@@ -2521,181 +2526,84 @@ impl PhoenixTool for WorkspaceTool {
 }
 
 impl WorkspaceTool {
-    async fn run(&self, arguments: &Value) -> phoenix_core::ToolOutput {
-        use phoenix_core::ToolOutput;
-        let action = arguments
-            .get("action")
+    fn required_str<'a>(
+        arguments: &'a Value,
+        key: &str,
+        missing_message: &str,
+    ) -> Result<&'a str, String> {
+        arguments
+            .get(key)
             .and_then(Value::as_str)
-            .unwrap_or("list_companies");
-        let company = arguments.get("company").and_then(Value::as_str);
-        let result = match action {
-            "list_companies" => match self.workspace.list_companies().await {
-                Ok(companies) => Ok(json!({"companies": companies})),
-                Err(error) => Err(error),
-            },
-            "create_company" => {
-                let Some(name) = arguments.get("name").and_then(Value::as_str) else {
-                    return ToolOutput::error("name is required");
-                };
-                let request = ProvisionRequest {
-                    name: name.to_string(),
-                    blueprint: arguments
-                        .get("blueprint")
-                        .and_then(Value::as_str)
-                        .unwrap_or("software_agency")
-                        .to_string(),
-                    tagline: None,
-                    autonomy_tier: None,
-                };
-                match self.workspace.provision(request).await {
-                    Ok(company) => Ok(json!({"company": company})),
-                    Err(error) => Err(error),
-                }
-            }
-            "update_company" => {
-                let Some(company) = company else {
-                    return ToolOutput::error("company is required");
-                };
-                let patch = CompanyPatch {
-                    name: arguments
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                    description: arguments
-                        .get("description")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                    autonomy_tier: arguments
-                        .get("autonomy_tier")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                };
-                match self.workspace.update_company(company, patch).await {
-                    Ok(updated) => Ok(json!({"company": updated})),
-                    Err(error) => Err(error),
-                }
-            }
-            "delete_company" => {
-                let Some(company) = company else {
-                    return ToolOutput::error("company is required");
-                };
-                match self.workspace.delete_company(company).await {
-                    Ok(()) => Ok(json!({"deleted": true, "company": company})),
-                    Err(error) => Err(error),
-                }
-            }
-            "get_workspace" => {
-                let Some(company) = company else {
-                    return ToolOutput::error("company is required");
-                };
-                match self.workspace.workspace(company, None).await {
-                    Ok(view) => Ok(json!(view)),
-                    Err(error) => Err(error),
-                }
-            }
-            "list_bots" => {
-                let Some(company) = company else {
-                    return ToolOutput::error("company is required");
-                };
-                match self.workspace.resolve(company).await {
-                    Ok(company) => match self.workspace.bots(&company.company_id) {
-                        Ok(bots) => Ok(json!({"bots": bots})),
-                        Err(error) => Err(error),
-                    },
-                    Err(error) => Err(error),
-                }
-            }
-            "list_projects" => {
-                let Some(company) = company else {
-                    return ToolOutput::error("company is required");
-                };
-                match self.workspace.resolve(company).await {
-                    Ok(company) => {
-                        if let Err(error) = self
-                            .workspace
-                            .sync_projects_with_store(&company.company_id)
-                            .await
-                        {
-                            return ToolOutput::error(error.to_string());
-                        }
-                        match self.workspace.projects(&company.company_id) {
-                            Ok(projects) => Ok(json!({"projects": projects})),
-                            Err(error) => Err(error),
-                        }
-                    }
-                    Err(error) => Err(error),
-                }
-            }
-            "create_project" => {
-                let (Some(company), Some(name)) =
-                    (company, arguments.get("name").and_then(Value::as_str))
-                else {
-                    return ToolOutput::error("company and name are required");
-                };
-                let resolved = match self.workspace.resolve(company).await {
-                    Ok(company) => company,
-                    Err(error) => return ToolOutput::error(error.to_string()),
-                };
-                match self.workspace.create_project(
-                    &resolved.company_id,
-                    NewProject {
-                        name: name.to_string(),
-                        summary: arguments
-                            .get("summary")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                        lead_bot: None,
-                    },
-                ) {
-                    Ok(project) => {
-                        if let Err(error) = self
-                            .workspace
-                            .sync_project_row(&resolved.company_id, &project)
-                            .await
-                        {
-                            return ToolOutput::error(error.to_string());
-                        }
-                        Ok(json!({"project": project}))
-                    }
-                    Err(error) => Err(error),
-                }
-            }
+            .ok_or_else(|| missing_message.to_string())
+    }
+
+    async fn resolve_company_id(
+        &self,
+        company: Option<&str>,
+        missing_message: &str,
+    ) -> Result<String, String> {
+        let company = company.ok_or_else(|| missing_message.to_string())?;
+        self.workspace
+            .resolve(company)
+            .await
+            .map(|resolved| resolved.company_id)
+            .map_err(|error| error.to_string())
+    }
+
+    async fn resolve_synced_board_company(
+        &self,
+        company: Option<&str>,
+        missing_message: &str,
+    ) -> Result<String, String> {
+        let company_id = self.resolve_company_id(company, missing_message).await?;
+        self.workspace
+            .sync_board_with_store(&company_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(company_id)
+    }
+
+    async fn resolve_synced_rooms_company(
+        &self,
+        company: Option<&str>,
+        missing_message: &str,
+    ) -> Result<String, String> {
+        let company_id = self.resolve_company_id(company, missing_message).await?;
+        self.workspace
+            .sync_rooms_with_store(&company_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(company_id)
+    }
+
+    async fn execute_card_action(
+        &self,
+        action: &str,
+        company: Option<&str>,
+        arguments: &Value,
+    ) -> Result<Value, String> {
+        match action {
             "get_board" => {
-                let Some(company) = company else {
-                    return ToolOutput::error("company is required");
-                };
-                let resolved = match self.workspace.resolve(company).await {
-                    Ok(company) => company,
-                    Err(error) => return ToolOutput::error(error.to_string()),
-                };
-                if let Err(error) = self
-                    .workspace
-                    .sync_board_with_store(&resolved.company_id)
-                    .await
-                {
-                    return ToolOutput::error(error.to_string());
-                }
+                let company_id = self
+                    .resolve_synced_board_company(company, "company is required")
+                    .await?;
                 let project = arguments.get("project").and_then(Value::as_str);
-                match self.workspace.board(&resolved.company_id, project) {
-                    Ok(board) => Ok(json!({"board": board, "metrics": board.metrics()})),
-                    Err(error) => Err(error),
-                }
+                let board = self
+                    .workspace
+                    .board(&company_id, project)
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"board": board, "metrics": board.metrics()}))
             }
             "create_card" => {
-                let (Some(company), Some(title)) =
-                    (company, arguments.get("title").and_then(Value::as_str))
-                else {
-                    return ToolOutput::error("company and title are required");
-                };
-                let resolved = match self.workspace.resolve(company).await {
-                    Ok(company) => company,
-                    Err(error) => return ToolOutput::error(error.to_string()),
-                };
-                match self
+                let title =
+                    Self::required_str(arguments, "title", "company and title are required")?;
+                let company_id = self
+                    .resolve_company_id(company, "company and title are required")
+                    .await?;
+                let card = self
                     .workspace
                     .create_card(
-                        &resolved.company_id,
+                        &company_id,
                         NewCard {
                             title: title.to_string(),
                             description: arguments
@@ -2723,182 +2631,115 @@ impl WorkspaceTool {
                         },
                     )
                     .await
-                {
-                    Ok(card) => Ok(json!({"card": card})),
-                    Err(error) => Err(error),
-                }
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"card": card}))
             }
-            "assign_card" => {
+            "assign_card" | "handoff" => {
                 let (Some(company), Some(card)) =
                     (company, arguments.get("card").and_then(Value::as_str))
                 else {
-                    return ToolOutput::error("company and card are required");
+                    return Err("company and card are required".into());
                 };
-                let Some(bot) = arguments.get("bot").and_then(Value::as_str) else {
-                    return ToolOutput::error("bot is required for assign_card");
+                let missing_bot = if action == "assign_card" {
+                    "bot is required for assign_card"
+                } else {
+                    "bot is required for handoff"
                 };
-                let resolved = match self.workspace.resolve(company).await {
-                    Ok(company) => company,
-                    Err(error) => return ToolOutput::error(error.to_string()),
-                };
-                match self
-                    .workspace
-                    .assign_card(&resolved.company_id, card, bot)
-                    .await
-                {
-                    Ok(card) => Ok(json!({"card": card})),
-                    Err(error) => Err(error),
+                let bot = Self::required_str(arguments, "bot", missing_bot)?;
+                let company_id = self
+                    .resolve_company_id(Some(company), "company and card are required")
+                    .await?;
+                let card = if action == "assign_card" {
+                    self.workspace.assign_card(&company_id, card, bot).await
+                } else {
+                    self.workspace
+                        .handoff(&company_id, "agent", card, bot)
+                        .await
                 }
-            }
-            "handoff" => {
-                let (Some(company), Some(card)) =
-                    (company, arguments.get("card").and_then(Value::as_str))
-                else {
-                    return ToolOutput::error("company and card are required");
-                };
-                let Some(bot) = arguments.get("bot").and_then(Value::as_str) else {
-                    return ToolOutput::error("bot is required for handoff");
-                };
-                let resolved = match self.workspace.resolve(company).await {
-                    Ok(company) => company,
-                    Err(error) => return ToolOutput::error(error.to_string()),
-                };
-                match self
-                    .workspace
-                    .handoff(&resolved.company_id, "agent", card, bot)
-                    .await
-                {
-                    Ok(card) => Ok(json!({"card": card})),
-                    Err(error) => Err(error),
-                }
-            }
-            "best_match" => {
-                let Some(company) = company else {
-                    return ToolOutput::error("company is required");
-                };
-                let required: Vec<String> = match arguments.get("participants") {
-                    Some(Value::Array(items)) => items
-                        .iter()
-                        .filter_map(|item| item.as_str().map(str::to_string))
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                let resolved = match self.workspace.resolve(company).await {
-                    Ok(company) => company,
-                    Err(error) => return ToolOutput::error(error.to_string()),
-                };
-                match self.workspace.best_match(&resolved.company_id, &required) {
-                    Ok(bot) => Ok(json!({"bot": bot})),
-                    Err(error) => Err(error),
-                }
+                .map_err(|error| error.to_string())?;
+                Ok(json!({"card": card}))
             }
             "cards_for_bot" => {
                 let (Some(company), Some(bot)) =
                     (company, arguments.get("bot").and_then(Value::as_str))
                 else {
-                    return ToolOutput::error("company and bot are required");
+                    return Err("company and bot are required".into());
                 };
-                let resolved = match self.workspace.resolve(company).await {
-                    Ok(company) => company,
-                    Err(error) => return ToolOutput::error(error.to_string()),
-                };
-                if let Err(error) = self
+                let company_id = self
+                    .resolve_synced_board_company(Some(company), "company and bot are required")
+                    .await?;
+                let cards = self
                     .workspace
-                    .sync_board_with_store(&resolved.company_id)
-                    .await
-                {
-                    return ToolOutput::error(error.to_string());
-                }
-                match self.workspace.cards_for_bot(&resolved.company_id, bot) {
-                    Ok(cards) => Ok(json!({"cards": cards})),
-                    Err(error) => Err(error),
-                }
+                    .cards_for_bot(&company_id, bot)
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"cards": cards}))
             }
             "move_card" => {
                 let (Some(company), Some(card)) =
                     (company, arguments.get("card").and_then(Value::as_str))
                 else {
-                    return ToolOutput::error("company and card are required");
+                    return Err("company and card are required".into());
                 };
                 let status = arguments
                     .get("status")
                     .and_then(Value::as_str)
                     .unwrap_or("in_progress");
-                let resolved = match self.workspace.resolve(company).await {
-                    Ok(company) => company,
-                    Err(error) => return ToolOutput::error(error.to_string()),
-                };
-                match self
+                let company_id = self
+                    .resolve_company_id(Some(company), "company and card are required")
+                    .await?;
+                let card = self
                     .workspace
-                    .move_card(&resolved.company_id, card, CardStatus::parse(status))
+                    .move_card(&company_id, card, CardStatus::parse(status))
                     .await
-                {
-                    Ok(card) => Ok(json!({"card": card})),
-                    Err(error) => Err(error),
-                }
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"card": card}))
             }
             "board_metrics" => {
-                let Some(company) = company else {
-                    return ToolOutput::error("company is required");
-                };
-                let resolved = match self.workspace.resolve(company).await {
-                    Ok(company) => company,
-                    Err(error) => return ToolOutput::error(error.to_string()),
-                };
-                if let Err(error) = self
-                    .workspace
-                    .sync_board_with_store(&resolved.company_id)
-                    .await
-                {
-                    return ToolOutput::error(error.to_string());
-                }
+                let company_id = self
+                    .resolve_synced_board_company(company, "company is required")
+                    .await?;
                 let project = arguments.get("project").and_then(Value::as_str);
-                match self.workspace.board_metrics(&resolved.company_id, project) {
-                    Ok(metrics) => Ok(json!({"metrics": metrics})),
-                    Err(error) => Err(error),
-                }
-            }
-            "list_rooms" => {
-                let Some(company) = company else {
-                    return ToolOutput::error("company is required");
-                };
-                let resolved = match self.workspace.resolve(company).await {
-                    Ok(company) => company,
-                    Err(error) => return ToolOutput::error(error.to_string()),
-                };
-                if let Err(error) = self
+                let metrics = self
                     .workspace
-                    .sync_rooms_with_store(&resolved.company_id)
-                    .await
-                {
-                    return ToolOutput::error(error.to_string());
-                }
-                match self.workspace.rooms(&resolved.company_id) {
-                    Ok(rooms) => Ok(json!({"rooms": rooms})),
-                    Err(error) => Err(error),
-                }
+                    .board_metrics(&company_id, project)
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"metrics": metrics}))
+            }
+            other => Err(format!("unknown action {other}")),
+        }
+    }
+
+    async fn execute_room_action(
+        &self,
+        action: &str,
+        company: Option<&str>,
+        arguments: &Value,
+    ) -> Result<Value, String> {
+        match action {
+            "list_rooms" => {
+                let company_id = self
+                    .resolve_synced_rooms_company(company, "company is required")
+                    .await?;
+                let rooms = self
+                    .workspace
+                    .rooms(&company_id)
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"rooms": rooms}))
             }
             "read_room" => {
                 let (Some(company), Some(room)) =
                     (company, arguments.get("room").and_then(Value::as_str))
                 else {
-                    return ToolOutput::error("company and room are required");
+                    return Err("company and room are required".into());
                 };
-                let resolved = match self.workspace.resolve(company).await {
-                    Ok(company) => company,
-                    Err(error) => return ToolOutput::error(error.to_string()),
-                };
-                if let Err(error) = self
+                let company_id = self
+                    .resolve_synced_rooms_company(Some(company), "company and room are required")
+                    .await?;
+                let room = self
                     .workspace
-                    .sync_rooms_with_store(&resolved.company_id)
-                    .await
-                {
-                    return ToolOutput::error(error.to_string());
-                }
-                match self.workspace.room(&resolved.company_id, room) {
-                    Ok(room) => Ok(json!(room)),
-                    Err(error) => Err(error),
-                }
+                    .room(&company_id, room)
+                    .map_err(|error| error.to_string())?;
+                Ok(json!(room))
             }
             "post_message" => {
                 let (Some(company), Some(room), Some(content)) = (
@@ -2906,32 +2747,24 @@ impl WorkspaceTool {
                     arguments.get("room").and_then(Value::as_str),
                     arguments.get("content").and_then(Value::as_str),
                 ) else {
-                    return ToolOutput::error("company, room and content are required");
+                    return Err("company, room and content are required".into());
                 };
-                let resolved = match self.workspace.resolve(company).await {
-                    Ok(company) => company,
-                    Err(error) => return ToolOutput::error(error.to_string()),
-                };
+                let company_id = self
+                    .resolve_company_id(Some(company), "company, room and content are required")
+                    .await?;
                 let sender = arguments
                     .get("assignee")
                     .and_then(Value::as_str)
                     .unwrap_or(HUMAN);
-                match self
+                let message = self
                     .workspace
-                    .post_message(&resolved.company_id, room, sender, content)
-                {
-                    Ok(message) => {
-                        if let Err(error) = self
-                            .workspace
-                            .sync_room_message(&resolved.company_id, room, &message)
-                            .await
-                        {
-                            return ToolOutput::error(error.to_string());
-                        }
-                        Ok(json!({"message": message}))
-                    }
-                    Err(error) => Err(error),
-                }
+                    .post_message(&company_id, room, sender, content)
+                    .map_err(|error| error.to_string())?;
+                self.workspace
+                    .sync_room_message(&company_id, room, &message)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"message": message}))
             }
             "start_group_session" => {
                 let (Some(company), Some(room), Some(agenda)) = (
@@ -2939,12 +2772,11 @@ impl WorkspaceTool {
                     arguments.get("room").and_then(Value::as_str),
                     arguments.get("agenda").and_then(Value::as_str),
                 ) else {
-                    return ToolOutput::error("company, room and agenda are required");
+                    return Err("company, room and agenda are required".into());
                 };
-                let resolved = match self.workspace.resolve(company).await {
-                    Ok(company) => company,
-                    Err(error) => return ToolOutput::error(error.to_string()),
-                };
+                let company_id = self
+                    .resolve_company_id(Some(company), "company, room and agenda are required")
+                    .await?;
                 let participants: Vec<String> = arguments
                     .get("participants")
                     .and_then(Value::as_array)
@@ -2956,45 +2788,206 @@ impl WorkspaceTool {
                             .collect()
                     })
                     .unwrap_or_default();
-                match self.workspace.start_group_session(
-                    &resolved.company_id,
-                    room,
-                    agenda,
-                    participants,
-                ) {
-                    Ok(session) => Ok(json!({"session": session})),
-                    Err(error) => Err(error),
-                }
+                let session = self
+                    .workspace
+                    .start_group_session(&company_id, room, agenda, participants)
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"session": session}))
             }
             "record_turn" => {
                 let (Some(session), Some(content)) = (
                     arguments.get("session").and_then(Value::as_str),
                     arguments.get("content").and_then(Value::as_str),
                 ) else {
-                    return ToolOutput::error("session and content are required");
+                    return Err("session and content are required".into());
                 };
-                match self.workspace.record_turn(session, content) {
-                    Ok(session) => Ok(json!({"session": session})),
-                    Err(error) => Err(error),
-                }
+                let session = self
+                    .workspace
+                    .record_turn(session, content)
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"session": session}))
             }
             "conclude_session" => {
                 let (Some(session), Some(decision)) = (
                     arguments.get("session").and_then(Value::as_str),
                     arguments.get("decision").and_then(Value::as_str),
                 ) else {
-                    return ToolOutput::error("session and decision are required");
+                    return Err("session and decision are required".into());
                 };
-                match self.workspace.conclude_session(session, decision) {
-                    Ok(session) => Ok(json!({"session": session})),
-                    Err(error) => Err(error),
-                }
+                let session = self
+                    .workspace
+                    .conclude_session(session, decision)
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"session": session}))
             }
-            other => return ToolOutput::error(format!("unknown action {other}")),
-        };
-        match result {
+            other => Err(format!("unknown action {other}")),
+        }
+    }
+
+    async fn execute_action(&self, action: &str, arguments: &Value) -> Result<Value, String> {
+        let company = arguments.get("company").and_then(Value::as_str);
+        match action {
+            "list_companies" => {
+                let companies = self
+                    .workspace
+                    .list_companies()
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"companies": companies}))
+            }
+            "create_company" => {
+                let name = Self::required_str(arguments, "name", "name is required")?;
+                let request = ProvisionRequest {
+                    name: name.to_string(),
+                    blueprint: arguments
+                        .get("blueprint")
+                        .and_then(Value::as_str)
+                        .unwrap_or("software_agency")
+                        .to_string(),
+                    tagline: None,
+                    autonomy_tier: None,
+                };
+                let company = self
+                    .workspace
+                    .provision(request)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"company": company}))
+            }
+            "update_company" => {
+                let company = company.ok_or_else(|| "company is required".to_string())?;
+                let patch = CompanyPatch {
+                    name: arguments
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    description: arguments
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    autonomy_tier: arguments
+                        .get("autonomy_tier")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                };
+                let updated = self
+                    .workspace
+                    .update_company(company, patch)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"company": updated}))
+            }
+            "delete_company" => {
+                let company = company.ok_or_else(|| "company is required".to_string())?;
+                self.workspace
+                    .delete_company(company)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"deleted": true, "company": company}))
+            }
+            "get_workspace" => {
+                let company = company.ok_or_else(|| "company is required".to_string())?;
+                let view = self
+                    .workspace
+                    .workspace(company, None)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Ok(json!(view))
+            }
+            "list_bots" => {
+                let company_id = self
+                    .resolve_company_id(company, "company is required")
+                    .await?;
+                let bots = self
+                    .workspace
+                    .bots(&company_id)
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"bots": bots}))
+            }
+            "list_projects" => {
+                let company_id = self
+                    .resolve_company_id(company, "company is required")
+                    .await?;
+                self.workspace
+                    .sync_projects_with_store(&company_id)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let projects = self
+                    .workspace
+                    .projects(&company_id)
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"projects": projects}))
+            }
+            "create_project" => {
+                let (Some(company), Some(name)) =
+                    (company, arguments.get("name").and_then(Value::as_str))
+                else {
+                    return Err("company and name are required".into());
+                };
+                let company_id = self
+                    .resolve_company_id(Some(company), "company and name are required")
+                    .await?;
+                let project = self
+                    .workspace
+                    .create_project(
+                        &company_id,
+                        NewProject {
+                            name: name.to_string(),
+                            summary: arguments
+                                .get("summary")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string(),
+                            lead_bot: None,
+                        },
+                    )
+                    .map_err(|error| error.to_string())?;
+                self.workspace
+                    .sync_project_row(&company_id, &project)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"project": project}))
+            }
+            "best_match" => {
+                let company_id = self
+                    .resolve_company_id(company, "company is required")
+                    .await?;
+                let required: Vec<String> = match arguments.get("participants") {
+                    Some(Value::Array(items)) => items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                let bot = self
+                    .workspace
+                    .best_match(&company_id, &required)
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"bot": bot}))
+            }
+            "get_board" | "create_card" | "assign_card" | "handoff" | "cards_for_bot"
+            | "move_card" | "board_metrics" => {
+                self.execute_card_action(action, company, arguments).await
+            }
+            "list_rooms"
+            | "read_room"
+            | "post_message"
+            | "start_group_session"
+            | "record_turn"
+            | "conclude_session" => self.execute_room_action(action, company, arguments).await,
+            other => Err(format!("unknown action {other}")),
+        }
+    }
+
+    async fn run(&self, arguments: &Value) -> phoenix_core::ToolOutput {
+        use phoenix_core::ToolOutput;
+        let action = arguments
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("list_companies");
+        match self.execute_action(action, arguments).await {
             Ok(value) => ToolOutput::ok(format!("{action} completed")).with_structured(value),
-            Err(error) => ToolOutput::error(error.to_string()),
+            Err(error) => ToolOutput::error(error),
         }
     }
 }
@@ -3126,7 +3119,7 @@ impl AutomationWriter {
                     }
                 });
             })
-            .map_err(storage)?;
+            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
         Ok(Self { jobs })
     }
 
@@ -3137,7 +3130,7 @@ impl AutomationWriter {
         let (reply, response) = std::sync::mpsc::sync_channel(1);
         self.jobs
             .send(PendingAutomationCard { job, reply })
-            .map_err(storage)?;
+            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
         response
             .recv_timeout(Duration::from_secs(10))
             .map_err(|error| {
@@ -3311,12 +3304,7 @@ impl CompanyWorkspace {
     }
 
     pub fn policy(&self, company_id: &str) -> Result<CompanyPolicy, WorkspaceError> {
-        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        state
-            .policies
-            .get(company_id)
-            .cloned()
-            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
+        self.get_company_entry(company_id, |state| &state.policies)
     }
 
     pub fn set_policy(
@@ -3327,7 +3315,7 @@ impl CompanyWorkspace {
     ) -> Result<CompanyPolicy, WorkspaceError> {
         policy.validate().map_err(WorkspaceError::Invalid)?;
         {
-            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            let mut state = self.lock_state();
             if !state.boards.contains_key(company_id) {
                 return Err(WorkspaceError::UnknownCompany(company_id.to_string()));
             }
@@ -3340,12 +3328,7 @@ impl CompanyWorkspace {
     }
 
     pub fn members(&self, company_id: &str) -> Result<Vec<Member>, WorkspaceError> {
-        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        state
-            .members
-            .get(company_id)
-            .cloned()
-            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
+        self.get_company_entry(company_id, |state| &state.members)
     }
 
     pub fn add_member(
@@ -3405,12 +3388,7 @@ impl CompanyWorkspace {
     }
 
     pub fn wip_limits(&self, company_id: &str) -> Result<BTreeMap<String, usize>, WorkspaceError> {
-        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        state
-            .wip
-            .get(company_id)
-            .cloned()
-            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
+        self.get_company_entry(company_id, |state| &state.wip)
     }
 
     pub fn set_wip_limit(
@@ -3456,7 +3434,7 @@ impl CompanyWorkspace {
         if card_id == blocker_id {
             return Err(WorkspaceError::Invalid("a card cannot block itself".into()));
         }
-        if let Some(service) = self.kanban_service() {
+        let linked = if let Some(service) = self.kanban_service() {
             let existing = service
                 .get_card(card_id)
                 .await
@@ -3475,28 +3453,16 @@ impl CompanyWorkspace {
                 .await
                 .map_err(Self::kanban_error)?;
             self.refresh_board_projection(company_id).await;
-            self.push_audit(
-                company_id,
-                actor,
-                "card.linked",
-                card_id,
-                Some(blocker_id.to_string()),
-            );
-            return Ok(linked);
-        }
-        let linked = {
-            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-            let board = state
-                .boards
-                .get(company_id)
-                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
-            if !board.cards.iter().any(|card| card.id == blocker_id) {
-                return Err(WorkspaceError::UnknownCard(blocker_id.to_string()));
-            }
+            linked
+        } else {
+            let mut state = self.lock_state();
             let board = state
                 .boards
                 .get_mut(company_id)
                 .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+            if !board.cards.iter().any(|card| card.id == blocker_id) {
+                return Err(WorkspaceError::UnknownCard(blocker_id.to_string()));
+            }
             let card = board
                 .cards
                 .iter_mut()
@@ -3522,7 +3488,7 @@ impl CompanyWorkspace {
         company_id: &str,
         bot_id: &str,
     ) -> Result<Vec<KanbanCard>, WorkspaceError> {
-        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let state = self.lock_state();
         let board = state
             .boards
             .get(company_id)
@@ -3543,18 +3509,8 @@ impl CompanyWorkspace {
         card_id: &str,
         to_bot: &str,
     ) -> Result<KanbanCard, WorkspaceError> {
-        {
-            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-            let owns_bot = state
-                .bots
-                .get(company_id)
-                .map(|bots| bots.iter().any(|bot| bot.id == to_bot))
-                .unwrap_or(false);
-            if !owns_bot {
-                return Err(WorkspaceError::UnknownBot(to_bot.to_string()));
-            }
-        }
-        if let Some(service) = self.kanban_service() {
+        self.ensure_bot_in_company(company_id, to_bot)?;
+        let card = if let Some(service) = self.kanban_service() {
             let card = service
                 .update_card(
                     &phoenix_kanban::storage::surrealdb::company_board(company_id),
@@ -3569,43 +3525,19 @@ impl CompanyWorkspace {
                 .await
                 .map_err(Self::kanban_error)?;
             self.refresh_board_projection(company_id).await;
-            self.push_audit(
-                company_id,
-                actor,
-                "card.handoff",
-                card_id,
-                Some(to_bot.to_string()),
-            );
-            return Ok(card);
-        }
-        let card = {
-            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-            let owns_bot = state
-                .bots
-                .get(company_id)
-                .map(|bots| bots.iter().any(|bot| bot.id == to_bot))
-                .unwrap_or(false);
-            if !owns_bot {
-                return Err(WorkspaceError::UnknownBot(to_bot.to_string()));
-            }
-            let board = state
-                .boards
-                .get_mut(company_id)
-                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
-            let card = board
-                .cards
-                .iter_mut()
-                .find(|card| card.id == card_id)
-                .ok_or_else(|| WorkspaceError::UnknownCard(card_id.to_string()))?;
-            card.assignee = Some(to_bot.to_string());
-            card.updated_at = Utc::now();
-            card.history.push(phoenix_kanban::HistoryEntry {
-                at: Utc::now(),
-                text: format!("Handed off to {to_bot}."),
-            });
-            card.clone()
+            card
+        } else {
+            let card = self.update_standalone_card(company_id, card_id, |card| {
+                card.assignee = Some(to_bot.to_string());
+                card.updated_at = Utc::now();
+                card.history.push(phoenix_kanban::HistoryEntry {
+                    at: Utc::now(),
+                    text: format!("Handed off to {to_bot}."),
+                });
+            })?;
+            self.recalculate_workload(company_id);
+            card
         };
-        self.recalculate_workload(company_id);
         self.push_audit(
             company_id,
             actor,
@@ -3634,12 +3566,7 @@ impl CompanyWorkspace {
     }
 
     pub fn automation_rules(&self, company_id: &str) -> Result<AutomationRuleSet, WorkspaceError> {
-        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        state
-            .automation
-            .get(company_id)
-            .cloned()
-            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
+        self.get_company_entry(company_id, |state| &state.automation)
     }
 
     pub fn add_rule(
@@ -3648,16 +3575,11 @@ impl CompanyWorkspace {
         actor: &str,
         rule: AutomationRule,
     ) -> Result<AutomationRuleSet, WorkspaceError> {
-        let set = {
-            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-            let set = state
-                .automation
-                .get_mut(company_id)
-                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
-            set.add(rule.clone()).map_err(WorkspaceError::Invalid)?;
-            set.clone()
-        };
-        self.push_audit(company_id, actor, "rule.added", &rule.id, None);
+        let rule_id = rule.id.clone();
+        let set = self.mutate_automation_rules(company_id, |set| {
+            set.add(rule).map_err(WorkspaceError::Invalid)
+        })?;
+        self.push_audit(company_id, actor, "rule.added", &rule_id, None);
         Ok(set)
     }
 
@@ -3668,16 +3590,10 @@ impl CompanyWorkspace {
         rule_id: &str,
         enabled: bool,
     ) -> Result<AutomationRuleSet, WorkspaceError> {
-        let set = {
-            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-            let set = state
-                .automation
-                .get_mut(company_id)
-                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        let set = self.mutate_automation_rules(company_id, |set| {
             set.set_enabled(rule_id, enabled)
-                .map_err(|_| WorkspaceError::UnknownRule(rule_id.to_string()))?;
-            set.clone()
-        };
+                .map_err(|_| WorkspaceError::UnknownRule(rule_id.to_string()))
+        })?;
         self.push_audit(
             company_id,
             actor,
@@ -3694,17 +3610,12 @@ impl CompanyWorkspace {
         actor: &str,
         rule_id: &str,
     ) -> Result<AutomationRuleSet, WorkspaceError> {
-        let set = {
-            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-            let set = state
-                .automation
-                .get_mut(company_id)
-                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        let set = self.mutate_automation_rules(company_id, |set| {
             if !set.remove(rule_id) {
                 return Err(WorkspaceError::UnknownRule(rule_id.to_string()));
             }
-            set.clone()
-        };
+            Ok(())
+        })?;
         self.push_audit(company_id, actor, "rule.removed", rule_id, None);
         Ok(set)
     }
@@ -3907,14 +3818,9 @@ impl CompanyWorkspace {
             state
                 .policies
                 .insert(company_id.clone(), bundle.policy.clone());
-            state.members.insert(
-                company_id.clone(),
-                vec![Member {
-                    id: "owner".to_string(),
-                    name: "Operator".to_string(),
-                    role: Role::Owner,
-                }],
-            );
+            state
+                .members
+                .insert(company_id.clone(), Self::default_owner_members());
             state
                 .automation
                 .insert(company_id.clone(), bundle.rules.clone());
@@ -3975,25 +3881,41 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_workspace_card_is_readable_via_kanban_and_survives_a_restart() {
+    async fn provision_store_workspace() -> (
+        phoenix_storage_surrealdb::Store,
+        Arc<CompanyWorkspace>,
+        CompanySpec,
+    ) {
         let store =
             phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:")).unwrap();
-
         let plugin = WorkspacePlugin::with_store(store.clone(), None);
         let workspace = plugin.workspace();
         let company = workspace.provision(provision_request()).await.unwrap();
+        (store, workspace, company)
+    }
+
+    async fn restart_workspace_board(
+        store: phoenix_storage_surrealdb::Store,
+        company_id: &str,
+    ) -> (Arc<CompanyWorkspace>, KanbanBoard) {
+        let restarted = WorkspacePlugin::with_store(store, None);
+        let restarted_workspace = restarted.workspace();
+        restarted_workspace.restore().await.unwrap();
+        restarted_workspace
+            .sync_board_with_store(company_id)
+            .await
+            .unwrap();
+        let board = restarted_workspace.board(company_id, None).unwrap();
+        (restarted_workspace, board)
+    }
+
+    #[tokio::test]
+    async fn a_workspace_card_is_readable_via_kanban_and_survives_a_restart() {
+        let (store, workspace, company) = provision_store_workspace().await;
         let created = workspace
             .create_card(
                 &company.company_id,
-                NewCard {
-                    title: "QA consolidated card".into(),
-                    description: None,
-                    project_id: None,
-                    assignee: None,
-                    status: "backlog".into(),
-                    priority: "medium".into(),
-                },
+                new_card("QA consolidated card", "backlog"),
             )
             .await
             .expect("the workspace creates the card through the Kanban service");
@@ -4010,16 +3932,8 @@ mod tests {
 
         // A fresh workspace over the same store models a restart. Its board
         // projection is rebuilt from the store, not from a second RAM store.
-        let restarted = WorkspacePlugin::with_store(store, None);
-        let restarted_workspace = restarted.workspace();
-        restarted_workspace.restore().await.unwrap();
-        restarted_workspace
-            .sync_board_with_store(&company.company_id)
-            .await
-            .unwrap();
-        let board = restarted_workspace
-            .board(&company.company_id, None)
-            .unwrap();
+        let (_restarted_workspace, board) =
+            restart_workspace_board(store, &company.company_id).await;
         assert!(
             board.cards.iter().any(|card| card.id == created.id),
             "the card persists across a restart"
@@ -4028,23 +3942,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_moved_workspace_card_is_visible_via_the_kanban_service() {
-        let store =
-            phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:")).unwrap();
-        let plugin = WorkspacePlugin::with_store(store, None);
-        let workspace = plugin.workspace();
-        let company = workspace.provision(provision_request()).await.unwrap();
+        let (_store, workspace, company) = provision_store_workspace().await;
         let created = workspace
-            .create_card(
-                &company.company_id,
-                NewCard {
-                    title: "QA move".into(),
-                    description: None,
-                    project_id: None,
-                    assignee: None,
-                    status: "backlog".into(),
-                    priority: "medium".into(),
-                },
-            )
+            .create_card(&company.company_id, new_card("QA move", "backlog"))
             .await
             .unwrap();
         let moved = workspace
@@ -4063,12 +3963,7 @@ mod tests {
     /// board, and must survive a workspace restart over the same store.
     #[tokio::test]
     async fn an_automation_card_is_persisted_via_kanban_and_survives_a_restart() {
-        let store =
-            phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:")).unwrap();
-
-        let plugin = WorkspacePlugin::with_store(store.clone(), None);
-        let workspace = plugin.workspace();
-        let company = workspace.provision(provision_request()).await.unwrap();
+        let (store, workspace, company) = provision_store_workspace().await;
         let bots = workspace.bots(&company.company_id).unwrap();
         let session = workspace
             .start_group_session(
@@ -4101,22 +3996,14 @@ mod tests {
             Some("Created by an automation rule.")
         );
 
-        let restarted = WorkspacePlugin::with_store(store, None);
-        let restarted_workspace = restarted.workspace();
-        restarted_workspace.restore().await.unwrap();
-        restarted_workspace
-            .sync_board_with_store(&company.company_id)
-            .await
-            .unwrap();
+        let (restarted_workspace, board) =
+            restart_workspace_board(store, &company.company_id).await;
         let restarted_kanban = restarted_workspace.kanban_service().unwrap();
         let persisted = restarted_kanban
             .get_card(&automation_card.id)
             .await
             .expect("the automation card persists across a workspace restart");
         assert_eq!(persisted.title, automation_card.title);
-        let board = restarted_workspace
-            .board(&company.company_id, None)
-            .unwrap();
         assert!(
             board.cards.iter().any(|card| card.id == automation_card.id),
             "the restarted board projection is rebuilt from the persistent store"
@@ -4242,16 +4129,15 @@ mod tests {
         }
     }
 
+    fn clear_company_board(workspace: &CompanyWorkspace, company_id: &str) {
+        let mut state = workspace.lock_state();
+        state.boards.get_mut(company_id).unwrap().cards.clear();
+    }
+
     #[tokio::test]
     async fn wip_create_parity_is_strict_and_done_exempt() {
         let (workspace, company_id) = standalone_workspace().await;
-        {
-            let mut state = workspace
-                .state
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            state.boards.get_mut(&company_id).unwrap().cards.clear();
-        }
+        clear_company_board(&workspace, &company_id);
         set_wip(&workspace, &company_id, &[("backlog", 1), ("done", 0)]);
 
         assert!(workspace
@@ -4291,13 +4177,7 @@ mod tests {
     #[tokio::test]
     async fn wip_move_parity_exempts_done_and_excludes_the_moving_card() {
         let (workspace, company_id) = standalone_workspace().await;
-        {
-            let mut state = workspace
-                .state
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            state.boards.get_mut(&company_id).unwrap().cards.clear();
-        }
+        clear_company_board(&workspace, &company_id);
         set_wip(
             &workspace,
             &company_id,

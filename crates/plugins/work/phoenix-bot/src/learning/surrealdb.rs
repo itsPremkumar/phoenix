@@ -179,14 +179,60 @@ impl TimelineRecord {
     }
 }
 
-/// Append one timeline row at the next per-bot sequence, inside the caller's
-/// transaction. `$owner` and `$bot` are bound by the caller.
-const TIMELINE_WRITE: &str = "LET $last_seq = (SELECT VALUE seq FROM bot_learning_timeline \
-     WHERE owner_id = $owner AND bot_id = $bot ORDER BY seq DESC LIMIT 1); \
-     LET $seq = ($last_seq[0] ?? 0) + 1; \
-     CREATE $event_id SET owner_id = $owner, bot_id = $bot, seq = $seq, actor = $actor, \
-     at = $at, state = $event_state, outcome = $outcome, proposal_id = $event_proposal, \
-     skill = $event_skill, revision = $event_revision;";
+/// Build a compile-time `&'static str` transaction that appends one timeline
+/// row at the next per-bot sequence inside the caller's transaction.
+macro_rules! timeline_tx {
+    ($body:literal) => {
+        concat!(
+            "BEGIN TRANSACTION; ",
+            $body,
+            " LET $last_seq = (SELECT VALUE seq FROM bot_learning_timeline \
+             WHERE owner_id = $owner AND bot_id = $bot ORDER BY seq DESC LIMIT 1); \
+             LET $seq = ($last_seq[0] ?? 0) + 1; \
+             CREATE $event_id SET owner_id = $owner, bot_id = $bot, seq = $seq, actor = $actor, \
+             at = $at, state = $event_state, outcome = $outcome, proposal_id = $event_proposal, \
+             skill = $event_skill, revision = $event_revision; \
+             COMMIT TRANSACTION;"
+        )
+    };
+}
+
+const COMMIT_PROPOSAL_SQL: &str = timeline_tx!(
+    "CREATE $id SET owner_id = $owner, bot_id = $bot, proposal_id = $proposal_id, \
+     skill = $skill, body = $body, state = $state, score = $score, \
+     passed = $passed, reasons = $reasons, evidence = $evidence, \
+     confidence = $confidence, salience = $salience, created_at = $now, \
+     updated_at = $now;"
+);
+
+const COMMIT_EVALUATION_SQL: &str = timeline_tx!(
+    "LET $updated = UPDATE bot_learning_proposal SET state = $state, score = $score, \
+     passed = $passed, reasons = $reasons, evidence = $evidence, \
+     confidence = $confidence, salience = $salience, updated_at = $now \
+     WHERE owner_id = $owner AND bot_id = $bot AND proposal_id = $proposal_id \
+     RETURN AFTER; \
+     IF array::len($updated) = 0 { THROW 'the proposal is not in this bot partition'; };"
+);
+
+const COMMIT_PROMOTION_SQL: &str = timeline_tx!(
+    "CREATE $id SET owner_id = $owner, bot_id = $bot, revision_id = $revision_id, \
+     skill = $skill, version = $version, body = $body, proposal_id = $revision_proposal, \
+     rolled_back_from = $rolled_back_from, created_at = $now; \
+     UPSERT type::record('bot_learning_active', $key) SET owner_id = $owner, \
+     bot_id = $bot, skill = $skill, version = $version, updated_at = $now; \
+     LET $updated = UPDATE bot_learning_proposal SET state = 'promoted', \
+     updated_at = $now WHERE owner_id = $owner AND bot_id = $bot \
+     AND proposal_id = $revision_proposal RETURN AFTER; \
+     IF array::len($updated) = 0 { THROW 'the promoted proposal is not in this bot partition'; };"
+);
+
+const COMMIT_ROLLBACK_SQL: &str = timeline_tx!(
+    "CREATE $id SET owner_id = $owner, bot_id = $bot, revision_id = $revision_id, \
+     skill = $skill, version = $version, body = $body, proposal_id = $revision_proposal, \
+     rolled_back_from = $rolled_back_from, created_at = $now; \
+     UPSERT type::record('bot_learning_active', $key) SET owner_id = $owner, \
+     bot_id = $bot, skill = $skill, version = $version, updated_at = $now;"
+);
 
 /// The bot learning ledger over the external SurrealDB service.
 #[derive(Clone)]
@@ -246,11 +292,83 @@ impl SurrealBotLearningRepository {
 
     /// Run one transition's statement group, which must start with
     /// `BEGIN TRANSACTION;` and end with `COMMIT TRANSACTION;`.
-    async fn commit(&self, statement: &str, params: Vec<Param>) -> Result<(), String> {
+    async fn commit(&self, statement: &'static str, params: Vec<Param>) -> Result<(), String> {
         self.engine
             .execute_with(statement, params)
             .await
             .map_err(|error| error.to_string())
+    }
+
+    /// Commit a proposal write (`commit_proposal` or `commit_evaluation`) with
+    /// its shared proposal/evaluation parameters and timeline event.
+    async fn commit_proposal_transition(
+        &self,
+        statement: &'static str,
+        proposal: &StoredProposal,
+        event: TimelineEvent,
+        extra: Vec<Param>,
+    ) -> Result<(), String> {
+        let now = Utc::now().to_rfc3339();
+        let evaluation = proposal.proposal.evaluation.as_ref();
+        let mut params = Self::event_params(&event)?;
+        params.extend(extra);
+        params.extend([
+            ("owner", self.owner()),
+            ("proposal_id", value(proposal.proposal.id.clone())),
+            (
+                "state",
+                value(state_name(proposal.proposal.state).to_string()),
+            ),
+            ("score", optional(evaluation.map(|row| row.score))),
+            ("passed", optional(evaluation.map(|row| row.passed))),
+            ("reasons", optional(evaluation.map(|row| row.notes.clone()))),
+            ("evidence", optional(proposal.evidence.clone())),
+            ("confidence", optional(proposal.confidence)),
+            ("salience", optional(proposal.salience)),
+            ("now", value(now)),
+        ]);
+        self.commit(statement, params).await
+    }
+
+    /// Commit a revision write (`commit_promotion` or `commit_rollback`) with
+    /// its shared revision/active-pointer parameters and timeline event.
+    async fn commit_revision_transition(
+        &self,
+        statement: &'static str,
+        revision: &LearningRevision,
+        event: TimelineEvent,
+    ) -> Result<(), String> {
+        let now = Utc::now().to_rfc3339();
+        let version = i64::try_from(revision.version).map_err(|_| {
+            format!(
+                "revision {} does not fit the stored range",
+                revision.version
+            )
+        })?;
+        let rolled_back_from = match revision.rolled_back_from {
+            Some(raw) => Some(
+                i64::try_from(raw)
+                    .map_err(|_| format!("revision {raw} does not fit the stored range"))?,
+            ),
+            None => None,
+        };
+        let mut params = Self::event_params(&event)?;
+        params.extend([
+            ("id", value(Self::record("bot_learning_revision"))),
+            ("owner", self.owner()),
+            ("revision_id", value(revision.id.clone())),
+            ("revision_proposal", value(revision.proposal_id.clone())),
+            ("skill", value(revision.skill.clone())),
+            ("version", value(version)),
+            ("body", value(revision.body.clone())),
+            ("rolled_back_from", optional(rolled_back_from)),
+            (
+                "key",
+                value(self.active_key(&revision.bot_id, &revision.skill)),
+            ),
+            ("now", value(now)),
+        ]);
+        self.commit(statement, params).await
     }
 }
 
@@ -265,39 +383,13 @@ impl BotLearningRepository for SurrealBotLearningRepository {
         proposal: &StoredProposal,
         event: TimelineEvent,
     ) -> Result<(), String> {
-        let id = Self::record("bot_learning_proposal");
-        let now = Utc::now().to_rfc3339();
-        let evaluation = proposal.proposal.evaluation.as_ref();
-        let statement = format!(
-            "BEGIN TRANSACTION; \
-             CREATE $id SET owner_id = $owner, bot_id = $bot, proposal_id = $proposal_id, \
-             skill = $skill, body = $body, state = $state, score = $score, \
-             passed = $passed, reasons = $reasons, evidence = $evidence, \
-             confidence = $confidence, salience = $salience, created_at = $now, \
-             updated_at = $now; \
-             {TIMELINE_WRITE} \
-             COMMIT TRANSACTION;"
-        );
-        let mut params = Self::event_params(&event)?;
-        params.extend([
-            ("id", value(id)),
-            ("owner", self.owner()),
-            ("proposal_id", value(proposal.proposal.id.clone())),
+        let extra = vec![
+            ("id", value(Self::record("bot_learning_proposal"))),
             ("skill", value(proposal.proposal.skill.clone())),
             ("body", value(proposal.proposal.body.clone())),
-            (
-                "state",
-                value(state_name(proposal.proposal.state).to_string()),
-            ),
-            ("score", optional(evaluation.map(|row| row.score))),
-            ("passed", optional(evaluation.map(|row| row.passed))),
-            ("reasons", optional(evaluation.map(|row| row.notes.clone()))),
-            ("evidence", optional(proposal.evidence.clone())),
-            ("confidence", optional(proposal.confidence)),
-            ("salience", optional(proposal.salience)),
-            ("now", value(now)),
-        ]);
-        self.commit(&statement, params).await
+        ];
+        self.commit_proposal_transition(COMMIT_PROPOSAL_SQL, proposal, event, extra)
+            .await
     }
 
     async fn commit_evaluation(
@@ -305,36 +397,8 @@ impl BotLearningRepository for SurrealBotLearningRepository {
         proposal: &StoredProposal,
         event: TimelineEvent,
     ) -> Result<(), String> {
-        let now = Utc::now().to_rfc3339();
-        let evaluation = proposal.proposal.evaluation.as_ref();
-        let statement = format!(
-            "BEGIN TRANSACTION; \
-             LET $updated = UPDATE bot_learning_proposal SET state = $state, score = $score, \
-             passed = $passed, reasons = $reasons, evidence = $evidence, \
-             confidence = $confidence, salience = $salience, updated_at = $now \
-             WHERE owner_id = $owner AND bot_id = $bot AND proposal_id = $proposal_id \
-             RETURN AFTER; \
-             IF array::len($updated) = 0 {{ THROW 'the proposal is not in this bot partition'; }}; \
-             {TIMELINE_WRITE} \
-             COMMIT TRANSACTION;"
-        );
-        let mut params = Self::event_params(&event)?;
-        params.extend([
-            ("owner", self.owner()),
-            ("proposal_id", value(proposal.proposal.id.clone())),
-            (
-                "state",
-                value(state_name(proposal.proposal.state).to_string()),
-            ),
-            ("score", optional(evaluation.map(|row| row.score))),
-            ("passed", optional(evaluation.map(|row| row.passed))),
-            ("reasons", optional(evaluation.map(|row| row.notes.clone()))),
-            ("evidence", optional(proposal.evidence.clone())),
-            ("confidence", optional(proposal.confidence)),
-            ("salience", optional(proposal.salience)),
-            ("now", value(now)),
-        ]);
-        self.commit(&statement, params).await
+        self.commit_proposal_transition(COMMIT_EVALUATION_SQL, proposal, event, Vec::new())
+            .await
     }
 
     async fn commit_promotion(
@@ -342,51 +406,8 @@ impl BotLearningRepository for SurrealBotLearningRepository {
         revision: &LearningRevision,
         event: TimelineEvent,
     ) -> Result<(), String> {
-        let now = Utc::now().to_rfc3339();
-        let version = i64::try_from(revision.version).map_err(|_| {
-            format!(
-                "revision {} does not fit the stored range",
-                revision.version
-            )
-        })?;
-        let rolled_back_from = match revision.rolled_back_from {
-            Some(raw) => Some(
-                i64::try_from(raw)
-                    .map_err(|_| format!("revision {raw} does not fit the stored range"))?,
-            ),
-            None => None,
-        };
-        let statement = format!(
-            "BEGIN TRANSACTION; \
-             CREATE $id SET owner_id = $owner, bot_id = $bot, revision_id = $revision_id, \
-             skill = $skill, version = $version, body = $body, proposal_id = $revision_proposal, \
-             rolled_back_from = $rolled_back_from, created_at = $now; \
-             UPSERT type::record('bot_learning_active', $key) SET owner_id = $owner, \
-             bot_id = $bot, skill = $skill, version = $version, updated_at = $now; \
-             LET $updated = UPDATE bot_learning_proposal SET state = 'promoted', \
-             updated_at = $now WHERE owner_id = $owner AND bot_id = $bot \
-             AND proposal_id = $revision_proposal RETURN AFTER; \
-             IF array::len($updated) = 0 {{ THROW 'the promoted proposal is not in this bot partition'; }}; \
-             {TIMELINE_WRITE} \
-             COMMIT TRANSACTION;"
-        );
-        let mut params = Self::event_params(&event)?;
-        params.extend([
-            ("id", value(Self::record("bot_learning_revision"))),
-            ("owner", self.owner()),
-            ("revision_id", value(revision.id.clone())),
-            ("revision_proposal", value(revision.proposal_id.clone())),
-            ("skill", value(revision.skill.clone())),
-            ("version", value(version)),
-            ("body", value(revision.body.clone())),
-            ("rolled_back_from", optional(rolled_back_from)),
-            (
-                "key",
-                value(self.active_key(&revision.bot_id, &revision.skill)),
-            ),
-            ("now", value(now)),
-        ]);
-        self.commit(&statement, params).await
+        self.commit_revision_transition(COMMIT_PROMOTION_SQL, revision, event)
+            .await
     }
 
     async fn commit_rollback(
@@ -394,47 +415,8 @@ impl BotLearningRepository for SurrealBotLearningRepository {
         revision: &LearningRevision,
         event: TimelineEvent,
     ) -> Result<(), String> {
-        let now = Utc::now().to_rfc3339();
-        let version = i64::try_from(revision.version).map_err(|_| {
-            format!(
-                "revision {} does not fit the stored range",
-                revision.version
-            )
-        })?;
-        let rolled_back_from = match revision.rolled_back_from {
-            Some(raw) => Some(
-                i64::try_from(raw)
-                    .map_err(|_| format!("revision {raw} does not fit the stored range"))?,
-            ),
-            None => None,
-        };
-        let statement = format!(
-            "BEGIN TRANSACTION; \
-             CREATE $id SET owner_id = $owner, bot_id = $bot, revision_id = $revision_id, \
-             skill = $skill, version = $version, body = $body, proposal_id = $revision_proposal, \
-             rolled_back_from = $rolled_back_from, created_at = $now; \
-             UPSERT type::record('bot_learning_active', $key) SET owner_id = $owner, \
-             bot_id = $bot, skill = $skill, version = $version, updated_at = $now; \
-             {TIMELINE_WRITE} \
-             COMMIT TRANSACTION;"
-        );
-        let mut params = Self::event_params(&event)?;
-        params.extend([
-            ("id", value(Self::record("bot_learning_revision"))),
-            ("owner", self.owner()),
-            ("revision_id", value(revision.id.clone())),
-            ("revision_proposal", value(revision.proposal_id.clone())),
-            ("skill", value(revision.skill.clone())),
-            ("version", value(version)),
-            ("body", value(revision.body.clone())),
-            ("rolled_back_from", optional(rolled_back_from)),
-            (
-                "key",
-                value(self.active_key(&revision.bot_id, &revision.skill)),
-            ),
-            ("now", value(now)),
-        ]);
-        self.commit(&statement, params).await
+        self.commit_revision_transition(COMMIT_ROLLBACK_SQL, revision, event)
+            .await
     }
 
     async fn list_proposals(&self, bot_id: &str) -> Result<Vec<StoredProposal>, String> {

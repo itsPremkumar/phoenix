@@ -159,29 +159,143 @@ async fn require_bot(service: &BotService, id_or_name: &str) -> Result<BotProfil
     resolved_bot(service.get_bot(id_or_name).await, id_or_name)
 }
 
+async fn resolve_bot_caller(
+    state: &ApiState,
+    principal: &Principal,
+    id: &str,
+) -> Result<(Caller, BotProfile), Response> {
+    let caller = Caller::resolve(state, principal);
+    let bot = require_bot(&caller.service, id)
+        .await
+        .map_err(BotRouteError::into_response)?;
+    Ok((caller, bot))
+}
+
+async fn with_bot<F, Fut>(state: &ApiState, principal: &Principal, id: &str, action: F) -> Response
+where
+    F: FnOnce(Caller, BotProfile) -> Fut,
+    Fut: std::future::Future<Output = Response>,
+{
+    match resolve_bot_caller(state, principal, id).await {
+        Ok((caller, bot)) => action(caller, bot).await,
+        Err(response) => response,
+    }
+}
+
+async fn pause_or_archive_bot(
+    state: &ApiState,
+    principal: &Principal,
+    id: &str,
+    request: PauseRequest,
+    archive: bool,
+) -> Response {
+    let (default_reason, empty_error, verb) = if archive {
+        (
+            "archived by the operator",
+            "archiving a bot requires a reason",
+            "archive",
+        )
+    } else {
+        (
+            "paused by the operator",
+            "pausing a bot requires a reason",
+            "pause",
+        )
+    };
+    let reason = match resolve_non_empty_reason(request.reason, default_reason, empty_error) {
+        Ok(reason) => reason,
+        Err(response) => return response,
+    };
+    with_bot(state, principal, id, |caller, bot| async move {
+        let result = if archive {
+            caller
+                .service
+                .archive_bot(&bot.id, &reason, &caller.owner)
+                .await
+        } else {
+            caller
+                .service
+                .pause_bot(&bot.id, &reason, &caller.owner)
+                .await
+        };
+        bot_mutation_response(result, &format!("failed to {verb} bot '{}'", bot.name))
+    })
+    .await
+}
+
+fn bot_mutation_response(result: Result<BotProfile, String>, failure_prefix: &str) -> Response {
+    match result {
+        Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
+        Err(err) => BotRouteError::Internal(format!("{failure_prefix}: {err}")).into_response(),
+    }
+}
+
+fn resolve_non_empty_reason(
+    reason: Option<String>,
+    default_reason: &str,
+    empty_error: &str,
+) -> Result<String, Response> {
+    let reason = reason.unwrap_or_else(|| default_reason.to_string());
+    if reason.trim().is_empty() {
+        return Err(BotRouteError::BadRequest(empty_error.to_string()).into_response());
+    }
+    Ok(reason)
+}
+
+fn service_json_response<T: serde::Serialize>(result: Result<T, String>) -> Response {
+    match result {
+        Ok(value) => Json(json!(value)).into_response(),
+        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
+    }
+}
+
+fn bot_list_response<T: serde::Serialize>(field: &str, result: Result<Vec<T>, String>) -> Response {
+    match result {
+        Ok(items) => {
+            let count = items.len();
+            let serialized = json!(items);
+            let mut body = serde_json::Map::with_capacity(3);
+            body.insert(field.to_string(), serialized.clone());
+            body.insert("data".to_string(), serialized);
+            body.insert("count".to_string(), json!(count));
+            Json(serde_json::Value::Object(body)).into_response()
+        }
+        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
+    }
+}
+
+fn parse_json_body<T>(
+    payload: Result<Json<T>, JsonRejection>,
+    error_message: &str,
+) -> Result<T, Response> {
+    match payload {
+        Ok(Json(body)) => Ok(body),
+        Err(_) => Err(error_response(StatusCode::BAD_REQUEST, error_message)),
+    }
+}
+
+fn section_response<T: Into<SectionView>>(result: Result<T, String>) -> Response {
+    match result {
+        Ok(row) => Json(row.into()).into_response(),
+        Err(error) => roster_error_response(&error),
+    }
+}
+
 pub(crate) async fn list_bots(
     State(state): State<ApiState>,
     principal: Principal,
     Query(query): Query<ListBotsQuery>,
 ) -> Response {
     let caller = Caller::resolve(&state, &principal);
-    match caller
+    let result = caller
         .service
         .list_bots(
             query.status.as_deref(),
             query.department.as_deref(),
             query.limit.unwrap_or(200),
         )
-        .await
-    {
-        Ok(bots) => Json(json!({
-            "bots": bots,
-            "data": bots,
-            "count": bots.len(),
-        }))
-        .into_response(),
-        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
-    }
+        .await;
+    bot_list_response("bots", result)
 }
 
 pub(crate) async fn create_bot(
@@ -208,12 +322,10 @@ pub(crate) async fn create_bot(
         Ok(None) => {}
         Err(error) => return BotRouteError::Internal(error).into_response(),
     }
-    match caller.service.create_bot(request).await {
-        Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => {
-            BotRouteError::Internal(format!("failed to create the bot: {err}")).into_response()
-        }
-    }
+    bot_mutation_response(
+        caller.service.create_bot(request).await,
+        "failed to create the bot",
+    )
 }
 
 pub(crate) async fn get_bot(
@@ -264,23 +376,20 @@ pub(crate) async fn patch_bot(
     Path(id): Path<String>,
     Json(patch): Json<BotPatch>,
 ) -> Response {
-    let caller = Caller::resolve(&state, &principal);
-    let bot = match require_bot(&caller.service, &id).await {
-        Ok(bot) => bot,
-        Err(error) => return error.into_response(),
+    let (caller, bot) = match resolve_bot_caller(&state, &principal, &id).await {
+        Ok(resolved) => resolved,
+        Err(response) => return response,
     };
     if let Err(error) = validate_bot_patch(&patch) {
         return BotRouteError::BadRequest(error).into_response();
     }
-    match caller
-        .service
-        .patch_bot(&bot.id, patch, &caller.owner)
-        .await
-    {
-        Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => BotRouteError::Internal(format!("failed to update bot '{}': {err}", bot.name))
-            .into_response(),
-    }
+    bot_mutation_response(
+        caller
+            .service
+            .patch_bot(&bot.id, patch, &caller.owner)
+            .await,
+        &format!("failed to update bot '{}'", bot.name),
+    )
 }
 
 pub(crate) async fn transition_bot(
@@ -289,33 +398,28 @@ pub(crate) async fn transition_bot(
     Path(id): Path<String>,
     Json(request): Json<TransitionRequest>,
 ) -> Response {
-    let caller = Caller::resolve(&state, &principal);
     let Some(target) = BotState::parse(request.target_state.trim()) else {
         return BotRouteError::BadRequest(
             "the target state must be active, sleeping, suspended or archived".to_string(),
         )
         .into_response();
     };
-    let bot = match require_bot(&caller.service, &id).await {
-        Ok(bot) => bot,
-        Err(error) => return error.into_response(),
+    let (caller, bot) = match resolve_bot_caller(&state, &principal, &id).await {
+        Ok(resolved) => resolved,
+        Err(response) => return response,
     };
     // Refuse an unreachable target before the store is asked, so the answer
     // names the reason instead of a 200 that keeps the old state.
     if let Err(reason) = transition_plan(bot.state, bot.paused, target) {
         return BotRouteError::BadRequest(reason).into_response();
     }
-    match caller
-        .service
-        .transition_bot(&bot.id, target, request.reason.as_deref(), &caller.owner)
-        .await
-    {
-        Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => {
-            BotRouteError::Internal(format!("failed to transition bot '{}': {err}", bot.name))
-                .into_response()
-        }
-    }
+    bot_mutation_response(
+        caller
+            .service
+            .transition_bot(&bot.id, target, request.reason.as_deref(), &caller.owner)
+            .await,
+        &format!("failed to transition bot '{}'", bot.name),
+    )
 }
 
 pub(crate) async fn pause_bot(
@@ -324,27 +428,7 @@ pub(crate) async fn pause_bot(
     Path(id): Path<String>,
     Json(request): Json<PauseRequest>,
 ) -> Response {
-    let caller = Caller::resolve(&state, &principal);
-    let reason = request
-        .reason
-        .unwrap_or_else(|| "paused by the operator".to_string());
-    if reason.trim().is_empty() {
-        return BotRouteError::BadRequest("pausing a bot requires a reason".to_string())
-            .into_response();
-    }
-    let bot = match require_bot(&caller.service, &id).await {
-        Ok(bot) => bot,
-        Err(error) => return error.into_response(),
-    };
-    match caller
-        .service
-        .pause_bot(&bot.id, &reason, &caller.owner)
-        .await
-    {
-        Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => BotRouteError::Internal(format!("failed to pause bot '{}': {err}", bot.name))
-            .into_response(),
-    }
+    pause_or_archive_bot(&state, &principal, &id, request, false).await
 }
 
 pub(crate) async fn resume_bot(
@@ -352,16 +436,13 @@ pub(crate) async fn resume_bot(
     principal: Principal,
     Path(id): Path<String>,
 ) -> Response {
-    let caller = Caller::resolve(&state, &principal);
-    let bot = match require_bot(&caller.service, &id).await {
-        Ok(bot) => bot,
-        Err(error) => return error.into_response(),
-    };
-    match caller.service.resume_bot(&bot.id, &caller.owner).await {
-        Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => BotRouteError::Internal(format!("failed to resume bot '{}': {err}", bot.name))
-            .into_response(),
-    }
+    with_bot(&state, &principal, &id, |caller, bot| async move {
+        bot_mutation_response(
+            caller.service.resume_bot(&bot.id, &caller.owner).await,
+            &format!("failed to resume bot '{}'", bot.name),
+        )
+    })
+    .await
 }
 
 pub(crate) async fn archive_bot(
@@ -370,27 +451,7 @@ pub(crate) async fn archive_bot(
     Path(id): Path<String>,
     Json(request): Json<PauseRequest>,
 ) -> Response {
-    let caller = Caller::resolve(&state, &principal);
-    let reason = request
-        .reason
-        .unwrap_or_else(|| "archived by the operator".to_string());
-    if reason.trim().is_empty() {
-        return BotRouteError::BadRequest("archiving a bot requires a reason".to_string())
-            .into_response();
-    }
-    let bot = match require_bot(&caller.service, &id).await {
-        Ok(bot) => bot,
-        Err(error) => return error.into_response(),
-    };
-    match caller
-        .service
-        .archive_bot(&bot.id, &reason, &caller.owner)
-        .await
-    {
-        Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => BotRouteError::Internal(format!("failed to archive bot '{}': {err}", bot.name))
-            .into_response(),
-    }
+    pause_or_archive_bot(&state, &principal, &id, request, true).await
 }
 
 pub(crate) async fn delete_bot(
@@ -398,17 +459,21 @@ pub(crate) async fn delete_bot(
     principal: Principal,
     Path(id): Path<String>,
 ) -> Response {
-    let caller = Caller::resolve(&state, &principal);
-    let bot = match require_bot(&caller.service, &id).await {
-        Ok(bot) => bot,
-        Err(error) => return error.into_response(),
-    };
-    match caller.service.delete_bot(&bot.id, &caller.owner).await {
-        Ok(true) => Json(json!({ "deleted": true, "id": bot.id })).into_response(),
-        Ok(false) => BotRouteError::NotFound(format!("there is no such bot: {id}")).into_response(),
-        Err(err) => BotRouteError::Internal(format!("failed to delete bot '{}': {err}", bot.name))
-            .into_response(),
-    }
+    let not_found_id = id.clone();
+    with_bot(&state, &principal, &id, |caller, bot| async move {
+        match caller.service.delete_bot(&bot.id, &caller.owner).await {
+            Ok(true) => Json(json!({ "deleted": true, "id": bot.id })).into_response(),
+            Ok(false) => {
+                BotRouteError::NotFound(format!("there is no such bot: {not_found_id}"))
+                    .into_response()
+            }
+            Err(err) => {
+                BotRouteError::Internal(format!("failed to delete bot '{}': {err}", bot.name))
+                    .into_response()
+            }
+        }
+    })
+    .await
 }
 
 pub(crate) async fn heartbeat_bot(
@@ -417,27 +482,20 @@ pub(crate) async fn heartbeat_bot(
     Path(id): Path<String>,
     Json(request): Json<BotHeartbeatRequest>,
 ) -> Response {
-    let caller = Caller::resolve(&state, &principal);
-    let bot = match require_bot(&caller.service, &id).await {
-        Ok(bot) => bot,
-        Err(error) => return error.into_response(),
-    };
-    match caller
-        .service
-        .heartbeat_bot(
-            &bot.id,
-            request.task_id.as_deref(),
-            request.details.as_deref(),
+    with_bot(&state, &principal, &id, |caller, bot| async move {
+        bot_mutation_response(
+            caller
+                .service
+                .heartbeat_bot(
+                    &bot.id,
+                    request.task_id.as_deref(),
+                    request.details.as_deref(),
+                )
+                .await,
+            &format!("failed to record heartbeat for bot '{}'", bot.name),
         )
-        .await
-    {
-        Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
-        Err(err) => BotRouteError::Internal(format!(
-            "failed to record heartbeat for bot '{}': {err}",
-            bot.name
-        ))
-        .into_response(),
-    }
+    })
+    .await
 }
 
 pub(crate) async fn get_events(
@@ -446,24 +504,16 @@ pub(crate) async fn get_events(
     Path(id): Path<String>,
     Query(query): Query<BotLimitQuery>,
 ) -> Response {
-    let caller = Caller::resolve(&state, &principal);
-    let bot = match require_bot(&caller.service, &id).await {
-        Ok(bot) => bot,
-        Err(error) => return error.into_response(),
-    };
-    match caller
-        .service
-        .list_events(&bot.id, query.limit.unwrap_or(100))
-        .await
-    {
-        Ok(events) => Json(json!({
-            "events": events,
-            "data": events,
-            "count": events.len(),
-        }))
-        .into_response(),
-        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
-    }
+    with_bot(&state, &principal, &id, |caller, bot| async move {
+        bot_list_response(
+            "events",
+            caller
+                .service
+                .list_events(&bot.id, query.limit.unwrap_or(100))
+                .await,
+        )
+    })
+    .await
 }
 
 pub(crate) async fn get_soul_revisions(
@@ -472,24 +522,16 @@ pub(crate) async fn get_soul_revisions(
     Path(id): Path<String>,
     Query(query): Query<BotLimitQuery>,
 ) -> Response {
-    let caller = Caller::resolve(&state, &principal);
-    let bot = match require_bot(&caller.service, &id).await {
-        Ok(bot) => bot,
-        Err(error) => return error.into_response(),
-    };
-    match caller
-        .service
-        .list_soul_revisions(&bot.id, query.limit.unwrap_or(50))
-        .await
-    {
-        Ok(revisions) => Json(json!({
-            "revisions": revisions,
-            "data": revisions,
-            "count": revisions.len(),
-        }))
-        .into_response(),
-        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
-    }
+    with_bot(&state, &principal, &id, |caller, bot| async move {
+        bot_list_response(
+            "revisions",
+            caller
+                .service
+                .list_soul_revisions(&bot.id, query.limit.unwrap_or(50))
+                .await,
+        )
+    })
+    .await
 }
 
 pub(crate) async fn get_routines(
@@ -497,20 +539,10 @@ pub(crate) async fn get_routines(
     principal: Principal,
     Path(id): Path<String>,
 ) -> Response {
-    let caller = Caller::resolve(&state, &principal);
-    let bot = match require_bot(&caller.service, &id).await {
-        Ok(bot) => bot,
-        Err(error) => return error.into_response(),
-    };
-    match caller.service.list_routines(&bot.id).await {
-        Ok(routines) => Json(json!({
-            "routines": routines,
-            "data": routines,
-            "count": routines.len(),
-        }))
-        .into_response(),
-        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
-    }
+    with_bot(&state, &principal, &id, |caller, bot| async move {
+        bot_list_response("routines", caller.service.list_routines(&bot.id).await)
+    })
+    .await
 }
 
 pub(crate) async fn get_model_config(
@@ -518,19 +550,17 @@ pub(crate) async fn get_model_config(
     principal: Principal,
     Path(id): Path<String>,
 ) -> Response {
-    let caller = Caller::resolve(&state, &principal);
-    let bot = match require_bot(&caller.service, &id).await {
-        Ok(bot) => bot,
-        Err(error) => return error.into_response(),
-    };
-    match caller.service.get_model_config(&bot.id).await {
-        Ok(config) => Json(json!({
-            "bot_name": bot.name,
-            "config": config,
-        }))
-        .into_response(),
-        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
-    }
+    with_bot(&state, &principal, &id, |caller, bot| async move {
+        match caller.service.get_model_config(&bot.id).await {
+            Ok(config) => Json(json!({
+                "bot_name": bot.name,
+                "config": config,
+            }))
+            .into_response(),
+            Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
+        }
+    })
+    .await
 }
 
 pub(crate) async fn get_state(
@@ -538,26 +568,24 @@ pub(crate) async fn get_state(
     principal: Principal,
     Path(id): Path<String>,
 ) -> Response {
-    let caller = Caller::resolve(&state, &principal);
-    let bot = match require_bot(&caller.service, &id).await {
-        Ok(bot) => bot,
-        Err(error) => return error.into_response(),
-    };
-    Json(json!({
-        "bot_id": bot.id,
-        "name": bot.name,
-        "state": bot.state,
-        "paused": bot.paused,
-        "paused_reason": bot.paused_reason,
-        "role": bot.role,
-        "department": bot.department,
-        "model": bot.model,
-        "max_concurrency": bot.max_concurrency,
-        "dispatchable": bot.dispatchable,
-        "alive": bot.alive,
-        "memory_scope": bot.memory_scope(),
-    }))
-    .into_response()
+    with_bot(&state, &principal, &id, |_caller, bot| async move {
+        Json(json!({
+            "bot_id": bot.id,
+            "name": bot.name,
+            "state": bot.state,
+            "paused": bot.paused,
+            "paused_reason": bot.paused_reason,
+            "role": bot.role,
+            "department": bot.department,
+            "model": bot.model,
+            "max_concurrency": bot.max_concurrency,
+            "dispatchable": bot.dispatchable,
+            "alive": bot.alive,
+            "memory_scope": bot.memory_scope(),
+        }))
+        .into_response()
+    })
+    .await
 }
 
 pub(crate) async fn get_capabilities(
@@ -565,15 +593,10 @@ pub(crate) async fn get_capabilities(
     principal: Principal,
     Path(id): Path<String>,
 ) -> Response {
-    let caller = Caller::resolve(&state, &principal);
-    let bot = match require_bot(&caller.service, &id).await {
-        Ok(bot) => bot,
-        Err(error) => return error.into_response(),
-    };
-    match caller.service.get_capabilities(&bot.id).await {
-        Ok(caps) => Json(json!(caps)).into_response(),
-        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
-    }
+    with_bot(&state, &principal, &id, |caller, bot| async move {
+        service_json_response(caller.service.get_capabilities(&bot.id).await)
+    })
+    .await
 }
 
 pub(crate) async fn get_performance(
@@ -581,15 +604,10 @@ pub(crate) async fn get_performance(
     principal: Principal,
     Path(id): Path<String>,
 ) -> Response {
-    let caller = Caller::resolve(&state, &principal);
-    let bot = match require_bot(&caller.service, &id).await {
-        Ok(bot) => bot,
-        Err(error) => return error.into_response(),
-    };
-    match caller.service.get_performance(&bot.id).await {
-        Ok(perf) => Json(json!(perf)).into_response(),
-        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
-    }
+    with_bot(&state, &principal, &id, |caller, bot| async move {
+        service_json_response(caller.service.get_performance(&bot.id).await)
+    })
+    .await
 }
 
 pub(crate) async fn get_health_overview(
@@ -597,10 +615,7 @@ pub(crate) async fn get_health_overview(
     principal: Principal,
 ) -> Response {
     let caller = Caller::resolve(&state, &principal);
-    match caller.service.get_health_overview().await {
-        Ok(overview) => Json(json!(overview)).into_response(),
-        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
-    }
+    service_json_response(caller.service.get_health_overview().await)
 }
 
 pub(crate) async fn get_kill_switch(
@@ -608,10 +623,7 @@ pub(crate) async fn get_kill_switch(
     principal: Principal,
 ) -> Response {
     let caller = Caller::resolve(&state, &principal);
-    match caller.service.get_kill_switch().await {
-        Ok(switch_state) => Json(json!(switch_state)).into_response(),
-        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
-    }
+    service_json_response(caller.service.get_kill_switch().await)
 }
 
 pub(crate) async fn set_kill_switch(
@@ -620,14 +632,12 @@ pub(crate) async fn set_kill_switch(
     Json(request): Json<BotKillSwitchRequest>,
 ) -> Response {
     let caller = Caller::resolve(&state, &principal);
-    match caller
-        .service
-        .set_kill_switch(request.active, request.reason.as_deref(), &caller.owner)
-        .await
-    {
-        Ok(switch_state) => Json(json!(switch_state)).into_response(),
-        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
-    }
+    service_json_response(
+        caller
+            .service
+            .set_kill_switch(request.active, request.reason.as_deref(), &caller.owner)
+            .await,
+    )
 }
 
 pub(crate) async fn get_inbox(
@@ -636,10 +646,9 @@ pub(crate) async fn get_inbox(
     Path(id): Path<String>,
     Query(query): Query<BotInboxQuery>,
 ) -> Response {
-    let caller = Caller::resolve(&state, &principal);
-    let bot = match require_bot(&caller.service, &id).await {
-        Ok(bot) => bot,
-        Err(error) => return error.into_response(),
+    let (caller, bot) = match resolve_bot_caller(&state, &principal, &id).await {
+        Ok(resolved) => resolved,
+        Err(response) => return response,
     };
     match caller
         .service
@@ -732,16 +741,14 @@ pub(crate) async fn put_bot_setting(
     payload: Result<Json<PutBotSettingRequest>, JsonRejection>,
 ) -> Response {
     let caller = Caller::resolve(&state, &principal);
-    let Json(request) = match payload {
-        Ok(payload) => payload,
-        // The rejection's own text can echo the submitted value, so the answer
-        // states the expected shape without repeating anything the body held.
-        Err(_) => {
-            return error_response(
-                StatusCode::BAD_REQUEST,
-                "the settings body must be a JSON object with a `value` field and an optional integer `expected_version`",
-            );
-        }
+    // The rejection's own text can echo the submitted value, so the answer
+    // states the expected shape without repeating anything the body held.
+    let request = match parse_json_body(
+        payload,
+        "the settings body must be a JSON object with a `value` field and an optional integer `expected_version`",
+    ) {
+        Ok(request) => request,
+        Err(response) => return response,
     };
     match caller
         .service
@@ -854,14 +861,12 @@ pub(crate) async fn create_bot_section(
     payload: Result<Json<CreateBotSectionRequest>, JsonRejection>,
 ) -> Response {
     let caller = Caller::resolve(&state, &principal);
-    let Json(request) = match payload {
-        Ok(payload) => payload,
-        Err(_) => {
-            return error_response(
-                StatusCode::BAD_REQUEST,
-                "the section body must be a JSON object with a `name` field",
-            );
-        }
+    let request = match parse_json_body(
+        payload,
+        "the section body must be a JSON object with a `name` field",
+    ) {
+        Ok(request) => request,
+        Err(response) => return response,
     };
     if request.name.trim().is_empty() {
         return error_response(
@@ -869,10 +874,7 @@ pub(crate) async fn create_bot_section(
             "the section name must not be blank",
         );
     }
-    match caller.service.create_section(&request.name).await {
-        Ok(row) => Json(SectionView::from(row)).into_response(),
-        Err(error) => roster_error_response(&error),
-    }
+    section_response(caller.service.create_section(&request.name).await)
 }
 
 #[derive(Deserialize)]
@@ -889,14 +891,12 @@ pub(crate) async fn update_bot_section(
     payload: Result<Json<UpdateBotSectionRequest>, JsonRejection>,
 ) -> Response {
     let caller = Caller::resolve(&state, &principal);
-    let Json(request) = match payload {
-        Ok(payload) => payload,
-        Err(_) => {
-            return error_response(
-                StatusCode::BAD_REQUEST,
-                "the section body must be a JSON object with an optional `name` and `sort_order`",
-            );
-        }
+    let request = match parse_json_body(
+        payload,
+        "the section body must be a JSON object with an optional `name` and `sort_order`",
+    ) {
+        Ok(request) => request,
+        Err(response) => return response,
     };
     if request
         .name
@@ -908,14 +908,12 @@ pub(crate) async fn update_bot_section(
             "the section name must not be blank",
         );
     }
-    match caller
-        .service
-        .update_section(&id, request.name.as_deref(), request.sort_order)
-        .await
-    {
-        Ok(row) => Json(SectionView::from(row)).into_response(),
-        Err(error) => roster_error_response(&error),
-    }
+    section_response(
+        caller
+            .service
+            .update_section(&id, request.name.as_deref(), request.sort_order)
+            .await,
+    )
 }
 
 pub(crate) async fn delete_bot_section(
@@ -1225,10 +1223,13 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn an_unknown_bot_is_404_on_every_id_route() {
-        let state = RouteRepository::default().state();
-        let id = "ghost".to_string();
+    async fn assert_all_id_routes_status(
+        state: ApiState,
+        id: &str,
+        pause_reason: Option<String>,
+        expected: StatusCode,
+    ) {
+        let id = id.to_string();
 
         let patch = patch_bot(
             State(state.clone()),
@@ -1237,7 +1238,7 @@ mod tests {
             Json(BotPatch::default()),
         )
         .await;
-        assert_eq!(patch.status(), StatusCode::NOT_FOUND, "patch");
+        assert_eq!(patch.status(), expected, "patch");
 
         let transition = transition_bot(
             State(state.clone()),
@@ -1249,21 +1250,21 @@ mod tests {
             }),
         )
         .await;
-        assert_eq!(transition.status(), StatusCode::NOT_FOUND, "transition");
+        assert_eq!(transition.status(), expected, "transition");
 
         let pause = pause_bot(
             State(state.clone()),
             caller(),
             Path(id.clone()),
             Json(PauseRequest {
-                reason: Some("maintenance".to_string()),
+                reason: pause_reason,
             }),
         )
         .await;
-        assert_eq!(pause.status(), StatusCode::NOT_FOUND, "pause");
+        assert_eq!(pause.status(), expected, "pause");
 
         let resume = resume_bot(State(state.clone()), caller(), Path(id.clone())).await;
-        assert_eq!(resume.status(), StatusCode::NOT_FOUND, "resume");
+        assert_eq!(resume.status(), expected, "resume");
 
         let archive = archive_bot(
             State(state.clone()),
@@ -1272,7 +1273,7 @@ mod tests {
             Json(PauseRequest { reason: None }),
         )
         .await;
-        assert_eq!(archive.status(), StatusCode::NOT_FOUND, "archive");
+        assert_eq!(archive.status(), expected, "archive");
 
         let heartbeat = heartbeat_bot(
             State(state.clone()),
@@ -1284,10 +1285,22 @@ mod tests {
             }),
         )
         .await;
-        assert_eq!(heartbeat.status(), StatusCode::NOT_FOUND, "heartbeat");
+        assert_eq!(heartbeat.status(), expected, "heartbeat");
 
         let delete = delete_bot(State(state), caller(), Path(id)).await;
-        assert_eq!(delete.status(), StatusCode::NOT_FOUND, "delete");
+        assert_eq!(delete.status(), expected, "delete");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_bot_is_404_on_every_id_route() {
+        let state = RouteRepository::default().state();
+        assert_all_id_routes_status(
+            state,
+            "ghost",
+            Some("maintenance".to_string()),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
     }
 
     #[tokio::test]
@@ -1297,76 +1310,13 @@ mod tests {
             ..Default::default()
         };
         let state = repository.state();
-        let id = "ops".to_string();
-
-        let patch = patch_bot(
-            State(state.clone()),
-            caller(),
-            Path(id.clone()),
-            Json(BotPatch::default()),
-        )
-        .await;
-        assert_eq!(patch.status(), StatusCode::INTERNAL_SERVER_ERROR, "patch");
-
-        let transition = transition_bot(
-            State(state.clone()),
-            caller(),
-            Path(id.clone()),
-            Json(TransitionRequest {
-                target_state: "archived".to_string(),
-                reason: None,
-            }),
-        )
-        .await;
-        assert_eq!(
-            transition.status(),
+        assert_all_id_routes_status(
+            state.clone(),
+            "ops",
+            None,
             StatusCode::INTERNAL_SERVER_ERROR,
-            "transition"
-        );
-
-        let pause = pause_bot(
-            State(state.clone()),
-            caller(),
-            Path(id.clone()),
-            Json(PauseRequest { reason: None }),
         )
         .await;
-        assert_eq!(pause.status(), StatusCode::INTERNAL_SERVER_ERROR, "pause");
-
-        let resume = resume_bot(State(state.clone()), caller(), Path(id.clone())).await;
-        assert_eq!(resume.status(), StatusCode::INTERNAL_SERVER_ERROR, "resume");
-
-        let archive = archive_bot(
-            State(state.clone()),
-            caller(),
-            Path(id.clone()),
-            Json(PauseRequest { reason: None }),
-        )
-        .await;
-        assert_eq!(
-            archive.status(),
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "archive"
-        );
-
-        let heartbeat = heartbeat_bot(
-            State(state.clone()),
-            caller(),
-            Path(id.clone()),
-            Json(BotHeartbeatRequest {
-                task_id: None,
-                details: None,
-            }),
-        )
-        .await;
-        assert_eq!(
-            heartbeat.status(),
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "heartbeat"
-        );
-
-        let delete = delete_bot(State(state.clone()), caller(), Path(id)).await;
-        assert_eq!(delete.status(), StatusCode::INTERNAL_SERVER_ERROR, "delete");
 
         let create = create_bot(
             State(state),
