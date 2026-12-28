@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef } from "react";
-import { Search, X, Folder, MessageSquare, Plus, Settings, ArrowRight, Code2 } from "lucide-react";
+import { useState, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { Search, X, Folder, MessageSquare, Plus, Settings, ArrowRight, Code2, type LucideIcon } from "lucide-react";
 import type { BotProfile } from "@/types/bots";
 import { botDisplayName } from "@/types/bots";
 import type { Project } from "@/lib/projects";
@@ -23,6 +23,61 @@ function firstLabel(...labels: Array<string | null | undefined>): string {
     if (trimmed) return trimmed;
   }
   return "";
+}
+
+function QuickAction({
+  label,
+  icon: Icon,
+  onSelect,
+}: {
+  label: string;
+  icon: LucideIcon;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-label={label}
+      className="flex items-center gap-2 px-3 py-2 rounded-xl bg-muted/40 hover:bg-primary/10 hover:text-primary text-xs font-medium text-left transition-colors"
+    >
+      <Icon className="size-3.5 text-primary" aria-hidden="true" />
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function ResultSection({
+  title,
+  count,
+  subtitle,
+  hiddenCount,
+  hiddenNoun,
+  children,
+}: {
+  title: string;
+  count: number;
+  subtitle?: string;
+  hiddenCount: number;
+  hiddenNoun: string;
+  children: ReactNode;
+}) {
+  return (
+    <div>
+      <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+        <span>
+          {title} ({count})
+        </span>
+        {subtitle && <span className="text-[9px] font-normal lowercase">{subtitle}</span>}
+      </p>
+      <div className="space-y-1">{children}</div>
+      {hiddenCount > 0 && (
+        <p className="px-2 pt-1.5 text-[11px] text-muted-foreground">
+          +{hiddenCount} more {hiddenNoun} — type to search all
+        </p>
+      )}
+    </div>
+  );
 }
 
 export interface OmnisearchModalProps {
@@ -218,165 +273,138 @@ export function OmnisearchModal({
               Quick Actions
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
+              <QuickAction
+                label="New Conversation"
+                icon={Plus}
+                onSelect={() => {
                   onClose();
                   onNewConversation();
                 }}
-                aria-label="New Conversation"
-                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-muted/40 hover:bg-primary/10 hover:text-primary text-xs font-medium text-left transition-colors"
-              >
-                <Plus className="size-3.5 text-primary" aria-hidden="true" />
-                <span>New Conversation</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
+              />
+              <QuickAction
+                label="New Project"
+                icon={Folder}
+                onSelect={() => {
                   onClose();
                   onNewProject();
                 }}
-                aria-label="New Project"
-                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-muted/40 hover:bg-primary/10 hover:text-primary text-xs font-medium text-left transition-colors"
-              >
-                <Folder className="size-3.5 text-primary" aria-hidden="true" />
-                <span>New Project</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
+              />
+              <QuickAction
+                label="Settings"
+                icon={Settings}
+                onSelect={() => {
                   onClose();
                   onOpenSettings();
                 }}
-                aria-label="Settings"
-                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-muted/40 hover:bg-primary/10 hover:text-primary text-xs font-medium text-left transition-colors"
-              >
-                <Settings className="size-3.5 text-primary" aria-hidden="true" />
-                <span>Settings</span>
-              </button>
+              />
             </div>
           </div>
 
           {/* AI Agents section */}
           {filteredBots.length > 0 && (
-            <div>
-              <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
-                <span>AI Agents ({filteredBots.length})</span>
-                <span className="text-[9px] font-normal lowercase">Select to switch bot</span>
-              </p>
-              <div className="space-y-1">
-                {filteredBots.map((bot) => (
-                  <button
-                    key={bot.name}
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onSelectBot(bot);
-                    }}
-                    aria-label={`Switch to agent ${firstLabel(botDisplayName(bot), bot.name) || "unnamed agent"}`}
-                    className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-muted/60 text-left transition-colors group"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="size-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-xs shrink-0" aria-hidden="true">
-                        {bot.avatar || <Code2 className="size-3.5" />}
-                      </div>
-                      <div className="truncate">
-                        <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
-                          {botDisplayName(bot)}
-                        </span>
-                        <span className="text-[11px] text-muted-foreground ml-2 truncate">
-                          {bot.role || "Autonomous Specialist"}
-                        </span>
-                      </div>
+            <ResultSection
+              title="AI Agents"
+              count={filteredBots.length}
+              subtitle="Select to switch bot"
+              hiddenCount={hidden(bots.length, filteredBots.length)}
+              hiddenNoun="agents"
+            >
+              {filteredBots.map((bot) => (
+                <button
+                  key={bot.name}
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onSelectBot(bot);
+                  }}
+                  aria-label={`Switch to agent ${firstLabel(botDisplayName(bot), bot.name) || "unnamed agent"}`}
+                  className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-muted/60 text-left transition-colors group"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="size-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-xs shrink-0" aria-hidden="true">
+                      {bot.avatar || <Code2 className="size-3.5" />}
                     </div>
-                    <ArrowRight className="size-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true" />
-                  </button>
-                ))}
-              </div>
-              {hidden(bots.length, filteredBots.length) > 0 && (
-                <p className="px-2 pt-1.5 text-[11px] text-muted-foreground">
-                  +{hidden(bots.length, filteredBots.length)} more agents — type to search all
-                </p>
-              )}
-            </div>
+                    <div className="truncate">
+                      <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
+                        {botDisplayName(bot)}
+                      </span>
+                      <span className="text-[11px] text-muted-foreground ml-2 truncate">
+                        {bot.role || "Autonomous Specialist"}
+                      </span>
+                    </div>
+                  </div>
+                  <ArrowRight className="size-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true" />
+                </button>
+              ))}
+            </ResultSection>
           )}
 
           {/* Projects section */}
           {filteredProjects.length > 0 && (
-            <div>
-              <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
-                <span>Projects ({filteredProjects.length})</span>
-                <span className="text-[9px] font-normal lowercase">Select to scope workspace</span>
-              </p>
-              <div className="space-y-1">
-                {filteredProjects.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onSelectProject(p.id);
-                    }}
-                    aria-label={`Scope workspace to ${firstLabel(p.name, p.id) || "unnamed project"}`}
-                    className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-muted/60 text-left transition-colors group"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Folder className="size-4 text-primary shrink-0" aria-hidden="true" />
-                      <div className="truncate">
-                        <span className="text-xs font-medium text-foreground">{p.name || p.id}</span>
-                        <span className="text-[11px] text-muted-foreground ml-2 font-mono">
-                          {projectStatusText(p.status)}
-                        </span>
-                      </div>
+            <ResultSection
+              title="Projects"
+              count={filteredProjects.length}
+              subtitle="Select to scope workspace"
+              hiddenCount={hidden(projects.length, filteredProjects.length)}
+              hiddenNoun="projects"
+            >
+              {filteredProjects.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onSelectProject(p.id);
+                  }}
+                  aria-label={`Scope workspace to ${firstLabel(p.name, p.id) || "unnamed project"}`}
+                  className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-muted/60 text-left transition-colors group"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Folder className="size-4 text-primary shrink-0" aria-hidden="true" />
+                    <div className="truncate">
+                      <span className="text-xs font-medium text-foreground">{p.name || p.id}</span>
+                      <span className="text-[11px] text-muted-foreground ml-2 font-mono">
+                        {projectStatusText(p.status)}
+                      </span>
                     </div>
-                    <ArrowRight className="size-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true" />
-                  </button>
-                ))}
-              </div>
-              {hidden(projects.length, filteredProjects.length) > 0 && (
-                <p className="px-2 pt-1.5 text-[11px] text-muted-foreground">
-                  +{hidden(projects.length, filteredProjects.length)} more projects — type to search all
-                </p>
-              )}
-            </div>
+                  </div>
+                  <ArrowRight className="size-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true" />
+                </button>
+              ))}
+            </ResultSection>
           )}
 
           {/* Conversations section */}
           {filteredThreads.length > 0 && (
-            <div>
-              <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
-                <span>Recent Conversations ({filteredThreads.length})</span>
-              </p>
-              <div className="space-y-1">
-                {filteredThreads.map((t) => (
-                  <button
-                    key={t.thread_id}
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onSelectThread(t.thread_id);
-                    }}
-                    aria-label={`Open conversation ${firstLabel(threadTitle(t as unknown as Record<string, unknown>), t.thread_id) || "untitled"}`}
-                    className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-muted/60 text-left transition-colors group"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <MessageSquare className="size-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
-                      <span className="text-xs text-foreground truncate">
-                        {threadTitle(t as unknown as Record<string, unknown>)}
-                      </span>
-                    </div>
-                    <span className="text-[11px] text-muted-foreground font-mono shrink-0">
-                      {t.thread_id.slice(0, 8)}
+            <ResultSection
+              title="Recent Conversations"
+              count={filteredThreads.length}
+              hiddenCount={hidden(threads.length, filteredThreads.length)}
+              hiddenNoun="conversations"
+            >
+              {filteredThreads.map((t) => (
+                <button
+                  key={t.thread_id}
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onSelectThread(t.thread_id);
+                  }}
+                  aria-label={`Open conversation ${firstLabel(threadTitle(t as unknown as Record<string, unknown>), t.thread_id) || "untitled"}`}
+                  className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-muted/60 text-left transition-colors group"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <MessageSquare className="size-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
+                    <span className="text-xs text-foreground truncate">
+                      {threadTitle(t as unknown as Record<string, unknown>)}
                     </span>
-                  </button>
-                ))}
-              </div>
-              {hidden(threads.length, filteredThreads.length) > 0 && (
-                <p className="px-2 pt-1.5 text-[11px] text-muted-foreground">
-                  +{hidden(threads.length, filteredThreads.length)} more conversations — type to search all
-                </p>
-              )}
-            </div>
+                  </div>
+                  <span className="text-[11px] text-muted-foreground font-mono shrink-0">
+                    {t.thread_id.slice(0, 8)}
+                  </span>
+                </button>
+              ))}
+            </ResultSection>
           )}
 
           {filteredBots.length === 0 && filteredProjects.length === 0 && filteredThreads.length === 0 && (

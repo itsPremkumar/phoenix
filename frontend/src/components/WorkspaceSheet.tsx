@@ -17,7 +17,7 @@
  * answer.
  */
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Files,
   Terminal,
@@ -160,51 +160,42 @@ export function WorkspaceSheet({
         data-workspace-tab={tab}
         role="tabpanel"
       >
-        {tab === "changes" &&
-          (content.files.length > 0 ? (
-            <div className="space-y-1">
-              {content.files.map((entry) => (
-                <FileWriteBlock
-                  key={`${entry.messageId}:${entry.call.id}`}
-                  toolCall={entry.call}
-                  variant={entry.variant}
-                  inFlight={live && entry.call.status === undefined}
-                />
-              ))}
-            </div>
-          ) : (
-            <EmptyNote text={EMPTY_SENTENCES.changes} />
-          ))}
+        {tab === "changes" && (
+          <EntryList empty={content.files.length === 0} emptyText={EMPTY_SENTENCES.changes}>
+            {content.files.map((entry) => (
+              <FileWriteBlock
+                key={`${entry.messageId}:${entry.call.id}`}
+                toolCall={entry.call}
+                variant={entry.variant}
+                inFlight={live && entry.call.status === undefined}
+              />
+            ))}
+          </EntryList>
+        )}
 
-        {tab === "terminal" &&
-          (content.terminal.length > 0 ? (
-            <div className="space-y-1">
-              {content.terminal.map((entry) => (
-                <TerminalBlock
-                  key={`${entry.messageId}:${entry.call.id}`}
-                  toolCall={entry.call}
-                  inFlight={live && entry.call.status === undefined}
-                />
-              ))}
-            </div>
-          ) : (
-            <EmptyNote text={EMPTY_SENTENCES.terminal} />
-          ))}
+        {tab === "terminal" && (
+          <EntryList empty={content.terminal.length === 0} emptyText={EMPTY_SENTENCES.terminal}>
+            {content.terminal.map((entry) => (
+              <TerminalBlock
+                key={`${entry.messageId}:${entry.call.id}`}
+                toolCall={entry.call}
+                inFlight={live && entry.call.status === undefined}
+              />
+            ))}
+          </EntryList>
+        )}
 
-        {tab === "browser" &&
-          (content.browser.length > 0 ? (
-            <div className="space-y-1">
-              {content.browser.map((entry) => (
-                <BrowserBlock
-                  key={`${entry.messageId}:${entry.call.id}`}
-                  toolCall={entry.call}
-                  inFlight={live && entry.call.status === undefined}
-                />
-              ))}
-            </div>
-          ) : (
-            <EmptyNote text={EMPTY_SENTENCES.browser} />
-          ))}
+        {tab === "browser" && (
+          <EntryList empty={content.browser.length === 0} emptyText={EMPTY_SENTENCES.browser}>
+            {content.browser.map((entry) => (
+              <BrowserBlock
+                key={`${entry.messageId}:${entry.call.id}`}
+                toolCall={entry.call}
+                inFlight={live && entry.call.status === undefined}
+              />
+            ))}
+          </EntryList>
+        )}
 
         {tab === "artifacts" &&
           (content.artifacts.length > 0 ? (
@@ -217,6 +208,11 @@ export function WorkspaceSheet({
       </div>
     </div>
   );
+}
+
+function EntryList(props: { empty: boolean; emptyText: string; children: ReactNode }) {
+  if (props.empty) return <EmptyNote text={props.emptyText} />;
+  return <div className="space-y-1">{props.children}</div>;
 }
 
 function EmptyNote({ text }: { text: string }) {

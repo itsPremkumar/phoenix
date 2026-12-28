@@ -228,6 +228,20 @@ export function NotificationsBell(props: {
     );
   }, [toasts.visible.length]);
 
+  const runAction = async (action: () => Promise<unknown>) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await action();
+      await loadList();
+      await loadUnread();
+    } catch (e) {
+      props.onError?.(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const setPreference = async (patch: Partial<NotificationPreferences>) => {
     if (busy) return;
     setBusy(true);
@@ -242,48 +256,15 @@ export function NotificationsBell(props: {
     }
   };
 
-  const onMarkAll = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await markAllNotificationsRead();
-      await loadList();
-      await loadUnread();
-    } catch (e) {
-      props.onError?.(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const onMarkAll = () => void runAction(() => markAllNotificationsRead());
 
-  const onMarkOne = async (id: string) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await markNotificationRead(id);
-      await loadList();
-      await loadUnread();
-    } catch (e) {
-      props.onError?.(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const onMarkOne = (id: string) => void runAction(() => markNotificationRead(id));
 
-  const onTest = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
+  const onTest = () =>
+    void runAction(async () => {
       primeNotificationAudio();
       await sendTestNotification();
-      await loadList();
-      await loadUnread();
-    } catch (e) {
-      props.onError?.(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   const badge = unreadBadge;
   /**

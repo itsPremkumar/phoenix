@@ -6,16 +6,16 @@ import { Activity, RefreshCw } from "lucide-react";
 
 import { Badge, Btn, EmptyState, ErrorBox, SkeletonList } from "@/components/ui";
 import { errMsg } from "@/lib/http";
-import { type ExecutionModeStatus, fetchExecutionMode } from "@/lib/plan";
-import { type FleetWorker, fetchFleetWorkers } from "@/lib/supervision";
-import { type LiveSubagent, fetchLiveSubagentsStrict } from "@/lib/subagents";
+import { fetchExecutionMode } from "@/lib/plan";
+import { fetchFleetWorkers } from "@/lib/supervision";
+import { fetchLiveSubagentsStrict } from "@/lib/subagents";
 
 /**
  * Agent status for the dashboard.
  *
  * Every value rendered here comes from a live gateway endpoint
  * (`/api/plan-mode/mode`, `/api/supervision/fleet`, `/api/subagents/control`).
- * While a request is in flight — or if it fails — the surface says so
+ * While a request is in flight â€” or if it fails â€” the surface says so
  * explicitly ("unavailable", with the real error) instead of guessing a mode
  * or showing zeroes that look like data.
  */
@@ -29,6 +29,15 @@ async function loadAsync<T>(fetcher: () => Promise<T>, set: (state: Async<T>) =>
   } catch (err) {
     set({ phase: "error", message: errMsg(err) });
   }
+}
+
+function useAsyncResource<T>(fetcher: () => Promise<T>): [Async<T>, () => Promise<void>] {
+  const [state, setState] = useState<Async<T>>({ phase: "loading" });
+  const load = useCallback(() => loadAsync(fetcher, setState), [fetcher]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  return [state, load];
 }
 
 function BlockHeader(props: { title: string; onRefresh: () => void; children?: React.ReactNode }) {
@@ -65,15 +74,11 @@ function subagentTone(status: string): "green" | "blue" | "amber" | "red" | "gra
  * Unified execution mode from `GET /api/plan-mode/mode`.
  *
  * Honesty contract: before the response resolves (or after a failure) the
- * badge reads "unavailable" — the component never renders a default or
+ * badge reads "unavailable" â€” the component never renders a default or
  * remembered mode string, because it does not have one yet.
  */
 function ExecutionModeBlock() {
-  const [state, setState] = useState<Async<ExecutionModeStatus>>({ phase: "loading" });
-  const load = useCallback(() => loadAsync(fetchExecutionMode, setState), []);
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const [state, load] = useAsyncResource(fetchExecutionMode);
 
   const status = state.phase === "ready" ? state.data : null;
 
@@ -92,20 +97,20 @@ function ExecutionModeBlock() {
           <Badge tone="gray">unavailable</Badge>
         )}
         {state.phase === "loading" && (
-          <span className="text-[11px] text-muted-foreground">still checking with the gateway…</span>
+          <span className="text-[11px] text-muted-foreground">still checking with the gatewayâ€¦</span>
         )}
       </div>
 
       {state.phase === "ready" && (
         <p className="text-[11px] text-muted-foreground">
           {state.data.note || "The gateway reported no note for this mode."}
-          {state.data.updated_at ? ` · updated ${state.data.updated_at}` : ""}
-          {state.data.actor ? ` · by ${state.data.actor}` : ""}
+          {state.data.updated_at ? ` Â· updated ${state.data.updated_at}` : ""}
+          {state.data.actor ? ` Â· by ${state.data.actor}` : ""}
         </p>
       )}
 
       {state.phase === "error" && (
-        <ErrorBox message={`Execution mode unavailable — ${state.message}`} onRetry={() => void load()} />
+        <ErrorBox message={`Execution mode unavailable â€” ${state.message}`} onRetry={() => void load()} />
       )}
     </div>
   );
@@ -113,11 +118,7 @@ function ExecutionModeBlock() {
 
 /** Worker heartbeats from `GET /api/supervision/fleet`. */
 function WorkersBlock() {
-  const [state, setState] = useState<Async<FleetWorker[]>>({ phase: "loading" });
-  const load = useCallback(() => loadAsync(fetchFleetWorkers, setState), []);
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const [state, load] = useAsyncResource(fetchFleetWorkers);
 
   return (
     <div className="rounded-xl border border-border/60 bg-muted/30 p-3 space-y-1.5" data-testid="worker-status">
@@ -127,7 +128,7 @@ function WorkersBlock() {
 
       {state.phase === "loading" && <SkeletonList rows={2} />}
       {state.phase === "error" && (
-        <ErrorBox message={`Worker status unavailable — ${state.message}`} onRetry={() => void load()} />
+        <ErrorBox message={`Worker status unavailable â€” ${state.message}`} onRetry={() => void load()} />
       )}
       {state.phase === "ready" && state.data.length === 0 && (
         <EmptyState
@@ -169,11 +170,7 @@ function WorkersBlock() {
 
 /** Live subagents from `GET /api/subagents/control`. */
 function SubagentsBlock() {
-  const [state, setState] = useState<Async<LiveSubagent[]>>({ phase: "loading" });
-  const load = useCallback(() => loadAsync(fetchLiveSubagentsStrict, setState), []);
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const [state, load] = useAsyncResource(fetchLiveSubagentsStrict);
 
   return (
     <div className="rounded-xl border border-border/60 bg-muted/30 p-3 space-y-1.5" data-testid="subagent-status">
@@ -183,7 +180,7 @@ function SubagentsBlock() {
 
       {state.phase === "loading" && <SkeletonList rows={2} />}
       {state.phase === "error" && (
-        <ErrorBox message={`Subagent status unavailable — ${state.message}`} onRetry={() => void load()} />
+        <ErrorBox message={`Subagent status unavailable â€” ${state.message}`} onRetry={() => void load()} />
       )}
       {state.phase === "ready" && state.data.length === 0 && (
         <EmptyState

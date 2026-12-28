@@ -249,14 +249,6 @@ function Metric({
  * how loaded is the box*, *how much work has this workspace done*, *which
  * subsystems are answering right now*. One border style and one separator style
  * across all three, so the row scans as three things rather than sixteen.
- */
-/**
- * A bordered group of related measurements.
- *
- * Three clusters are what give the row its hierarchy: *is the backend up and
- * how loaded is the box*, *how much work has this workspace done*, *which
- * subsystems are answering right now*. One border style and one separator style
- * across all three, so the row scans as three things rather than sixteen.
  *
  * When `onOpen` is supplied the cluster becomes a real button that opens the
  * Vitals page, because a strip that only *summarises* is a dead end: the
@@ -513,6 +505,12 @@ export function VitalsStrip({
   const failingSubsystems = subsystems.filter((p) => !p.ok);
   const cost = costView(s ? s.cost : null, s ? s.currency : null);
   const link = connectivityView(vitals.connectivity ?? null, vitals.connectivityFailed);
+  const gatewayTone = vitals.probesFailed ? "gray" : vitals.online ? "green" : "red";
+  const gatewayLabel = vitals.probesFailed
+    ? "Gateway status unavailable"
+    : vitals.online
+      ? "Gateway online"
+      : "Gateway offline";
 
   // Compact (rail footer): the three answers a glance needs - is the gateway
   // there, what build, are subsystems answering - still labelled.
@@ -536,13 +534,9 @@ export function VitalsStrip({
         title="Gateway state, Phoenix version and subsystem readiness, measured live. Open the Vitals page for totals, host load and per-subsystem rows."
         className="flex w-full min-w-0 max-w-full flex-col items-start gap-0.5 text-left text-[11px] text-muted-foreground hover:text-foreground motion-safe:transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 rounded"
       >
-        <Badge tone={vitals.probesFailed ? "gray" : vitals.online ? "green" : "red"}>
+        <Badge tone={gatewayTone}>
           <Server className="size-3" />
-          {vitals.probesFailed
-            ? "Gateway status unavailable"
-            : vitals.online
-              ? "Gateway online"
-              : "Gateway offline"}
+          {gatewayLabel}
         </Badge>
         <span className="w-full min-w-0 truncate">Phoenix v{vitals.version}</span>
         <span
@@ -568,13 +562,9 @@ export function VitalsStrip({
         title="Measured live: GET /api/features (reachability), GET /api/ops/version, GET /api/system/vitals (host load), GET /api/ops/network (internet link)."
       >
         <span className="inline-flex items-center px-2.5">
-          <Badge tone={vitals.probesFailed ? "gray" : vitals.online ? "green" : "red"}>
+          <Badge tone={gatewayTone}>
             <Server className="size-3" />
-            {vitals.probesFailed
-              ? "Gateway status unavailable"
-              : vitals.online
-                ? "Gateway online"
-                : "Gateway offline"}
+            {gatewayLabel}
           </Badge>
         </span>
 
