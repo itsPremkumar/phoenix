@@ -1,10 +1,7 @@
 "use client";
 
 import {
-  ChevronRight,
   ChevronDown,
-  FolderOpen,
-  MessageSquare,
   Plus,
   Code2,
   FileText,
@@ -12,15 +9,17 @@ import {
   Brain,
   PanelRight,
   SlidersHorizontal,
+  MessageSquare,
 } from "lucide-react";
-import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
+import { type BotProfile, botDisplayName } from "@/types/bots";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import type { Project } from "@/lib/projects";
 import { botDetailUrl, type WorkspaceView } from "@/lib/workspace-view";
-import { botPresence, conversationTitle, dedupeBots, projectStatusText } from "@/lib/chat-shell";
-import { BotGlyph, LeadGlyph, PresenceLine, PresenceDot } from "./Honest";
+import { dedupeBots } from "@/lib/chat-shell";
+import { PresenceDot } from "./Honest";
 import { BotDropdownMenu } from "./BotDropdownMenu";
 import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
+import { ChatBreadcrumb, resolveHeaderPresence } from "@/components/chat/ChatBreadcrumb";
 import type { Thread } from "@/types/chat";
 
 export type WorkspaceContextTab = "conversation" | "files" | "tasks" | "knowledge" | "agent";
@@ -77,10 +76,7 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
     inspectorOpen = false,
   } = props;
 
-  const presence = bot
-    ? botPresence(bot)
-    : { state: "unrecorded" as const, label: `${DEFAULT_AGENT_NAME} auto-routes`, raw: null };
-  const title = conversationTitle(thread);
+  const presence = resolveHeaderPresence(bot);
   // The roster is assembled from more than one source and can carry the same
   // bot twice; two rows for one bot both claim the selection.
   const rosterBots = dedupeBots(bots);
@@ -232,61 +228,13 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
           spelling of a name the reader could not act on ΓÇö while costing the
           breadcrumb its first segment and a separator. The row now opens on the
           thing it is actually for: which agent, which project, which thread. */}
-      <div className="px-4 pb-1 text-[11px] text-muted-foreground flex items-center gap-1.5 overflow-hidden">
-        {/* bot segment */}
-        {bot ? (
-          <span className="flex items-center gap-1.5 min-w-0">
-            <BotGlyph initials={botInitials(bot)} avatar={bot.avatar} presence={presence} />
-            <span className="text-[11px] font-semibold truncate max-w-32">
-              {botDisplayName(bot)}
-            </span>
-            <PresenceLine view={presence} />
-          </span>
-        ) : (
-          <span className="flex items-center gap-1.5 min-w-0">
-            <LeadGlyph />
-            <span className="text-[11px] font-semibold shrink-0">{DEFAULT_AGENT_NAME}</span>
-            <span className="text-[11px] text-muted-foreground truncate min-w-0">
-              auto-routes, sees every conversation
-            </span>
-          </span>
-        )}
-
-        <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" aria-hidden="true" />
-
-        {/* project segment */}
-        <span className="flex items-center gap-1 min-w-0">
-          <FolderOpen className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-          {project ? (
-            <span
-              className="text-[11px] font-medium truncate max-w-40"
-              title={`${project.name} ΓÇö status: ${projectStatusText(project.status)}`}
-            >
-              {project.name}
-            </span>
-          ) : projectKnown ? (
-            <span className="text-[11px] text-muted-foreground italic">No project</span>
-          ) : (
-            <span className="text-[11px] text-destructive italic">
-              project not in the loaded list
-            </span>
-          )}
-        </span>
-
-        <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" aria-hidden="true" />
-
-        {/* conversation title segment */}
-        <span className="flex items-center gap-1 min-w-0">
-          <MessageSquare className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-          {title ? (
-            <span className="text-[11px] truncate max-w-56" title={title}>
-              {title}
-            </span>
-          ) : (
-            <span className="text-[11px] text-muted-foreground italic">New conversation</span>
-          )}
-        </span>
-      </div>
+      <ChatBreadcrumb
+        bot={bot}
+        project={project}
+        projectKnown={projectKnown}
+        thread={thread}
+        variant="project-context"
+      />
 
       {/* ΓöÇΓöÇ Workspace Context Tabs (Conversation | Files | Tasks | Knowledge) ΓöÇΓöÇ */}
       <div className="px-4 flex items-center gap-6 text-xs font-medium border-t border-border/40 mt-1">

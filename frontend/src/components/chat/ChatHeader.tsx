@@ -18,21 +18,18 @@
  */
 
 import {
-  ChevronRight,
   ChevronDown,
-  FolderOpen,
-  MessageSquare,
   Plus,
   Code2,
   PanelRight,
 } from "lucide-react";
-import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
+import { type BotProfile, botDisplayName } from "@/types/bots";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import type { Project } from "@/lib/projects";
 import type { WorkspaceView } from "@/lib/workspace-view";
-import { botPresence, conversationTitle, projectStatusText } from "@/lib/chat-shell";
-import { BotGlyph, LeadGlyph, PresenceLine } from "@/components/chat-shell/Honest";
+import { PresenceLine } from "@/components/chat-shell/Honest";
 import { BotDropdownMenu } from "@/components/chat-shell/BotDropdownMenu";
+import { ChatBreadcrumb, resolveHeaderPresence } from "@/components/chat/ChatBreadcrumb";
 import type { Thread } from "@/types/chat";
 
 export interface ChatHeaderProps {
@@ -73,10 +70,7 @@ export function ChatHeader(props: ChatHeaderProps) {
     inspectorBadge = null,
   } = props;
 
-  const presence = bot
-    ? botPresence(bot)
-    : { state: "unrecorded" as const, label: `${DEFAULT_AGENT_NAME} auto-routes`, raw: null };
-  const title = conversationTitle(thread);
+  const presence = resolveHeaderPresence(bot);
 
   return (
     <div
@@ -177,57 +171,14 @@ export function ChatHeader(props: ChatHeaderProps) {
         </div>
       </div>
 
-      {/* ΓöÇΓöÇ Breadcrumb: agent ΓåÆ project ΓåÆ conversation ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ */}
-      <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-nowrap items-center gap-1 overflow-hidden px-3 pb-2 text-xs text-muted-foreground sm:gap-1.5">
-        {bot ? (
-          <span className="flex items-center gap-1.5 min-w-0">
-            <BotGlyph initials={botInitials(bot)} avatar={bot.avatar} presence={presence} />
-            <span className="text-xs font-semibold truncate max-w-32">{botDisplayName(bot)}</span>
-            <span className="hidden sm:inline-flex">
-              <PresenceLine view={presence} />
-            </span>
-          </span>
-        ) : (
-          <span className="flex items-center gap-1.5 min-w-0">
-            <LeadGlyph />
-            <span className="text-xs font-semibold shrink-0">{DEFAULT_AGENT_NAME}</span>
-            <span className="hidden min-w-0 truncate text-xs text-muted-foreground sm:inline">
-              auto-routes, sees every conversation
-            </span>
-          </span>
-        )}
-
-        <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" aria-hidden="true" />
-
-        <span className="flex items-center gap-1 min-w-0">
-          <FolderOpen className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-          {project ? (
-            <span
-              className="text-xs font-medium truncate max-w-40"
-              title={`${project.name} ΓÇö status: ${projectStatusText(project.status)}`}
-            >
-              {project.name}
-            </span>
-          ) : projectKnown ? (
-            <span className="text-xs text-muted-foreground italic">No project</span>
-          ) : (
-            <span className="text-xs text-destructive italic">project not in the loaded list</span>
-          )}
-        </span>
-
-        <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" aria-hidden="true" />
-
-        <span className="flex items-center gap-1 min-w-0">
-          <MessageSquare className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-          {title ? (
-            <span className="min-w-0 truncate text-xs sm:max-w-56" title={title}>
-              {title}
-            </span>
-          ) : (
-            <span className="text-xs text-muted-foreground italic">New conversation</span>
-          )}
-        </span>
-      </div>
+      {/* Breadcrumb: agent -> project -> conversation */}
+      <ChatBreadcrumb
+        bot={bot}
+        project={project}
+        projectKnown={projectKnown}
+        thread={thread}
+        variant="chat"
+      />
     </div>
   );
 }

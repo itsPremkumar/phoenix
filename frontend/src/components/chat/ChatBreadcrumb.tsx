@@ -19,6 +19,13 @@ export interface ChatBreadcrumbProps {
   variant: ChatBreadcrumbVariant;
 }
 
+/** Resolve the presence line shown for a bot, with the default-agent fallback. */
+export function resolveHeaderPresence(bot: BotProfile | null) {
+  return bot
+    ? botPresence(bot)
+    : { state: "unrecorded" as const, label: `${DEFAULT_AGENT_NAME} auto-routes`, raw: null };
+}
+
 /**
  * The breadcrumb row: agent -> project -> conversation.
  *
@@ -30,9 +37,7 @@ export interface ChatBreadcrumbProps {
 export function ChatBreadcrumb(props: ChatBreadcrumbProps) {
   const { bot, project, projectKnown, thread, variant } = props;
 
-  const presence = bot
-    ? botPresence(bot)
-    : { state: "unrecorded" as const, label: `${DEFAULT_AGENT_NAME} auto-routes`, raw: null };
+  const presence = resolveHeaderPresence(bot);
   const title = conversationTitle(thread);
 
   const isChat = variant === "chat";
