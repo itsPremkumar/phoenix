@@ -18,8 +18,8 @@
  *   - a rejected save shows the Gateway's own reason.
  */
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, KeyRound, Loader2, Plus, Save, Trash2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, KeyRound, Plus, Trash2 } from "lucide-react";
 
 import Link from "@/components/Link";
 import { Btn, inputCls } from "@/components/ui";
@@ -36,14 +36,10 @@ import {
   removeAt,
   saveBotProviderSettings,
   type ProviderEntry,
-  type ProviderSettings,
-  type ProviderSettingsDraft,
 } from "@/lib/bot-access-settings";
-import { errMsg } from "@/lib/http";
-import { type AsyncRead, settleRead } from "@/lib/use-async-read";
 import { workspaceViewUrl } from "@/lib/workspace-view";
 
-type Phase = { kind: "loading" } | { kind: "error"; reason: string } | { kind: "ready" };
+import { SettingsActionFooter, SettingsLoadError, SettingsLoading, useBotSettingsDraft } from "./settings-panel-shared";
 
 /** One ordered row: label, move up/down, remove. */
 function OrderedRows<T>({
@@ -151,111 +147,46 @@ function AddProviderRow({
 }
 
 export function ProvidersKeysPanel({ name }: { name: string }) {
-  const [phase, setPhase] = useState<Phase>({ kind: "loading" });
-  const [settings, setSettings] = useState<ProviderSettings | null>(null);
-  const [saved, setSaved] = useState<ProviderSettingsDraft | null>(null);
-  const [draft, setDraft] = useState<ProviderSettingsDraft | null>(null);
   const [routingInput, setRoutingInput] = useState("");
   const [fallbackInput, setFallbackInput] = useState("");
   const [poolInput, setPoolInput] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const generation = useRef(0);
 
-  const land = useCallback((read: AsyncRead<ProviderSettings>) => {
-    if (read.state === "ok") {
-      const next = read.value;
-      setSettings(next);
-      const base = providerSettingsDraft(next);
-      setSaved(base);
-      setDraft(base);
-      setPhase({ kind: "ready" });
-    } else if (read.state === "error") {
-      setPhase({ kind: "error", reason: read.reason });
-    }
-  }, []);
-
-  // Action-driven re-read: the loading resets belong to the event that asks
-  // for them, not to the mount effect (whose initial state is already loading).
-  const reload = useCallback(async () => {
-    const token = ++generation.current;
-    setPhase({ kind: "loading" });
-    setActionError(null);
-    setNotice(null);
-    await settleRead(
-      () => fetchBotProviderSettings(name),
-      () => generation.current !== token,
-      land,
-    );
-  }, [name, land]);
-
-  useEffect(() => {
-    let live = true;
-    const token = ++generation.current;
-    void settleRead(
-      () => fetchBotProviderSettings(name),
-      () => !live || generation.current !== token,
-      land,
-    );
-    return () => {
-      live = false;
-    };
-  }, [name, land]);
-
-  const dirty = saved !== null && draft !== null && !providerSettingsEqual(saved, draft);
-
-  const update = (patch: Partial<ProviderSettingsDraft>) => {
-    setNotice(null);
-    setActionError(null);
-    setDraft((current) => (current === null ? current : { ...current, ...patch }));
-  };
-
-  const save = async () => {
-    if (!draft || !dirty || saving) return;
-    setSaving(true);
-    setActionError(null);
-    setNotice(null);
-    try {
-      let next = await saveBotProviderSettings(name, providerSettingsPayload(draft));
-      // A PUT that answers without a value says nothing about what was stored;
-      // re-read rather than painting the draft as if the server confirmed it.
-      if (!providerSettingsReported(next)) next = await fetchBotProviderSettings(name);
-      setSettings(next);
-      const base = providerSettingsDraft(next);
-      setSaved(base);
-      setDraft(base);
-      setNotice("Saved. The Gateway's answer is shown above.");
-    } catch (err) {
-      setActionError(errMsg(err));
-    } finally {
-      setSaving(false);
-    }
-  };
+  const {
+    phase,
+    settings,
+    draft,
+    saving,
+    actionError,
+    notice,
+    dirty,
+    update,
+    reload,
+    commit,
+  } = useBotSettingsDraft({
+    name,
+    load: fetchBotProviderSettings,
+    toDraft: providerSettingsDraft,
+    equal: providerSettingsEqual,
+    buildPayload: providerSettingsPayload,
+    save: saveBotProviderSettings,
+    isUnconfirmed: (next) => !providerSettingsReported(next),
+  });
 
   if (phase.kind === "loading") {
-    return (
-      <output className="flex items-center gap-1.5 text-sm text-muted-foreground">
-        <Loader2 className="size-3.5 animate-spin" /> Loading providers…
-      </output>
-    );
+    return <SettingsLoading label="Loading providers…" />;
   }
 
   if (phase.kind === "error") {
     return (
-      <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs" role="alert">
-        <p className="flex items-center gap-1.5 font-medium text-destructive">
-          <AlertTriangle className="size-3.5" /> Could not load this bot&apos;s providers.
-        </p>
-        <p className="mt-1 font-mono text-xs text-muted-foreground">{phase.reason}</p>
-        <Btn variant="ghost" className="mt-2" onClick={() => void reload()}>
-          Try again
-        </Btn>
-      </div>
+      <SettingsLoadError
+        title="Could not load this bot's providers."
+        reason={phase.reason}
+        onRetry={() => void reload()}
+      />
     );
   }
 
-  if (!settings || !saved || !draft) return null;
+  if (!settings || !draft) return null;
 
   const accounts = providerAccounts(settings);
 
@@ -440,26 +371,15 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Btn onClick={() => void save()} disabled={!dirty || saving} title={dirty ? undefined : "No changes to save."}>
-          {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
-          {saving ? "Saving" : "Save providers"}
-        </Btn>
-        <span className={`text-xs ${dirty ? "text-agent-status-attention" : "text-muted-foreground"}`}>
-          {dirty ? "Unsaved changes" : "In sync with the Gateway"}
-        </span>
-      </div>
-
-      {actionError ? (
-        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
-          {actionError}
-        </p>
-      ) : null}
-      {notice ? (
-        <p className="rounded-lg border border-agent-status-online/30 bg-agent-status-online/5 px-3 py-2 text-xs text-agent-status-online">
-          {notice}
-        </p>
-      ) : null}
+      <SettingsActionFooter
+        dirty={dirty}
+        saving={saving}
+        saveLabel="Save providers"
+        savingLabel="Saving"
+        onSave={() => void commit()}
+        actionError={actionError}
+        notice={notice}
+      />
     </div>
   );
 }

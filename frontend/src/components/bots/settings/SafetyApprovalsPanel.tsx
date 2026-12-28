@@ -20,8 +20,7 @@
  *     unsaved draft stays on screen.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Loader2, Plus, Save, ShieldCheck, Trash2 } from "lucide-react";
+import { Plus, ShieldCheck, Trash2 } from "lucide-react";
 
 import { Btn, inputCls } from "@/components/ui";
 import {
@@ -36,13 +35,9 @@ import {
   safetySettingsEqual,
   saveBotSafetySettings,
   type GuardrailEntry,
-  type SafetySettings,
-  type SafetySettingsDraft,
 } from "@/lib/bot-access-settings";
-import { errMsg } from "@/lib/http";
-import { type AsyncRead, settleRead } from "@/lib/use-async-read";
 
-type Phase = { kind: "loading" } | { kind: "error"; reason: string } | { kind: "ready" };
+import { SettingsActionFooter, SettingsLoadError, SettingsLoading, useBotSettingsDraft } from "./settings-panel-shared";
 
 function duplicateKeys(entries: readonly GuardrailEntry[]): string[] {
   const seen = new Set<string>();
@@ -57,107 +52,42 @@ function duplicateKeys(entries: readonly GuardrailEntry[]): string[] {
 }
 
 export function SafetyApprovalsPanel({ name }: { name: string }) {
-  const [phase, setPhase] = useState<Phase>({ kind: "loading" });
-  const [settings, setSettings] = useState<SafetySettings | null>(null);
-  const [saved, setSaved] = useState<SafetySettingsDraft | null>(null);
-  const [draft, setDraft] = useState<SafetySettingsDraft | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const generation = useRef(0);
-
-  const land = useCallback((read: AsyncRead<SafetySettings>) => {
-    if (read.state === "ok") {
-      const next = read.value;
-      setSettings(next);
-      const base = safetySettingsDraft(next);
-      setSaved(base);
-      setDraft(base);
-      setPhase({ kind: "ready" });
-    } else if (read.state === "error") {
-      setPhase({ kind: "error", reason: read.reason });
-    }
-  }, []);
-
-  const reload = useCallback(async () => {
-    const token = ++generation.current;
-    setPhase({ kind: "loading" });
-    setActionError(null);
-    setNotice(null);
-    await settleRead(
-      () => fetchBotSafetySettings(name),
-      () => generation.current !== token,
-      land,
-    );
-  }, [name, land]);
-
-  useEffect(() => {
-    let live = true;
-    const token = ++generation.current;
-    void settleRead(
-      () => fetchBotSafetySettings(name),
-      () => !live || generation.current !== token,
-      land,
-    );
-    return () => {
-      live = false;
-    };
-  }, [name, land]);
-
-  const dirty = saved !== null && draft !== null && !safetySettingsEqual(saved, draft);
-
-  const update = (patch: Partial<SafetySettingsDraft>) => {
-    setNotice(null);
-    setActionError(null);
-    setDraft((current) => (current === null ? current : { ...current, ...patch }));
-  };
-
-  const save = async () => {
-    if (!draft || !dirty || saving) return;
-    setSaving(true);
-    setActionError(null);
-    setNotice(null);
-    try {
-      const payload = safetyPayload(draft);
-      let next = await saveBotSafetySettings(name, payload);
-      // An empty answer is not a confirmation; re-read instead of painting
-      // the draft as saved.
-      if (next.approval_mode === null && next.guardrails === null) next = await fetchBotSafetySettings(name);
-      setSettings(next);
-      const base = safetySettingsDraft(next);
-      setSaved(base);
-      setDraft(base);
-      setNotice("Saved. The Gateway's answer is shown above.");
-    } catch (err) {
-      setActionError(errMsg(err));
-    } finally {
-      setSaving(false);
-    }
-  };
+  const {
+    phase,
+    settings,
+    draft,
+    saving,
+    actionError,
+    notice,
+    dirty,
+    update,
+    reload,
+    commit,
+  } = useBotSettingsDraft({
+    name,
+    load: fetchBotSafetySettings,
+    toDraft: safetySettingsDraft,
+    equal: safetySettingsEqual,
+    buildPayload: safetyPayload,
+    save: saveBotSafetySettings,
+    isUnconfirmed: (next) => next.approval_mode === null && next.guardrails === null,
+  });
 
   if (phase.kind === "loading") {
-    return (
-      <output className="flex items-center gap-1.5 text-sm text-muted-foreground">
-        <Loader2 className="size-3.5 animate-spin" /> Loading safety settings…
-      </output>
-    );
+    return <SettingsLoading label="Loading safety settings…" />;
   }
 
   if (phase.kind === "error") {
     return (
-      <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs" role="alert">
-        <p className="flex items-center gap-1.5 font-medium text-destructive">
-          <AlertTriangle className="size-3.5" /> Could not load this bot&apos;s safety settings.
-        </p>
-        <p className="mt-1 font-mono text-xs text-muted-foreground">{phase.reason}</p>
-        <Btn variant="ghost" className="mt-2" onClick={() => void reload()}>
-          Try again
-        </Btn>
-      </div>
+      <SettingsLoadError
+        title="Could not load this bot's safety settings."
+        reason={phase.reason}
+        onRetry={() => void reload()}
+      />
     );
   }
 
-  if (!settings || !saved || !draft) return null;
+  if (!settings || !draft) return null;
 
   const guardrails = draft.guardrails;
   const duplicates = duplicateKeys(guardrails ?? []);
@@ -300,26 +230,15 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
         </Btn>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Btn onClick={() => void save()} disabled={!dirty || saving} title={dirty ? undefined : "No changes to save."}>
-          {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
-          {saving ? "Saving" : "Save safety"}
-        </Btn>
-        <span className={`text-xs ${dirty ? "text-agent-status-attention" : "text-muted-foreground"}`}>
-          {dirty ? "Unsaved changes" : "In sync with the Gateway"}
-        </span>
-      </div>
-
-      {actionError ? (
-        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
-          {actionError}
-        </p>
-      ) : null}
-      {notice ? (
-        <p className="rounded-lg border border-agent-status-online/30 bg-agent-status-online/5 px-3 py-2 text-xs text-agent-status-online">
-          {notice}
-        </p>
-      ) : null}
+      <SettingsActionFooter
+        dirty={dirty}
+        saving={saving}
+        saveLabel="Save safety"
+        savingLabel="Saving"
+        onSave={() => void commit()}
+        actionError={actionError}
+        notice={notice}
+      />
     </div>
   );
 }
