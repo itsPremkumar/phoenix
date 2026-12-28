@@ -20,6 +20,10 @@ export const MENU_ACTION_BUTTON_CLASS =
 export const MENU_PANEL_BASE_CLASS =
   "z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 space-y-2 focus:outline-none animate-in fade-in zoom-in-95 dur-fast m-0 max-h-none max-w-none text-inherit";
 
+/** Empty-state block used inside portalled composer menus. */
+export const MENU_EMPTY_CLASS =
+  "rounded-lg border border-border/50 px-2 py-3 text-[11px] text-muted-foreground";
+
 /**
  * Common trigger attributes for a portalled composer menu. Spreading this keeps
  * the toggle/ARIA wiring identical across menus; callers supply their own

@@ -8,9 +8,8 @@ import { VIEW_REGISTRY, railGroups, type WorkspaceView } from "@/lib/workspace-v
 import { stepPaletteIndex } from "@/components/messages/palette";
 import {
   PaletteBackdrop,
-  resolveActivePaletteOption,
+  useActivePaletteOption,
   usePaletteShell,
-  useScrollActiveOptionIntoView,
 } from "./palette-shared";
 
 export interface CommandPaletteProps {
@@ -65,12 +64,14 @@ export function CommandPalette({
     [needle],
   );
   const options = useMemo(() => groups.flatMap((group) => [...group.views]), [groups]);
-  const { safeIndex, active: activeOption } = resolveActivePaletteOption(options, activeIndex);
   const optionId = (view: WorkspaceView) => `${baseId}-option-${view}`;
-  const activeId = activeOption === undefined ? undefined : optionId(activeOption);
-
   // The active option may be below the fold of the listbox.
-  useScrollActiveOptionIntoView(open, activeId);
+  const { safeIndex, activeId } = useActivePaletteOption(
+    open,
+    options,
+    activeIndex,
+    optionId,
+  );
 
   const openView = (view: WorkspaceView) => {
     onOpenView(view);

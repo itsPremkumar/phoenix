@@ -38,6 +38,7 @@ import { AlertTriangle, CalendarClock, ChevronDown, ChevronRight, RefreshCw } fr
 import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
 import { MenuActionButton } from "@/components/MenuActionButton";
 import {
+  MENU_EMPTY_CLASS,
   MENU_PANEL_BASE_CLASS,
   menuChevronClass,
   menuTriggerA11yProps,
@@ -274,7 +275,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
               ) : null}
 
               {visible.length === 0 ? (
-                <div className="rounded-lg border border-border/50 px-2 py-3 text-[11px] text-muted-foreground">
+                <div className={MENU_EMPTY_CLASS}>
                   {providers.length === 0
                     ? error
                       ? "No provider list was returned, so nothing can be shown."

@@ -20,8 +20,8 @@ import { moveThread } from "@/lib/threads-ext";
 import { errMsg } from "@/lib/http";
 import type { WorkspaceView } from "@/lib/workspace-view";
 
-/** Reset the composer/thread state to a blank draft (no thread, no messages). */
-export function clearDraftChatState(opts: {
+/** State setters shared by draft reset / new-chat flows. */
+export interface DraftResetControls {
   setPendingProjectId: Dispatch<SetStateAction<string | null>>;
   setActiveThreadId: Dispatch<SetStateAction<string | null>>;
   setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
@@ -32,7 +32,10 @@ export function clearDraftChatState(opts: {
   setSuggestions: Dispatch<SetStateAction<string[]>>;
   setRequestError: (next: null) => void;
   setView: (next: WorkspaceView, explicit?: Readonly<Record<string, string>>) => void;
-}): void {
+}
+
+/** Reset the composer/thread state to a blank draft (no thread, no messages). */
+export function clearDraftChatState(opts: DraftResetControls): void {
   opts.setPendingProjectId(null);
   opts.setActiveThreadId(null);
   opts.setMessages([]);
@@ -45,34 +48,20 @@ export function clearDraftChatState(opts: {
   opts.setView("chat");
 }
 
-export interface DraftScopeOptions {
+export interface DraftScopeOptions extends DraftResetControls {
   /** The open conversation, or null for an unsent draft. */
   activeThreadId: string | null;
   /** The committed selection, read by late async answers. */
   activeThreadIdRef: { current: string | null };
-  setActiveThreadId: Dispatch<SetStateAction<string | null>>;
   /** The conversation list, kept in step with a confirmed project move. */
   setThreads: Dispatch<SetStateAction<Thread[]>>;
   /** The project list the scope chip resolves against. */
   projects: Project[];
   setProjects: Dispatch<SetStateAction<Project[]>>;
-  setPendingProjectId: Dispatch<SetStateAction<string | null>>;
   /** Bumped by every user-initiated scope change; stale answers are dropped. */
   draftScopeGenerationRef: { current: number };
   /** Bumped by New Chat so an in-flight history read stops applying. */
   historyLoadGenerationRef: { current: number };
-  setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
-  setGoalText: Dispatch<SetStateAction<string | null>>;
-  setGoalDetails: Dispatch<SetStateAction<ThreadGoal | null>>;
-  setGoalReadError: Dispatch<SetStateAction<string | null>>;
-  setUsage: Dispatch<SetStateAction<TokenUsage | null>>;
-  setSuggestions: Dispatch<SetStateAction<string[]>>;
-  /** Clears the visible request error; the moved code only ever clears it. */
-  setRequestError: (next: null) => void;
-  setView: (
-    next: WorkspaceView,
-    explicit?: Readonly<Record<string, string>>,
-  ) => void;
   flash: (message: string) => void;
   /** Invalidate an in-flight run and stop voice before navigating. */
   stopVoiceForNavigation: () => void;

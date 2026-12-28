@@ -10,21 +10,19 @@
  */
 import type { Dispatch, SetStateAction } from "react";
 import type { BotProfile } from "@/types/bots";
-import type { ChatMessage, Thread } from "@/types/chat";
+import type { Thread } from "@/types/chat";
 import type { ThreadMeta } from "@/lib/history-store";
 import { setThreadMeta } from "@/lib/history-store";
 import { fetchBotsResult } from "@/lib/bots";
 import { writeServerPreference } from "@/lib/preferences";
 import { errMsg } from "@/lib/http";
-import type { WorkspaceView } from "@/lib/workspace-view";
-import type { ThreadGoal, TokenUsage } from "@/lib/threads-ext";
 import {
   useAgentMentions,
   type AgentMentions,
 } from "@/components/chat/use-agent-mentions";
-import { clearDraftChatState } from "@/components/chat/use-draft-scope";
+import { clearDraftChatState, type DraftResetControls } from "@/components/chat/use-draft-scope";
 
-export interface BotsWiringOptions {
+export interface BotsWiringOptions extends DraftResetControls {
   /** The loaded roster. */
   bots: BotProfile[];
   /** True while the first roster read is in flight. */
@@ -52,20 +50,6 @@ export interface BotsWiringOptions {
   ) => Promise<boolean>;
   /** Invalidate an in-flight run and stop voice before navigating. */
   stopVoiceForNavigation: () => void;
-  setActiveThreadId: Dispatch<SetStateAction<string | null>>;
-  setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
-  setGoalText: Dispatch<SetStateAction<string | null>>;
-  setGoalDetails: Dispatch<SetStateAction<ThreadGoal | null>>;
-  setGoalReadError: Dispatch<SetStateAction<string | null>>;
-  setUsage: Dispatch<SetStateAction<TokenUsage | null>>;
-  setSuggestions: Dispatch<SetStateAction<string[]>>;
-  /** Clears the visible request error; the moved handlers only ever clear it. */
-  setRequestError: (next: null) => void;
-  setPendingProjectId: Dispatch<SetStateAction<string | null>>;
-  setView: (
-    next: WorkspaceView,
-    explicit?: Readonly<Record<string, string>>,
-  ) => void;
   flash: (message: string) => void;
 }
 

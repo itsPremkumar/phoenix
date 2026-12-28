@@ -21,9 +21,8 @@ import {
 import { FOCUS_RING } from "./shared";
 import {
   PaletteBackdrop,
-  resolveActivePaletteOption,
+  useActivePaletteOption,
   usePaletteShell,
-  useScrollActiveOptionIntoView,
 } from "@/components/shell/palette-shared";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
@@ -45,12 +44,14 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
     [allConvs, query],
   );
   const options = useMemo(() => flattenPalette(groups), [groups]);
-  const { safeIndex, active } = resolveActivePaletteOption(options, activeIndex);
-  const activeId = active ? optionId(active) : undefined;
-
   // Keep the active option in view: with more rooms than fit in the listbox,
   // ArrowDown must not move an invisible selection.
-  useScrollActiveOptionIntoView(switcherOpen, activeId);
+  const { safeIndex, active } = useActivePaletteOption(
+    switcherOpen,
+    options,
+    activeIndex,
+    optionId,
+  );
 
   const choose = (entry: PaletteEntry) => {
     openConversation(entry.conv);

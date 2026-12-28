@@ -41,6 +41,7 @@ import { AlertTriangle, Check, ChevronDown, Filter, Key, RefreshCw, Settings } f
 import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
 import { MenuActionButton } from "@/components/MenuActionButton";
 import {
+  MENU_EMPTY_CLASS,
   MENU_PANEL_BASE_CLASS,
   menuChevronClass,
   menuTriggerA11yProps,
@@ -261,12 +262,12 @@ export function ModelMenu(props: ModelMenuProps) {
                 </p>
               ) : null}
               {modelQuery.trim() && filtered.total === 0 ? (
-                <div className="rounded-lg border border-border/50 px-2 py-3 text-[11px] text-muted-foreground">
+                <div className={MENU_EMPTY_CLASS}>
                   No models match “{modelQuery.trim()}”.
                 </div>
               ) : null}
               {!modelQuery.trim() && freeOnly && filtered.total === 0 ? (
-                <div className="rounded-lg border border-border/50 px-2 py-3 text-[11px] text-muted-foreground">
+                <div className={MENU_EMPTY_CLASS}>
                   The catalog reports no free or keyless models.
                 </div>
               ) : null}
@@ -285,7 +286,7 @@ export function ModelMenu(props: ModelMenuProps) {
                 </div>
               ))}
 
-              {models.length === 0 ? <div className="rounded-lg border border-border/50 px-2 py-3 text-[11px] text-muted-foreground">The Gateway reported no models.</div> : null}
+              {models.length === 0 ? <div className={MENU_EMPTY_CLASS}>The Gateway reported no models.</div> : null}
 
               {/* The action block is sticky. This menu was built to consolidate
                   three controls into one, and with fifty models in the list they

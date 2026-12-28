@@ -87,6 +87,19 @@ export function resolveActivePaletteOption<T>(
   return { safeIndex, active: options[safeIndex] };
 }
 
+/** Resolve the active palette option and keep it scrolled into view. */
+export function useActivePaletteOption<T>(
+  open: boolean,
+  options: readonly T[],
+  activeIndex: number,
+  optionId: (item: T) => string,
+): { safeIndex: number; active: T | undefined; activeId: string | undefined } {
+  const { safeIndex, active } = resolveActivePaletteOption(options, activeIndex);
+  const activeId = active === undefined ? undefined : optionId(active);
+  useScrollActiveOptionIntoView(open, activeId);
+  return { safeIndex, active, activeId };
+}
+
 /**
  * Shared shell for a command-palette-style modal: query/active state, refs,
  * focus trap, scroll lock, and input focus. Callers own option resolution and
