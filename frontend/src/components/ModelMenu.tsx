@@ -36,10 +36,10 @@
  *   alone and shows the server's own reason.
  */
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { AlertTriangle, Check, ChevronDown, Filter, Key, RefreshCw, Settings } from "lucide-react";
 import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
-import { useFloatingMenu } from "@/lib/use-floating-menu";
+import { MENU_ACTION_BUTTON_CLASS, MENU_WRAPPER_CLASS, useFloatingMenuShell } from "@/components/floatingMenuShared";
 import { formatContextWindow, modelCapabilities } from "@/lib/model-capabilities";
 import type { AIModel } from "@/types/chat";
 import type { FreeProviderHealth } from "@/lib/freeModels";
@@ -102,7 +102,6 @@ export interface ModelMenuProps {
 export function ModelMenu(props: ModelMenuProps) {
   const { models, selectedModel, onSelectModel, providers, refreshing, onRefresh, note, onOpenSettings, keyProviders, onSaveKey, onModelsUpdated } = props;
 
-  const [open, setOpen] = useState(false);
   const [modelQuery, setModelQuery] = useState("");
   const [freeOnly, setFreeOnly] = useState(false);
   const [showKeyForm, setShowKeyForm] = useState(false);
@@ -110,19 +109,7 @@ export function ModelMenu(props: ModelMenuProps) {
   const [quickApiKey, setQuickApiKey] = useState("");
   const [savingKey, setSavingKey] = useState(false);
   const [keyStatusMsg, setKeyStatusMsg] = useState<string | null>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLElement | null>(null);
-
-  // Placement, re-placement, outside-click and Escape are the shared
-  // floating-menu behaviour. This menu focuses the trigger on open and
-  // returns focus to it on Escape, so keyboard users are not stranded.
-  const { panel, close } = useFloatingMenu(triggerRef, panelRef, {
-    open,
-    setOpen,
-    panelWidth: PANEL_WIDTH,
-    focusTriggerOnOpen: true,
-    focusTriggerOnEscape: true,
-  });
+  const { open, setOpen, triggerRef, panelRef, panel, close } = useFloatingMenuShell(PANEL_WIDTH);
 
   const freeScoped = freeOnly ? freeOnlyModels(models, providers) : models;
   const filtered = filterModelMenuModels(freeScoped, modelQuery);
@@ -195,7 +182,7 @@ export function ModelMenu(props: ModelMenuProps) {
   };
 
   return (
-    <div className={`relative inline-flex ${props.className ?? ""}`}>
+    <div className={`${MENU_WRAPPER_CLASS} ${props.className ?? ""}`}>
       <button
         ref={triggerRef}
         type="button"
@@ -315,7 +302,7 @@ export function ModelMenu(props: ModelMenuProps) {
                         type="button"
                         onClick={onRefresh}
                         disabled={refreshing}
-                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-2 py-1.5 text-[11px] font-medium text-foreground hover:bg-muted/70 transition-colors disabled:opacity-50"
+                        className={MENU_ACTION_BUTTON_CLASS}
                       >
                         <RefreshCw className={`size-3 ${refreshing ? "animate-spin" : ""}`} aria-hidden="true" />
                         {refreshing ? "Probing free providers…" : "Find & probe today's free models"}

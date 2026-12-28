@@ -33,10 +33,10 @@
  */
 
 import type React from "react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef } from "react";
 import { ChevronDown, Code2, FileText, ImageIcon, Paperclip } from "lucide-react";
 import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
-import { useFloatingMenu } from "@/lib/use-floating-menu";
+import { MENU_WRAPPER_CLASS, useFloatingMenuShell } from "@/components/floatingMenuShared";
 import {
   acceptForActionKey,
   insertActionTitle,
@@ -67,23 +67,10 @@ export interface InsertMenuProps {
 export function InsertMenu(props: InsertMenuProps) {
   const { canUpload, uploading, onAttach, onInsertCode } = props;
 
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLElement | null>(null);
+  const { open, setOpen, triggerRef, panelRef, panel, close } = useFloatingMenuShell(PANEL_WIDTH);
   /** One input per file class — sharing one is what made the old pair identical. */
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Placement, re-placement, outside-click and Escape are the shared
-  // floating-menu behaviour. This menu focuses the trigger on open and
-  // returns focus to it on Escape.
-  const { panel, close } = useFloatingMenu(triggerRef, panelRef, {
-    open,
-    setOpen,
-    panelWidth: PANEL_WIDTH,
-    focusTriggerOnOpen: true,
-    focusTriggerOnEscape: true,
-  });
 
   /** A row that opens a picker closes the menu first, so it is not left floating behind the OS dialog. */
   const runAction = useCallback(
@@ -113,7 +100,7 @@ export function InsertMenu(props: InsertMenuProps) {
   );
 
   return (
-    <div className={`relative inline-flex ${props.className ?? ""}`}>
+    <div className={`${MENU_WRAPPER_CLASS} ${props.className ?? ""}`}>
       <button
         ref={triggerRef}
         type="button"

@@ -7,7 +7,7 @@
  *
  * Why a dropdown and not a tooltip: `Free models: 8/10 healthy, 8 eligible.`
  * was a sentence with no list behind it. Two of its three numbers were
- * unopenable — you could not see *which* 8 were healthy, which 2 were not, what
+ * unopenable â€” you could not see *which* 8 were healthy, which 2 were not, what
  * the 10 providers are called, or what "eligible" excludes. The count is a claim;
  * this is the evidence for it.
  *
@@ -16,7 +16,7 @@
  *
  * - **Health is measured per provider, never per model.** The server probes a
  *   gateway, not a model ID. A model listed under a green provider has *not*
- *   been individually proven to answer — it is served by a provider in that
+ *   been individually proven to answer â€” it is served by a provider in that
  *   state. The panel says so once, in the footer, instead of tinting each model
  *   row with its parent's verdict.
  * - **`healthy: null` is a state, not a soft `true`.** The server reports it for
@@ -33,14 +33,14 @@
  *   fastest possible round-trip; `null` means nothing was measured.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CalendarClock, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
-import { useFloatingMenu } from "@/lib/use-floating-menu";
+import { MENU_ACTION_BUTTON_CLASS, MENU_WRAPPER_CLASS, useFloatingMenuShell } from "@/components/floatingMenuShared";
 import { relTime } from "@/lib/time";
 import type { FreeProviderHealth } from "@/lib/freeModels";
 import { fetchFreeRouter, syncFreeCatalog, type FreeRouterView } from "@/lib/free-router";
-// The shared derivation, not `ChatView` — the menu is rendered *by* ChatView, so
+// The shared derivation, not `ChatView` â€” the menu is rendered *by* ChatView, so
 // importing the tone helpers back out of it would make the cycle load-bearing.
 import { FREE_TONE_DOT, freeCatalogTone, type FreeCatalogTone } from "@/lib/freeCatalogTone";
 // The per-provider strings live in `lib/` so they can be driven directly by
@@ -76,20 +76,18 @@ export interface FreeCatalogMenuProps {
 
 export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
   const { providers, note, refreshing, onRefresh, error } = props;
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, triggerRef, panelRef, panel, close } = useFloatingMenuShell(PANEL_WIDTH);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  // The user asked for the *healthy* models, so that is the default view — but
+  // The user asked for the *healthy* models, so that is the default view â€” but
   // hiding the failing and unmeasured providers would hide the reason the count
   // is not 10/10, so the filter is a toggle rather than a filter applied silently.
   const [healthyOnly, setHealthyOnly] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLElement | null>(null);
 
   // The durable free-router state: ranked eligible candidates under the
   // current cooldowns, read live when the panel opens and after every sync.
   // A sync or a chat attempt changes what the next open sees, so this is a
   // measured view, not a decoration. Declared BEFORE the effect that reads it
-  // — the effect's dependency array is evaluated during render, so a later
+  // â€” the effect's dependency array is evaluated during render, so a later
   // declaration would be a temporal-dead-zone crash.
   const [routerView, setRouterView] = useState<FreeRouterView | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -132,17 +130,6 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
     };
   }, [open]);
 
-  // Placement, re-placement, outside-click and Escape are the shared
-  // floating-menu behaviour. This menu focuses the trigger on open and
-  // returns focus to it on Escape, so keyboard users are not stranded.
-  const { panel, close } = useFloatingMenu(triggerRef, panelRef, {
-    open,
-    setOpen,
-    panelWidth: PANEL_WIDTH,
-    focusTriggerOnOpen: true,
-    focusTriggerOnEscape: true,
-  });
-
   const summary = freeCatalogSummary(providers);
 
   // Health decides the *filter*, never the tone: `freeCatalogTone` is the single
@@ -153,7 +140,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
   const hiddenByFilter = providers.length - visible.length;
 
   return (
-    <div className={`relative inline-flex ${props.className ?? ""}`}>
+    <div className={`${MENU_WRAPPER_CLASS} ${props.className ?? ""}`}>
       <button
         ref={triggerRef}
         type="button"
@@ -162,11 +149,11 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
         aria-haspopup="true"
         aria-controls={open ? MENU_ID : undefined}
         className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground px-2 py-1 rounded-lg hover:bg-muted/70 transition-colors"
-        title={note || "Free keyless models — open the provider list"}
-        aria-label={note || "Free keyless models — not read yet. Open the provider list."}
+        title={note || "Free keyless models â€” open the provider list"}
+        aria-label={note || "Free keyless models â€” not read yet. Open the provider list."}
       >
         <span className={`size-1.5 rounded-full ${FREE_TONE_DOT[tone]}`} aria-hidden="true" />
-        <span className="hidden lg:inline">{refreshing ? "Refreshing free…" : note ? note.split(".")[0] : "Free models"}</span>
+        <span className="hidden lg:inline">{refreshing ? "Refreshing freeâ€¦" : note ? note.split(".")[0] : "Free models"}</span>
         <span className="lg:hidden">Free</span>
         <ChevronDown className={`size-3 transition-transform dur-fast ${open ? "rotate-180" : ""}`} aria-hidden="true" />
       </button>
@@ -195,17 +182,17 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                     <strong className="text-foreground font-semibold">{summary.healthy}</strong> of {summary.total} healthy
                     {summary.failing > 0 ? (
                       <>
-                        {" · "}
+                        {" Â· "}
                         <span className="text-red-500">{summary.failing} failing</span>
                       </>
                     ) : null}
                     {summary.notProbed > 0 ? (
                       <>
-                        {" · "}
+                        {" Â· "}
                         <span className="text-muted-foreground/80">{summary.notProbed} not probed</span>
                       </>
                     ) : null}
-                    {" · "}
+                    {" Â· "}
                     {summary.eligible} eligible {summary.eligible === 1 ? "provider" : "providers"} for chat
                   </span>
                 )}
@@ -226,10 +213,10 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                 type="button"
                 onClick={onRefresh}
                 disabled={refreshing}
-                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-2 py-1.5 text-[11px] font-medium text-foreground hover:bg-muted/70 transition-colors disabled:opacity-50"
+                className={MENU_ACTION_BUTTON_CLASS}
               >
                 <RefreshCw className={`size-3 ${refreshing ? "animate-spin" : ""}`} aria-hidden="true" />
-                {refreshing ? "Re-probing providers…" : "Re-probe live"}
+                {refreshing ? "Re-probing providersâ€¦" : "Re-probe live"}
               </button>
 
               {/* The daily sync the autonomy loop would drive: forced
@@ -241,10 +228,10 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                   void onSync();
                 }}
                 disabled={syncing}
-                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-2 py-1.5 text-[11px] font-medium text-foreground hover:bg-muted/70 transition-colors disabled:opacity-50"
+                className={MENU_ACTION_BUTTON_CLASS}
               >
                 <CalendarClock className={`size-3 ${syncing ? "animate-pulse" : ""}`} aria-hidden="true" />
-                {syncing ? "Syncing catalog…" : "Sync daily now"}
+                {syncing ? "Syncing catalogâ€¦" : "Sync daily now"}
               </button>
               {syncError ? (
                 <p className="text-[11px] text-red-600">Sync failed: {syncError}</p>
@@ -253,7 +240,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                 <div className="rounded-lg border border-border/70 bg-muted/30 px-2 py-1.5 text-[11px]">
                   <p className="font-medium text-foreground">
                     Router: {routerView.eligible_candidates.length} eligible candidate(s)
-                    {routerView.due_for_sync ? " · daily sync due" : ""}
+                    {routerView.due_for_sync ? " Â· daily sync due" : ""}
                   </p>
                   {routerView.unavailable_reason ? (
                     <p className="text-muted-foreground">{routerView.unavailable_reason}</p>
@@ -280,7 +267,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                   Healthy only
                   {healthyOnly && hiddenByFilter > 0 ? (
                     <span className="text-muted-foreground/70">
-                      ({hiddenByFilter} hidden — they are not healthy, not empty)
+                      ({hiddenByFilter} hidden â€” they are not healthy, not empty)
                     </span>
                   ) : null}
                 </label>
@@ -382,7 +369,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                             {provider.modelIds.length === 0 ? (
                               <p className="text-[11px] text-muted-foreground">
                                 No model IDs reported for this provider
-                                {provider.discoveryOk === false ? " — its catalog fetch failed." : "."}
+                                {provider.discoveryOk === false ? " â€” its catalog fetch failed." : "."}
                               </p>
                             ) : (
                               <>
@@ -425,7 +412,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                 per-row tint, which would overstate what was measured.
               */}
               <p className="text-[11px] leading-relaxed text-muted-foreground/80 border-t border-border/50 pt-2">
-                Health is measured per provider, not per model — a listed ID is served by a
+                Health is measured per provider, not per model â€” a listed ID is served by a
                 gateway in that state, not individually proven.{" "}
                 {props.selectionMethod ? `${props.selectionMethod} ` : ""}
                 {props.disclaimer ?? ""}
