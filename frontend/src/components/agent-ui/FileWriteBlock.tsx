@@ -23,7 +23,7 @@ import {
 import type { ToolCall } from "@/types/chat";
 import { extractFilePath, parseDiff } from "@/lib/agent-ui";
 import { toolStatusView } from "@/components/ToolPill";
-import { CopyButton, DisclosureChevron, renderLucideIcon } from "./shared";
+import { CopyButton, FileHeaderRow, renderLucideIcon } from "./shared";
 import { DiffView } from "./DiffView";
 
 interface FileWriteBlockProps {
@@ -82,30 +82,15 @@ export function FileWriteBlock({
       data-tool-id={toolCall.id}
       data-tool-status={status.state}
     >
-      <div className="flex items-center gap-1 px-1.5 py-1">
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          aria-expanded={open}
-          title={status.title}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-0.5 text-left hover:bg-muted/60 transition-colors"
-        >
-        <Meta.Icon
-          className={`size-3.5 shrink-0 ${status.className}`}
-          aria-hidden="true"
-        />
-        <span className="text-[11px] font-semibold text-foreground/90">
-          {status.isSuccess ? Meta.completedLabel : Meta.label}
-        </span>
-        {renderLucideIcon(fileIconFor(path), "size-3.5 shrink-0 text-muted-foreground")}
-        <code
-          className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground/80"
-          title={path || "No path reported"}
-        >
-          {path || (
-            <span className="text-muted-foreground">no path reported</span>
-          )}
-        </code>
+      <FileHeaderRow
+        open={open}
+        onToggle={() => setOpen((v) => !v)}
+        title={status.title}
+        icon={<Meta.Icon className={`size-3.5 shrink-0 ${status.className}`} aria-hidden="true" />}
+        label={status.isSuccess ? Meta.completedLabel : Meta.label}
+        path={path}
+        pathIcon={renderLucideIcon(fileIconFor(path), "size-3.5 shrink-0 text-muted-foreground")}
+      >
         {isDiff && (
           <span className="shrink-0 font-mono text-[11px] tabular-nums">
             <span className="text-emerald-500">+{diff.added}</span>
@@ -121,11 +106,7 @@ export function FileWriteBlock({
         <span className={`shrink-0 text-[11px] font-medium ${status.className}`}>
           {status.label}
         </span>
-        <DisclosureChevron open={open} />
-        </button>
-        <CopyButton text={path} label="Copy file path" />
-      </div>
-
+      </FileHeaderRow>
       {open && (
         <div className="border-t border-border/50">
           {isDiff ? (

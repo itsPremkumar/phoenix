@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import type { ToolCall } from "@/types/chat";
 import { extractFilePath, textCounts } from "@/lib/agent-ui";
-import { CopyButton, DisclosureChevron, renderLucideIcon } from "./shared";
+import { FileHeaderRow, renderLucideIcon } from "./shared";
 
 interface ReadBlockProps {
   toolCall: ToolCall;
@@ -80,29 +80,14 @@ export function ReadBlock({
       className="my-2 overflow-hidden rounded-lg border border-cyan-500/25 bg-muted/30 text-xs"
       data-read-block
     >
-      <div className="flex items-center gap-1 px-1.5 py-1">
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          aria-expanded={open}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-0.5 text-left hover:bg-muted/60 transition-colors"
-        >
-        <BookOpen
-          className="size-3.5 shrink-0 text-cyan-500"
-          aria-hidden="true"
-        />
-        <span className="text-[11px] font-semibold text-foreground/90">
-          Read file
-        </span>
-        {renderLucideIcon(fileIconFor(path), "size-3.5 shrink-0 text-muted-foreground")}
-        <code
-          className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground/80"
-          title={path || "No path reported"}
-        >
-          {path || (
-            <span className="text-muted-foreground">no path reported</span>
-          )}
-        </code>
+      <FileHeaderRow
+        open={open}
+        onToggle={() => setOpen((v) => !v)}
+        icon={<BookOpen className="size-3.5 shrink-0 text-cyan-500" aria-hidden="true" />}
+        label="Read file"
+        path={path}
+        pathIcon={renderLucideIcon(fileIconFor(path), "size-3.5 shrink-0 text-muted-foreground")}
+      >
         {language && (
           <span className="shrink-0 rounded bg-cyan-500/10 px-1.5 py-px font-mono text-[9px] font-semibold uppercase text-cyan-500">
             {language}
@@ -126,10 +111,7 @@ export function ReadBlock({
             reading
           </span>
         )}
-        <DisclosureChevron open={open} />
-        </button>
-        <CopyButton text={path} label="Copy file path" />
-      </div>
+      </FileHeaderRow>
 
       {open && (
         <div className="border-t border-border/50">

@@ -395,6 +395,29 @@ export function ProjectCrewPanel(props: {
  * A missing digest or brief is a real state — the crew has not talked yet — and
  * is labelled as such rather than filled with an empty-string success.
  */
+function MemoryRowsSection(props: {
+  label: string;
+  ariaLabel?: string;
+  count: number;
+  rows: Record<string, unknown>[];
+  keys: readonly string[];
+}) {
+  const ariaLabel = props.ariaLabel ?? props.label;
+  return (
+    <section aria-label={ariaLabel} className="rounded-xl border border-border/60 bg-card p-3 space-y-1.5">
+      <h3 className="text-xs font-semibold">{props.label} ({props.count})</h3>
+      {props.rows.map((row) => {
+        const { key, label } = memoryRowLabel(row, props.keys);
+        return (
+          <p key={key} className="text-xs text-muted-foreground">
+            {label}
+          </p>
+        );
+      })}
+    </section>
+  );
+}
+
 function MemoryPanel(props: {
   projectId: string;
   memory: ProjectMemory | null;
@@ -502,37 +525,22 @@ function MemoryPanel(props: {
           )}
 
           {memory.open_questions.length > 0 && (
-            <section
-              aria-label="Open questions"
-              className="rounded-xl border border-border/60 bg-card p-3 space-y-1.5"
-            >
-              <h3 className="text-xs font-semibold">Open questions ({memory.open_questions.length})</h3>
-              {memory.open_questions.map((question) => {
-                const { key, label } = memoryRowLabel(question, ["text", "question"]);
-                return (
-                  <p key={key} className="text-xs text-muted-foreground">
-                    {label}
-                  </p>
-                );
-              })}
-            </section>
+            <MemoryRowsSection
+              label="Open questions"
+              count={memory.open_questions.length}
+              rows={memory.open_questions}
+              keys={["text", "question"]}
+            />
           )}
 
           {memory.recent_decisions.length > 0 && (
-            <section
-              aria-label="Recent decisions in memory"
-              className="rounded-xl border border-border/60 bg-card p-3 space-y-1.5"
-            >
-              <h3 className="text-xs font-semibold">Recent decisions ({memory.recent_decisions.length})</h3>
-              {memory.recent_decisions.map((decision) => {
-                const { key, label } = memoryRowLabel(decision, ["title", "summary"]);
-                return (
-                  <p key={key} className="text-xs text-muted-foreground">
-                    {label}
-                  </p>
-                );
-              })}
-            </section>
+            <MemoryRowsSection
+              label="Recent decisions"
+              ariaLabel="Recent decisions in memory"
+              count={memory.recent_decisions.length}
+              rows={memory.recent_decisions}
+              keys={["title", "summary"]}
+            />
           )}
         </div>
       )}

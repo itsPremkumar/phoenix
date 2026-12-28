@@ -30,8 +30,6 @@ import {
   fetchBotProviderKey,
   setBotProviderKey,
   typedFailure,
-  type BotChannels,
-  type BotProviderKey,
   type DetailState,
   type TypedFailure,
 } from "@/lib/bot-detail";
@@ -43,25 +41,49 @@ import { AgentHubCard, SECTION_TITLES } from "./hub";
 
 type ScopeState = DetailState<CapabilityScope> | { state: "loading" };
 
-type ChannelsState =
+type IdleRead<T> =
   | { state: "idle" }
   | { state: "loading" }
   | { state: "error"; reason: string }
-  | { state: "ok"; value: BotChannels };
-
-type ProviderKeyState =
-  | { state: "idle" }
-  | { state: "loading" }
-  | { state: "error"; reason: string }
-  | { state: "ok"; value: BotProviderKey };
+  | { state: "ok"; value: T };
 
 /** Map an idle/loading/error/ok read to the `Section` state shape. */
 function asSection<T>(
-  read: { state: "ok"; value: T } | { state: "error"; reason: string } | { state: "idle" } | { state: "loading" },
+  read: IdleRead<T>,
 ): DetailState<T> | { state: "loading" } {
   if (read.state === "ok") return { state: "ok", value: read.value };
   if (read.state === "error") return { state: "error", reason: read.reason };
   return { state: "loading" };
+}
+
+/** Shared idle/loading/error/ok read for a botId-addressed resource. */
+function useBotDetailRead<T>(
+  botId: string | null,
+  fetch: (id: string) => Promise<T>,
+): [IdleRead<T>, React.Dispatch<React.SetStateAction<IdleRead<T>>>, (before?: () => void) => void] {
+  const [state, setState] = useState<IdleRead<T>>({ state: "idle" });
+  const token = useRef(0);
+  const fetchRef = useRef(fetch);
+  fetchRef.current = fetch;
+  const land = useCallback((read: AsyncRead<T>) => {
+    if (read.state === "ok") setState({ state: "ok", value: read.value });
+    else if (read.state === "error") setState({ state: "error", reason: read.reason });
+  }, []);
+  const reload = useCallback((before?: () => void) => {
+    if (botId === null) return;
+    const t = ++token.current;
+    setState({ state: "loading" });
+    before?.();
+    void settleRead(() => fetchRef.current(botId), () => token.current !== t, land);
+  }, [botId, land]);
+  useEffect(() => {
+    if (botId === null) return undefined;
+    let live = true;
+    const t = ++token.current;
+    void settleRead(() => fetchRef.current(botId), () => !live || token.current !== t, land);
+    return () => { live = false; };
+  }, [botId, land]);
+  return [state, setState, reload];
 }
 
 export function BotAccessTab({
@@ -74,81 +96,20 @@ export function BotAccessTab({
   botId: string | null;
   capabilities: ScopeState;
 }) {
-  const [channels, setChannels] = useState<ChannelsState>({ state: "idle" });
-  // Monotonic token: only the newest read may publish, whether it started from
-  // the botId effect or from the Retry button.
-  const readToken = useRef(0);
-
-  const land = useCallback((read: AsyncRead<BotChannels>) => {
-    if (read.state === "ok") setChannels({ state: "ok", value: read.value });
-    else if (read.state === "error") setChannels({ state: "error", reason: read.reason });
-  }, []);
-
-  const retry = () => {
-    if (botId === null) return;
-    const token = ++readToken.current;
-    setChannels({ state: "loading" });
-    void settleRead(
-      () => fetchBotChannelBindings(botId),
-      () => readToken.current !== token,
-      land,
-    );
-  };
-
-  useEffect(() => {
-    if (botId === null) return undefined;
-    let live = true;
-    const token = ++readToken.current;
-    void settleRead(
-      () => fetchBotChannelBindings(botId),
-      () => !live || readToken.current !== token,
-      land,
-    );
-    return () => {
-      live = false;
-    };
-  }, [botId, land]);
+  const [channels, , reloadChannels] = useBotDetailRead(botId, fetchBotChannelBindings);
+  const retry = () => reloadChannels();
 
   /* ---- Provider-key reference (its own read, its own token) -------------- */
-  const [providerKey, setProviderKey] = useState<ProviderKeyState>({ state: "idle" });
-  const providerToken = useRef(0);
+  const [providerKey, setProviderKey, reloadProviderKey] = useBotDetailRead(botId, fetchBotProviderKey);
   const [keyProvider, setKeyProvider] = useState("");
   const [keyRef, setKeyRef] = useState("");
   const [keyBusy, setKeyBusy] = useState(false);
   const [keyFailure, setKeyFailure] = useState<TypedFailure | null>(null);
   const [keyNotice, setKeyNotice] = useState<string | null>(null);
   const [confirmClearKey, setConfirmClearKey] = useState(false);
-
-  const landProviderKey = useCallback((read: AsyncRead<BotProviderKey>) => {
-    if (read.state === "ok") setProviderKey({ state: "ok", value: read.value });
-    else if (read.state === "error") setProviderKey({ state: "error", reason: read.reason });
-  }, []);
-
   const retryProviderKey = () => {
-    if (botId === null) return;
-    const token = ++providerToken.current;
-    setProviderKey({ state: "loading" });
-    setKeyFailure(null);
-    void settleRead(
-      () => fetchBotProviderKey(botId),
-      () => providerToken.current !== token,
-      landProviderKey,
-    );
+    reloadProviderKey(() => setKeyFailure(null));
   };
-
-  useEffect(() => {
-    if (botId === null) return undefined;
-    let live = true;
-    const token = ++providerToken.current;
-    void settleRead(
-      () => fetchBotProviderKey(botId),
-      () => !live || providerToken.current !== token,
-      landProviderKey,
-    );
-    return () => {
-      live = false;
-    };
-  }, [botId, landProviderKey]);
 
   const saveProviderKey = async () => {
     if (botId === null || keyBusy) return;

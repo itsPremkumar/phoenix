@@ -103,6 +103,45 @@ export function DisclosureChevron({
   );
 }
 
+/** Shared header row for file-tool blocks (read/write/edit). */
+export function FileHeaderRow(props: {
+  open: boolean;
+  onToggle: () => void;
+  title?: string;
+  icon: ReactNode;
+  label: string;
+  path: string;
+  pathIcon: ReactNode;
+  children?: ReactNode;
+  copyLabel?: string;
+}) {
+  const { open, onToggle, title, icon, label, path, pathIcon, children, copyLabel = "Copy file path" } = props;
+  return (
+    <div className="flex items-center gap-1 px-1.5 py-1">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        title={title}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-0.5 text-left hover:bg-muted/60 transition-colors"
+      >
+        {icon}
+        <span className="text-[11px] font-semibold text-foreground/90">{label}</span>
+        {pathIcon}
+        <code
+          className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground/80"
+          title={path || "No path reported"}
+        >
+          {path || <span className="text-muted-foreground">no path reported</span>}
+        </code>
+        {children}
+        <DisclosureChevron open={open} />
+      </button>
+      <CopyButton text={path} label={copyLabel} />
+    </div>
+  );
+}
+
 /** Per-model usage row shared by run usage surfaces. */
 export function UsageModelRow(props: {
   row: {

@@ -1,4 +1,4 @@
-import * as React from "react";
+import type * as React from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";

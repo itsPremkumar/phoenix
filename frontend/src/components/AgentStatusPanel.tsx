@@ -1,7 +1,6 @@
 "use client";
 
-import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Activity, RefreshCw } from "lucide-react";
 
 import { Badge, Btn, EmptyState, ErrorBox, SkeletonList } from "@/components/ui";
@@ -116,99 +115,109 @@ function ExecutionModeBlock() {
   );
 }
 
+function AsyncListSection<T>(props: {
+  testId: string;
+  title: string;
+  fetcher: () => Promise<T[]>;
+  countLabel: (n: number) => string;
+  emptyTitle: string;
+  emptyHint: string;
+  errorPrefix: string;
+  keyOf: (item: T) => string;
+  renderRow: (item: T) => React.ReactNode;
+}) {
+  const [state, load] = useAsyncResource(props.fetcher);
+  return (
+    <div className="rounded-xl border border-border/60 bg-muted/30 p-3 space-y-1.5" data-testid={props.testId}>
+      <BlockHeader title={props.title} onRefresh={() => void load()}>
+        {state.phase === "ready" && <Badge tone="gray">{props.countLabel(state.data.length)}</Badge>}
+      </BlockHeader>
+
+      {state.phase === "loading" && <SkeletonList rows={2} />}
+      {state.phase === "error" && (
+        <ErrorBox message={`${props.errorPrefix} ${state.message}`} onRetry={() => void load()} />
+      )}
+      {state.phase === "ready" && state.data.length === 0 && (
+        <EmptyState title={props.emptyTitle} hint={props.emptyHint} />
+      )}
+      {state.phase === "ready" && state.data.length > 0 && (
+        <div className="space-y-1.5">
+          {state.data.map((item) => (
+            <React.Fragment key={props.keyOf(item)}>{props.renderRow(item)}</React.Fragment>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Worker heartbeats from `GET /api/supervision/fleet`. */
 function WorkersBlock() {
-  const [state, load] = useAsyncResource(fetchFleetWorkers);
-
   return (
-    <div className="rounded-xl border border-border/60 bg-muted/30 p-3 space-y-1.5" data-testid="worker-status">
-      <BlockHeader title="Workers" onRefresh={() => void load()}>
-        {state.phase === "ready" && <Badge tone="gray">{state.data.length} reporting</Badge>}
-      </BlockHeader>
-
-      {state.phase === "loading" && <SkeletonList rows={2} />}
-      {state.phase === "error" && (
-        <ErrorBox message={`Worker status unavailable â€” ${state.message}`} onRetry={() => void load()} />
-      )}
-      {state.phase === "ready" && state.data.length === 0 && (
-        <EmptyState
-          title="No workers have reported in yet."
-          hint="The gateway lists a worker here as soon as it receives a heartbeat from one."
-        />
-      )}
-      {state.phase === "ready" && state.data.length > 0 && (
-        <div className="space-y-1.5">
-          {state.data.map((w) => (
-            <div key={w.worker_id} className="flex items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5 flex-wrap">
-              <span className="font-mono text-[11px] font-semibold">{w.worker_id}</span>
-              <Badge tone={workerTone(w.status)}>{w.status}</Badge>
-              {w.current_action && (
-                <span className="text-[11px] text-muted-foreground flex-1 min-w-24 truncate" title={w.current_action}>
-                  {w.current_action}
-                </span>
-              )}
-              {w.unresolved_anomalies_count !== null && w.unresolved_anomalies_count > 0 && (
-                <Badge tone="amber">
-                  {w.unresolved_anomalies_count} anomal{w.unresolved_anomalies_count === 1 ? "y" : "ies"}
-                </Badge>
-              )}
-              {w.last_heartbeat_elapsed_seconds !== null && (
-                <span className="font-mono text-[11px] text-muted-foreground" title="Seconds since the last heartbeat">
-                  hb {w.last_heartbeat_elapsed_seconds.toFixed(1)}s ago
-                </span>
-              )}
-              {w.progress_percent !== null && (
-                <span className="font-mono text-[11px] text-muted-foreground">{w.progress_percent.toFixed(0)}%</span>
-              )}
-            </div>
-          ))}
+    <AsyncListSection
+      testId="worker-status"
+      title="Workers"
+      fetcher={fetchFleetWorkers}
+      countLabel={(n) => `${n} reporting`}
+      emptyTitle="No workers have reported in yet."
+      emptyHint="The gateway lists a worker here as soon as it receives a heartbeat from one."
+      errorPrefix="Worker status unavailable A��,��??"
+      keyOf={(w) => w.worker_id}
+      renderRow={(w) => (
+        <div className="flex items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5 flex-wrap">
+          <span className="font-mono text-[11px] font-semibold">{w.worker_id}</span>
+          <Badge tone={workerTone(w.status)}>{w.status}</Badge>
+          {w.current_action && (
+            <span className="text-[11px] text-muted-foreground flex-1 min-w-24 truncate" title={w.current_action}>
+              {w.current_action}
+            </span>
+          )}
+          {w.unresolved_anomalies_count !== null && w.unresolved_anomalies_count > 0 && (
+            <Badge tone="amber">
+              {w.unresolved_anomalies_count} anomal{w.unresolved_anomalies_count === 1 ? "y" : "ies"}
+            </Badge>
+          )}
+          {w.last_heartbeat_elapsed_seconds !== null && (
+            <span className="font-mono text-[11px] text-muted-foreground" title="Seconds since the last heartbeat">
+              hb {w.last_heartbeat_elapsed_seconds.toFixed(1)}s ago
+            </span>
+          )}
+          {w.progress_percent !== null && (
+            <span className="font-mono text-[11px] text-muted-foreground">{w.progress_percent.toFixed(0)}%</span>
+          )}
         </div>
       )}
-    </div>
+    />
   );
 }
-
 /** Live subagents from `GET /api/subagents/control`. */
 function SubagentsBlock() {
-  const [state, load] = useAsyncResource(fetchLiveSubagentsStrict);
-
   return (
-    <div className="rounded-xl border border-border/60 bg-muted/30 p-3 space-y-1.5" data-testid="subagent-status">
-      <BlockHeader title="Subagents" onRefresh={() => void load()}>
-        {state.phase === "ready" && <Badge tone="gray">{state.data.length} registered</Badge>}
-      </BlockHeader>
-
-      {state.phase === "loading" && <SkeletonList rows={2} />}
-      {state.phase === "error" && (
-        <ErrorBox message={`Subagent status unavailable â€” ${state.message}`} onRetry={() => void load()} />
-      )}
-      {state.phase === "ready" && state.data.length === 0 && (
-        <EmptyState
-          title="No subagents registered right now."
-          hint="Spawned subagents appear here with their live status until they finish or are cancelled."
-        />
-      )}
-      {state.phase === "ready" && state.data.length > 0 && (
-        <div className="space-y-1.5">
-          {state.data.map((s) => (
-            <div key={s.id} className="flex items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5 flex-wrap">
-              <span className="font-mono text-[11px] font-semibold">{s.id}</span>
-              <Badge tone={subagentTone(s.status)}>{s.status}</Badge>
-              {s.role && <Badge tone="gray">{s.role}</Badge>}
-              {s.objective && (
-                <span className="text-[11px] text-muted-foreground flex-1 min-w-24 truncate" title={s.objective}>
-                  {s.objective}
-                </span>
-              )}
-              {s.parent && <span className="font-mono text-[11px] text-muted-foreground">parent: {s.parent}</span>}
-            </div>
-          ))}
+    <AsyncListSection
+      testId="subagent-status"
+      title="Subagents"
+      fetcher={fetchLiveSubagentsStrict}
+      countLabel={(n) => `${n} registered`}
+      emptyTitle="No subagents registered right now."
+      emptyHint="Spawned subagents appear here with their live status until they finish or are cancelled."
+      errorPrefix="Subagent status unavailable A��,��??"
+      keyOf={(s) => s.id}
+      renderRow={(s) => (
+        <div className="flex items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5 flex-wrap">
+          <span className="font-mono text-[11px] font-semibold">{s.id}</span>
+          <Badge tone={subagentTone(s.status)}>{s.status}</Badge>
+          {s.role && <Badge tone="gray">{s.role}</Badge>}
+          {s.objective && (
+            <span className="text-[11px] text-muted-foreground flex-1 min-w-24 truncate" title={s.objective}>
+              {s.objective}
+            </span>
+          )}
+          {s.parent && <span className="font-mono text-[11px] text-muted-foreground">parent: {s.parent}</span>}
         </div>
       )}
-    </div>
+    />
   );
 }
-
 export function AgentStatusPanel() {
   return (
     <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
