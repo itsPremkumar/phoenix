@@ -146,6 +146,66 @@ function AddProviderRow({
   );
 }
 
+function ProviderEntrySection({
+  title,
+  hint,
+  notReported,
+  emptyText,
+  placeholder,
+  items,
+  saving,
+  input,
+  onInputChange,
+  onChange,
+  renderItem,
+}: {
+  title: string;
+  hint: string;
+  notReported: string;
+  emptyText: string;
+  placeholder: string;
+  items: ProviderEntry[] | null;
+  saving: boolean;
+  input: string;
+  onInputChange: (next: string) => void;
+  onChange: (next: ProviderEntry[]) => void;
+  renderItem: (item: ProviderEntry, index: number) => ReactNode;
+}) {
+  const current = items ?? [];
+  return (
+    <div className="rounded-lg border border-border/60 p-3">
+      <p className="text-xs font-medium">{title}</p>
+      <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>
+      {items === null ? (
+        <p className="mt-2 text-xs italic text-muted-foreground">{notReported}</p>
+      ) : null}
+      <div className="mt-2">
+        <OrderedRows
+          items={current}
+          disabled={saving}
+          emptyText={emptyText}
+          render={renderItem}
+          onChange={onChange}
+          getKey={(entry) => entry.id || JSON.stringify(entry.raw)}
+        />
+      </div>
+      <div className="mt-2">
+        <AddProviderRow
+          value={input}
+          onChange={onInputChange}
+          onAdd={() => {
+            onChange(addProviderId(current, input));
+            onInputChange("");
+          }}
+          existing={current}
+          placeholder={placeholder}
+          disabled={saving}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function ProvidersKeysPanel({ name }: { name: string }) {
   const [routingInput, setRoutingInput] = useState("");
   const [fallbackInput, setFallbackInput] = useState("");
@@ -232,50 +292,29 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
         </p>
       </div>
 
-      <div className="rounded-lg border border-border/60 p-3">
-        <p className="text-xs font-medium">Routing order</p>
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          Providers are tried in this order. Reorder with the arrows; the Gateway resolves the rest.
-        </p>
-        {draft.routing === null ? (
-          <p className="mt-2 text-xs italic text-muted-foreground">
-            Routing order not reported by the Gateway.
-          </p>
-        ) : null}
-        <div className="mt-2">
-          <OrderedRows
-            items={draft.routing ?? []}
-            disabled={saving}
-            emptyText="No routing entries."
-            render={(entry) =>
-              entry.id ? (
-                <span className="block truncate rounded-lg border border-border/60 bg-muted/20 px-2 py-1.5 font-mono text-xs">
-                  {entry.id}
-                </span>
-              ) : (
-                <span className="block truncate rounded-lg border border-border/60 bg-muted/20 px-2 py-1.5 font-mono text-xs italic text-muted-foreground">
-                  (unnamed entry)
-                </span>
-              )
-            }
-            onChange={(next) => update({ routing: next })}
-            getKey={(entry) => entry.id || JSON.stringify(entry.raw)}
-          />
-        </div>
-        <div className="mt-2">
-          <AddProviderRow
-            value={routingInput}
-            onChange={setRoutingInput}
-            onAdd={() => {
-              update({ routing: addProviderId(draft.routing ?? [], routingInput) });
-              setRoutingInput("");
-            }}
-            existing={draft.routing ?? []}
-            placeholder="provider id"
-            disabled={saving}
-          />
-        </div>
-      </div>
+      <ProviderEntrySection
+        title="Routing order"
+        hint="Providers are tried in this order. Reorder with the arrows; the Gateway resolves the rest."
+        notReported="Routing order not reported by the Gateway."
+        emptyText="No routing entries."
+        placeholder="provider id"
+        items={draft.routing}
+        saving={saving}
+        input={routingInput}
+        onInputChange={setRoutingInput}
+        onChange={(next) => update({ routing: next })}
+        renderItem={(entry) =>
+          entry.id ? (
+            <span className="block truncate rounded-lg border border-border/60 bg-muted/20 px-2 py-1.5 font-mono text-xs">
+              {entry.id}
+            </span>
+          ) : (
+            <span className="block truncate rounded-lg border border-border/60 bg-muted/20 px-2 py-1.5 font-mono text-xs italic text-muted-foreground">
+              (unnamed entry)
+            </span>
+          )
+        }
+      />
 
       <div className="rounded-lg border border-border/60 p-3">
         <p className="text-xs font-medium">Fallbacks</p>
@@ -332,44 +371,23 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
         </div>
       </div>
 
-      <div className="rounded-lg border border-border/60 p-3">
-        <p className="text-xs font-medium">Credential pools</p>
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          Provider ids whose credentials share a pool. Keys are managed by the operator; only ids are editable here.
-        </p>
-        {draft.pools === null ? (
-          <p className="mt-2 text-xs italic text-muted-foreground">
-            Credential pools not reported by the Gateway.
-          </p>
-        ) : null}
-        <div className="mt-2">
-          <OrderedRows
-            items={draft.pools ?? []}
-            disabled={saving}
-            emptyText="No credential pools."
-            render={(entry) => (
-              <span className="block truncate rounded-lg border border-border/60 bg-muted/20 px-2 py-1.5 font-mono text-xs">
-                {entry.id || <span className="italic text-muted-foreground">(unnamed entry)</span>}
-              </span>
-            )}
-            onChange={(next) => update({ pools: next })}
-            getKey={(entry) => entry.id || JSON.stringify(entry.raw)}
-          />
-        </div>
-        <div className="mt-2">
-          <AddProviderRow
-            value={poolInput}
-            onChange={setPoolInput}
-            onAdd={() => {
-              update({ pools: addProviderId(draft.pools ?? [], poolInput) });
-              setPoolInput("");
-            }}
-            existing={draft.pools ?? []}
-            placeholder="pool provider id"
-            disabled={saving}
-          />
-        </div>
-      </div>
+      <ProviderEntrySection
+        title="Credential pools"
+        hint="Provider ids whose credentials share a pool. Keys are managed by the operator; only ids are editable here."
+        notReported="Credential pools not reported by the Gateway."
+        emptyText="No credential pools."
+        placeholder="pool provider id"
+        items={draft.pools}
+        saving={saving}
+        input={poolInput}
+        onInputChange={setPoolInput}
+        onChange={(next) => update({ pools: next })}
+        renderItem={(entry) => (
+          <span className="block truncate rounded-lg border border-border/60 bg-muted/20 px-2 py-1.5 font-mono text-xs">
+            {entry.id || <span className="italic text-muted-foreground">(unnamed entry)</span>}
+          </span>
+        )}
+      />
 
       <SettingsActionFooter
         dirty={dirty}

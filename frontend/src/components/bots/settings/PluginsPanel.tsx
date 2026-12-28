@@ -32,11 +32,10 @@ import {
   type PluginsSettings,
 } from "@/lib/bot-tools-settings";
 import {
-  reloadIfSavedListsLost,
   FilteredSelectionList,
   matchesSearchQuery,
   normalizeSearchQuery,
-  runSaveAction,
+  runSelectionSave,
   SelectionSaveBar,
   SettingsActionMessages,
   SettingsPanelError,
@@ -102,25 +101,17 @@ export function PluginsPanel({
   const filtered = names.filter((plugin) => matchesSearchQuery(query, plugin));
 
   const save = async () => {
-    await runSaveAction({
+    await runSelectionSave({
       dirty,
-      busy: saving,
-      setBusy: setSaving,
+      saving,
+      setSaving,
       setActionError,
       setNotice,
-      run: async () => {
-        const saved = await savePluginsSettings(name, { enabled: selected }, settings.version);
-        setDraft(null);
-        // A PUT answer that omitted the list we just wrote is not evidence the
-        // list is gone: re-read rather than render "not reported" over a save.
-        const next = await reloadIfSavedListsLost({
-          saved,
-          pairs: [{ selected, savedValue: saved.value.enabled }],
-          reload: () => fetchPluginsSettings(name),
-        });
-        setPhase({ kind: "ready", settings: next });
-        setNotice("Saved. The Gateway's stored answer is shown above.");
-      },
+      save: () => savePluginsSettings(name, { enabled: selected }, settings.version),
+      clearDraft: () => setDraft(null),
+      pairs: (saved) => [{ selected, savedValue: saved.value.enabled }],
+      reload: () => fetchPluginsSettings(name),
+      apply: (next) => setPhase({ kind: "ready", settings: next }),
     });
   };
 

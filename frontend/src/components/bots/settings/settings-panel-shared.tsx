@@ -140,6 +140,43 @@ export async function reloadIfSavedListsLost<T>(opts: {
   return lost ? opts.reload() : opts.saved;
 }
 
+/**
+ * Save a selection-based settings panel: run the save action, clear the draft,
+ * re-read when the server omitted a list we just wrote, then apply the result.
+ * Preserves the original ordering so draft clears before the confirmation reload.
+ */
+export async function runSelectionSave<TSaved>(opts: {
+  dirty: boolean;
+  saving: boolean;
+  setSaving: (value: boolean) => void;
+  setActionError: (value: string | null) => void;
+  setNotice: (value: string | null) => void;
+  save: () => Promise<TSaved>;
+  clearDraft: () => void;
+  pairs: (saved: TSaved) => Array<{ selected: string[] | null; savedValue: string[] | null }>;
+  reload: () => Promise<TSaved>;
+  apply: (next: TSaved) => void;
+}): Promise<void> {
+  await runSaveAction({
+    dirty: opts.dirty,
+    busy: opts.saving,
+    setBusy: opts.setSaving,
+    setActionError: opts.setActionError,
+    setNotice: opts.setNotice,
+    run: async () => {
+      const saved = await opts.save();
+      opts.clearDraft();
+      const next = await reloadIfSavedListsLost({
+        saved,
+        pairs: opts.pairs(saved),
+        reload: opts.reload,
+      });
+      opts.apply(next);
+      opts.setNotice("Saved. The Gateway's stored answer is shown above.");
+    },
+  });
+}
+
 type BotSettingsDraftOptions<TSettings, TDraft, TPayload> = {
   name: string;
   load: (name: string) => Promise<TSettings>;

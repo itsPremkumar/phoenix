@@ -42,8 +42,7 @@ import {
   matchesSearchQuery,
   NameList,
   normalizeSearchQuery,
-  reloadIfSavedListsLost,
-  runSaveAction,
+  runSelectionSave,
   SelectionSaveBar,
   SettingsActionMessages,
   SettingsPanelError,
@@ -135,33 +134,28 @@ export function ToolsSkillsPanel({
   };
 
   const save = async () => {
-    await runSaveAction({
+    await runSelectionSave({
       dirty,
-      busy: saving,
-      setBusy: setSaving,
+      saving,
+      setSaving,
       setActionError,
       setNotice,
-      run: async () => {
-        const saved = await saveToolsSettings(
+      save: () =>
+        saveToolsSettings(
           name,
           { enabled_toolsets: selectedToolsets, enabled_tools: selectedSkills },
           settings.version,
-        );
+        ),
+      clearDraft: () => {
         setDraftToolsets(null);
         setDraftSkills(null);
-        // A PUT answer that omitted a list we just wrote is not evidence the
-        // list is gone: re-read rather than render "not reported" over a save.
-        const next = await reloadIfSavedListsLost({
-          saved,
-          pairs: [
-            { selected: selectedToolsets, savedValue: saved.value.enabled_toolsets },
-            { selected: selectedSkills, savedValue: saved.value.enabled_tools },
-          ],
-          reload: () => fetchToolsSettings(name),
-        });
-        setPhase({ kind: "ready", settings: next });
-        setNotice("Saved. The Gateway's stored answer is shown above.");
       },
+      pairs: (saved) => [
+        { selected: selectedToolsets, savedValue: saved.value.enabled_toolsets },
+        { selected: selectedSkills, savedValue: saved.value.enabled_tools },
+      ],
+      reload: () => fetchToolsSettings(name),
+      apply: (next) => setPhase({ kind: "ready", settings: next }),
     });
   };
 

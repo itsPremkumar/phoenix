@@ -10,7 +10,7 @@
 "use client";
 
 import { useState } from "react";
-import type { ReactNode } from "react";
+import type { ChangeEvent, ReactNode } from "react";
 import { AlertTriangle, Check, RefreshCw } from "lucide-react";
 
 import { Btn, Field, inputCls } from "@/components/ui";
@@ -75,15 +75,18 @@ function textPlaceholder(
   return value === undefined ? emptyPlaceholder : placeholder;
 }
 
+function textControlProps(props: TextSettingFieldProps & { emptyPlaceholder?: string }) {
+  return {
+    value: props.value ?? "",
+    placeholder: textPlaceholder(props.value, props.placeholder, props.emptyPlaceholder),
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => props.onChange(event.target.value),
+  };
+}
+
 export function TextField(props: TextSettingFieldProps & { emptyPlaceholder?: string }) {
   return (
     <Field label={props.label} hint={props.hint}>
-      <input
-        className={inputCls}
-        value={props.value ?? ""}
-        placeholder={textPlaceholder(props.value, props.placeholder, props.emptyPlaceholder)}
-        onChange={(event) => props.onChange(event.target.value)}
-      />
+      <input className={inputCls} {...textControlProps(props)} />
     </Field>
   );
 }
@@ -91,13 +94,7 @@ export function TextField(props: TextSettingFieldProps & { emptyPlaceholder?: st
 export function TextAreaField(props: TextSettingFieldProps & { rows?: number }) {
   return (
     <Field label={props.label} hint={props.hint}>
-      <textarea
-        className={`${inputCls} min-h-24 resize-y`}
-        rows={props.rows ?? 5}
-        value={props.value ?? ""}
-        placeholder={textPlaceholder(props.value, props.placeholder)}
-        onChange={(event) => props.onChange(event.target.value)}
-      />
+      <textarea className={`${inputCls} min-h-24 resize-y`} rows={props.rows ?? 5} {...textControlProps(props)} />
     </Field>
   );
 }
