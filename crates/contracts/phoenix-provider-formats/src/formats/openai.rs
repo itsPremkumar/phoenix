@@ -6,7 +6,9 @@ pub use phoenix_provider_contracts::model_helpers::{
 };
 
 use crate::base::ThinkingPreservationFormat;
-use crate::conversation::message::{Message, MessageContentBlock, ProviderMetadata};
+use crate::conversation::message::{
+    DocumentContent, Message, MessageContentBlock, ProviderMetadata, ToolResponse,
+};
 use crate::conversation::token_usage::{CostSource, ProviderUsage, Usage};
 use crate::documents::{
     convert_document, document_media_type_is_supported, unsupported_document_text, DocumentFormat,
@@ -233,6 +235,213 @@ struct OpenAiFunctionCall {
     arguments: String,
 }
 
+pub(crate) fn format_text_with_optional_image(
+    text: &str,
+    image_format: &ImageFormat,
+    detect_images: bool,
+) -> (Vec<Value>, bool, bool) {
+    let mut items = vec![json!({"type": "text", "text": text})];
+    let mut detected_path = false;
+    let mut loaded_image = false;
+
+    if detect_images {
+        if let Some(image_path) = detect_image_path(text) {
+            detected_path = true;
+            if let Ok(image) = load_image_file(image_path.as_ref()) {
+                loaded_image = true;
+                items.push(convert_image(&image, *image_format));
+            }
+        }
+    }
+
+    (items, detected_path, loaded_image)
+}
+
+pub(crate) fn format_tool_response_parts(
+    response: &ToolResponse,
+    image_format: &ImageFormat,
+    supports_vision: bool,
+    filter_non_text: bool,
+) -> (Value, Vec<Value>) {
+    match &response.tool_result {
+        Ok(call_result) => {
+            let mut tool_content = Vec::new();
+            let mut image_contents = Vec::new();
+
+            for content in &call_result.content {
+                match content {
+                    ContentBlock::Image(image) => {
+                        if supports_vision {
+                            tool_content.push(ContentBlock::text(
+                                "This tool result included an image that is uploaded in the next message.",
+                            ));
+                            image_contents.push(json!([convert_image(image, *image_format)]));
+                        } else {
+                            tool_content.push(ContentBlock::text(
+                                "This tool result included an image that was omitted as the model does not support vision.",
+                            ));
+                        }
+                    }
+                    ContentBlock::Resource(resource) => {
+                        let text = extract_text_from_resource(&resource.resource);
+                        tool_content.push(ContentBlock::text(text));
+                    }
+                    other => tool_content.push(other.clone()),
+                }
+            }
+
+            let joined = if filter_non_text {
+                tool_content
+                    .iter()
+                    .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+                    .collect::<Vec<String>>()
+                    .join(" ")
+            } else {
+                tool_content
+                    .iter()
+                    .map(|content| match content {
+                        ContentBlock::Text(text) => text.text.clone(),
+                        _ => String::new(),
+                    })
+                    .collect::<Vec<String>>()
+                    .join(" ")
+            };
+
+            (json!(joined), image_contents)
+        }
+        Err(err) => (
+            json!(format!(
+                "The tool call returned the following error:\n{err}"
+            )),
+            Vec::new(),
+        ),
+    }
+}
+
+pub(crate) fn format_document_content_part(
+    role: &Role,
+    document: &DocumentContent,
+) -> (Value, bool) {
+    if *role != Role::User {
+        (
+            json!({
+                "type": "text",
+                "text": unsupported_document_text(document, ASSISTANT_ROLE_REASON)
+            }),
+            false,
+        )
+    } else if document_media_type_is_supported(&document.mime_type) {
+        (convert_document(document, DocumentFormat::OpenAi), true)
+    } else {
+        (
+            json!({
+                "type": "text",
+                "text": unsupported_document_text(document, UNSUPPORTED_MEDIA_TYPE_REASON)
+            }),
+            false,
+        )
+    }
+}
+
+pub(crate) fn format_chat_tools(
+    tools: &[Tool],
+    include_strict_false: bool,
+) -> anyhow::Result<Vec<Value>> {
+    let mut tool_names = std::collections::HashSet::new();
+    let mut result = Vec::new();
+
+    for tool in tools {
+        if !tool_names.insert(&tool.name) {
+            return Err(anyhow!("Duplicate tool name: {}", tool.name));
+        }
+
+        let function = if include_strict_false {
+            json!({
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": tool.input_schema,
+                "strict": false,
+            })
+        } else {
+            json!({
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": tool.input_schema,
+            })
+        };
+
+        result.push(json!({
+            "type": "function",
+            "function": function,
+        }));
+    }
+
+    Ok(result)
+}
+
+pub(crate) fn extract_chat_tool_call_fields(tool_call: &Value) -> (String, String, String) {
+    let id = tool_call
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let function = tool_call.get("function");
+    let function_name = function
+        .and_then(|f| f.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let raw_arguments = function
+        .and_then(|f| f.get("arguments"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let arguments_str = if raw_arguments.is_empty() {
+        "{}".to_string()
+    } else {
+        raw_arguments.to_string()
+    };
+    (id, function_name, arguments_str)
+}
+
+pub(crate) fn parse_chat_tool_call_request(
+    id: &str,
+    function_name: String,
+    arguments_str: &str,
+    include_got_type_in_error: bool,
+) -> Result<CallToolRequestParams, ErrorData> {
+    match parse_tool_arguments(arguments_str) {
+        Some(params) if params.is_object() => {
+            Ok(CallToolRequestParams::new(function_name).with_arguments(object(params)))
+        }
+        Some(other) => {
+            let message = if include_got_type_in_error {
+                format!(
+                    "Tool arguments for {function_name} (id {id}) must be a JSON object, got {}. Raw arguments: '{arguments_str}'",
+                    describe_json_value(&other),
+                )
+            } else {
+                format!(
+                    "Tool arguments for {function_name} (id {id}) must be a JSON object. Raw arguments: '{arguments_str}'"
+                )
+            };
+            Err(ErrorData {
+                code: ErrorCode::INVALID_PARAMS,
+                message: Cow::from(message),
+                data: None,
+            })
+        }
+        None => {
+            let message_text = truncation_error_message(arguments_str)
+                .unwrap_or_else(|| format!("Could not interpret tool use parameters for id {id}"));
+            Err(ErrorData {
+                code: ErrorCode::INVALID_PARAMS,
+                message: Cow::from(message_text),
+                data: None,
+            })
+        }
+    }
+}
+
 pub fn format_messages(messages: &[Message], image_format: &ImageFormat) -> Vec<Value> {
     format_messages_with_options(
         messages,
@@ -297,27 +506,14 @@ pub fn format_messages_with_options(
             match content {
                 MessageContentBlock::Text(text) => {
                     if !text.text.is_empty() {
-                        if message.role == Role::User {
-                            if options.supports_vision {
-                                if let Some(image_path) = detect_image_path(&text.text) {
-                                    if let Ok(image) = load_image_file(image_path.as_ref()) {
-                                        has_non_text_content = true;
-                                        content_array
-                                            .push(json!({"type": "text", "text": text.text}));
-                                        content_array.push(convert_image(&image, *image_format));
-                                    } else {
-                                        content_array
-                                            .push(json!({"type": "text", "text": text.text}));
-                                    }
-                                } else {
-                                    content_array.push(json!({"type": "text", "text": text.text}));
-                                }
-                            } else {
-                                content_array.push(json!({"type": "text", "text": text.text}));
-                            }
-                        } else {
-                            content_array.push(json!({"type": "text", "text": text.text}));
-                        }
+                        let detect_images = message.role == Role::User && options.supports_vision;
+                        let (items, _, loaded_image) = format_text_with_optional_image(
+                            &text.text,
+                            image_format,
+                            detect_images,
+                        );
+                        has_non_text_content |= loaded_image;
+                        content_array.extend(items);
                     }
                 }
                 MessageContentBlock::Thinking(t) => {
@@ -367,65 +563,27 @@ pub fn format_messages_with_options(
                             });
                     }
                 },
-                MessageContentBlock::ToolResponse(response) => match &response.tool_result {
-                    Ok(result) => {
-                        let mut tool_content = Vec::new();
-
-                        for content in result.content.iter() {
-                            match content {
-                                ContentBlock::Image(image) => {
-                                    if options.supports_vision {
-                                        tool_content.push(ContentBlock::text("This tool result included an image that is uploaded in the next message."));
-
-                                        pending_image_messages.push(OpenAiMessage {
-                                            role: "user".to_string(),
-                                            content: Some(json!([convert_image(
-                                                &image.clone(),
-                                                *image_format
-                                            )])),
-                                            ..Default::default()
-                                        });
-                                    } else {
-                                        tool_content.push(ContentBlock::text("This tool result included an image that was omitted as the model does not support vision."));
-                                    }
-                                }
-                                ContentBlock::Resource(resource) => {
-                                    let text = extract_text_from_resource(&resource.resource);
-                                    tool_content.push(ContentBlock::text(text));
-                                }
-                                _ => {
-                                    tool_content.push(content.clone());
-                                }
-                            }
-                        }
-                        let tool_response_content: Value = json!(tool_content
-                            .iter()
-                            .map(|content| match content {
-                                ContentBlock::Text(text) => text.text.clone(),
-                                _ => String::new(),
-                            })
-                            .collect::<Vec<String>>()
-                            .join(" "));
-
-                        output.push(OpenAiMessage {
-                            role: "tool".to_string(),
-                            content: Some(tool_response_content),
-                            tool_call_id: Some(response.id.clone()),
+                MessageContentBlock::ToolResponse(response) => {
+                    let (tool_response_content, image_contents) = format_tool_response_parts(
+                        response,
+                        image_format,
+                        options.supports_vision,
+                        false,
+                    );
+                    for image_content in image_contents {
+                        pending_image_messages.push(OpenAiMessage {
+                            role: "user".to_string(),
+                            content: Some(image_content),
                             ..Default::default()
                         });
                     }
-                    Err(e) => {
-                        output.push(OpenAiMessage {
-                            role: "tool".to_string(),
-                            content: Some(json!(format!(
-                                "The tool call returned the following error:\n{}",
-                                e
-                            ))),
-                            tool_call_id: Some(response.id.clone()),
-                            ..Default::default()
-                        });
-                    }
-                },
+                    output.push(OpenAiMessage {
+                        role: "tool".to_string(),
+                        content: Some(tool_response_content),
+                        tool_call_id: Some(response.id.clone()),
+                        ..Default::default()
+                    });
+                }
                 MessageContentBlock::ToolConfirmationRequest(_) => {}
                 MessageContentBlock::ActionRequired(_) => {}
                 MessageContentBlock::Image(image) => {
@@ -447,20 +605,9 @@ pub fn format_messages_with_options(
                     }
                 }
                 MessageContentBlock::Document(document) => {
-                    if message.role != Role::User {
-                        content_array.push(json!({
-                            "type": "text",
-                            "text": unsupported_document_text(document, ASSISTANT_ROLE_REASON)
-                        }));
-                    } else if document_media_type_is_supported(&document.mime_type) {
-                        has_non_text_content = true;
-                        content_array.push(convert_document(document, DocumentFormat::OpenAi));
-                    } else {
-                        content_array.push(json!({
-                            "type": "text",
-                            "text": unsupported_document_text(document, UNSUPPORTED_MEDIA_TYPE_REASON)
-                        }));
-                    }
+                    let (part, is_non_text) = format_document_content_part(&message.role, document);
+                    has_non_text_content |= is_non_text;
+                    content_array.push(part);
                 }
             }
         }
@@ -657,26 +804,7 @@ fn is_image_only_user_message(msg: &Value) -> bool {
 }
 
 pub fn format_tools(tools: &[Tool]) -> anyhow::Result<Vec<Value>> {
-    let mut tool_names = std::collections::HashSet::new();
-    let mut result = Vec::new();
-
-    for tool in tools {
-        if !tool_names.insert(&tool.name) {
-            return Err(anyhow!("Duplicate tool name: {}", tool.name));
-        }
-
-        result.push(json!({
-            "type": "function",
-            "function": {
-                "name": tool.name,
-                "description": tool.description,
-                "parameters": tool.input_schema,
-                "strict": false,
-            }
-        }));
-    }
-
-    Ok(result)
+    format_chat_tools(tools, true)
 }
 
 pub fn record_response_metadata(usage: &mut ProviderUsage, response: &Value) {
@@ -753,22 +881,7 @@ pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
     if let Some(tool_calls) = original.get("tool_calls") {
         if let Some(tool_calls_array) = tool_calls.as_array() {
             for tool_call in tool_calls_array {
-                let id = tool_call["id"].as_str().unwrap_or_default().to_string();
-                let function_name = tool_call["function"]["name"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string();
-
-                let arguments_str = tool_call["function"]["arguments"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string();
-
-                let arguments_str = if arguments_str.is_empty() {
-                    "{}".to_string()
-                } else {
-                    arguments_str
-                };
+                let (id, function_name, arguments_str) = extract_chat_tool_call_fields(tool_call);
 
                 let standard_fields = ["id", "function", "type", "index"];
                 let metadata: Option<serde_json::Map<String, Value>> = tool_call
@@ -807,50 +920,12 @@ pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
                     ));
                     continue;
                 }
-                match parse_tool_arguments(&arguments_str) {
-                    Some(params) if params.is_object() => {
-                        content.push(MessageContentBlock::tool_request_with_metadata(
-                            id,
-                            Ok(CallToolRequestParams::new(function_name)
-                                .with_arguments(object(params))),
-                            metadata.as_ref(),
-                        ));
-                    }
-                    Some(other) => {
-                        let error = ErrorData {
-                            code: ErrorCode::INVALID_PARAMS,
-                            message: Cow::from(format!(
-                                "Tool arguments for {} (id {}) must be a JSON object, got {}. Raw arguments: '{}'",
-                                function_name,
-                                id,
-                                describe_json_value(&other),
-                                arguments_str
-                            )),
-                            data: None,
-                        };
-                        content.push(MessageContentBlock::tool_request_with_metadata(
-                            id,
-                            Err(error),
-                            metadata.as_ref(),
-                        ));
-                    }
-                    None => {
-                        let message_text =
-                            truncation_error_message(&arguments_str).unwrap_or_else(|| {
-                                format!("Could not interpret tool use parameters for id {id}")
-                            });
-                        let error = ErrorData {
-                            code: ErrorCode::INVALID_PARAMS,
-                            message: Cow::from(message_text),
-                            data: None,
-                        };
-                        content.push(MessageContentBlock::tool_request_with_metadata(
-                            id,
-                            Err(error),
-                            metadata.as_ref(),
-                        ));
-                    }
-                }
+                let parsed = parse_chat_tool_call_request(&id, function_name, &arguments_str, true);
+                content.push(MessageContentBlock::tool_request_with_metadata(
+                    id,
+                    parsed,
+                    metadata.as_ref(),
+                ));
             }
         }
     }
@@ -1826,6 +1901,7 @@ pub fn is_valid_function_name(name: &str) -> bool {
 #[cfg(test)]
 mod document_tests {
     use super::*;
+    use crate::formats::test_support;
 
     fn format(messages: &[Message]) -> Vec<Value> {
         format_messages_with_options(
@@ -1839,40 +1915,13 @@ mod document_tests {
     }
 
     #[test]
-    fn user_document_becomes_a_file_content_part() {
-        let spec = format(&[Message::user().with_document(
-            "cGRmLWJ5dGVz",
-            "application/pdf",
-            Some("q3-report.pdf".to_string()),
-        )]);
-
-        assert_eq!(spec.len(), 1);
-        assert_eq!(
-            spec[0]["content"][0],
-            json!({
-                "type": "file",
-                "file": {
-                    "filename": "q3-report.pdf",
-                    "file_data": "data:application/pdf;base64,cGRmLWJ5dGVz",
-                }
-            })
-        );
+    fn user_document_becomes_a_file_content_part() -> anyhow::Result<()> {
+        test_support::assert_user_document_file_part(&format)
     }
 
     #[test]
-    fn assistant_document_becomes_a_text_part() {
-        let spec = format(&[Message::assistant().with_document(
-            "cGRmLWJ5dGVz",
-            "application/pdf",
-            Some("q3-report.pdf".to_string()),
-        )]);
-
-        assert_eq!(spec.len(), 1);
-        assert_eq!(spec[0]["role"], "assistant");
-        let text = spec[0]["content"].as_str().unwrap();
-        assert!(text.contains("q3-report.pdf"), "{text}");
-        assert!(text.contains("user messages"), "{text}");
-        assert!(!text.contains("cGRmLWJ5dGVz"), "{text}");
+    fn assistant_document_becomes_a_text_part() -> anyhow::Result<()> {
+        test_support::assert_assistant_document_text_part(&format)
     }
 
     #[test]
@@ -1894,7 +1943,7 @@ mod document_tests {
 mod tests {
     use super::*;
     use crate::conversation::message::Message;
-    use crate::formats::test_support::OPENAI_TOOL_USE_RESPONSE;
+    use crate::formats::test_support::{self, OPENAI_TOOL_USE_RESPONSE};
     use rmcp::model::CallToolResult;
     use rmcp::object;
     use serde_json::json;
@@ -2106,115 +2155,35 @@ mod tests {
         Ok(())
     }
 
+    fn format_with_vision(messages: &[Message], supports_vision: bool) -> Vec<Value> {
+        format_messages_with_options(
+            messages,
+            &ImageFormat::OpenAi,
+            OpenAiFormatOptions {
+                preserve_thinking_context: true,
+                supports_vision,
+                ..Default::default()
+            },
+        )
+    }
+
     #[test]
     fn test_format_messages_complex() -> anyhow::Result<()> {
-        let mut messages = vec![
-            Message::assistant().with_text("Hello!"),
-            Message::user().with_text("How are you?"),
-            Message::assistant().with_tool_request(
-                "tool1",
-                Ok(CallToolRequestParams::new("example")
-                    .with_arguments(object!({"param1": "value1"}))),
-            ),
-        ];
-
-        let tool_id = if let MessageContentBlock::ToolRequest(request) = &messages[2].content[0] {
-            request.id.clone()
-        } else {
-            panic!("should be tool request");
-        };
-
-        messages.push(Message::user().with_tool_response(
-            tool_id,
-            Ok(CallToolResult::success(vec![ContentBlock::text("Result")])),
-        ));
-
-        let spec = format_messages(&messages, &ImageFormat::OpenAi);
-
-        assert_eq!(spec.len(), 4);
-        assert_eq!(spec[0]["role"], "assistant");
-        assert_eq!(spec[0]["content"], "Hello!");
-        assert_eq!(spec[1]["role"], "user");
-        assert_eq!(spec[1]["content"], "How are you?");
-        assert_eq!(spec[2]["role"], "assistant");
-        assert!(spec[2]["tool_calls"].is_array());
-        assert_eq!(spec[3]["role"], "tool");
-        assert_eq!(spec[3]["content"], "Result");
-        assert_eq!(spec[3]["tool_call_id"], spec[2]["tool_calls"][0]["id"]);
-
-        Ok(())
+        test_support::assert_format_messages_complex(&|msgs| {
+            format_messages(msgs, &ImageFormat::OpenAi)
+        })
     }
 
     #[test]
     fn test_format_messages_multiple_content() -> anyhow::Result<()> {
-        let mut messages = vec![Message::assistant().with_tool_request(
-            "tool1",
-            Ok(CallToolRequestParams::new("example").with_arguments(object!({"param1": "value1"}))),
-        )];
-
-        let tool_id = if let MessageContentBlock::ToolRequest(request) = &messages[0].content[0] {
-            request.id.clone()
-        } else {
-            panic!("should be tool request");
-        };
-
-        messages.push(Message::user().with_tool_response(
-            tool_id,
-            Ok(CallToolResult::success(vec![ContentBlock::text("Result")])),
-        ));
-
-        let spec = format_messages(&messages, &ImageFormat::OpenAi);
-
-        assert_eq!(spec.len(), 2);
-        assert_eq!(spec[0]["role"], "assistant");
-        assert!(spec[0]["tool_calls"].is_array());
-        assert_eq!(spec[1]["role"], "tool");
-        assert_eq!(spec[1]["content"], "Result");
-        assert_eq!(spec[1]["tool_call_id"], spec[0]["tool_calls"][0]["id"]);
-
-        Ok(())
+        test_support::assert_format_messages_multiple_content(&|msgs| {
+            format_messages(msgs, &ImageFormat::OpenAi)
+        })
     }
 
     #[test]
     fn test_format_tools_duplicate() -> anyhow::Result<()> {
-        let tool1 = Tool::new(
-            "test_tool",
-            "Test tool",
-            object!({
-                "type": "object",
-                "properties": {
-                    "input": {
-                        "type": "string",
-                        "description": "Test parameter"
-                    }
-                },
-                "required": ["input"]
-            }),
-        );
-
-        let tool2 = Tool::new(
-            "test_tool",
-            "Test tool",
-            object!({
-                "type": "object",
-                "properties": {
-                    "input": {
-                        "type": "string",
-                        "description": "Test parameter"
-                    }
-                },
-                "required": ["input"]
-            }),
-        );
-
-        let result = format_tools(&[tool1, tool2]);
-        assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("Duplicate tool name"));
-
-        Ok(())
+        test_support::assert_format_tools_duplicate(&format_tools)
     }
 
     #[test]
@@ -2226,49 +2195,15 @@ mod tests {
 
     #[test]
     fn test_format_messages_with_image_path() -> anyhow::Result<()> {
-        let temp_dir = tempfile::tempdir()?;
-        let png_path = temp_dir.path().join("test.png");
-        let png_data = [
-            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
-        ];
-        std::fs::write(&png_path, png_data)?;
-        let png_path_str = png_path.to_str().unwrap();
+        let (_temp_dir, png_path_str) = test_support::write_temp_test_png()?;
 
-        let user_message = Message::user().with_text(format!("Here is an image: {}", png_path_str));
-        let spec = format_messages_with_options(
-            &[user_message],
-            &ImageFormat::OpenAi,
-            OpenAiFormatOptions {
-                preserve_thinking_context: true,
-                supports_vision: true,
-                ..Default::default()
-            },
-        );
-
-        assert_eq!(spec.len(), 1);
-        assert_eq!(spec[0]["role"], "user");
-
-        let content = spec[0]["content"].as_array().unwrap();
-        assert_eq!(content.len(), 2);
-        assert_eq!(content[0]["type"], "text");
-        assert!(content[0]["text"].as_str().unwrap().contains(png_path_str));
-        assert_eq!(content[1]["type"], "image_url");
-        assert!(content[1]["image_url"]["url"]
-            .as_str()
-            .unwrap()
-            .starts_with("data:image/png;base64,"));
+        let user_message = Message::user().with_text(format!("Here is an image: {png_path_str}"));
+        let spec = format_with_vision(&[user_message], true);
+        test_support::assert_user_image_path_formatted(&spec, &png_path_str)?;
 
         let assistant_message =
-            Message::assistant().with_text(format!("I saved the output to {}", png_path_str));
-        let spec = format_messages_with_options(
-            &[assistant_message],
-            &ImageFormat::OpenAi,
-            OpenAiFormatOptions {
-                preserve_thinking_context: true,
-                supports_vision: true,
-                ..Default::default()
-            },
-        );
+            Message::assistant().with_text(format!("I saved the output to {png_path_str}"));
+        let spec = format_with_vision(&[assistant_message], true);
 
         assert_eq!(spec.len(), 1);
         assert_eq!(spec[0]["role"], "assistant");
@@ -2278,42 +2213,22 @@ mod tests {
             content.is_some(),
             "Assistant message content should be a string, not an array with image"
         );
-        assert!(content.unwrap().contains(png_path_str));
+        assert!(content.unwrap().contains(&png_path_str));
 
         Ok(())
     }
 
     #[test]
     fn test_format_messages_with_image_path_passthrough_when_not_vision() -> anyhow::Result<()> {
-        let temp_dir = tempfile::tempdir()?;
-        let png_path = temp_dir.path().join("test.png");
-        let png_data = [
-            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
-        ];
-        std::fs::write(&png_path, png_data)?;
-        let png_path_str = png_path.to_str().unwrap();
+        let (_temp_dir, png_path_str) = test_support::write_temp_test_png()?;
+        let user_message = Message::user().with_text(format!("Here is an image: {png_path_str}"));
 
-        let user_message = Message::user().with_text(format!("Here is an image: {}", png_path_str));
-
-        let spec = format_messages_with_options(
-            std::slice::from_ref(&user_message),
-            &ImageFormat::OpenAi,
-            OpenAiFormatOptions {
-                preserve_thinking_context: true,
-                supports_vision: false,
-                ..Default::default()
-            },
-        );
-        assert_eq!(spec.len(), 1);
-        assert_eq!(spec[0]["role"], "user");
-        let content = spec[0]["content"].as_str().unwrap();
-        assert!(content.contains(png_path_str));
-        assert!(!content.contains("image_url"));
-        assert!(!content.contains("data:image"));
+        let spec = format_with_vision(std::slice::from_ref(&user_message), false);
+        test_support::assert_user_image_path_passthrough(&spec, &png_path_str)?;
 
         let spec = format_messages(&[user_message], &ImageFormat::OpenAi);
         let content = spec[0]["content"].as_str().unwrap();
-        assert!(content.contains(png_path_str));
+        assert!(content.contains(&png_path_str));
         assert!(!content.contains("image_url"));
 
         Ok(())
@@ -2376,82 +2291,12 @@ mod tests {
 
     #[test]
     fn test_format_messages_with_image_block_passthrough_when_not_vision() -> anyhow::Result<()> {
-        let user_message = Message::user().with_image("aW1hZ2VkYXRh", "image/png");
-
-        let spec = format_messages_with_options(
-            std::slice::from_ref(&user_message),
-            &ImageFormat::OpenAi,
-            OpenAiFormatOptions {
-                preserve_thinking_context: true,
-                supports_vision: false,
-                ..Default::default()
-            },
-        );
-        assert_eq!(spec.len(), 1);
-        let content = spec[0]["content"].as_str().unwrap();
-        assert_eq!(content, "[image omitted: model does not support vision]");
-        assert!(!content.contains("image_url"));
-        assert!(!content.contains("data:image"));
-
-        let spec = format_messages_with_options(
-            &[user_message],
-            &ImageFormat::OpenAi,
-            OpenAiFormatOptions {
-                preserve_thinking_context: true,
-                supports_vision: true,
-                ..Default::default()
-            },
-        );
-        let content = spec[0]["content"].as_array().unwrap();
-        assert_eq!(content.len(), 1);
-        assert_eq!(content[0]["type"], "image_url");
-        assert!(content[0]["image_url"]["url"]
-            .as_str()
-            .unwrap()
-            .starts_with("data:image/png;base64,"));
-
-        Ok(())
+        test_support::assert_image_block_vision_gating(&format_with_vision)
     }
 
     #[test]
     fn test_tool_response_image_omitted_when_not_vision() -> anyhow::Result<()> {
-        let tool_response = Message::user().with_tool_response(
-            "tool1",
-            Ok(rmcp::model::CallToolResult::success(vec![
-                rmcp::model::ContentBlock::image("aW1hZ2VkYXRh", "image/png"),
-            ])),
-        );
-
-        let spec = format_messages_with_options(
-            std::slice::from_ref(&tool_response),
-            &ImageFormat::OpenAi,
-            OpenAiFormatOptions {
-                preserve_thinking_context: true,
-                supports_vision: false,
-                ..Default::default()
-            },
-        );
-        let serialized = serde_json::to_value(&spec).unwrap().to_string();
-        assert!(!serialized.contains("image_url"));
-        assert!(serialized.contains(
-            "This tool result included an image that was omitted as the model does not support vision."
-        ));
-
-        let spec = format_messages_with_options(
-            &[tool_response],
-            &ImageFormat::OpenAi,
-            OpenAiFormatOptions {
-                preserve_thinking_context: true,
-                supports_vision: true,
-                ..Default::default()
-            },
-        );
-        let serialized = serde_json::to_value(&spec).unwrap().to_string();
-        assert!(serialized.contains("image_url"));
-        assert!(serialized
-            .contains("This tool result included an image that is uploaded in the next message."));
-
-        Ok(())
+        test_support::assert_tool_response_image_vision_gating(&format_with_vision)
     }
 
     #[test]
@@ -2593,24 +2438,7 @@ mod tests {
 
     #[test]
     fn test_response_to_message_text() -> anyhow::Result<()> {
-        let response = json!({
-            "choices": [{
-                "role": "assistant",
-                "message": {
-                    "content": "Hello from John Cena!"
-                }
-            }],
-            "usage": {
-                "input_tokens": 10,
-                "output_tokens": 25,
-                "total_tokens": 35
-            }
-        });
-
-        crate::formats::test_support::assert_response_to_message_text(
-            &response,
-            &response_to_message,
-        )
+        test_support::assert_response_to_message_text_default(&response_to_message)
     }
 
     #[test]
@@ -2714,27 +2542,7 @@ mod tests {
 
     #[test]
     fn test_response_to_message_empty_func_name() -> anyhow::Result<()> {
-        let mut response: Value = serde_json::from_str(OPENAI_TOOL_USE_RESPONSE)?;
-        response["choices"][0]["message"]["tool_calls"][0]["function"]["name"] = json!("");
-
-        let message = response_to_message(&response)?;
-
-        if let MessageContentBlock::ToolRequest(request) = &message.content[0] {
-            match &request.tool_call {
-                Err(ErrorData {
-                    code: ErrorCode::INVALID_REQUEST,
-                    message: msg,
-                    data: None,
-                }) => {
-                    assert!(msg.starts_with("The provided function name"));
-                }
-                _ => panic!("Expected invalid-request error for empty name"),
-            }
-        } else {
-            panic!("Expected ToolRequest content");
-        }
-
-        Ok(())
+        test_support::assert_response_to_message_invalid_func_name("", &response_to_message)
     }
 
     #[test]
@@ -2788,32 +2596,9 @@ mod tests {
 
     #[test]
     fn test_response_to_message_non_object_arguments() -> anyhow::Result<()> {
-        let mut response: Value = serde_json::from_str(OPENAI_TOOL_USE_RESPONSE)?;
-        response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] =
-            json!("[1, 2, 3]");
-
-        let message = response_to_message(&response)?;
-
-        if let MessageContentBlock::ToolRequest(request) = &message.content[0] {
-            match &request.tool_call {
-                Err(ErrorData {
-                    code: ErrorCode::INVALID_PARAMS,
-                    message: msg,
-                    data: None,
-                }) => {
-                    assert!(msg.contains("must be a JSON object"));
-                    assert!(msg.contains("an array"));
-                    assert!(
-                        msg.contains("example_fn"),
-                        "error must name the original tool so the model can retry it: {msg}"
-                    );
-                }
-                _ => panic!("Expected InvalidParameters error for non-object args"),
-            }
-        } else {
-            panic!("Expected ToolRequest content");
-        }
-
+        let msg =
+            test_support::assert_response_to_message_non_object_arguments(&response_to_message)?;
+        assert!(msg.contains("an array"));
         Ok(())
     }
 
@@ -2943,48 +2728,16 @@ mod tests {
 
     #[test]
     fn test_format_messages_tool_request_with_none_arguments() -> anyhow::Result<()> {
-        let message = Message::assistant()
-            .with_tool_request("tool1", Ok(CallToolRequestParams::new("test_tool")));
-
-        let spec = format_messages(&[message], &ImageFormat::OpenAi);
-
-        assert_eq!(spec.len(), 1);
-        assert_eq!(spec[0]["role"], "assistant");
-        assert!(spec[0]["tool_calls"].is_array());
-
-        let tool_call = &spec[0]["tool_calls"][0];
-        assert_eq!(tool_call["id"], "tool1");
-        assert_eq!(tool_call["type"], "function");
-        assert_eq!(tool_call["function"]["name"], "test_tool");
-        assert_eq!(tool_call["function"]["arguments"], "{}");
-
-        Ok(())
+        test_support::assert_format_messages_tool_request_none_args(&|msgs| {
+            format_messages(msgs, &ImageFormat::OpenAi)
+        })
     }
 
     #[test]
     fn test_format_messages_tool_request_with_some_arguments() -> anyhow::Result<()> {
-        let message = Message::assistant().with_tool_request(
-            "tool1",
-            Ok(CallToolRequestParams::new("test_tool")
-                .with_arguments(object!({"param": "value", "number": 42}))),
-        );
-
-        let spec = format_messages(&[message], &ImageFormat::OpenAi);
-
-        assert_eq!(spec.len(), 1);
-        assert_eq!(spec[0]["role"], "assistant");
-        assert!(spec[0]["tool_calls"].is_array());
-
-        let tool_call = &spec[0]["tool_calls"][0];
-        assert_eq!(tool_call["id"], "tool1");
-        assert_eq!(tool_call["type"], "function");
-        assert_eq!(tool_call["function"]["name"], "test_tool");
-        let args_str = tool_call["function"]["arguments"].as_str().unwrap();
-        let parsed_args: Value = serde_json::from_str(args_str)?;
-        assert_eq!(parsed_args["param"], "value");
-        assert_eq!(parsed_args["number"], 42);
-
-        Ok(())
+        test_support::assert_format_messages_tool_request_some_args(&|msgs| {
+            format_messages(msgs, &ImageFormat::OpenAi)
+        })
     }
 
     #[test]
@@ -5432,45 +5185,9 @@ data: [DONE]"#;
 
     #[test]
     fn formatter_post_parse_error_history_is_wellformed() {
-        use rmcp::model::{ErrorCode, ErrorData};
-        let err = ErrorData::new(
-            ErrorCode::INVALID_PARAMS,
-            "Tool arguments for id call_bad must be a JSON object".to_string(),
-            None,
-        );
-        let request_msg = Message::assistant().with_tool_request("call_bad", Err(err.clone()));
-        let mut final_resp = Message::user();
-        final_resp.add_tool_response_with_metadata("call_bad", Err(err), None);
-        let messages = vec![
-            Message::user().with_text("do the thing"),
-            request_msg,
-            final_resp,
-        ];
-
-        let spec = format_messages(&messages, &ImageFormat::OpenAi);
-
-        let mut open = std::collections::HashSet::new();
-        for m in &spec {
-            match m.get("role").and_then(|v| v.as_str()) {
-                Some("assistant") => {
-                    for tc in m
-                        .get("tool_calls")
-                        .and_then(|v| v.as_array())
-                        .into_iter()
-                        .flatten()
-                    {
-                        if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
-                            open.insert(id.to_string());
-                        }
-                    }
-                }
-                Some("tool") => {
-                    let id = m.get("tool_call_id").and_then(|v| v.as_str()).unwrap_or("");
-                    assert!(open.contains(id), "orphan role:tool message for id {id:?}");
-                }
-                _ => {}
-            }
-        }
+        test_support::assert_post_parse_error_history_is_wellformed(&|msgs| {
+            format_messages(msgs, &ImageFormat::OpenAi)
+        });
     }
 
     fn format_with_preservation(
