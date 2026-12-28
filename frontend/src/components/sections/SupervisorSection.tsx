@@ -27,19 +27,16 @@ import type {
   SentinelReport,
 } from "@/lib/supervisor";
 import { severityTone } from "@/lib/sentinel";
-import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
+import { EmptyState, ErrorBox, Btn, Badge, SkeletonList } from "@/components/ui";
 import {
-  PageHeader,
-  PageTabs,
   SettingsCard,
   SettingsRow,
   StateBoundary,
-  pageTabIds,
 } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
-import { RefreshCw, Play, ShieldAlert, Radar } from "lucide-react";
+import { Play, ShieldAlert, Radar } from "lucide-react";
 import { SectionTabPanelById } from "./SectionTabPanel";
-import { PassHistoryTableHead, PassStateBadge, useAsyncResource, useManualAsyncResource, useSectionTabs } from "./sentinelFormat";
+import { PassHistoryTableHead, PassStateBadge, SectionShell, useAsyncResource, useManualAsyncResource, useSectionTabs } from "./sentinelFormat";
 
 /** A count the server did not report is unknown, never zero. */
 function fmtCount(value: number | null): string {
@@ -95,44 +92,31 @@ export function SupervisorSection() {
   );
 
   return (
-    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
-      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
-        <PageHeader
-          title="Supervisor"
-          description="The Sentinel autonomy plane as the gateway measured it: sentinel state, signal and escalation counts, and the passes on disk."
-          actions={
-            <Btn variant="ghost" onClick={bumpRefresh}>
-              <RefreshCw className="size-3.5" /> Refresh
-            </Btn>
-          }
-          tabs={
-            <PageTabs
-              id={tabsBaseId}
-              aria-label="Supervisor domains"
-              items={TAB_IDS.map((id) => ({ id, label: TAB_LABELS[id] }))}
-              value={tab}
-              onChange={selectTab}
-              getPanelId={(tabId) => pageTabIds(tabsBaseId, tabId).panel}
-            />
-          }
-        />
-
-        {notice && <Notice message={notice} />}
-
-        <SectionTabPanelById id="loops" active={tab === "loops"} baseId={tabsBaseId}>
-          <StatusPanel refreshKey={refreshKey} />
-        </SectionTabPanelById>
-        <SectionTabPanelById id="sentinel" active={tab === "sentinel"} baseId={tabsBaseId}>
-          <RunPanel onNotice={flash} onRan={bumpRefresh} />
-        </SectionTabPanelById>
-        <SectionTabPanelById id="history" active={tab === "history"} baseId={tabsBaseId}>
-          <HistoryPanel refreshKey={refreshKey} />
-        </SectionTabPanelById>
-        <SectionTabPanelById id="signals" active={tab === "signals"} baseId={tabsBaseId}>
-          <SignalsPanel />
-        </SectionTabPanelById>
-      </div>
-    </div>
+    <SectionShell
+      title="Supervisor"
+      description="The Sentinel autonomy plane as the gateway measured it: sentinel state, signal and escalation counts, and the passes on disk."
+      tabsBaseId={tabsBaseId}
+      ariaLabel="Supervisor domains"
+      tabIds={TAB_IDS}
+      tabLabels={TAB_LABELS}
+      tab={tab}
+      onTabChange={selectTab}
+      onRefresh={bumpRefresh}
+      notice={notice}
+    >
+      <SectionTabPanelById id="loops" active={tab === "loops"} baseId={tabsBaseId}>
+        <StatusPanel refreshKey={refreshKey} />
+      </SectionTabPanelById>
+      <SectionTabPanelById id="sentinel" active={tab === "sentinel"} baseId={tabsBaseId}>
+        <RunPanel onNotice={flash} onRan={bumpRefresh} />
+      </SectionTabPanelById>
+      <SectionTabPanelById id="history" active={tab === "history"} baseId={tabsBaseId}>
+        <HistoryPanel refreshKey={refreshKey} />
+      </SectionTabPanelById>
+      <SectionTabPanelById id="signals" active={tab === "signals"} baseId={tabsBaseId}>
+        <SignalsPanel />
+      </SectionTabPanelById>
+    </SectionShell>
   );
 }
 

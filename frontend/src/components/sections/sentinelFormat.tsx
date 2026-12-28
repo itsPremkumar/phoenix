@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { RefreshCw } from "lucide-react";
 import { useNoticeTimer } from "@/lib/use-notice";
-import { Badge, ErrorBox, SkeletonList } from "@/components/ui";
-import { SettingsCard, StateBoundary } from "@/components/patterns";
+import { Badge, Btn, ErrorBox, Notice, SkeletonList } from "@/components/ui";
+import { PageHeader, PageTabs, SettingsCard, StateBoundary, pageTabIds } from "@/components/patterns";
 
 export function formatByKind(byKind: Record<string, number>): string {
   return Object.entries(byKind)
@@ -54,6 +55,51 @@ export function useSectionTabs<T extends string>(tabIds: readonly T[], initial: 
   };
   const bumpRefresh = () => setRefreshKey((key) => key + 1);
   return { tab, refreshKey, notice, flash, tabsBaseId, selectTab, bumpRefresh };
+}
+
+/** Shared page shell for Sentinel/Supervisor sections (header + tabs + notice slot). */
+export function SectionShell<T extends string>(props: {
+  title: string;
+  description: string;
+  tabsBaseId: string;
+  ariaLabel: string;
+  tabIds: readonly T[];
+  tabLabels: Record<T, string>;
+  tab: T;
+  onTabChange: (id: string) => void;
+  onRefresh: () => void;
+  notice: string | null;
+  children: ReactNode;
+}) {
+  return (
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title={props.title}
+          description={props.description}
+          actions={
+            <Btn variant="ghost" onClick={props.onRefresh}>
+              <RefreshCw className="size-3.5" /> Refresh
+            </Btn>
+          }
+          tabs={
+            <PageTabs
+              id={props.tabsBaseId}
+              aria-label={props.ariaLabel}
+              items={props.tabIds.map((id) => ({ id, label: props.tabLabels[id] }))}
+              value={props.tab}
+              onChange={props.onTabChange}
+              getPanelId={(tabId) => pageTabIds(props.tabsBaseId, tabId).panel}
+            />
+          }
+        />
+
+        {props.notice && <Notice message={props.notice} />}
+
+        {props.children}
+      </div>
+    </div>
+  );
 }
 
 /**

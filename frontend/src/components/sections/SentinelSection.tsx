@@ -56,22 +56,18 @@ import {
   Btn,
   EmptyState,
   ErrorBox,
-  Notice,
   SkeletonList,
   StatCard,
 } from "@/components/ui";
 import {
   DataTablePage,
-  PageHeader,
-  PageTabs,
   SettingsCard,
   SettingsRow,
   StateBoundary,
-  pageTabIds,
 } from "@/components/patterns";
-import { Activity, Radar, RefreshCw } from "lucide-react";
+import { Activity, Radar } from "lucide-react";
 import { SectionTabPanelById } from "./SectionTabPanel";
-import { formatByKind, formatCheckedYesNo, LedgerPanel, PassHistoryTableHead, PassStateBadge, useAsyncResource, useManualAsyncResource, useSectionTabs } from "./sentinelFormat";
+import { SectionShell, formatByKind, formatCheckedYesNo, LedgerPanel, PassHistoryTableHead, PassStateBadge, useAsyncResource, useManualAsyncResource, useSectionTabs } from "./sentinelFormat";
 
 /* â•â• Page shell â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
@@ -100,48 +96,35 @@ export function SentinelSection() {
   );
 
   return (
-    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
-      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
-        <PageHeader
-          title="Sentinel"
-          description="The Sentinel plane: what it observed, and what a human still has to decide. This server runs observe-only passes â€” it repairs nothing. Every value below is read from the Sentinel ledger, never simulated."
-          actions={
-            <Btn variant="ghost" onClick={bumpRefresh}>
-              <RefreshCw className="size-3.5" /> Refresh
-            </Btn>
-          }
-          tabs={
-            <PageTabs
-              id={tabsBaseId}
-              aria-label="Sentinel domains"
-              items={TAB_IDS.map((id) => ({ id, label: TAB_LABELS[id] }))}
-              value={tab}
-              onChange={selectTab}
-              getPanelId={(tabId) => pageTabIds(tabsBaseId, tabId).panel}
-            />
-          }
-        />
-
-        {notice && <Notice message={notice} />}
-
-        <SectionTabPanelById id="overview" active={tab === "overview"} baseId={tabsBaseId}>
-          <AnalyticsPanel refreshKey={refreshKey} />
-        </SectionTabPanelById>
-        <SectionTabPanelById id="kinds" active={tab === "kinds"} baseId={tabsBaseId}>
-          <KindRegistryPanel refreshKey={refreshKey} />
-        </SectionTabPanelById>
-        <SectionTabPanelById id="handoffs" active={tab === "handoffs"} baseId={tabsBaseId}>
-          <HandoffPanel refreshKey={refreshKey} onNotice={flash} />
-        </SectionTabPanelById>
-        <SectionTabPanelById id="passes" active={tab === "passes"} baseId={tabsBaseId}>
-          <PassControls onNotice={flash} onRan={bumpRefresh} />
-          <HistoryPanel refreshKey={refreshKey} />
-        </SectionTabPanelById>
-        <SectionTabPanelById id="signals" active={tab === "signals"} baseId={tabsBaseId}>
-          <SignalsPanel />
-        </SectionTabPanelById>
-      </div>
-    </div>
+    <SectionShell
+      title="Sentinel"
+      description="The Sentinel plane: what it observed, and what a human still has to decide. This server runs observe-only passes â€” it repairs nothing. Every value below is read from the Sentinel ledger, never simulated."
+      tabsBaseId={tabsBaseId}
+      ariaLabel="Sentinel domains"
+      tabIds={TAB_IDS}
+      tabLabels={TAB_LABELS}
+      tab={tab}
+      onTabChange={selectTab}
+      onRefresh={bumpRefresh}
+      notice={notice}
+    >
+      <SectionTabPanelById id="overview" active={tab === "overview"} baseId={tabsBaseId}>
+        <AnalyticsPanel refreshKey={refreshKey} />
+      </SectionTabPanelById>
+      <SectionTabPanelById id="kinds" active={tab === "kinds"} baseId={tabsBaseId}>
+        <KindRegistryPanel refreshKey={refreshKey} />
+      </SectionTabPanelById>
+      <SectionTabPanelById id="handoffs" active={tab === "handoffs"} baseId={tabsBaseId}>
+        <HandoffPanel refreshKey={refreshKey} onNotice={flash} />
+      </SectionTabPanelById>
+      <SectionTabPanelById id="passes" active={tab === "passes"} baseId={tabsBaseId}>
+        <PassControls onNotice={flash} onRan={bumpRefresh} />
+        <HistoryPanel refreshKey={refreshKey} />
+      </SectionTabPanelById>
+      <SectionTabPanelById id="signals" active={tab === "signals"} baseId={tabsBaseId}>
+        <SignalsPanel />
+      </SectionTabPanelById>
+    </SectionShell>
   );
 }
 
