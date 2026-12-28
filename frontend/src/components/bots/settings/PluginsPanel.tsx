@@ -36,7 +36,7 @@ import {
   FilteredSelectionList,
   matchesSearchQuery,
   normalizeSearchQuery,
-  runSettingsAction,
+  runSaveAction,
   SelectionSaveBar,
   SettingsActionMessages,
   SettingsPanelError,
@@ -102,8 +102,8 @@ export function PluginsPanel({
   const filtered = names.filter((plugin) => matchesSearchQuery(query, plugin));
 
   const save = async () => {
-    if (!dirty) return;
-    await runSettingsAction({
+    await runSaveAction({
+      dirty,
       busy: saving,
       setBusy: setSaving,
       setActionError,

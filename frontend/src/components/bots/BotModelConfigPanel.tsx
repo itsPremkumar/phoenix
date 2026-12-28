@@ -1,12 +1,12 @@
 /**
- * BotModelConfigPanel — edit one bot's LLM model configuration in full detail.
+ * BotModelConfigPanel â€” edit one bot's LLM model configuration in full detail.
  *
  * Everything on this panel is either a value the Gateway reported or an edit
  * the operator has explicitly made. Nothing is derived locally:
  *
  *  - The **resolved plan** block is read-only and shows `primary` /
  *    `fallbacks` / `counsel` / `mixture` / `sampling` *with their provenance*
- *    (`primary_source`, …) plus the precedence ladder and the server's own
+ *    (`primary_source`, â€¦) plus the precedence ladder and the server's own
  *    limits, so "why did this model win" is answerable on screen.
  *  - The **editor** may only name models from `known_models`, because that is
  *    the set the server validates against. When the Gateway reports no list
@@ -26,7 +26,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Check, Eye, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { Check, Eye, Plus, RefreshCw, Trash2, X } from "lucide-react";
 
 import { Btn, Field, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
@@ -55,6 +55,7 @@ import {
   isExpanded,
   toggleDisclosure,
 } from "./settings/settings-disclosure";
+import { SettingsPanelError, SettingsPanelLoading } from "./settings/settings-panel-shared";
 
 type Phase =
   | { kind: "loading" }
@@ -69,7 +70,7 @@ interface EditorState {
   view: BotModelConfigView;
 }
 
-/** Source labels rendered verbatim — an unknown one is shown, not replaced. */
+/** Source labels rendered verbatim â€” an unknown one is shown, not replaced. */
 function SourceChip({ source }: { source: string }) {
   const known = ["request", "bot.model_config", "bot.model", "custom_agent", "default", "primary_model"].includes(source);
   return (
@@ -110,7 +111,7 @@ function IssueList({ issues }: { issues: ModelConfigIssue[] }) {
           }`}
         >
           <span className="font-mono">{issue.field}</span>
-          <span className="text-muted-foreground"> · {issue.code}</span>
+          <span className="text-muted-foreground"> Â· {issue.code}</span>
           <p className="mt-0.5">{issue.message}</p>
         </li>
       ))}
@@ -197,7 +198,7 @@ function OrderedList({
             title="Move up"
             aria-label={`Move item ${index + 1} up`}
           >
-            ↑
+            â†‘
           </button>
           <button
             type="button"
@@ -207,7 +208,7 @@ function OrderedList({
             title="Move down"
             aria-label={`Move item ${index + 1} down`}
           >
-            ↓
+            â†“
           </button>
           <button
             type="button"
@@ -349,33 +350,18 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
     });
 
   if (phase.kind === "loading") {
-    return (
-      <output className="block rounded-xl border border-border/60 bg-card/40 p-4">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">
-          Model configuration
-        </h2>
-        <p className="text-sm text-muted-foreground">Loading the model configuration…</p>
-      </output>
-    );
+    return <SettingsPanelLoading title="Model configuration" message="Loading the model configuration…" headingClassName="mb-3" />;
   }
 
   if (phase.kind === "error") {
     return (
-      <section className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">
-          Model configuration
-        </h2>
-        <p className="flex items-start gap-2 text-sm text-destructive">
-          <AlertTriangle className="size-3.5 mt-0.5 shrink-0" />
-          <span>
-            <span className="font-medium">Could not load the model configuration.</span> The gateway said:{" "}
-            <span className="font-mono text-xs">{phase.reason}</span>
-          </span>
-        </p>
-        <Btn variant="ghost" className="mt-3" onClick={() => void reload()}>
-          <RefreshCw className="size-3" /> Retry
-        </Btn>
-      </section>
+      <SettingsPanelError
+        title="Model configuration"
+        errorTitle="Could not load the model configuration."
+        reason={phase.reason}
+        onRetry={() => void reload()}
+        headingClassName="mb-3"
+      />
     );
   }
 
@@ -395,7 +381,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
           <p className="mt-0.5 text-xs text-muted-foreground">
             {view.valid
               ? "The stored block passed validation."
-              : "The stored block is currently rejected — the issues are listed below."}
+              : "The stored block is currently rejected â€” the issues are listed below."}
           </p>
         </div>
         <div className="flex items-center gap-1.5">
@@ -427,7 +413,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
       {!view.valid && (
         <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3">
           <p className="text-xs font-medium text-destructive">
-            The stored block is invalid. Fix it below and save — the plain <code>model</code> field applies
+            The stored block is invalid. Fix it below and save â€” the plain <code>model</code> field applies
             until then.
           </p>
           <IssueList issues={view.issues} />
@@ -450,10 +436,10 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Resolved plan (read-only)
           </p>
-          <PlanRow label="Primary" value={plan.primary ?? "— not resolved —"} source={plan.primary_source} />
+          <PlanRow label="Primary" value={plan.primary ?? "â€” not resolved â€”"} source={plan.primary_source} />
           <PlanRow
             label="Fallback chain"
-            value={plan.fallbacks.length ? plan.fallbacks.join(" → ") : "— none —"}
+            value={plan.fallbacks.length ? plan.fallbacks.join(" â†’ ") : "â€” none â€”"}
             source={plan.fallbacks_source}
           />
           <PlanRow
@@ -461,9 +447,9 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
             value={
               plan.counsel
                 ? `${plan.counsel.enabled ? "on" : "off"}${
-                    plan.counsel.members.length ? ` · ${plan.counsel.members.length} members` : ""
-                  }${plan.counsel.effort ? ` · effort ${plan.counsel.effort}` : ""}`
-                : "— not configured —"
+                    plan.counsel.members.length ? ` Â· ${plan.counsel.members.length} members` : ""
+                  }${plan.counsel.effort ? ` Â· effort ${plan.counsel.effort}` : ""}`
+                : "â€” not configured â€”"
             }
             source={plan.counsel_source}
           />
@@ -472,9 +458,9 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
             value={
               plan.mixture
                 ? `${plan.mixture.enabled ? "on" : "off"}${
-                    plan.mixture.references.length ? ` · ${plan.mixture.references.length} references` : ""
-                  }${plan.mixture.aggregator ? ` · agg ${plan.mixture.aggregator}` : ""} · ${plan.mixture.strategy}`
-                : "— not configured —"
+                    plan.mixture.references.length ? ` Â· ${plan.mixture.references.length} references` : ""
+                  }${plan.mixture.aggregator ? ` Â· agg ${plan.mixture.aggregator}` : ""} Â· ${plan.mixture.strategy}`
+                : "â€” not configured â€”"
             }
             source={plan.mixture_source}
           />
@@ -485,7 +471,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
                 ? Object.entries(plan.sampling)
                     .map(([k, v]) => `${k}=${String(v)}`)
                     .join(", ")
-                : "— inherited —"
+                : "â€” inherited â€”"
             }
             source={plan.sampling_source}
           />
@@ -500,9 +486,9 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
             <div className="mt-2">
               <p className="text-xs font-semibold text-muted-foreground">Server limits</p>
               <p className="mt-1 font-mono text-xs text-muted-foreground">
-                fallbacks ≤ {limits.max_fallbacks} · mixture refs ≤ {limits.max_mixture_references} · counsel
-                members ≤ {limits.max_counsel_members} · rounds ≤ {limits.max_counsel_rounds} · workers ≤{" "}
-                {limits.max_mixture_workers} · strategies {limits.mixture_strategies.join("/")}
+                fallbacks â‰¤ {limits.max_fallbacks} Â· mixture refs â‰¤ {limits.max_mixture_references} Â· counsel
+                members â‰¤ {limits.max_counsel_members} Â· rounds â‰¤ {limits.max_counsel_rounds} Â· workers â‰¤{" "}
+                {limits.max_mixture_workers} Â· strategies {limits.mixture_strategies.join("/")}
               </p>
             </div>
           )}
@@ -512,11 +498,11 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
         {preview && (
           <div className="rounded-lg border border-agent-status-busy/40 bg-agent-status-busy/10 p-3">
             <p className="flex items-center gap-1.5 text-xs font-medium text-agent-status-busy">
-              <Eye className="size-3.5" /> Preview — nothing has been saved
+              <Eye className="size-3.5" /> Preview â€” nothing has been saved
             </p>
             <p className="mt-1 font-mono text-xs text-agent-status-busy/90">
-              {preview.plan.primary ?? "— not resolved —"}
-              {preview.plan.fallbacks.length ? ` → ${preview.plan.fallbacks.join(" → ")}` : ""}
+              {preview.plan.primary ?? "â€” not resolved â€”"}
+              {preview.plan.fallbacks.length ? ` â†’ ${preview.plan.fallbacks.join(" â†’ ")}` : ""}
             </p>
             <p className="mt-1 text-xs text-agent-status-busy/80">
               Primary from <code>{preview.plan.primary_source}</code>.
@@ -541,7 +527,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
               knownModels === null
                 ? "The Gateway did not report the declared model list; type a name and the validator will judge it."
                 : knownModels.length === 0
-                  ? "No models are declared in config.yaml models[] — the validator will refuse every name."
+                  ? "No models are declared in config.yaml models[] â€” the validator will refuse every name."
                   : "Only names declared in config.yaml models[] are accepted."
             }
           >
@@ -558,7 +544,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
                 value={draft.primary}
                 onChange={(e) => setDraft((d) => ({ ...d, primary: e.target.value }))}
               >
-                <option value="">— inherit (bot.model / global default) —</option>
+                <option value="">â€” inherit (bot.model / global default) â€”</option>
                 {!knownModels.includes(draft.primary) && draft.primary && (
                   <option value={draft.primary}>{draft.primary} (not declared)</option>
                 )}
@@ -648,7 +634,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
                 onChange={(e) => setDraft((d) => ({ ...d, counsel: { ...d.counsel, enabled: e.target.checked } }))}
               />
               Model counselling (consensus)
-              <span className="font-normal text-muted-foreground">— off by default, spends nothing while off.</span>
+              <span className="font-normal text-muted-foreground">â€” off by default, spends nothing while off.</span>
             </label>
             {draft.counsel.enabled && (
               <>
@@ -663,7 +649,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
                   />
                 </Field>
                 <div className="grid gap-3 sm:grid-cols-3">
-                  <Field label="Rounds" hint={`≤ ${limits?.max_counsel_rounds ?? 5}`}>
+                  <Field label="Rounds" hint={`â‰¤ ${limits?.max_counsel_rounds ?? 5}`}>
                     <input
                       type="number"
                       min={1}
@@ -706,7 +692,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
                 onChange={(e) => setDraft((d) => ({ ...d, mixture: { ...d.mixture, enabled: e.target.checked } }))}
               />
               Mixture of agents (aggregator)
-              <span className="font-normal text-muted-foreground">— off by default, spends nothing while off.</span>
+              <span className="font-normal text-muted-foreground">â€” off by default, spends nothing while off.</span>
             </label>
             {draft.mixture.enabled && (
               <>
@@ -727,7 +713,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
                       value={draft.mixture.aggregator}
                       onChange={(e) => setDraft((d) => ({ ...d, mixture: { ...d.mixture, aggregator: e.target.value } }))}
                     >
-                      <option value="">— none —</option>
+                      <option value="">â€” none â€”</option>
                       {knownModels === null && draft.mixture.aggregator && (
                         <option value={draft.mixture.aggregator}>{draft.mixture.aggregator}</option>
                       )}
@@ -754,7 +740,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
                       )}
                     </select>
                   </Field>
-                  <Field label="Max workers" hint={`≤ ${limits?.max_mixture_workers ?? 8}.`}>
+                  <Field label="Max workers" hint={`â‰¤ ${limits?.max_mixture_workers ?? 8}.`}>
                     <input
                       type="number"
                       min={1}
@@ -801,7 +787,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
             disabled={!dirty || busy !== null}
             title={dirty ? undefined : "No changes to save."}
           >
-            {busy === "save" ? "Saving…" : <><Check className="size-3" /> Save</>}
+            {busy === "save" ? "Savingâ€¦" : <><Check className="size-3" /> Save</>}
           </Btn>
           <Btn
             variant="ghost"
@@ -810,7 +796,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
             }}
             disabled={busy !== null}
           >
-            {busy === "preview" ? "Previewing…" : <><Eye className="size-3" /> Preview (no save)</>}
+            {busy === "preview" ? "Previewingâ€¦" : <><Eye className="size-3" /> Preview (no save)</>}
           </Btn>
 
           <span className="flex-1" />
@@ -831,7 +817,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
                 }}
                 disabled={busy !== null}
               >
-                {busy === "clear" ? "Clearing…" : "Confirm clear"}
+                {busy === "clear" ? "Clearingâ€¦" : "Confirm clear"}
               </Btn>
               <Btn variant="ghost" onClick={() => setConfirmClear(false)} disabled={busy !== null}>
                 Cancel

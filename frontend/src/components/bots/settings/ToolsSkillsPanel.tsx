@@ -32,7 +32,6 @@ import { errMsg } from "@/lib/http";
 import {
   fetchToolsSettings,
   installAvailability,
-  mergeNames,
   saveToolsSettings,
   selectionDiff,
   toggleSelection,
@@ -41,10 +40,10 @@ import {
 import { installSkill as defaultInstallSkill } from "@/lib/skills";
 import {
   clearSettingsActionState,
-  FilteredSelectionList,
   matchesSearchQuery,
+  NameList,
   normalizeSearchQuery,
-  runSettingsAction,
+  runSaveAction,
   SelectionSaveBar,
   SettingsActionMessages,
   SettingsPanelError,
@@ -136,8 +135,8 @@ export function ToolsSkillsPanel({
   };
 
   const save = async () => {
-    if (!dirty) return;
-    await runSettingsAction({
+    await runSaveAction({
+      dirty,
       busy: saving,
       setBusy: setSaving,
       setActionError,
@@ -290,61 +289,6 @@ export function ToolsSkillsPanel({
   );
 }
 
-/** One catalogue list with per-name switches, honest about an unreported baseline. */
-function NameList({
-  title,
-  available,
-  reported,
-  selected,
-  disabled,
-  matches,
-  onToggle,
-}: {
-  title: string;
-  available: string[];
-  /** The server's list, or `null` when it did not report one. */
-  reported: string[] | null;
-  /** The draft (or the reported list when untouched). */
-  selected: string[] | null;
-  disabled: boolean;
-  matches: (value: string) => boolean;
-  onToggle: (name: string, enabled: boolean) => void;
-}) {
-  const names = mergeNames(available, reported);
-  const filtered = names.filter(matches);
-  const noun = title.toLowerCase();
-
-  return (
-    <div data-list={noun}>
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-medium">{title}</p>
-        <span className="text-xs text-muted-foreground">
-          {reported === null ? "not reported" : `${reported.length} enabled`}
-        </span>
-      </div>
-
-      {reported === null && (
-        <p className="mt-1 text-xs text-muted-foreground">
-          The Gateway did not report the enabled {noun} for this bot. Nothing is shown as enabled.
-        </p>
-      )}
-
-      <FilteredSelectionList
-        names={names}
-        filtered={filtered}
-        reported={reported}
-        selected={selected}
-        disabled={disabled}
-        ariaLabel={(item, checked) => `${checked ? "Disable" : "Enable"} ${item}`}
-        onToggle={onToggle}
-        emptyMessage={`No ${noun} were offered for this bot.`}
-        noMatchMessage="Nothing matches the search."
-        listClassName="mt-1.5 space-y-1"
-        messageClassName="mt-1"
-      />
-    </div>
-  );
-}
 
 function TabButton({
   active,

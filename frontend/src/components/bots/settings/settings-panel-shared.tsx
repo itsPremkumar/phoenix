@@ -6,7 +6,7 @@ import { AlertTriangle, Check, Loader2, RefreshCw, Save, Search } from "lucide-r
 import { Btn, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { type AsyncRead, settleRead } from "@/lib/use-async-read";
-import { reportedState } from "@/lib/bot-tools-settings";
+import { mergeNames, reportedState } from "@/lib/bot-tools-settings";
 
 export type Phase = { kind: "loading" } | { kind: "error"; reason: string } | { kind: "ready" };
 
@@ -105,6 +105,22 @@ export async function runSettingsAction({
   } finally {
     setBusy(false);
   }
+}
+
+/** Save only when the draft differs, using the shared action envelope. */
+export async function runSaveAction({
+  dirty,
+  ...action
+}: {
+  dirty: boolean;
+  busy: boolean;
+  setBusy: (value: boolean) => void;
+  setActionError: (value: string | null) => void;
+  setNotice: (value: string | null) => void;
+  run: () => Promise<void>;
+}): Promise<void> {
+  if (!dirty) return;
+  await runSettingsAction(action);
 }
 
 type BotSettingsDraftOptions<TSettings, TDraft, TPayload> = {
@@ -306,14 +322,16 @@ export function SettingsPanelLoading({
   title,
   message,
   panel,
+  headingClassName = "mb-2",
 }: {
   title: string;
   message: string;
-  panel: string;
+  panel?: string;
+  headingClassName?: string;
 }) {
   return (
     <output className="block rounded-xl border border-border/60 bg-card/40 p-4" data-panel={panel}>
-      <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h2>
+      <h2 className={`${headingClassName} text-xs font-semibold uppercase tracking-wide text-muted-foreground`}>{title}</h2>
       <p className="text-sm text-muted-foreground">{message}</p>
     </output>
   );
@@ -325,16 +343,18 @@ export function SettingsPanelError({
   reason,
   panel,
   onRetry,
+  headingClassName = "mb-2",
 }: {
   title: string;
   errorTitle: string;
   reason: string;
-  panel: string;
+  panel?: string;
   onRetry: () => void;
+  headingClassName?: string;
 }) {
   return (
     <section className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert" data-panel={panel}>
-      <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h2>
+      <h2 className={`${headingClassName} text-xs font-semibold uppercase tracking-wide text-muted-foreground`}>{title}</h2>
       <p className="flex items-start gap-2 text-sm text-destructive">
         <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
         <span>
@@ -591,5 +611,61 @@ export function FilteredSelectionList({
       onToggle={onToggle}
       {...(listClassName !== undefined ? { className: listClassName } : {})}
     />
+  );
+}
+
+/** One catalogue list with per-name switches, honest about an unreported baseline. */
+export function NameList({
+  title,
+  available,
+  reported,
+  selected,
+  disabled,
+  matches,
+  onToggle,
+}: {
+  title: string;
+  available: string[];
+  /** The server's list, or `null` when it did not report one. */
+  reported: string[] | null;
+  /** The draft (or the reported list when untouched). */
+  selected: string[] | null;
+  disabled: boolean;
+  matches: (value: string) => boolean;
+  onToggle: (name: string, enabled: boolean) => void;
+}) {
+  const names = mergeNames(available, reported);
+  const filtered = names.filter(matches);
+  const noun = title.toLowerCase();
+
+  return (
+    <div data-list={noun}>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-medium">{title}</p>
+        <span className="text-xs text-muted-foreground">
+          {reported === null ? "not reported" : `${reported.length} enabled`}
+        </span>
+      </div>
+
+      {reported === null && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          The Gateway did not report the enabled {noun} for this bot. Nothing is shown as enabled.
+        </p>
+      )}
+
+      <FilteredSelectionList
+        names={names}
+        filtered={filtered}
+        reported={reported}
+        selected={selected}
+        disabled={disabled}
+        ariaLabel={(item, checked) => `${checked ? "Disable" : "Enable"} ${item}`}
+        onToggle={onToggle}
+        emptyMessage={`No ${noun} were offered for this bot.`}
+        noMatchMessage="Nothing matches the search."
+        listClassName="mt-1.5 space-y-1"
+        messageClassName="mt-1"
+      />
+    </div>
   );
 }
