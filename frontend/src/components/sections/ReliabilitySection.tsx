@@ -1,6 +1,5 @@
 "use client";
 
-import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { Badge, Btn, EmptyState, Notice, SkeletonList, StatCard } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
@@ -9,6 +8,7 @@ import { fetchReliability, matrixHeadline, verdictTone, type ReliabilityMatrix }
 import { errMsg } from "@/lib/http";
 import { stampOr } from "@/lib/time";
 import { RefreshCw, ShieldCheck, AlertTriangle } from "lucide-react";
+import { SectionTabPanel } from "./SectionTabPanel";
 
 /**
  * Live progress for the real-work validation matrix.
@@ -21,11 +21,11 @@ import { RefreshCw, ShieldCheck, AlertTriangle } from "lucide-react";
  * Every state here has to stay distinguishable from a healthy one, because the
  * three failures this surface can hit all look like success if collapsed:
  *
- *   - the Gateway could not read the ledger → a notice with the server's own
+ *   - the Gateway could not read the ledger -> a notice with the server's own
  *     reason, never an empty table that reads as "nothing to report";
- *   - the ledger is readable but holds nothing → an empty state that says
+ *   - the ledger is readable but holds nothing -> an empty state that says
  *     nothing has been validated yet;
- *   - a workload passed → green, and only then.
+ *   - a workload passed -> green, and only then.
  *
  * The page is navigated by domain (summary, workloads, ledger) so a long ledger
  * does not bury the headline counts, and every panel stays mounted when it is
@@ -36,7 +36,7 @@ import { RefreshCw, ShieldCheck, AlertTriangle } from "lucide-react";
 const POLL_MS = 10_000;
 
 /** An absent measurement renders as this, never as `0`. */
-const NOT_REPORTED = "—";
+const NOT_REPORTED = "--";
 
 function when(iso: string | null): string {
   if (!iso) return NOT_REPORTED;
@@ -90,24 +90,6 @@ const VALIDATION_TABS: ReadonlyArray<{ id: ValidationTab; label: string }> = [
   { id: "ledger", label: "Ledger" },
 ];
 
-/** The one label source: the tab strip and each panel's `aria-label` read it. */
-function tabLabel(id: ValidationTab): string {
-  return VALIDATION_TABS.find((item) => item.id === id)?.label ?? id;
-}
-
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * Inactive panels are hidden, not unmounted: the matrix is a live read and the
- * operator's place in a long workload list survives a look at another domain.
- */
-function ValidationTabPanel(props: { id: ValidationTab; active: boolean; children: React.ReactNode }) {
-  return (
-    <div role="tabpanel" aria-label={tabLabel(props.id)} hidden={!props.active} className="space-y-4">
-      {props.children}
-    </div>
-  );
-}
 
 export function ReliabilitySection() {
   const [matrix, setMatrix] = useState<ReliabilityMatrix | null>(null);
@@ -166,7 +148,7 @@ export function ReliabilitySection() {
       <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
         <PageHeader
           title="Validation"
-          description="Every row is a real task submitted to this Gateway, judged by whether its side effect actually happened — not by the status code it returned."
+          description="Every row is a real task submitted to this Gateway, judged by whether its side effect actually happened -- not by the status code it returned."
           eyebrow="Real-work validation"
           actions={
             <Btn variant="ghost" onClick={() => void load(false)} ariaLabel="Refresh the validation matrix">
@@ -199,8 +181,8 @@ export function ReliabilitySection() {
                   show rows or counts when the Gateway could not read it. */}
               {!matrix.reported && <Notice message={matrix.reasonText} />}
 
-              {/* ── Overview ─────────────────────────────────────────── */}
-              <ValidationTabPanel id="overview" active={tab === "overview"}>
+      {/* -- Overview ------------------------------------------ */}
+              <SectionTabPanel label="Overview" active={tab === "overview"} className="space-y-4">
                 <SettingsCard
                   title="Matrix summary"
                   description="What the last ledger read measured. An absent count reads 'not reported', never 0."
@@ -227,10 +209,10 @@ export function ReliabilitySection() {
                     {matrix.reported && headline && <p className="text-xs text-muted-foreground">{headline.detail}</p>}
                   </div>
                 </SettingsCard>
-              </ValidationTabPanel>
+              </SectionTabPanel>
 
-              {/* ── Workloads ────────────────────────────────────────── */}
-              <ValidationTabPanel id="workloads" active={tab === "workloads"}>
+      {/* -- Workloads ----------------------------------------- */}
+              <SectionTabPanel label="Workloads" active={tab === "workloads"} className="space-y-4">
                 {brokenRows.length > 0 && (
                   <SettingsCard
                     title="Needs attention"
@@ -246,7 +228,7 @@ export function ReliabilitySection() {
                           {brokenRows.map((row) => (
                             <li key={row.key} className="break-words">
                               <span className="font-mono">{row.key}</span> {verdictTone(row.verdict).label}
-                              {row.detail ? ` — ${row.detail}` : ""}
+                          {row.detail ? ` -- ${row.detail}` : ""}
                             </li>
                           ))}
                         </ul>
@@ -283,10 +265,10 @@ export function ReliabilitySection() {
                     )}
                   </div>
                 </SettingsCard>
-              </ValidationTabPanel>
+              </SectionTabPanel>
 
-              {/* ── Ledger ───────────────────────────────────────────── */}
-              <ValidationTabPanel id="ledger" active={tab === "ledger"}>
+      {/* -- Ledger -------------------------------------------- */}
+              <SectionTabPanel label="Ledger" active={tab === "ledger"} className="space-y-4">
                 <SettingsCard
                   title="Workload ledger"
                   description="The provenance of the matrix: where it was read, and whether that read succeeded."
@@ -308,7 +290,7 @@ export function ReliabilitySection() {
                     Ledger: {matrix.ledgerPath ?? NOT_REPORTED}
                   </p>
                 </SettingsCard>
-              </ValidationTabPanel>
+              </SectionTabPanel>
             </div>
           )}
         </StateBoundary>
@@ -316,3 +298,4 @@ export function ReliabilitySection() {
     </div>
   );
 }
+

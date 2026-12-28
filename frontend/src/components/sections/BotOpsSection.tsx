@@ -1,7 +1,6 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { orgChart, fleetHealth, killSwitchState, setKillSwitch, pauseBot, resumeBot, handoffTask, matchBots, orgEvents, type KillSwitchState } from "@/lib/teamops";
 import type { BotProfile } from "@/types/bots";
@@ -11,6 +10,7 @@ import { followVisibility } from "@/lib/visibility";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
 import { OctagonAlert, Play, Pause, RefreshCw } from "lucide-react";
+import { SectionTabPanel } from "./SectionTabPanel";
 
 /**
  * The emergency-stop card's wording and colour, as a pure function.
@@ -82,25 +82,7 @@ const INITIAL_READS: Record<ReadId, ReadStatus> = {
   events: { loading: true, error: null },
 };
 
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * Every panel stays mounted and is only hidden when inactive: each read fires
- * on page open exactly as it always did, and in-progress state (a typed handoff
- * form, a match query, the loaded audit trail) survives a tab switch.
- */
-function OpsTabPanel(props: { id: OpsTab; active: boolean; children: React.ReactNode }) {
-  return (
-    <div
-      role="tabpanel"
-      aria-label={TAB_LABELS[props.id]}
-      hidden={!props.active}
-      className="space-y-3 focus-visible:outline-none"
-    >
-      {props.children}
-    </div>
-  );
-}
+
 
 export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => void }) {
   const onRefreshBots = props.onRefreshBots;
@@ -330,7 +312,7 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
           )}
         </section>
 
-        <OpsTabPanel id="roster" active={tab === "roster"}>
+        <SectionTabPanel label={TAB_LABELS.roster} active={tab === "roster"} className="space-y-3 focus-visible:outline-none">
           <SettingsCard
             title={`Pause / resume (${props.bots.length})`}
             description="Stop one bot without halting the whole team, and resume it when it should take work again."
@@ -379,9 +361,9 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
               ))
             )}
           </SettingsCard>
-        </OpsTabPanel>
+        </SectionTabPanel>
 
-        <OpsTabPanel id="routing" active={tab === "routing"}>
+        <SectionTabPanel label={TAB_LABELS.routing} active={tab === "routing"} className="space-y-3 focus-visible:outline-none">
           <SettingsCard
             title="Move work between bots"
             description="Hand an open task from one bot to another, with the objective attached."
@@ -479,9 +461,9 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
               </div>
             )}
           </SettingsCard>
-        </OpsTabPanel>
+        </SectionTabPanel>
 
-        <OpsTabPanel id="health" active={tab === "health"}>
+        <SectionTabPanel label={TAB_LABELS.health} active={tab === "health"} className="space-y-3 focus-visible:outline-none">
           <SettingsCard
             title="Fleet health (server)"
             description="The Gateway's own fleet-health report, shown as it was sent."
@@ -516,9 +498,9 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
               </div>
             </StateBoundary>
           </SettingsCard>
-        </OpsTabPanel>
+        </SectionTabPanel>
 
-        <OpsTabPanel id="activity" active={tab === "activity"}>
+        <SectionTabPanel label={TAB_LABELS.activity} active={tab === "activity"} className="space-y-3 focus-visible:outline-none">
           <SettingsCard
             title={eventsCount === null ? "Recent team events" : `Recent team events (${eventsCount})`}
             description="The audit trail of team actions in the latest window."
@@ -542,7 +524,7 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
               </div>
             </StateBoundary>
           </SettingsCard>
-        </OpsTabPanel>
+        </SectionTabPanel>
       </div>
 
       <ConfirmDialog
