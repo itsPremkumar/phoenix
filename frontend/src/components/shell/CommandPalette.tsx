@@ -6,6 +6,8 @@ import { createPortal } from "react-dom";
 import { Search } from "lucide-react";
 import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 import { VIEW_REGISTRY, railGroups, type WorkspaceView } from "@/lib/workspace-view";
+import { stepPaletteIndex } from "@/components/messages/palette";
+import { PaletteBackdrop, usePaletteInputFocus } from "./palette-shared";
 
 export interface CommandPaletteProps {
   open: boolean;
@@ -36,7 +38,6 @@ export function CommandPalette({
   const baseId = useId();
   const panelRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const pressedOnBackdrop = useRef(false);
 
   // Escape, the focus trap and focus restore are the shared overlay behaviour;
   // the input is focused by the effect below, so auto-focus stays off.
@@ -82,11 +83,7 @@ export function CommandPalette({
     }
   }
 
-  useEffect(() => {
-    if (!open) return;
-    const frame = requestAnimationFrame(() => inputRef.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, [open]);
+  usePaletteInputFocus(open, inputRef);
 
   // The active option may be below the fold of the listbox.
   useEffect(() => {
@@ -121,11 +118,8 @@ export function CommandPalette({
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (options.length === 0) return;
       event.preventDefault();
-      const delta = event.key === "ArrowDown" ? 1 : -1;
-      setActiveIndex(
-        (current) =>
-          ((Math.min(current, options.length - 1)) + delta + options.length) %
-          options.length,
+      setActiveIndex((current) =>
+        stepPaletteIndex(current, event.key === "ArrowDown" ? 1 : -1, options.length),
       );
       return;
     }
@@ -145,20 +139,7 @@ export function CommandPalette({
     >
       {/* The backdrop is a real button, not a click handler on a static div.
           It is not a tab stop; Escape and the options are the keyboard paths. */}
-      <button
-        type="button"
-        aria-label="Close command palette"
-        tabIndex={-1}
-        onPointerDown={(event) => {
-          pressedOnBackdrop.current = event.target === event.currentTarget;
-        }}
-        onClick={(event) => {
-          if (event.target === event.currentTarget && pressedOnBackdrop.current) {
-            onOpenChange(false);
-          }
-        }}
-        className="absolute inset-0 cursor-default"
-      />
+      <PaletteBackdrop label="Close command palette" onClose={() => onOpenChange(false)} />
       <dialog
         open
         ref={panelRef}

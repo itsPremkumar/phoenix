@@ -22,6 +22,7 @@ import {
   useAgentMentions,
   type AgentMentions,
 } from "@/components/chat/use-agent-mentions";
+import { clearDraftChatState } from "@/components/chat/use-draft-scope";
 
 export interface BotsWiringOptions {
   /** The loaded roster. */
@@ -186,16 +187,18 @@ export function useBotsWiring({
     stopVoiceForNavigation();
     setActiveBot(bot);
     setInspectedBot(null);
-    setPendingProjectId(null);
-    setActiveThreadId(null);
-    setMessages([]);
-    setGoalText(null);
-    setGoalDetails(null);
-    setGoalReadError(null);
-    setUsage(null);
-    setSuggestions([]);
-    setRequestError(null);
-    setView("chat");
+    clearDraftChatState({
+      setPendingProjectId,
+      setActiveThreadId,
+      setMessages,
+      setGoalText,
+      setGoalDetails,
+      setGoalReadError,
+      setUsage,
+      setSuggestions,
+      setRequestError,
+      setView,
+    });
   };
 
   // Composer tag palette: roster reduction, readability and tag selection.

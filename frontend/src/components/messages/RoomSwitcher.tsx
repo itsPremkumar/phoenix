@@ -20,6 +20,7 @@ import {
   type PaletteEntry,
 } from "./palette";
 import { FOCUS_RING } from "./shared";
+import { PaletteBackdrop, usePaletteInputFocus } from "@/components/shell/palette-shared";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
 export function RoomSwitcher({ model }: { model: MessagesModel }) {
@@ -28,7 +29,6 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const panelRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const pressedOnBackdrop = useRef(false);
   const baseId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const listboxId = `${baseId}-rooms`;
   const optionId = useCallback(
@@ -63,11 +63,7 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
     }
   }
 
-  useEffect(() => {
-    if (!switcherOpen) return;
-    const frame = requestAnimationFrame(() => inputRef.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, [switcherOpen]);
+  usePaletteInputFocus(switcherOpen, inputRef);
 
   // Keep the active option in view: with more rooms than fit in the listbox,
   // ArrowDown must not move an invisible selection.
@@ -147,20 +143,7 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
     >
       {/* The backdrop is a real button, not a click handler on a static div.
           It is not a tab stop; Escape and the room rows are the keyboard paths. */}
-      <button
-        type="button"
-        aria-label="Close room switcher"
-        tabIndex={-1}
-        onPointerDown={(event) => {
-          pressedOnBackdrop.current = event.target === event.currentTarget;
-        }}
-        onClick={(event) => {
-          if (event.target === event.currentTarget && pressedOnBackdrop.current) {
-            setSwitcherOpen(false);
-          }
-        }}
-        className="absolute inset-0 cursor-default"
-      />
+      <PaletteBackdrop label="Close room switcher" onClose={() => setSwitcherOpen(false)} />
       <dialog
         open
         ref={panelRef}

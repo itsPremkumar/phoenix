@@ -164,6 +164,14 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
     .filter((r) => r.name !== (sel.kind === "group" ? sel.name : null))
     .slice(0, 8);
 
+  /** Change the open room's posting mode (broadcast/open) with shared error handling. */
+  const setMode = (mode: "broadcast" | "open") => {
+    if (sel.kind !== "group") return;
+    void setRoomMode(sel.name, mode)
+      .then(() => setError(null))
+      .catch((e) => setError(errMsg(e)));
+  };
+
   return (
     <footer className="shrink-0 p-3 border-t border-border/60 bg-card/40">
       <div className="max-w-3xl mx-auto space-y-2">
@@ -589,12 +597,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
                   <button
                     type="button"
                     data-overflow-action="broadcast"
-                    onClick={() => {
-                      if (!sel) return;
-                      void setRoomMode(sel.name, "broadcast")
-                        .then(() => setError(null))
-                        .catch((e) => setError(errMsg(e)));
-                    }}
+                    onClick={() => setMode("broadcast")}
                     className="w-full rounded-lg px-2 py-1.5 text-left text-xs hover:bg-muted/60 cursor-pointer"
                     title="Only the operator and lead members may post in a broadcast room"
                   >
@@ -603,12 +606,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
                   <button
                     type="button"
                     data-overflow-action="open"
-                    onClick={() => {
-                      if (!sel) return;
-                      void setRoomMode(sel.name, "open")
-                        .then(() => setError(null))
-                        .catch((e) => setError(errMsg(e)));
-                    }}
+                    onClick={() => setMode("open")}
                     className="w-full rounded-lg px-2 py-1.5 text-left text-xs hover:bg-muted/60 cursor-pointer"
                     title="Everyone in the room may post"
                   >

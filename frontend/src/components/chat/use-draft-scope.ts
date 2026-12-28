@@ -20,6 +20,31 @@ import { moveThread } from "@/lib/threads-ext";
 import { errMsg } from "@/lib/http";
 import type { WorkspaceView } from "@/lib/workspace-view";
 
+/** Reset the composer/thread state to a blank draft (no thread, no messages). */
+export function clearDraftChatState(opts: {
+  setPendingProjectId: Dispatch<SetStateAction<string | null>>;
+  setActiveThreadId: Dispatch<SetStateAction<string | null>>;
+  setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
+  setGoalText: Dispatch<SetStateAction<string | null>>;
+  setGoalDetails: Dispatch<SetStateAction<ThreadGoal | null>>;
+  setGoalReadError: Dispatch<SetStateAction<string | null>>;
+  setUsage: Dispatch<SetStateAction<TokenUsage | null>>;
+  setSuggestions: Dispatch<SetStateAction<string[]>>;
+  setRequestError: (next: null) => void;
+  setView: (next: WorkspaceView, explicit?: Readonly<Record<string, string>>) => void;
+}): void {
+  opts.setPendingProjectId(null);
+  opts.setActiveThreadId(null);
+  opts.setMessages([]);
+  opts.setGoalText(null);
+  opts.setGoalDetails(null);
+  opts.setGoalReadError(null);
+  opts.setUsage(null);
+  opts.setSuggestions([]);
+  opts.setRequestError(null);
+  opts.setView("chat");
+}
+
 export interface DraftScopeOptions {
   /** The open conversation, or null for an unsent draft. */
   activeThreadId: string | null;
@@ -166,16 +191,18 @@ export function useDraftScope({
     // Keep its selected project on the draft itself; calling handlePickProject
     // here would still see the previous render's activeThreadId and move the
     // old conversation instead of scoping this new one.
-    setPendingProjectId(null);
-    setActiveThreadId(null);
-    setMessages([]);
-    setGoalText(null);
-    setGoalDetails(null);
-    setGoalReadError(null);
-    setUsage(null);
-    setSuggestions([]);
-    setRequestError(null);
-    setView("chat");
+    clearDraftChatState({
+      setPendingProjectId,
+      setActiveThreadId,
+      setMessages,
+      setGoalText,
+      setGoalDetails,
+      setGoalReadError,
+      setUsage,
+      setSuggestions,
+      setRequestError,
+      setView,
+    });
     if (!projectId) return;
     const project = projects.find((row) => row.id === projectId);
     const workspace = projectWorkspaceFolder(project);
