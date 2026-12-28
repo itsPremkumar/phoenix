@@ -7,7 +7,7 @@ use crate::evidence::EvidenceItem;
 use crate::policy::ProactiveConfig;
 use crate::signal::{Signal, SignalKind};
 
-use super::BoardDetection;
+use super::{detect_aged_cards, BoardDetection};
 
 /// The canonical `CardStatus::as_str` name of the blocked column.
 const BLOCKED_STATUS: &str = "blocked";
@@ -22,86 +22,56 @@ const BLOCKED_STATUS: &str = "blocked";
 /// a warning - the age is unknown, so no SLA claim can be made.
 pub fn detect(cards: &[BoardCard], config: &ProactiveConfig, now: DateTime<Utc>) -> Vec<Signal> {
     let threshold = chrono::Duration::hours(i64::from(config.board_blocked_sla_hours));
-    let mut signals = Vec::new();
-    for card in cards {
-        if card.status.as_str() != BLOCKED_STATUS {
-            continue;
-        }
-        let Ok(updated_at) = DateTime::parse_from_rfc3339(&card.updated_at) else {
-            tracing::warn!(
-                card_id = %card.id,
-                updated_at = %card.updated_at,
-                "board card has no parseable updated_at; skipping the blocked-SLA check"
-            );
-            continue;
-        };
-        let age = now.signed_duration_since(updated_at.with_timezone(&Utc));
-        if age <= threshold {
-            continue;
-        }
-        let reason = card
-            .blocked_reason
-            .as_deref()
-            .unwrap_or("no reason recorded");
-        let assignee = card.assignee.as_deref().unwrap_or("unassigned");
-        let signal = BoardDetection::new(
-            card,
-            BLOCKED_STATUS,
-            SignalKind::BlockedSla,
-            format!(
-                "`{}` has been blocked for {}h on {} ({})",
-                card.title,
-                age.num_hours(),
-                reason,
-                assignee
-            ),
-        )
-        .with_detail(format!(
-            "board card {} has not left the blocked column since {}",
-            card.id, card.updated_at
-        ))
-        .with_evidence(EvidenceItem::new(
-            "kanban",
-            card.id.clone(),
-            format!(
-                "blocked since {} on {} (assignee: {})",
-                card.updated_at, reason, assignee
-            ),
-            0.8,
-        ))
-        .into_signal();
-        signals.push(signal);
-    }
-    signals
+    detect_aged_cards(
+        cards,
+        threshold,
+        now,
+        "blocked-SLA",
+        true,
+        |card| card.status.as_str() == BLOCKED_STATUS,
+        |card, age| {
+            let reason = card
+                .blocked_reason
+                .as_deref()
+                .unwrap_or("no reason recorded");
+            let assignee = card.assignee.as_deref().unwrap_or("unassigned");
+            BoardDetection::new(
+                card,
+                BLOCKED_STATUS,
+                SignalKind::BlockedSla,
+                format!(
+                    "`{}` has been blocked for {}h on {} ({})",
+                    card.title,
+                    age.num_hours(),
+                    reason,
+                    assignee
+                ),
+            )
+            .with_detail(format!(
+                "board card {} has not left the blocked column since {}",
+                card.id, card.updated_at
+            ))
+            .with_evidence(EvidenceItem::new(
+                "kanban",
+                card.id.clone(),
+                format!(
+                    "blocked since {} on {} (assignee: {})",
+                    card.updated_at, reason, assignee
+                ),
+                0.8,
+            ))
+            .into_signal()
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_card_at as card;
     use super::*;
-    use crate::board::BoardCard;
     use crate::policy::ProactiveConfig;
     use crate::signal::SignalKind;
-    use chrono::{DateTime, Duration, Utc};
-
-    fn card(id: &str, status: &str, updated_at: DateTime<Utc>) -> BoardCard {
-        BoardCard {
-            id: id.to_string(),
-            board_id: "default".to_string(),
-            title: format!("Card {id}"),
-            status: status.to_string(),
-            assignee: None,
-            priority: "medium".to_string(),
-            project_id: None,
-            company_id: None,
-            dependencies: Vec::new(),
-            deadline: None,
-            blocked_reason: None,
-            evidence: None,
-            progress: None,
-            created_at: updated_at.to_rfc3339(),
-            updated_at: updated_at.to_rfc3339(),
-        }
-    }
+    use chrono::{Duration, Utc};
 
     #[test]
     fn a_blocked_card_past_sla_names_the_blocker_and_owner() {

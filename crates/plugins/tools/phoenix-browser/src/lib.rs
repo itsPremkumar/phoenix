@@ -301,6 +301,168 @@ pub struct PageInfo {
     pub title: String,
 }
 
+pub(crate) type CdpWsStream =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+pub(crate) async fn send_cdp_request(
+    socket: &mut CdpWsStream,
+    id: u64,
+    command: &Value,
+    timeout_ms: u64,
+) -> Result<Value, BrowserError> {
+    socket
+        .send(Message::Text(command.to_string().into()))
+        .await
+        .map_err(|error| BrowserError::Unreachable(error.to_string()))?;
+
+    let deadline = tokio::time::Duration::from_millis(timeout_ms);
+    tokio::time::timeout(deadline, async {
+        while let Some(message) = socket.next().await {
+            let message = match message {
+                Ok(message) => message,
+                Err(error) => {
+                    return Err(BrowserError::Unreachable(error.to_string()));
+                }
+            };
+            let text = match message {
+                Message::Text(text) => text.to_string(),
+                Message::Close(_) => break,
+                _ => continue,
+            };
+            let Ok(payload) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            if payload.get("id").and_then(Value::as_u64) != Some(id) {
+                continue;
+            }
+            if let Some(error) = payload.get("error") {
+                return Err(BrowserError::Protocol(error.to_string()));
+            }
+            return Ok(payload.get("result").cloned().unwrap_or(Value::Null));
+        }
+        Err(BrowserError::Unreachable("the socket closed".into()))
+    })
+    .await
+    .map_err(|_| BrowserError::Timeout)?
+}
+
+pub(crate) fn page_info_from_target(target: &Value, id_key: &str) -> PageInfo {
+    PageInfo {
+        target_id: target
+            .get(id_key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        url: target
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        title: target
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+    }
+}
+
+pub(crate) fn decode_screenshot_response(result: &Value) -> Result<Vec<u8>, BrowserError> {
+    let encoded = result
+        .get("data")
+        .and_then(Value::as_str)
+        .ok_or_else(|| BrowserError::Protocol("the screenshot carries no data".into()))?;
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|error| BrowserError::Protocol(error.to_string()))?;
+    if bytes.len() > MAX_SCREENSHOT_BYTES {
+        return Err(BrowserError::TooLarge);
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn click_expression(selector: &str) -> String {
+    format!(
+        "(() => {{ const element = document.querySelector({}); if (!element) return false; \
+         element.click(); return true; }})()",
+        serde_json::to_string(selector).unwrap_or_default()
+    )
+}
+
+pub(crate) fn type_text_expression(selector: &str, text: &str) -> String {
+    format!(
+        "(() => {{ const element = document.querySelector({}); if (!element) return false; \
+         element.focus(); element.value = {}; element.dispatchEvent(new Event('input', \
+         {{bubbles: true}})); return true; }})()",
+        serde_json::to_string(selector).unwrap_or_default(),
+        serde_json::to_string(text).unwrap_or_default()
+    )
+}
+
+pub(crate) fn find_expression(selector: &str) -> String {
+    format!(
+        "Array.from(document.querySelectorAll({})).map(element => \
+         (element.innerText || element.textContent || '').trim()).filter(Boolean)",
+        serde_json::to_string(selector).unwrap_or_default()
+    )
+}
+
+pub(crate) fn exists_expression(selector: &str) -> String {
+    format!(
+        "!!document.querySelector({})",
+        serde_json::to_string(selector).unwrap_or_default()
+    )
+}
+
+pub(crate) fn eval_bool(result: &Value) -> bool {
+    result
+        .get("value")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+pub(crate) fn eval_string_list(result: &Value) -> Vec<String> {
+    result
+        .get("value")
+        .and_then(Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn eval_inner_text(result: &Value) -> String {
+    result
+        .get("result")
+        .and_then(|value| value.get("value"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+pub(crate) async fn wait_for_expression<F, Fut>(
+    timeout_ms: u64,
+    mut check: F,
+) -> Result<bool, BrowserError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<Value, BrowserError>>,
+{
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    while std::time::Instant::now() < deadline {
+        let result = check().await?;
+        if eval_bool(&result) {
+            return Ok(true);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    Ok(false)
+}
+
 pub struct Browser {
     config: BrowserConfig,
     client: reqwest::Client,
@@ -318,7 +480,7 @@ impl Browser {
         &self.config
     }
 
-    pub async fn pages(&self) -> Result<Vec<PageInfo>, BrowserError> {
+    async fn target_list(&self) -> Result<Value, BrowserError> {
         let url = format!("http://127.0.0.1:{}/json/list", self.config.debug_port);
         let response = self
             .client
@@ -329,10 +491,14 @@ impl Browser {
             .send()
             .await
             .map_err(|error| BrowserError::Unreachable(error.to_string()))?;
-        let payload: Value = response
+        response
             .json()
             .await
-            .map_err(|error| BrowserError::Protocol(error.to_string()))?;
+            .map_err(|error| BrowserError::Protocol(error.to_string()))
+    }
+
+    pub async fn pages(&self) -> Result<Vec<PageInfo>, BrowserError> {
+        let payload = self.target_list().await?;
         let pages = payload
             .as_array()
             .ok_or_else(|| BrowserError::Protocol("the target list is not an array".into()))?
@@ -343,42 +509,13 @@ impl Browser {
                     .and_then(Value::as_str)
                     .is_some_and(|kind| kind == "page")
             })
-            .map(|target| PageInfo {
-                target_id: target
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                url: target
-                    .get("url")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                title: target
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-            })
+            .map(|target| page_info_from_target(target, "id"))
             .collect();
         Ok(pages)
     }
 
     pub async fn endpoint(&self, target_id: &str) -> Result<String, BrowserError> {
-        let url = format!("http://127.0.0.1:{}/json/list", self.config.debug_port);
-        let response = self
-            .client
-            .get(url)
-            .timeout(std::time::Duration::from_millis(
-                self.config.command_timeout_ms,
-            ))
-            .send()
-            .await
-            .map_err(|error| BrowserError::Unreachable(error.to_string()))?;
-        let payload: Value = response
-            .json()
-            .await
-            .map_err(|error| BrowserError::Protocol(error.to_string()))?;
+        let payload = self.target_list().await?;
         payload
             .as_array()
             .and_then(|targets| {
@@ -388,7 +525,7 @@ impl Browser {
             })
             .and_then(|target| target.get("webSocketDebuggerUrl"))
             .and_then(Value::as_str)
-            .map(|value| value.to_string())
+            .map(str::to_string)
             .ok_or_else(|| BrowserError::Protocol(format!("no page with the id {target_id:?}")))
     }
 
@@ -404,41 +541,8 @@ impl Browser {
             .map_err(|error| BrowserError::Unreachable(error.to_string()))?;
 
         let command = json!({"id": 1, "method": method, "params": params});
-        socket
-            .send(Message::Text(command.to_string().into()))
-            .await
-            .map_err(|error| BrowserError::Unreachable(error.to_string()))?;
-
-        let deadline = tokio::time::Duration::from_millis(self.config.command_timeout_ms);
-        let result = tokio::time::timeout(deadline, async {
-            while let Some(message) = socket.next().await {
-                let message = match message {
-                    Ok(message) => message,
-                    Err(error) => {
-                        return Err(BrowserError::Unreachable(error.to_string()));
-                    }
-                };
-                let text = match message {
-                    Message::Text(text) => text.to_string(),
-                    Message::Close(_) => break,
-                    _ => continue,
-                };
-                let Ok(payload) = serde_json::from_str::<Value>(&text) else {
-                    continue;
-                };
-                if payload.get("id").and_then(Value::as_i64) != Some(1) {
-                    continue;
-                }
-                if let Some(error) = payload.get("error") {
-                    return Err(BrowserError::Protocol(error.to_string()));
-                }
-                return Ok(payload.get("result").cloned().unwrap_or(Value::Null));
-            }
-            Err(BrowserError::Unreachable("the socket closed".into()))
-        })
-        .await
-        .map_err(|_| BrowserError::Timeout)?;
-
+        let result =
+            send_cdp_request(&mut socket, 1, &command, self.config.command_timeout_ms).await;
         let _ = socket.close(None).await;
         result
     }
@@ -461,12 +565,7 @@ impl Browser {
                 }),
             )
             .await?;
-        Ok(result
-            .get("result")
-            .and_then(|value| value.get("value"))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string())
+        Ok(eval_inner_text(&result))
     }
 
     pub async fn evaluate(&self, target_id: &str, expression: &str) -> Result<Value, BrowserError> {
@@ -492,31 +591,14 @@ impl Browser {
                 json!({"format": "png"}),
             )
             .await?;
-        let encoded = result
-            .get("data")
-            .and_then(Value::as_str)
-            .ok_or_else(|| BrowserError::Protocol("the screenshot carries no data".into()))?;
-        use base64::Engine;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map_err(|error| BrowserError::Protocol(error.to_string()))?;
-        if bytes.len() > MAX_SCREENSHOT_BYTES {
-            return Err(BrowserError::TooLarge);
-        }
-        Ok(bytes)
+        decode_screenshot_response(&result)
     }
 
     pub async fn click(&self, target_id: &str, selector: &str) -> Result<bool, BrowserError> {
-        let expression = format!(
-            "(() => {{ const element = document.querySelector({}); if (!element) return false; \
-             element.click(); return true; }})()",
-            serde_json::to_string(selector).unwrap_or_default()
-        );
-        let result = self.evaluate(target_id, &expression).await?;
-        Ok(result
-            .get("value")
-            .and_then(Value::as_bool)
-            .unwrap_or(false))
+        let result = self
+            .evaluate(target_id, &click_expression(selector))
+            .await?;
+        Ok(eval_bool(&result))
     }
 
     pub async fn type_text(
@@ -525,38 +607,15 @@ impl Browser {
         selector: &str,
         text: &str,
     ) -> Result<bool, BrowserError> {
-        let expression = format!(
-            "(() => {{ const element = document.querySelector({}); if (!element) return false; \
-             element.focus(); element.value = {}; element.dispatchEvent(new Event('input', \
-             {{bubbles: true}})); return true; }})()",
-            serde_json::to_string(selector).unwrap_or_default(),
-            serde_json::to_string(text).unwrap_or_default()
-        );
-        let result = self.evaluate(target_id, &expression).await?;
-        Ok(result
-            .get("value")
-            .and_then(Value::as_bool)
-            .unwrap_or(false))
+        let result = self
+            .evaluate(target_id, &type_text_expression(selector, text))
+            .await?;
+        Ok(eval_bool(&result))
     }
 
     pub async fn find(&self, target_id: &str, selector: &str) -> Result<Vec<String>, BrowserError> {
-        let expression = format!(
-            "Array.from(document.querySelectorAll({})).map(element => \
-             (element.innerText || element.textContent || '').trim()).filter(Boolean)",
-            serde_json::to_string(selector).unwrap_or_default()
-        );
-        let result = self.evaluate(target_id, &expression).await?;
-        Ok(result
-            .get("value")
-            .and_then(Value::as_array)
-            .map(|values| {
-                values
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(|value| value.to_string())
-                    .collect()
-            })
-            .unwrap_or_default())
+        let result = self.evaluate(target_id, &find_expression(selector)).await?;
+        Ok(eval_string_list(&result))
     }
 
     pub async fn wait_for(
@@ -565,23 +624,8 @@ impl Browser {
         selector: &str,
         timeout_ms: u64,
     ) -> Result<bool, BrowserError> {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
-        while std::time::Instant::now() < deadline {
-            let expression = format!(
-                "!!document.querySelector({})",
-                serde_json::to_string(selector).unwrap_or_default()
-            );
-            let result = self.evaluate(target_id, &expression).await?;
-            if result
-                .get("value")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-            {
-                return Ok(true);
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        }
-        Ok(false)
+        let expression = exists_expression(selector);
+        wait_for_expression(timeout_ms, || self.evaluate(target_id, &expression)).await
     }
 }
 

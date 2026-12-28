@@ -1,16 +1,17 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
-use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::engine::{launch, BrowserBackend, CdpDiscovery, Engine, LaunchSpec};
 use crate::obscura::ObscuraMode;
-use crate::{BrowserConfig, BrowserError, PageInfo, MAX_SCREENSHOT_BYTES};
+use crate::{
+    click_expression, decode_screenshot_response, eval_bool, eval_inner_text, eval_string_list,
+    exists_expression, find_expression, page_info_from_target, send_cdp_request,
+    type_text_expression, wait_for_expression, BrowserConfig, BrowserError, CdpWsStream, PageInfo,
+};
 
-type WsStream = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+type WsStream = CdpWsStream;
 
 /// The concrete backend a configuration selects. Resolution is fallible, so an
 /// unavailable backend is reported instead of silently replaced.
@@ -154,39 +155,13 @@ impl BrowserSession {
             command["sessionId"] = json!(session_id);
         }
         let mut socket = self.socket.lock().await;
-        socket
-            .send(Message::Text(command.to_string().into()))
-            .await
-            .map_err(|error| BrowserError::Unreachable(error.to_string()))?;
-        let deadline =
-            tokio::time::Duration::from_millis(self.config.command_timeout_ms.max(1_000));
-        let result = tokio::time::timeout(deadline, async {
-            while let Some(message) = socket.next().await {
-                let message = match message {
-                    Ok(message) => message,
-                    Err(error) => return Err(BrowserError::Unreachable(error.to_string())),
-                };
-                let text = match message {
-                    Message::Text(text) => text.to_string(),
-                    Message::Close(_) => break,
-                    _ => continue,
-                };
-                let Ok(payload) = serde_json::from_str::<Value>(&text) else {
-                    continue;
-                };
-                if payload.get("id").and_then(Value::as_u64) != Some(id) {
-                    continue;
-                }
-                if let Some(error) = payload.get("error") {
-                    return Err(BrowserError::Protocol(error.to_string()));
-                }
-                return Ok(payload.get("result").cloned().unwrap_or(Value::Null));
-            }
-            Err(BrowserError::Unreachable("the socket closed".into()))
-        })
+        send_cdp_request(
+            &mut socket,
+            id,
+            &command,
+            self.config.command_timeout_ms.max(1_000),
+        )
         .await
-        .map_err(|_| BrowserError::Timeout)?;
-        result
     }
 
     pub async fn pages(&self) -> Result<Vec<PageInfo>, BrowserError> {
@@ -198,23 +173,7 @@ impl BrowserSession {
                 targets
                     .iter()
                     .filter(|target| target.get("type").and_then(Value::as_str) == Some("page"))
-                    .map(|target| PageInfo {
-                        target_id: target
-                            .get("targetId")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                        url: target
-                            .get("url")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                        title: target
-                            .get("title")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                    })
+                    .map(|target| page_info_from_target(target, "targetId"))
                     .collect()
             })
             .unwrap_or_default())
@@ -314,31 +273,12 @@ impl BrowserSession {
         let result = self
             .command(page, "Page.captureScreenshot", json!({"format": "png"}))
             .await?;
-        let encoded = result
-            .get("data")
-            .and_then(Value::as_str)
-            .ok_or_else(|| BrowserError::Protocol("the screenshot carries no data".into()))?;
-        use base64::Engine;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map_err(|error| BrowserError::Protocol(error.to_string()))?;
-        if bytes.len() > MAX_SCREENSHOT_BYTES {
-            return Err(BrowserError::TooLarge);
-        }
-        Ok(bytes)
+        decode_screenshot_response(&result)
     }
 
     pub async fn click(&self, page: &PageHandle, selector: &str) -> Result<bool, BrowserError> {
-        let expression = format!(
-            "(() => {{ const element = document.querySelector({}); if (!element) return false; \
-             element.click(); return true; }})()",
-            serde_json::to_string(selector).unwrap_or_default()
-        );
-        let result = self.evaluate(page, &expression).await?;
-        Ok(result
-            .get("value")
-            .and_then(Value::as_bool)
-            .unwrap_or(false))
+        let result = self.evaluate(page, &click_expression(selector)).await?;
+        Ok(eval_bool(&result))
     }
 
     pub async fn type_text(
@@ -347,18 +287,10 @@ impl BrowserSession {
         selector: &str,
         text: &str,
     ) -> Result<bool, BrowserError> {
-        let expression = format!(
-            "(() => {{ const element = document.querySelector({}); if (!element) return false; \
-             element.focus(); element.value = {}; element.dispatchEvent(new Event('input', \
-             {{bubbles: true}})); return true; }})()",
-            serde_json::to_string(selector).unwrap_or_default(),
-            serde_json::to_string(text).unwrap_or_default()
-        );
-        let result = self.evaluate(page, &expression).await?;
-        Ok(result
-            .get("value")
-            .and_then(Value::as_bool)
-            .unwrap_or(false))
+        let result = self
+            .evaluate(page, &type_text_expression(selector, text))
+            .await?;
+        Ok(eval_bool(&result))
     }
 
     pub async fn find(
@@ -366,23 +298,8 @@ impl BrowserSession {
         page: &PageHandle,
         selector: &str,
     ) -> Result<Vec<String>, BrowserError> {
-        let expression = format!(
-            "Array.from(document.querySelectorAll({})).map(element => \
-             (element.innerText || element.textContent || '').trim()).filter(Boolean)",
-            serde_json::to_string(selector).unwrap_or_default()
-        );
-        let result = self.evaluate(page, &expression).await?;
-        Ok(result
-            .get("value")
-            .and_then(Value::as_array)
-            .map(|values| {
-                values
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(|value| value.to_string())
-                    .collect()
-            })
-            .unwrap_or_default())
+        let result = self.evaluate(page, &find_expression(selector)).await?;
+        Ok(eval_string_list(&result))
     }
 
     pub async fn wait_for(
@@ -391,23 +308,8 @@ impl BrowserSession {
         selector: &str,
         timeout_ms: u64,
     ) -> Result<bool, BrowserError> {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
-        while std::time::Instant::now() < deadline {
-            let expression = format!(
-                "!!document.querySelector({})",
-                serde_json::to_string(selector).unwrap_or_default()
-            );
-            let result = self.evaluate(page, &expression).await?;
-            if result
-                .get("value")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-            {
-                return Ok(true);
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        }
-        Ok(false)
+        let expression = exists_expression(selector);
+        wait_for_expression(timeout_ms, || self.evaluate(page, &expression)).await
     }
 
     pub async fn shutdown(&self) {
@@ -417,12 +319,7 @@ impl BrowserSession {
 }
 
 fn extract_value_string(result: &Value) -> String {
-    result
-        .get("result")
-        .and_then(|value| value.get("value"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
+    eval_inner_text(result)
 }
 
 async fn http_websocket_url(port: u16, timeout_ms: u64) -> Result<String, BrowserError> {

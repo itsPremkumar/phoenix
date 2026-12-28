@@ -286,6 +286,76 @@ fn optional_str<'a>(object: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
+fn parse_task_id(raw: &str) -> Result<phoenix_core::TaskId, ToolOutput> {
+    raw.parse::<phoenix_core::TaskId>()
+        .map_err(|_| ToolOutput::error(format!("`{raw}` is not a task id")))
+}
+
+fn required_task_id(object: &Value, key: &str) -> Result<phoenix_core::TaskId, ToolOutput> {
+    let raw = required_str(object, key)?;
+    parse_task_id(raw)
+}
+
+fn required_task_field_author<'a>(
+    arguments: &'a Value,
+    field: &str,
+) -> Result<(phoenix_core::TaskId, &'a str, &'a str), ToolOutput> {
+    let task_id = required_str(arguments, "task_id")?;
+    let value = required_str(arguments, field)?;
+    let id = parse_task_id(task_id)?;
+    let author = optional_str(arguments, "author").unwrap_or("agent");
+    Ok((id, value, author))
+}
+
+fn new_pending_task(
+    id: phoenix_core::TaskId,
+    goal: phoenix_core::GoalId,
+    title: String,
+) -> TaskRow {
+    TaskRow {
+        id: id.to_string(),
+        goal_id: goal.to_string(),
+        parent_id: None,
+        title,
+        description: None,
+        role: None,
+        state: phoenix_core::TaskState::Pending.as_str().to_string(),
+        priority: 0,
+        acceptance: None,
+        result: None,
+        error: None,
+        attempts: 0,
+        max_attempts: 1,
+        model: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        updated_at: None,
+        started_at: None,
+        ended_at: None,
+        tokens_in: 0,
+        tokens_out: 0,
+        cost_micros: 0,
+        owner_agent: None,
+        board_id: "default".to_string(),
+        column_id: "todo".to_string(),
+        project_id: None,
+        project_name: None,
+        company_id: None,
+        blocked_reason: None,
+        evidence: None,
+        deadline: None,
+        progress: None,
+        payload: None,
+    }
+}
+
+struct StateTransition {
+    target_state: phoenix_core::TaskState,
+    comment_kind: &'static str,
+    comment_before_update: bool,
+    ok_suffix: &'static str,
+    err_prefix: &'static str,
+}
+
 #[async_trait]
 impl PhoenixTool for KanbanTool {
     fn plugin_id(&self) -> &str {
@@ -316,6 +386,25 @@ impl PhoenixTool for KanbanTool {
 }
 
 impl KanbanTool {
+    async fn append_kv_entry(
+        &self,
+        key: &str,
+        build_entry: impl FnOnce(usize) -> Value,
+    ) -> phoenix_core::Result<Value> {
+        let mut items: Vec<Value> = self
+            .store
+            .kv_get(key)
+            .await?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        let entry = build_entry(items.len() + 1);
+        items.push(entry.clone());
+        let serialized = serde_json::to_string(&items)
+            .map_err(|e| phoenix_core::PhoenixError::Internal(e.to_string()))?;
+        self.store.kv_set(key, &serialized).await?;
+        Ok(entry)
+    }
+
     async fn add_comment_value(
         &self,
         id: phoenix_core::TaskId,
@@ -327,24 +416,16 @@ impl KanbanTool {
             return Ok(comment_json(&comment));
         }
         let key = format!("plugin.kanban.task_comments.{id}");
-        let mut comments: Vec<Value> = self
-            .store
-            .kv_get(&key)
-            .await?
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default();
-        let entry = json!({
-            "id": format!("cmt-{}", comments.len() + 1),
-            "author": author,
-            "kind": kind,
-            "body": body,
-            "created_at": chrono::Utc::now().to_rfc3339(),
-        });
-        comments.push(entry.clone());
-        let serialized = serde_json::to_string(&comments)
-            .map_err(|e| phoenix_core::PhoenixError::Internal(e.to_string()))?;
-        self.store.kv_set(&key, &serialized).await?;
-        Ok(entry)
+        self.append_kv_entry(&key, |index| {
+            json!({
+                "id": format!("cmt-{index}"),
+                "author": author,
+                "kind": kind,
+                "body": body,
+                "created_at": chrono::Utc::now().to_rfc3339(),
+            })
+        })
+        .await
     }
 
     async fn list_comment_values(&self, id: phoenix_core::TaskId) -> Vec<Value> {
@@ -376,24 +457,16 @@ impl KanbanTool {
             return Ok(attachment_json(&att));
         }
         let key = format!("plugin.kanban.task_attachments.{id}");
-        let mut attachments: Vec<Value> = self
-            .store
-            .kv_get(&key)
-            .await?
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default();
-        let entry = json!({
-            "id": format!("att-{}", attachments.len() + 1),
-            "kind": kind,
-            "reference": reference,
-            "note": note,
-            "created_at": chrono::Utc::now().to_rfc3339(),
-        });
-        attachments.push(entry.clone());
-        let serialized = serde_json::to_string(&attachments)
-            .map_err(|e| phoenix_core::PhoenixError::Internal(e.to_string()))?;
-        self.store.kv_set(&key, &serialized).await?;
-        Ok(entry)
+        self.append_kv_entry(&key, |index| {
+            json!({
+                "id": format!("att-{index}"),
+                "kind": kind,
+                "reference": reference,
+                "note": note,
+                "created_at": chrono::Utc::now().to_rfc3339(),
+            })
+        })
+        .await
     }
 
     async fn list_attachment_values(
@@ -447,17 +520,13 @@ impl KanbanTool {
     }
 
     async fn show(&self, arguments: &Value) -> ToolOutput {
-        let task_id = match required_str(arguments, "task_id") {
-            Ok(value) => value,
-            Err(error) => return error,
-        };
-        let id = match task_id.parse::<phoenix_core::TaskId>() {
+        let id = match required_task_id(arguments, "task_id") {
             Ok(id) => id,
-            Err(_) => return ToolOutput::error(format!("`{task_id}` is not a task id")),
+            Err(error) => return error,
         };
         let task = match self.store.get_task(id).await {
             Ok(Some(task)) => task,
-            Ok(None) => return ToolOutput::error(format!("card `{task_id}` was not found")),
+            Ok(None) => return ToolOutput::error(format!("card `{id}` was not found")),
             Err(error) => return ToolOutput::error(format!("kanban show failed: {error}")),
         };
         let comments = self.list_comment_values(id).await;
@@ -498,45 +567,19 @@ impl KanbanTool {
             return ToolOutput::error(format!("goal `{goal_id}` was not found"));
         }
         let id = phoenix_core::TaskId::new();
-        let task = TaskRow {
-            id: id.to_string(),
-            goal_id: goal.to_string(),
-            parent_id: None,
-            title: title.to_string(),
-            description: optional_str(arguments, "description").map(str::to_string),
-            role: optional_str(arguments, "role").map(str::to_string),
-            state: phoenix_core::TaskState::Pending.as_str().to_string(),
-            priority: arguments
-                .get("priority")
-                .and_then(Value::as_i64)
-                .unwrap_or(0),
-            acceptance: optional_str(arguments, "acceptance").map(str::to_string),
-            result: None,
-            error: None,
-            attempts: 0,
-            max_attempts: 1,
-            model: None,
-            created_at: chrono::Utc::now().to_rfc3339(),
-            updated_at: None,
-            started_at: None,
-            ended_at: None,
-            tokens_in: 0,
-            tokens_out: 0,
-            cost_micros: 0,
-            owner_agent: None,
-            board_id: optional_str(arguments, "board")
-                .map(str::to_string)
-                .unwrap_or_else(|| "default".to_string()),
-            column_id: "todo".to_string(),
-            project_id: optional_str(arguments, "project").map(str::to_string),
-            project_name: None,
-            company_id: None,
-            blocked_reason: None,
-            evidence: None,
-            deadline: optional_str(arguments, "deadline").map(str::to_string),
-            progress: None,
-            payload: None,
-        };
+        let mut task = new_pending_task(id, goal, title.to_string());
+        task.description = optional_str(arguments, "description").map(str::to_string);
+        task.role = optional_str(arguments, "role").map(str::to_string);
+        task.priority = arguments
+            .get("priority")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        task.acceptance = optional_str(arguments, "acceptance").map(str::to_string);
+        if let Some(board) = optional_str(arguments, "board") {
+            task.board_id = board.to_string();
+        }
+        task.project_id = optional_str(arguments, "project").map(str::to_string);
+        task.deadline = optional_str(arguments, "deadline").map(str::to_string);
         match self.store.insert_task(&task).await {
             Ok(()) => ToolOutput::ok(format!("created card `{id}`"))
                 .with_structured(json!({"card": card_json(&task)})),
@@ -545,19 +588,10 @@ impl KanbanTool {
     }
 
     async fn comment(&self, arguments: &Value, kind: &str) -> ToolOutput {
-        let task_id = match required_str(arguments, "task_id") {
-            Ok(value) => value,
+        let (id, body, author) = match required_task_field_author(arguments, "body") {
+            Ok(values) => values,
             Err(error) => return error,
         };
-        let body = match required_str(arguments, "body") {
-            Ok(value) => value,
-            Err(error) => return error,
-        };
-        let id = match task_id.parse::<phoenix_core::TaskId>() {
-            Ok(id) => id,
-            Err(_) => return ToolOutput::error(format!("`{task_id}` is not a task id")),
-        };
-        let author = optional_str(arguments, "author").unwrap_or("agent");
         match self.add_comment_value(id, author, kind, body).await {
             Ok(comment) => ToolOutput::ok(format!("recorded a {kind} on card `{id}`"))
                 .with_structured(json!({"comment": comment})),
@@ -566,23 +600,14 @@ impl KanbanTool {
     }
 
     async fn request_review(&self, arguments: &Value) -> ToolOutput {
-        let task_id = match required_str(arguments, "task_id") {
-            Ok(value) => value,
+        let (id, result, author) = match required_task_field_author(arguments, "result") {
+            Ok(values) => values,
             Err(error) => return error,
         };
-        let result = match required_str(arguments, "result") {
-            Ok(value) => value,
-            Err(error) => return error,
-        };
-        let id = match task_id.parse::<phoenix_core::TaskId>() {
-            Ok(id) => id,
-            Err(_) => return ToolOutput::error(format!("`{task_id}` is not a task id")),
-        };
-        let author = optional_str(arguments, "author").unwrap_or("agent");
         let comment = self.add_comment_value(id, author, "review", result).await;
         let task = match self.store.get_task(id).await {
             Ok(Some(task)) => task,
-            Ok(None) => return ToolOutput::error(format!("card `{task_id}` was not found")),
+            Ok(None) => return ToolOutput::error(format!("card `{id}` was not found")),
             Err(error) => return ToolOutput::error(format!("kanban review failed: {error}")),
         };
         let moved = match task.state.as_str() {
@@ -618,81 +643,77 @@ impl KanbanTool {
         }))
     }
 
-    async fn request_changes(&self, arguments: &Value) -> ToolOutput {
-        let task_id = match required_str(arguments, "task_id") {
-            Ok(value) => value,
+    async fn transition_with_comment(
+        &self,
+        arguments: &Value,
+        transition: StateTransition,
+    ) -> ToolOutput {
+        let (id, body, author) = match required_task_field_author(arguments, "body") {
+            Ok(values) => values,
             Err(error) => return error,
         };
-        let body = match required_str(arguments, "body") {
-            Ok(value) => value,
-            Err(error) => return error,
+        let pre_comment = if transition.comment_before_update {
+            Some(
+                self.add_comment_value(id, author, transition.comment_kind, body)
+                    .await,
+            )
+        } else {
+            None
         };
-        let id = match task_id.parse::<phoenix_core::TaskId>() {
-            Ok(id) => id,
-            Err(_) => return ToolOutput::error(format!("`{task_id}` is not a task id")),
-        };
-        let author = optional_str(arguments, "author").unwrap_or("agent");
-        let comment = self
-            .add_comment_value(id, author, "change_request", body)
-            .await;
-        match self
-            .store
-            .update_task_state(id, phoenix_core::TaskState::Running)
-            .await
-        {
-            Ok(()) => ToolOutput::ok(format!("card `{id}` was sent back for changes"))
-                .with_structured(json!({
-                    "task_id": id,
-                    "state": phoenix_core::TaskState::Running.as_str(),
-                    "comment": comment.ok(),
-                })),
-            Err(error) => ToolOutput::error(format!("the card could not be sent back: {error}")),
-        }
-    }
-
-    async fn block(&self, arguments: &Value) -> ToolOutput {
-        let task_id = match required_str(arguments, "task_id") {
-            Ok(value) => value,
-            Err(error) => return error,
-        };
-        let body = match required_str(arguments, "body") {
-            Ok(value) => value,
-            Err(error) => return error,
-        };
-        let id = match task_id.parse::<phoenix_core::TaskId>() {
-            Ok(id) => id,
-            Err(_) => return ToolOutput::error(format!("`{task_id}` is not a task id")),
-        };
-        let author = optional_str(arguments, "author").unwrap_or("agent");
         if let Err(error) = self
             .store
-            .update_task_state(id, phoenix_core::TaskState::Blocked)
+            .update_task_state(id, transition.target_state)
             .await
         {
-            return ToolOutput::error(format!("the card could not be blocked: {error}"));
+            return ToolOutput::error(format!("{}: {error}", transition.err_prefix));
         }
-        let comment = self.add_comment_value(id, author, "comment", body).await;
-        ToolOutput::ok(format!("card `{id}` is blocked")).with_structured(json!({
+        let comment = match pre_comment {
+            Some(result) => result,
+            None => {
+                self.add_comment_value(id, author, transition.comment_kind, body)
+                    .await
+            }
+        };
+        ToolOutput::ok(format!("card `{id}` {}", transition.ok_suffix)).with_structured(json!({
             "task_id": id,
-            "state": phoenix_core::TaskState::Blocked.as_str(),
+            "state": transition.target_state.as_str(),
             "comment": comment.ok(),
         }))
     }
 
+    async fn request_changes(&self, arguments: &Value) -> ToolOutput {
+        self.transition_with_comment(
+            arguments,
+            StateTransition {
+                target_state: phoenix_core::TaskState::Running,
+                comment_kind: "change_request",
+                comment_before_update: true,
+                ok_suffix: "was sent back for changes",
+                err_prefix: "the card could not be sent back",
+            },
+        )
+        .await
+    }
+
+    async fn block(&self, arguments: &Value) -> ToolOutput {
+        self.transition_with_comment(
+            arguments,
+            StateTransition {
+                target_state: phoenix_core::TaskState::Blocked,
+                comment_kind: "comment",
+                comment_before_update: false,
+                ok_suffix: "is blocked",
+                err_prefix: "the card could not be blocked",
+            },
+        )
+        .await
+    }
+
     async fn unblock(&self, arguments: &Value) -> ToolOutput {
-        let task_id = match required_str(arguments, "task_id") {
-            Ok(value) => value,
+        let (id, body, author) = match required_task_field_author(arguments, "body") {
+            Ok(values) => values,
             Err(error) => return error,
         };
-        let body = match required_str(arguments, "body") {
-            Ok(value) => value,
-            Err(error) => return error,
-        };
-        let id = match task_id.parse::<phoenix_core::TaskId>() {
-            Ok(id) => id,
-            Err(_) => return ToolOutput::error(format!("`{task_id}` is not a task id")),
-        };
-        let author = optional_str(arguments, "author").unwrap_or("agent");
         let unblocked = if self.store.unblock_task(id, body, author).await.is_ok() {
             Ok(())
         } else {
@@ -733,15 +754,13 @@ impl KanbanTool {
             Ok(value) => value,
             Err(error) => return error,
         };
-        let id = match task_id.parse::<phoenix_core::TaskId>() {
+        let id = match parse_task_id(task_id) {
             Ok(id) => id,
-            Err(_) => return ToolOutput::error(format!("`{task_id}` is not a task id")),
+            Err(error) => return error,
         };
-        let dependency = match depends_on.parse::<phoenix_core::TaskId>() {
+        let dependency = match parse_task_id(depends_on) {
             Ok(id) => id,
-            Err(_) => {
-                return ToolOutput::error(format!("`{depends_on}` is not a task id"));
-            }
+            Err(error) => return error,
         };
         if id == dependency {
             return ToolOutput::error("a card cannot depend on itself");
@@ -777,9 +796,9 @@ impl KanbanTool {
             Ok(value) => value,
             Err(error) => return error,
         };
-        let id = match task_id.parse::<phoenix_core::TaskId>() {
+        let id = match parse_task_id(task_id) {
             Ok(id) => id,
-            Err(_) => return ToolOutput::error(format!("`{task_id}` is not a task id")),
+            Err(error) => return error,
         };
         let note = optional_str(arguments, "note");
         match self.add_attachment_value(id, kind, reference, note).await {
@@ -792,13 +811,9 @@ impl KanbanTool {
     }
 
     async fn attachments(&self, arguments: &Value) -> ToolOutput {
-        let task_id = match required_str(arguments, "task_id") {
-            Ok(value) => value,
-            Err(error) => return error,
-        };
-        let id = match task_id.parse::<phoenix_core::TaskId>() {
+        let id = match required_task_id(arguments, "task_id") {
             Ok(id) => id,
-            Err(_) => return ToolOutput::error(format!("`{task_id}` is not a task id")),
+            Err(error) => return error,
         };
         match self.list_attachment_values(id).await {
             Ok(payload) => {
@@ -814,7 +829,7 @@ impl KanbanTool {
 mod tests {
     use super::*;
     use phoenix_core::{GoalId, GoalState, TaskId, TaskState};
-    use phoenix_storage_surrealdb::{GoalRow, TaskRow};
+    use phoenix_storage_surrealdb::GoalRow;
 
     fn structured(output: &ToolOutput) -> &Value {
         output
@@ -852,40 +867,7 @@ mod tests {
     async fn card(store: &phoenix_storage_surrealdb::Store, goal: GoalId, title: &str) -> TaskId {
         let id = TaskId::new();
         store
-            .insert_task(&TaskRow {
-                id: id.to_string(),
-                goal_id: goal.to_string(),
-                parent_id: None,
-                title: title.into(),
-                description: None,
-                role: None,
-                state: TaskState::Pending.as_str().into(),
-                priority: 0,
-                acceptance: None,
-                result: None,
-                error: None,
-                attempts: 0,
-                max_attempts: 1,
-                model: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                started_at: None,
-                ended_at: None,
-                tokens_in: 0,
-                tokens_out: 0,
-                cost_micros: 0,
-                owner_agent: None,
-                board_id: "default".into(),
-                column_id: "todo".into(),
-                project_id: None,
-                project_name: None,
-                company_id: None,
-                blocked_reason: None,
-                evidence: None,
-                deadline: None,
-                progress: None,
-                payload: None,
-            })
+            .insert_task(&new_pending_task(id, goal, title.into()))
             .await
             .unwrap();
         id

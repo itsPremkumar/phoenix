@@ -50,6 +50,50 @@ pub fn detect_all(
     signals
 }
 
+/// Run an age-based detector over `cards`, emitting one signal per matching
+/// card whose `updated_at` timestamp parses and is strictly older than
+/// `threshold`.
+pub(super) fn detect_aged_cards(
+    cards: &[BoardCard],
+    threshold: chrono::Duration,
+    now: DateTime<Utc>,
+    check_name: &str,
+    warn_on_parse_error: bool,
+    matches_card: impl Fn(&BoardCard) -> bool,
+    build_signal: impl Fn(&BoardCard, chrono::Duration) -> Signal,
+) -> Vec<Signal> {
+    let mut signals = Vec::new();
+    for card in cards {
+        if !matches_card(card) {
+            continue;
+        }
+        let Ok(updated_at) = DateTime::parse_from_rfc3339(&card.updated_at) else {
+            if warn_on_parse_error {
+                tracing::warn!(
+                    card_id = %card.id,
+                    updated_at = %card.updated_at,
+                    check = check_name,
+                    "board card has no parseable updated_at; skipping check"
+                );
+            } else {
+                tracing::debug!(
+                    card_id = %card.id,
+                    updated_at = %card.updated_at,
+                    check = check_name,
+                    "board card has no parseable updated_at; skipping check"
+                );
+            }
+            continue;
+        };
+        let age = now.signed_duration_since(updated_at.with_timezone(&Utc));
+        if age <= threshold {
+            continue;
+        }
+        signals.push(build_signal(card, age));
+    }
+    signals
+}
+
 /// One condition a detector recognized on one card, before it becomes a
 /// [`Signal`].
 ///
@@ -109,6 +153,27 @@ impl<'a> BoardDetection<'a> {
         });
         signal.evidence = self.evidence;
         signal
+    }
+}
+
+#[cfg(test)]
+pub(super) fn test_card_at(id: &str, status: &str, updated_at: DateTime<Utc>) -> BoardCard {
+    BoardCard {
+        id: id.to_string(),
+        board_id: "default".to_string(),
+        title: format!("Card {id}"),
+        status: status.to_string(),
+        assignee: None,
+        priority: "medium".to_string(),
+        project_id: None,
+        company_id: None,
+        dependencies: Vec::new(),
+        deadline: None,
+        blocked_reason: None,
+        evidence: None,
+        progress: None,
+        created_at: updated_at.to_rfc3339(),
+        updated_at: updated_at.to_rfc3339(),
     }
 }
 

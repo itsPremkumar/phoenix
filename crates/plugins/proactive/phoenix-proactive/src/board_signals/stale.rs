@@ -7,7 +7,7 @@ use crate::evidence::EvidenceItem;
 use crate::policy::ProactiveConfig;
 use crate::signal::{Signal, SignalKind};
 
-use super::BoardDetection;
+use super::{detect_aged_cards, BoardDetection};
 
 /// Raise one [`SignalKind::CardStale`] per non-terminal card whose last update
 /// is strictly older than [`ProactiveConfig::board_stale_hours`].
@@ -18,77 +18,47 @@ use super::BoardDetection;
 /// unknown, so no staleness claim can be made.
 pub fn detect(cards: &[BoardCard], config: &ProactiveConfig, now: DateTime<Utc>) -> Vec<Signal> {
     let threshold = chrono::Duration::hours(i64::from(config.board_stale_hours));
-    let mut signals = Vec::new();
-    for card in cards {
-        if matches!(card.status.as_str(), "done" | "blocked") {
-            continue;
-        }
-        let Ok(updated_at) = DateTime::parse_from_rfc3339(&card.updated_at) else {
-            tracing::debug!(
-                card_id = %card.id,
-                updated_at = %card.updated_at,
-                "board card has no parseable updated_at; skipping the staleness check"
-            );
-            continue;
-        };
-        let age = now.signed_duration_since(updated_at.with_timezone(&Utc));
-        if age <= threshold {
-            continue;
-        }
-        let signal = BoardDetection::new(
-            card,
-            "stale",
-            SignalKind::CardStale,
-            format!(
-                "`{}` has been in {} for {}h without an update",
-                card.title,
-                card.status,
-                age.num_hours()
-            ),
-        )
-        .with_detail(format!(
-            "board card {} has not changed since {}",
-            card.id, card.updated_at
-        ))
-        .with_evidence(EvidenceItem::new(
-            "kanban",
-            card.id.clone(),
-            format!("in {} since {}", card.status, card.updated_at),
-            0.8,
-        ))
-        .into_signal();
-        signals.push(signal);
-    }
-    signals
+    detect_aged_cards(
+        cards,
+        threshold,
+        now,
+        "staleness",
+        false,
+        |card| !matches!(card.status.as_str(), "done" | "blocked"),
+        |card, age| {
+            BoardDetection::new(
+                card,
+                "stale",
+                SignalKind::CardStale,
+                format!(
+                    "`{}` has been in {} for {}h without an update",
+                    card.title,
+                    card.status,
+                    age.num_hours()
+                ),
+            )
+            .with_detail(format!(
+                "board card {} has not changed since {}",
+                card.id, card.updated_at
+            ))
+            .with_evidence(EvidenceItem::new(
+                "kanban",
+                card.id.clone(),
+                format!("in {} since {}", card.status, card.updated_at),
+                0.8,
+            ))
+            .into_signal()
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_card_at as card;
     use super::*;
-    use crate::board::BoardCard;
     use crate::policy::ProactiveConfig;
     use crate::signal::SignalKind;
-    use chrono::{DateTime, Duration, Utc};
-
-    fn card(id: &str, status: &str, updated_at: DateTime<Utc>) -> BoardCard {
-        BoardCard {
-            id: id.to_string(),
-            board_id: "default".to_string(),
-            title: format!("Card {id}"),
-            status: status.to_string(),
-            assignee: None,
-            priority: "medium".to_string(),
-            project_id: None,
-            company_id: None,
-            dependencies: Vec::new(),
-            deadline: None,
-            blocked_reason: None,
-            evidence: None,
-            progress: None,
-            created_at: updated_at.to_rfc3339(),
-            updated_at: updated_at.to_rfc3339(),
-        }
-    }
+    use chrono::{Duration, Utc};
 
     #[test]
     fn a_card_in_progress_past_the_threshold_yields_one_stable_signal() {
