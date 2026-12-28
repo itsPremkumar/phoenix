@@ -636,36 +636,27 @@ function PatternsSection(): React.ReactElement {
         note="The body is one ordered decision: error, then loading, then empty, then rows."
       >
         <div className="flex w-full flex-col gap-3">
-          <DataTablePage
-            caption="Agents · rows"
-            columns={SAMPLE_COLUMNS}
-            rows={SAMPLE_ROWS}
-            rowKey={(row) => row.id}
-            empty={<p>No agents are registered.</p>}
-          />
-          <DataTablePage
-            caption="Agents · empty"
-            columns={SAMPLE_COLUMNS}
-            rows={[]}
-            rowKey={(row) => row.id}
-            empty={<p>No agents are registered.</p>}
-          />
-          <DataTablePage
-            caption="Agents · loading"
-            columns={SAMPLE_COLUMNS}
-            rows={[]}
-            rowKey={(row) => row.id}
-            empty={<p>No agents are registered.</p>}
-            loading
-          />
-          <DataTablePage
-            caption="Agents · error"
-            columns={SAMPLE_COLUMNS}
-            rows={[]}
-            rowKey={(row) => row.id}
-            empty={<p>No agents are registered.</p>}
-            error="The roster read failed (HTTP 503)."
-          />
+          {[
+            { caption: "Agents · rows", rows: SAMPLE_ROWS },
+            { caption: "Agents · empty", rows: [] as SampleRow[] },
+            { caption: "Agents · loading", rows: [] as SampleRow[], loading: true as const },
+            {
+              caption: "Agents · error",
+              rows: [] as SampleRow[],
+              error: "The roster read failed (HTTP 503).",
+            },
+          ].map((demo) => (
+            <DataTablePage
+              key={demo.caption}
+              caption={demo.caption}
+              columns={SAMPLE_COLUMNS}
+              rows={demo.rows}
+              rowKey={(row) => row.id}
+              empty={<p>No agents are registered.</p>}
+              {...("loading" in demo ? { loading: demo.loading } : {})}
+              {...("error" in demo ? { error: demo.error } : {})}
+            />
+          ))}
         </div>
       </Demo>
 

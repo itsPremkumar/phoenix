@@ -102,18 +102,14 @@ export function SectionShell<T extends string>(props: {
   );
 }
 
-/**
- * Auto-loading resource hook used by Sentinel/Supervisor panels.
- * Loads once on mount (stable load callback) and exposes manual reload.
- * Behavior-preserving extraction of the repeated load/error/loading pattern.
- */
-export function useAsyncResource<T>(
+function useResourceCore<T>(
   loader: () => Promise<T>,
   formatError: (e: unknown) => string,
+  initialLoading: boolean,
 ) {
   const [value, setValue] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(initialLoading);
   const loaderRef = useRef(loader);
   const formatRef = useRef(formatError);
   loaderRef.current = loader;
@@ -129,12 +125,26 @@ export function useAsyncResource<T>(
       setLoading(false);
     }
   }, []);
+  return { value, setValue, error, setError, loading, load };
+}
+
+/**
+ * Auto-loading resource hook used by Sentinel/Supervisor panels.
+ * Loads once on mount (stable load callback) and exposes manual reload.
+ * Behavior-preserving extraction of the repeated load/error/loading pattern.
+ */
+export function useAsyncResource<T>(
+  loader: () => Promise<T>,
+  formatError: (e: unknown) => string,
+) {
+  const core = useResourceCore(loader, formatError, true);
+  const { load } = core;
   useEffect(() => {
     void (async () => {
       await load();
     })();
   }, [load]);
-  return { value, setValue, error, setError, loading, load };
+  return core;
 }
 
 /**
@@ -145,24 +155,7 @@ export function useManualAsyncResource<T>(
   loader: () => Promise<T>,
   formatError: (e: unknown) => string,
 ) {
-  const [value, setValue] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const loaderRef = useRef(loader);
-  const formatRef = useRef(formatError);
-  loaderRef.current = loader;
-  formatRef.current = formatError;
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setValue(await loaderRef.current());
-      setError(null);
-    } catch (e) {
-      setError(formatRef.current(e));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const { value, error, loading, load } = useResourceCore(loader, formatError, false);
   return { value, error, loading, load };
 }
 

@@ -84,6 +84,55 @@ const INITIAL_READS: Record<ReadId, ReadStatus> = {
 
 
 
+function BotSelectRow(props: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  bots: BotProfile[];
+}) {
+  return (
+    <SettingsRow label={props.label}>
+      <select
+        value={props.value}
+        onChange={(e) => props.onChange(e.target.value)}
+        className={`${inputCls} w-44 max-w-full`}
+      >
+        <option value="">Pick…</option>
+        {props.bots.map((b) => (
+          <option key={b.name} value={b.name}>{b.display_name || b.name}</option>
+        ))}
+      </select>
+    </SettingsRow>
+  );
+}
+
+function GatewayJsonCard(props: {
+  title: string;
+  description: string;
+  read: ReadStatus;
+  value: Record<string, unknown> | null;
+  emptyMessage: string;
+  errorPrefix: string;
+  onRetry: () => void;
+}) {
+  return (
+    <SettingsCard title={props.title} description={props.description}>
+      <StateBoundary
+        loading={props.read.loading}
+        error={props.read.error === null ? null : `${props.errorPrefix}: ${props.read.error}`}
+        empty={props.value === null}
+        emptyState={<p className="py-3 text-xs text-muted-foreground">{props.emptyMessage}</p>}
+        skeleton={<div className="py-3"><SkeletonList rows={2} /></div>}
+        onRetry={props.onRetry}
+      >
+        <div className="py-3">
+          <pre className="text-xs font-mono whitespace-pre-wrap max-h-56 overflow-y-auto rounded-xl bg-muted/40 p-3">{JSON.stringify(props.value, null, 2).slice(0, 4000)}</pre>
+        </div>
+      </StateBoundary>
+    </SettingsCard>
+  );
+}
+
 export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => void }) {
   const onRefreshBots = props.onRefreshBots;
   const [tab, setTab] = useState<OpsTab>("roster");
@@ -356,30 +405,18 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
                 className={`${inputCls} w-56 max-w-full font-mono`}
               />
             </SettingsRow>
-            <SettingsRow label="From">
-              <select
-                value={handoff.from_bot}
-                onChange={(e) => setHandoff({ ...handoff, from_bot: e.target.value })}
-                className={`${inputCls} w-44 max-w-full`}
-              >
-                <option value="">Pick…</option>
-                {props.bots.map((b) => (
-                  <option key={b.name} value={b.name}>{b.display_name || b.name}</option>
-                ))}
-              </select>
-            </SettingsRow>
-            <SettingsRow label="To">
-              <select
-                value={handoff.to_bot}
-                onChange={(e) => setHandoff({ ...handoff, to_bot: e.target.value })}
-                className={`${inputCls} w-44 max-w-full`}
-              >
-                <option value="">Pick…</option>
-                {props.bots.map((b) => (
-                  <option key={b.name} value={b.name}>{b.display_name || b.name}</option>
-                ))}
-              </select>
-            </SettingsRow>
+            <BotSelectRow
+              label="From"
+              value={handoff.from_bot}
+              onChange={(from_bot) => setHandoff({ ...handoff, from_bot })}
+              bots={props.bots}
+            />
+            <BotSelectRow
+              label="To"
+              value={handoff.to_bot}
+              onChange={(to_bot) => setHandoff({ ...handoff, to_bot })}
+              bots={props.bots}
+            />
             <SettingsRow label="What needs doing?">
               <input
                 value={handoff.objective}
@@ -444,40 +481,24 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
         </SectionTabPanel>
 
         <SectionTabPanel label={TAB_LABELS.health} active={tab === "health"} className="space-y-3 focus-visible:outline-none">
-          <SettingsCard
+          <GatewayJsonCard
             title="Fleet health (server)"
             description="The Gateway's own fleet-health report, shown as it was sent."
-          >
-            <StateBoundary
-              loading={reads.health.loading}
-              error={reads.health.error === null ? null : `Fleet health could not be read: ${reads.health.error}`}
-              empty={health === null}
-              emptyState={<p className="py-3 text-xs text-muted-foreground">The Gateway reported no fleet health.</p>}
-              skeleton={<div className="py-3"><SkeletonList rows={2} /></div>}
-              onRetry={() => void loadHealth()}
-            >
-              <div className="py-3">
-                <pre className="text-xs font-mono whitespace-pre-wrap max-h-56 overflow-y-auto rounded-xl bg-muted/40 p-3">{JSON.stringify(health, null, 2).slice(0, 4000)}</pre>
-              </div>
-            </StateBoundary>
-          </SettingsCard>
-          <SettingsCard
+            read={reads.health}
+            value={health}
+            emptyMessage="The Gateway reported no fleet health."
+            errorPrefix="Fleet health could not be read"
+            onRetry={() => void loadHealth()}
+          />
+          <GatewayJsonCard
             title="Organization chart (server)"
             description="Who is on the team and who reports to whom, as the Gateway sent it."
-          >
-            <StateBoundary
-              loading={reads.chart.loading}
-              error={reads.chart.error === null ? null : `Organization chart could not be read: ${reads.chart.error}`}
-              empty={chart === null}
-              emptyState={<p className="py-3 text-xs text-muted-foreground">The Gateway reported no organization chart.</p>}
-              skeleton={<div className="py-3"><SkeletonList rows={2} /></div>}
-              onRetry={() => void loadChart()}
-            >
-              <div className="py-3">
-                <pre className="text-xs font-mono whitespace-pre-wrap max-h-56 overflow-y-auto rounded-xl bg-muted/40 p-3">{JSON.stringify(chart, null, 2).slice(0, 4000)}</pre>
-              </div>
-            </StateBoundary>
-          </SettingsCard>
+            read={reads.chart}
+            value={chart}
+            emptyMessage="The Gateway reported no organization chart."
+            errorPrefix="Organization chart could not be read"
+            onRetry={() => void loadChart()}
+          />
         </SectionTabPanel>
 
         <SectionTabPanel label={TAB_LABELS.activity} active={tab === "activity"} className="space-y-3 focus-visible:outline-none">

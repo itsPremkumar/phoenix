@@ -311,6 +311,19 @@ function KindRegistryPanel(_props: { refreshKey: number }) {
 
 /* â•â• Human handoffs â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
+function ResolveHandoffButton(props: { disabled: boolean; onResolve: () => void }) {
+  return (
+    <Btn
+      variant="ghost"
+      disabled={props.disabled}
+      onClick={props.onResolve}
+      ariaLabel="Resolve: records the human decision with a note. It changes no engine state."
+    >
+      Resolve
+    </Btn>
+  );
+}
+
 function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) => void }) {
   const { value: rows, error, load } = useAsyncResource(getSentinelEscalations, failureText);
   const [pending, setPending] = useState<string | null>(null);
@@ -412,26 +425,18 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
                         >
                           Acknowledge
                         </Btn>
-                        <Btn
-                          variant="ghost"
+                        <ResolveHandoffButton
                           disabled={pending !== null}
-                          onClick={() => void decide(row, "resolve")}
-                          ariaLabel="Resolve: records the human decision with a note. It changes no engine state."
-                        >
-                          Resolve
-                        </Btn>
+                          onResolve={() => void decide(row, "resolve")}
+                        />
                       </div>
                     ) : row.state === "acknowledged" ? (
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-agent-ink-secondary">seen, not resolved</span>
-                        <Btn
-                          variant="ghost"
+                        <ResolveHandoffButton
                           disabled={pending !== null}
-                          onClick={() => void decide(row, "resolve")}
-                          ariaLabel="Resolve: records the human decision with a note. It changes no engine state."
-                        >
-                          Resolve
-                        </Btn>
+                          onResolve={() => void decide(row, "resolve")}
+                        />
                       </div>
                     ) : (
                       <span className="text-agent-ink-secondary">
