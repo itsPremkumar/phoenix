@@ -8,11 +8,10 @@
 // the active option with `aria-activedescendant`: Arrow keys move, Enter opens,
 // Esc closes. Focus trapping and restore are the shared overlay hooks.
 
-import { useCallback, useId, useMemo, useRef } from "react";
+import { useCallback, useId, useMemo } from "react";
 import type { KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Search } from "lucide-react";
-import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 import {
   flattenPalette,
   paletteGroups,
@@ -22,17 +21,18 @@ import {
 import { FOCUS_RING } from "./shared";
 import {
   PaletteBackdrop,
-  usePaletteInputFocus,
-  usePaletteResetState,
+  resolveActivePaletteOption,
+  usePaletteShell,
   useScrollActiveOptionIntoView,
 } from "@/components/shell/palette-shared";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
 export function RoomSwitcher({ model }: { model: MessagesModel }) {
   const { allConvs, openConversation, setSwitcherOpen, switcherOpen } = model;
-  const { query, setQuery, activeIndex, setActiveIndex } = usePaletteResetState(switcherOpen);
-  const panelRef = useRef<HTMLDialogElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const { query, setQuery, activeIndex, setActiveIndex, panelRef, inputRef } = usePaletteShell(
+    switcherOpen,
+    () => setSwitcherOpen(false),
+  );
   const baseId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const listboxId = `${baseId}-rooms`;
   const optionId = useCallback(
@@ -40,22 +40,14 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
     [baseId],
   );
 
-  // Escape, the focus trap and focus restore are the shared overlay behaviour;
-  // the input is focused by the effect below, so auto-focus stays off.
-  useFocusTrap(panelRef, switcherOpen, () => setSwitcherOpen(false), false);
-  useScrollLock(switcherOpen);
-
   const groups = useMemo(
     () => paletteGroups(allConvs, query),
     [allConvs, query],
   );
   const options = useMemo(() => flattenPalette(groups), [groups]);
-  const safeIndex =
-    options.length === 0 ? 0 : Math.min(activeIndex, options.length - 1);
-  const active = options[safeIndex];
+  const { safeIndex, active } = resolveActivePaletteOption(options, activeIndex);
   const activeId = active ? optionId(active) : undefined;
 
-  usePaletteInputFocus(switcherOpen, inputRef);
   // Keep the active option in view: with more rooms than fit in the listbox,
   // ArrowDown must not move an invisible selection.
   useScrollActiveOptionIntoView(switcherOpen, activeId);

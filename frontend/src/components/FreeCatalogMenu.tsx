@@ -39,9 +39,9 @@ import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
 import { MenuActionButton } from "@/components/MenuActionButton";
 import {
   MENU_PANEL_BASE_CLASS,
-  MENU_WRAPPER_CLASS,
   menuChevronClass,
   menuTriggerA11yProps,
+  menuWrapperClassName,
   useFloatingMenuShell,
 } from "@/components/floatingMenuShared";
 import { relTime } from "@/lib/time";
@@ -83,7 +83,7 @@ export interface FreeCatalogMenuProps {
 
 export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
   const { providers, note, refreshing, onRefresh, error } = props;
-  const { open, setOpen, triggerRef, panelRef, panel, close } = useFloatingMenuShell(PANEL_WIDTH);
+  const { open, triggerRef, panelRef, panel, toggle } = useFloatingMenuShell(PANEL_WIDTH);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   // The user asked for the *healthy* models, so that is the default view â€” but
   // hiding the failing and unmeasured providers would hide the reason the count
@@ -147,10 +147,10 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
   const hiddenByFilter = providers.length - visible.length;
 
   return (
-    <div className={`${MENU_WRAPPER_CLASS} ${props.className ?? ""}`}>
+    <div className={menuWrapperClassName(props.className)}>
       <button
         ref={triggerRef}
-        {...menuTriggerA11yProps({ open, menuId: MENU_ID, toggle: () => (open ? close() : setOpen(true)) })}
+        {...menuTriggerA11yProps({ open, menuId: MENU_ID, toggle })}
         className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground px-2 py-1 rounded-lg hover:bg-muted/70 transition-colors"
         title={note || "Free keyless models â€” open the provider list"}
         aria-label={note || "Free keyless models â€” not read yet. Open the provider list."}

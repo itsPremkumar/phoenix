@@ -42,9 +42,9 @@ import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
 import { MenuActionButton } from "@/components/MenuActionButton";
 import {
   MENU_PANEL_BASE_CLASS,
-  MENU_WRAPPER_CLASS,
   menuChevronClass,
   menuTriggerA11yProps,
+  menuWrapperClassName,
   useFloatingMenuShell,
 } from "@/components/floatingMenuShared";
 import { formatContextWindow, modelCapabilities } from "@/lib/model-capabilities";
@@ -116,7 +116,7 @@ export function ModelMenu(props: ModelMenuProps) {
   const [quickApiKey, setQuickApiKey] = useState("");
   const [savingKey, setSavingKey] = useState(false);
   const [keyStatusMsg, setKeyStatusMsg] = useState<string | null>(null);
-  const { open, setOpen, triggerRef, panelRef, panel, close } = useFloatingMenuShell(PANEL_WIDTH);
+  const { open, triggerRef, panelRef, panel, close, toggle } = useFloatingMenuShell(PANEL_WIDTH);
 
   const freeScoped = freeOnly ? freeOnlyModels(models, providers) : models;
   const filtered = filterModelMenuModels(freeScoped, modelQuery);
@@ -189,10 +189,10 @@ export function ModelMenu(props: ModelMenuProps) {
   };
 
   return (
-    <div className={`${MENU_WRAPPER_CLASS} ${props.className ?? ""}`}>
+    <div className={menuWrapperClassName(props.className)}>
       <button
         ref={triggerRef}
-        {...menuTriggerA11yProps({ open, menuId: MENU_ID, toggle: () => (open ? close() : setOpen(true)) })}
+        {...menuTriggerA11yProps({ open, menuId: MENU_ID, toggle })}
         className="flex items-center gap-1 text-xs bg-muted/60 border border-border/80 rounded-lg px-2.5 py-1 text-foreground hover:bg-muted transition-colors focus:outline-none focus:ring-1 focus:ring-primary/40 font-medium cursor-pointer max-w-60"
         title={`${triggerLabel ?? "Default (auto-routed)"}${note ? ` — ${note}` : " — select a model, probe free providers, or configure an API key"}`}
         aria-label={`Language model: ${triggerLabel ?? "Default (auto-routed)"}`}

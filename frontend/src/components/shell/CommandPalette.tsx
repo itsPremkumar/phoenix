@@ -1,16 +1,15 @@
 "use client";
 
 import type React from "react";
-import { useId, useMemo, useRef } from "react";
+import { useId, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { Search } from "lucide-react";
-import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 import { VIEW_REGISTRY, railGroups, type WorkspaceView } from "@/lib/workspace-view";
 import { stepPaletteIndex } from "@/components/messages/palette";
 import {
   PaletteBackdrop,
-  usePaletteInputFocus,
-  usePaletteResetState,
+  resolveActivePaletteOption,
+  usePaletteShell,
   useScrollActiveOptionIntoView,
 } from "./palette-shared";
 
@@ -38,15 +37,11 @@ export function CommandPalette({
   onOpenChange,
   onOpenView,
 }: CommandPaletteProps): React.ReactElement | null {
-  const { query, setQuery, activeIndex, setActiveIndex } = usePaletteResetState(open);
+  const { query, setQuery, activeIndex, setActiveIndex, panelRef, inputRef } = usePaletteShell(
+    open,
+    () => onOpenChange(false),
+  );
   const baseId = useId();
-  const panelRef = useRef<HTMLDialogElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  // Escape, the focus trap and focus restore are the shared overlay behaviour;
-  // the input is focused by the effect below, so auto-focus stays off.
-  useFocusTrap(panelRef, open, () => onOpenChange(false), false);
-  useScrollLock(open);
 
   const needle = query.trim().toLowerCase();
   const groups = useMemo(
@@ -70,12 +65,10 @@ export function CommandPalette({
     [needle],
   );
   const options = useMemo(() => groups.flatMap((group) => [...group.views]), [groups]);
-  const safeIndex = options.length === 0 ? 0 : Math.min(activeIndex, options.length - 1);
+  const { safeIndex, active: activeOption } = resolveActivePaletteOption(options, activeIndex);
   const optionId = (view: WorkspaceView) => `${baseId}-option-${view}`;
-  const activeOption = options[safeIndex];
   const activeId = activeOption === undefined ? undefined : optionId(activeOption);
 
-  usePaletteInputFocus(open, inputRef);
   // The active option may be below the fold of the listbox.
   useScrollActiveOptionIntoView(open, activeId);
 

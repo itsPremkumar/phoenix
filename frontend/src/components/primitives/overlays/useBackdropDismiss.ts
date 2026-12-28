@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 
 /**
  * Shared backdrop-dismiss guard for modal overlays.
@@ -26,4 +27,14 @@ export function useBackdropDismiss(onClose: () => void): {
   );
 
   return { trackPress, closeFromBackdrop };
+}
+
+/** Shared modal shell: focus trap, scroll lock, backdrop-dismiss guard, and stable ids/refs. */
+export function useModalShell(open: boolean, onClose: () => void) {
+  const panelRef = React.useRef<HTMLDialogElement>(null);
+  const titleId = React.useId();
+  useFocusTrap(panelRef, open, onClose);
+  useScrollLock(open);
+  const backdrop = useBackdropDismiss(onClose);
+  return { panelRef, titleId, ...backdrop };
 }

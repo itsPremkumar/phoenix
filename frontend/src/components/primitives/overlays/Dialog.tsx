@@ -2,9 +2,8 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 import { Button } from "../Button";
-import { useBackdropDismiss } from "./useBackdropDismiss";
+import { useModalShell } from "./useBackdropDismiss";
 
 type DialogSize = "sm" | "md" | "lg";
 
@@ -50,13 +49,8 @@ export function Dialog({
   footer,
   size = "md",
 }: DialogProps): React.ReactElement | null {
-  const panelRef = React.useRef<HTMLDialogElement>(null);
-  const titleId = React.useId();
+  const { panelRef, titleId, trackPress, closeFromBackdrop } = useModalShell(open, onClose);
   const descriptionId = React.useId();
-
-  useFocusTrap(panelRef, open, onClose);
-  useScrollLock(open);
-  const { trackPress, closeFromBackdrop } = useBackdropDismiss(onClose);
 
   if (!open) return null;
 

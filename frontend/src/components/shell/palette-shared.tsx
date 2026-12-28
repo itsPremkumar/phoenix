@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 
 /**
  * The invisible backdrop behind a command-palette-style dialog.
@@ -75,4 +76,30 @@ export function useScrollActiveOptionIntoView(open: boolean, activeId: string | 
     if (!open || !activeId) return;
     document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
   }, [open, activeId]);
+}
+
+/** Resolve the active option from a clamped index (empty list => no active option). */
+export function resolveActivePaletteOption<T>(
+  options: readonly T[],
+  activeIndex: number,
+): { safeIndex: number; active: T | undefined } {
+  const safeIndex = options.length === 0 ? 0 : Math.min(activeIndex, options.length - 1);
+  return { safeIndex, active: options[safeIndex] };
+}
+
+/**
+ * Shared shell for a command-palette-style modal: query/active state, refs,
+ * focus trap, scroll lock, and input focus. Callers own option resolution and
+ * rendering so each palette keeps its own markup/behavior.
+ */
+export function usePaletteShell(open: boolean, onClose: () => void) {
+  const { query, setQuery, activeIndex, setActiveIndex } = usePaletteResetState(open);
+  const panelRef = useRef<HTMLDialogElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useFocusTrap(panelRef, open, onClose, false);
+  useScrollLock(open);
+  usePaletteInputFocus(open, inputRef);
+
+  return { query, setQuery, activeIndex, setActiveIndex, panelRef, inputRef };
 }
