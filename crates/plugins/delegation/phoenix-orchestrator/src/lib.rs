@@ -1485,6 +1485,55 @@ mod tests {
         .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
     }
 
+    async fn insert_goal_and_verified_task(store: &Store, goal_title: &str) -> (GoalId, TaskId) {
+        let goal_id = GoalId::new();
+        store
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: goal_title.into(),
+                description: None,
+                state: GoalState::Active.as_str().into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let task_id = TaskId::new();
+        store
+            .insert_task(&TaskRow {
+                id: task_id.to_string(),
+                goal_id: goal_id.to_string(),
+                parent_id: None,
+                title: "Verified task".into(),
+                description: None,
+                role: None,
+                state: TaskState::Pending.as_str().into(),
+                priority: 1,
+                acceptance: Some("title matches".into()),
+                result: None,
+                error: None,
+                attempts: 0,
+                max_attempts: 2,
+                model: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                started_at: None,
+                ended_at: None,
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                owner_agent: None,
+                ..TaskRow::default()
+            })
+            .await
+            .unwrap();
+        (goal_id, task_id)
+    }
+
     #[test]
     fn persisted_plan_inspection_maps_routes_onto_edges() {
         let tasks = vec![
@@ -1909,51 +1958,7 @@ mod tests {
     #[tokio::test]
     async fn autonomous_worker_polls_executes_verifies_and_completes_sqlite_task() {
         let store = test_store().await;
-        let goal_id = GoalId::new();
-        store
-            .insert_goal(&GoalRow {
-                id: goal_id.to_string(),
-                title: "Worker loop test".into(),
-                description: None,
-                state: GoalState::Active.as_str().into(),
-                plan: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                completed_at: None,
-                budget: None,
-                result: None,
-            })
-            .await
-            .unwrap();
-        let task_id = TaskId::new();
-        store
-            .insert_task(&TaskRow {
-                id: task_id.to_string(),
-                goal_id: goal_id.to_string(),
-                parent_id: None,
-                title: "Verified task".into(),
-                description: None,
-                role: None,
-                state: TaskState::Pending.as_str().into(),
-                priority: 1,
-                acceptance: Some("title matches".into()),
-                result: None,
-                error: None,
-                attempts: 0,
-                max_attempts: 2,
-                model: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                started_at: None,
-                ended_at: None,
-                tokens_in: 0,
-                tokens_out: 0,
-                cost_micros: 0,
-                owner_agent: None,
-                ..TaskRow::default()
-            })
-            .await
-            .unwrap();
+        let (_goal_id, task_id) = insert_goal_and_verified_task(&store, "Worker loop test").await;
 
         let scheduler = TaskScheduler::new(store.clone(), 2, Duration::from_secs(6)).unwrap();
         let shutdown = CancellationToken::new();
@@ -2720,51 +2725,8 @@ mod tests {
     #[tokio::test]
     async fn a_transient_claim_error_does_not_cancel_the_global_token() {
         let store = test_store().await;
-        let goal_id = GoalId::new();
-        store
-            .insert_goal(&GoalRow {
-                id: goal_id.to_string(),
-                title: "Claim recovery test".into(),
-                description: None,
-                state: GoalState::Active.as_str().into(),
-                plan: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                completed_at: None,
-                budget: None,
-                result: None,
-            })
-            .await
-            .unwrap();
-        let task_id = TaskId::new();
-        store
-            .insert_task(&TaskRow {
-                id: task_id.to_string(),
-                goal_id: goal_id.to_string(),
-                parent_id: None,
-                title: "Verified task".into(),
-                description: None,
-                role: None,
-                state: TaskState::Pending.as_str().into(),
-                priority: 1,
-                acceptance: Some("title matches".into()),
-                result: None,
-                error: None,
-                attempts: 0,
-                max_attempts: 2,
-                model: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                started_at: None,
-                ended_at: None,
-                tokens_in: 0,
-                tokens_out: 0,
-                cost_micros: 0,
-                owner_agent: None,
-                ..TaskRow::default()
-            })
-            .await
-            .unwrap();
+        let (_goal_id, task_id) =
+            insert_goal_and_verified_task(&store, "Claim recovery test").await;
         let mut scheduler = TaskScheduler::new(store.clone(), 1, Duration::from_secs(6)).unwrap();
         scheduler.claim_failures = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1));
         let shutdown = CancellationToken::new();

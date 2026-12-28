@@ -316,6 +316,13 @@ struct WorkspaceState {
     sequence: u64,
 }
 
+impl WorkspaceState {
+    fn next_sequence(&mut self) -> u64 {
+        self.sequence += 1;
+        self.sequence
+    }
+}
+
 pub struct CompanyWorkspace {
     repository: Arc<dyn CompanyPluginRepository>,
     state: Arc<Mutex<WorkspaceState>>,
@@ -479,7 +486,7 @@ impl CompanyWorkspace {
         if repo
             .get_project(&project.id)
             .await
-            .map_err(|error| WorkspaceError::Storage(error.to_string()))?
+            .map_err(storage)?
             .is_some()
         {
             return Ok(());
@@ -500,9 +507,7 @@ impl CompanyWorkspace {
             folder: None,
             presentation: None,
         };
-        repo.upsert_project(&row)
-            .await
-            .map_err(|error| WorkspaceError::Storage(error.to_string()))
+        repo.upsert_project(&row).await.map_err(storage)
     }
 
     pub async fn sync_projects_with_store(&self, company_id: &str) -> Result<(), WorkspaceError> {
@@ -516,10 +521,7 @@ impl CompanyWorkspace {
         for project in &existing {
             self.sync_project_row(company_id, project).await?;
         }
-        let store_rows = repo
-            .list_projects(500)
-            .await
-            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+        let store_rows = repo.list_projects(500).await.map_err(storage)?;
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         let list = state.projects.entry(company_id.to_string()).or_default();
         for row in store_rows {
@@ -563,9 +565,7 @@ impl CompanyWorkspace {
         if card.company_id.is_none() {
             card.company_id = Some(company_id.to_string());
         }
-        repo.save_card(&board_id, &card)
-            .await
-            .map_err(|error| WorkspaceError::Storage(error.to_string()))
+        repo.save_card(&board_id, &card).await.map_err(storage)
     }
 
     /// The Kanban store is the single source of truth for cards. Seed it from
@@ -579,7 +579,7 @@ impl CompanyWorkspace {
         let store_cards = repo
             .list_cards(&board_id, None, None)
             .await
-            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+            .map_err(storage)?;
 
         if store_cards.is_empty() {
             let to_push: Vec<KanbanCard> = {
@@ -598,7 +598,7 @@ impl CompanyWorkspace {
         let authoritative = repo
             .list_cards(&board_id, None, None)
             .await
-            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+            .map_err(storage)?;
         {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
             let board = state
@@ -643,7 +643,7 @@ impl CompanyWorkspace {
         let existing = groups
             .get_group_by_name_for_owner(&group_name, &owner)
             .await
-            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+            .map_err(storage)?;
         let policy = json!({
             "mode": room.mode,
             "category": room.category,
@@ -667,23 +667,20 @@ impl CompanyWorkspace {
                     updated_at: Some(room.updated_at.to_rfc3339()),
                     archived_at: None,
                 };
-                groups
-                    .insert_group(&row)
-                    .await
-                    .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+                groups.insert_group(&row).await.map_err(storage)?;
                 row
             }
         };
         let current = groups
             .list_group_members(&group.id)
             .await
-            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+            .map_err(storage)?;
         for member in &room.members {
             if !current.iter().any(|row| &row.bot_name == member) {
                 groups
                     .add_group_member(&group.id, member, None)
                     .await
-                    .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+                    .map_err(storage)?;
             }
         }
         Ok(group)
@@ -715,7 +712,7 @@ impl CompanyWorkspace {
         if messages
             .get_owner_message(&message.id)
             .await
-            .map_err(|error| WorkspaceError::Storage(error.to_string()))?
+            .map_err(storage)?
             .is_some()
         {
             return Ok(());
@@ -750,10 +747,7 @@ impl CompanyWorkspace {
             acked_at: None,
             created_at: message.at.to_rfc3339(),
         };
-        messages
-            .insert_owner_message(&row)
-            .await
-            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+        messages.insert_owner_message(&row).await.map_err(storage)?;
         Ok(())
     }
 
@@ -772,7 +766,7 @@ impl CompanyWorkspace {
             let store_rows = messages
                 .list_owner_messages(Some(&group.id), None, 500)
                 .await
-                .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+                .map_err(storage)?;
             for msg in &entry.messages {
                 if !store_rows.iter().any(|row| row.id == msg.id) {
                     self.sync_room_message(company_id, &entry.room.name, msg)
@@ -1338,10 +1332,7 @@ impl CompanyWorkspace {
                 return Err(WorkspaceError::UnknownBot(lead.clone()));
             }
         }
-        let sequence = {
-            state.sequence += 1;
-            state.sequence
-        };
+        let sequence = state.next_sequence();
         let project = Project {
             id: format!("prj-{sequence}"),
             company_id: company_id.to_string(),
@@ -1534,10 +1525,7 @@ impl CompanyWorkspace {
         // No store is configured (unit tests / standalone workspace): the
         // projection itself is the only store available.
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        let sequence = {
-            state.sequence += 1;
-            state.sequence
-        };
+        let sequence = state.next_sequence();
         let mut card = KanbanCard::new(format!("card-{sequence}"), title, status);
         card.company_id = Some(company_id.to_string());
         card.project_id = request.project_id;
@@ -1838,10 +1826,7 @@ impl CompanyWorkspace {
                 company: company_id.to_string(),
             });
         }
-        let sequence = {
-            state.sequence += 1;
-            state.sequence
-        };
+        let sequence = state.next_sequence();
         let rooms = state
             .rooms
             .get_mut(company_id)
@@ -1918,10 +1903,7 @@ impl CompanyWorkspace {
                 response: None,
             });
         }
-        let sequence = {
-            state.sequence += 1;
-            state.sequence
-        };
+        let sequence = state.next_sequence();
         let session = GroupSession {
             id: format!("gs-{sequence}"),
             company_id: company_id.to_string(),
@@ -1967,10 +1949,7 @@ impl CompanyWorkspace {
                 turn.speaker.clone(),
             )
         };
-        let sequence = {
-            state.sequence += 1;
-            state.sequence
-        };
+        let sequence = state.next_sequence();
         if let Some(rooms) = state.rooms.get_mut(&company_id) {
             if let Some(entry) = rooms.iter_mut().find(|entry| entry.room.name == room) {
                 entry.messages.push(
@@ -2008,10 +1987,7 @@ impl CompanyWorkspace {
         session.status = "concluded".into();
         session.decision = Some(text.to_string());
         let (company_id, room) = (session.company_id.clone(), session.room.clone());
-        let sequence = {
-            state.sequence += 1;
-            state.sequence
-        };
+        let sequence = state.next_sequence();
         if let Some(rooms) = state.rooms.get_mut(&company_id) {
             if let Some(entry) = rooms.iter_mut().find(|entry| entry.room.name == room) {
                 entry.messages.push(
@@ -3150,7 +3126,7 @@ impl AutomationWriter {
                     }
                 });
             })
-            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+            .map_err(storage)?;
         Ok(Self { jobs })
     }
 
@@ -3161,7 +3137,7 @@ impl AutomationWriter {
         let (reply, response) = std::sync::mpsc::sync_channel(1);
         self.jobs
             .send(PendingAutomationCard { job, reply })
-            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+            .map_err(storage)?;
         response
             .recv_timeout(Duration::from_secs(10))
             .map_err(|error| {
@@ -3260,10 +3236,7 @@ impl CompanyWorkspace {
         text: &str,
     ) -> Result<ChatMessage, WorkspaceError> {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        let sequence = {
-            state.sequence += 1;
-            state.sequence
-        };
+        let sequence = state.next_sequence();
         let rooms = state
             .rooms
             .get_mut(company_id)
@@ -3317,10 +3290,7 @@ impl CompanyWorkspace {
     ) -> Result<KanbanCard, WorkspaceError> {
         let card = {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-            let sequence = {
-                state.sequence += 1;
-                state.sequence
-            };
+            let sequence = state.next_sequence();
             let mut card = KanbanCard::new(
                 format!("card-{sequence}"),
                 title.to_string(),

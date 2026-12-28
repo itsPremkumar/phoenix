@@ -276,120 +276,46 @@ pub struct CustomMessageEntry {
     pub rest: JsonMap,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(
-    tag = "type",
-    rename_all = "snake_case",
-    rename_all_fields = "camelCase"
-)]
-pub enum FileEntry {
-    #[serde(rename = "session")]
-    Header {
-        #[serde(flatten)]
-        header: SessionHeader,
-    },
-    Message {
-        message: AgentMessage,
-        #[serde(flatten)]
-        base: EntryBase,
-    },
-    ToolStarted {
-        #[serde(flatten)]
-        payload: ToolStartedEntry,
-        #[serde(flatten)]
-        base: EntryBase,
-    },
-    ToolProgress {
-        #[serde(flatten)]
-        payload: ToolProgressEntry,
-        #[serde(flatten)]
-        base: EntryBase,
-    },
-    ThinkingLevelChange {
-        #[serde(flatten)]
-        payload: ThinkingLevelChangeEntry,
-        #[serde(flatten)]
-        base: EntryBase,
-    },
-    ServiceTierChange {
-        #[serde(flatten)]
-        payload: ServiceTierChangeEntry,
-        #[serde(flatten)]
-        base: EntryBase,
-    },
-    ModelChange {
-        #[serde(flatten)]
-        payload: ModelChangeEntry,
-        #[serde(flatten)]
-        base: EntryBase,
-    },
-    Compaction {
-        #[serde(flatten)]
-        payload: CompactionEntry,
-        #[serde(flatten)]
-        base: EntryBase,
-    },
-    BranchSummary {
-        #[serde(flatten)]
-        payload: BranchSummaryEntry,
-        #[serde(flatten)]
-        base: EntryBase,
-    },
-    Custom {
-        #[serde(flatten)]
-        payload: CustomEntry,
-        #[serde(flatten)]
-        base: EntryBase,
-    },
-    ChildUsageAttributed {
-        #[serde(flatten)]
-        payload: ChildUsageAttributionEntry,
-        #[serde(flatten)]
-        base: EntryBase,
-    },
-    Label {
-        #[serde(flatten)]
-        payload: LabelEntry,
-        #[serde(flatten)]
-        base: EntryBase,
-    },
-    SessionInfo {
-        #[serde(flatten)]
-        payload: SessionInfoEntry,
-        #[serde(flatten)]
-        base: EntryBase,
-    },
-    SessionState {
-        #[serde(flatten)]
-        payload: SessionStateEntry,
-        #[serde(flatten)]
-        base: EntryBase,
-    },
-    GitState {
-        #[serde(flatten)]
-        payload: GitStateEntry,
-        #[serde(flatten)]
-        base: EntryBase,
-    },
-    CustomMessage {
-        #[serde(flatten)]
-        payload: CustomMessageEntry,
-        #[serde(flatten)]
-        base: EntryBase,
-    },
-    Unknown {
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+macro_rules! define_file_entry_variants {
+    (
+        $(
+            $(#[$meta:meta])*
+            $variant:ident { $($field:tt)* }
+        ),* $(,)?
+    ) => {
+        #[derive(Debug, Clone, PartialEq, Serialize)]
+        #[serde(
+            tag = "type",
+            rename_all = "snake_case",
+            rename_all_fields = "camelCase"
+        )]
+        pub enum FileEntry {
+            $(
+                $(#[$meta])*
+                $variant { $($field)* },
+            )*
+            Unknown {
+                #[serde(flatten)]
+                rest: JsonMap,
+            },
+        }
+
+        #[derive(Debug, Clone, PartialEq, Deserialize)]
+        #[serde(
+            tag = "type",
+            rename_all = "snake_case",
+            rename_all_fields = "camelCase"
+        )]
+        enum KnownFileEntry {
+            $(
+                $(#[$meta])*
+                $variant { $($field)* },
+            )*
+        }
+    };
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(
-    tag = "type",
-    rename_all = "snake_case",
-    rename_all_fields = "camelCase"
-)]
-enum KnownFileEntry {
+define_file_entry_variants! {
     #[serde(rename = "session")]
     Header {
         #[serde(flatten)]

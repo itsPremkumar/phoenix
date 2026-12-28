@@ -1388,13 +1388,21 @@ impl ToolRegistry {
         Ok(isolated)
     }
 
-    pub fn plugin_host(config: &ToolPolicyConfig) -> Result<Self, String> {
+    fn new_from_parts(
+        config: &ToolPolicyConfig,
+        jail: Option<PathJail>,
+        policy: PermissionPolicy,
+        specs: Vec<ToolSpec>,
+        allowed_tools: Option<std::collections::BTreeSet<String>>,
+    ) -> Result<Self, String> {
+        #[cfg(feature = "code-mode")]
+        let code_mode = clamped_code_mode(config);
         Ok(Self {
-            jail: None,
+            jail,
             invocation_guards: Vec::new(),
             host_scope_id: None,
             foreground_exec_budget_ms: None,
-            policy: build_policy(config),
+            policy,
             rules: config.rules.clone(),
             shell_allowlist: config.shell_allowlist.clone(),
             shell_enabled: config.shell_enabled(),
@@ -1464,33 +1472,31 @@ impl ToolRegistry {
             skill_write_approval: config.skill_write_approval,
             read_only: config.read_only,
             #[cfg(feature = "code-mode")]
-            code_mode: clamped_code_mode(config),
-            specs: {
-                // Browser tools are mounted as a plugin bundle by the host
-                // composition, sourced from the shared `with_policy` registry.
-                // Adding them here as well would make `register_plugin_tool`
-                // reject `browser_navigate` as already registered (QA-138).
-                let mut specs = opt_in_web_specs(config);
-                if config.tool_search.mode != ToolSearchMode::Off {
-                    specs.extend(tool_search::bridge_specs());
-                }
-                #[cfg(feature = "code-mode")]
-                {
-                    let code_mode = clamped_code_mode(config);
-                    if code_mode.mode.is_enabled() {
-                        specs.push(code_mode::spec(&code_mode));
-                    }
-                }
-                specs
-            },
+            code_mode,
+            specs,
             plugins: std::collections::HashMap::new(),
             toolsets: build_toolsets(config),
             tool_search: config.tool_search.clone(),
-            allowed_tools: None,
+            allowed_tools,
             messaging: config.messaging.clone(),
             machine_id: config.machine_id.clone(),
             auto_mode_max_risk: config.auto_mode_max_risk,
         })
+    }
+
+    pub fn plugin_host(config: &ToolPolicyConfig) -> Result<Self, String> {
+        let mut specs = opt_in_web_specs(config);
+        if config.tool_search.mode != ToolSearchMode::Off {
+            specs.extend(tool_search::bridge_specs());
+        }
+        #[cfg(feature = "code-mode")]
+        {
+            let code_mode = clamped_code_mode(config);
+            if code_mode.mode.is_enabled() {
+                specs.push(code_mode::spec(&code_mode));
+            }
+        }
+        Self::new_from_parts(config, None, build_policy(config), specs, None)
     }
 
     pub fn with_policy(config: &ToolPolicyConfig) -> Result<Self, String> {
@@ -1857,96 +1863,7 @@ impl ToolRegistry {
                 spec.max_output_bytes = spec.max_output_bytes.min(config.default_max_output_bytes);
             }
         }
-        // The code_mode config is needed both while filtering specs above and
-        // as a field of the registry; bind it at function scope so the struct
-        // literal below can use it regardless of the feature-gated block.
-        #[cfg(feature = "code-mode")]
-        let code_mode = clamped_code_mode(config);
-        Ok(Self {
-            jail,
-            invocation_guards: Vec::new(),
-            host_scope_id: None,
-            foreground_exec_budget_ms: None,
-            policy,
-            rules: config.rules.clone(),
-            shell_allowlist: config.shell_allowlist.clone(),
-            shell_enabled: config.shell_enabled(),
-            sandbox: config.sandbox_runtime().map(std::sync::Arc::new),
-            bot_sandbox: None,
-            mcp_grants: None,
-            unified_exec: std::sync::Arc::new(phoenix_unified_exec::SessionManager::new()),
-            mcp: std::sync::Arc::new(phoenix_mcp::McpRegistry::new()),
-            mcp_servers: config.mcp_servers.clone(),
-            mcp_policies: mcp_cost_policies(&config.mcp_servers),
-            mcp_costs: std::sync::Arc::new(phoenix_mcp::costs::SpendLedger::new()),
-            mcp_session: std::sync::Arc::new(std::sync::RwLock::new("default".to_string())),
-            hooks: config.hooks.clone(),
-            runtime_services: std::sync::Arc::default(),
-            unavailable_plugins: std::sync::Arc::default(),
-            memory: config.memory.clone(),
-            claims: config.claims.clone(),
-            gate: config.gate.clone(),
-            store: config.store.clone(),
-            artifact_repository: config.store.as_ref().map(|store| {
-                store.clone() as Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>
-            }),
-            file_intent_repository: config.store.as_ref().map(|store| {
-                store.clone() as Arc<dyn phoenix_storage_surrealdb::FileIntentRepository>
-            }),
-            shell_write_intents: std::sync::Arc::default(),
-            session_search_repository: config.store.as_ref().map(|store| {
-                Arc::new((**store).clone())
-                    as Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository>
-            }),
-            cross_session_repository: None,
-            conversation_repository: None,
-            scheduler: config.scheduler.clone(),
-            environment: config.environment.clone(),
-            external_plugins: config.external_plugins.clone(),
-            checkpoint_root: config.checkpoint_root.clone(),
-            mixture_models: config.mixture_models.clone(),
-            syntax_guard: config.syntax_guard,
-            web_search_backend: config.web_search_backend.clone(),
-            web: build_live_web(config)?,
-            models: None,
-            image_model_id: config
-                .image_model_id
-                .clone()
-                .or_else(|| config.image_model.clone()),
-            #[cfg(feature = "multimodal")]
-            vision_model: config.vision_model.clone(),
-            #[cfg(feature = "multimodal")]
-            audio: audio_config(config),
-            code_kernel: code_kernel(config),
-            browser: std::sync::Arc::new(std::sync::Mutex::new(None)),
-            browser_sessions: std::sync::Arc::new(std::sync::Mutex::new(
-                std::collections::HashMap::new(),
-            )),
-            browser_config: browser_config(config),
-            browser_backend: config.browser_backend.clone(),
-            #[cfg(feature = "computer")]
-            computer_policy: computer::ControlPolicy {
-                enabled: config.computer_control,
-                allow_paste: config.computer_allow_paste,
-                allowed_windows: config.computer_allowed_windows.clone(),
-            },
-            #[cfg(feature = "computer")]
-            computer_last_capture: std::sync::Arc::new(std::sync::Mutex::new(None)),
-            research_model: config.research_model.clone(),
-            research_output_root: config.research_output_root.clone(),
-            skill_write_approval: config.skill_write_approval,
-            read_only: config.read_only,
-            #[cfg(feature = "code-mode")]
-            code_mode,
-            specs,
-            plugins: std::collections::HashMap::new(),
-            toolsets: build_toolsets(config),
-            tool_search: config.tool_search.clone(),
-            allowed_tools: allowed_tools(config)?,
-            messaging: config.messaging.clone(),
-            machine_id: config.machine_id.clone(),
-            auto_mode_max_risk: config.auto_mode_max_risk,
-        })
+        Self::new_from_parts(config, jail, policy, specs, allowed_tools(config)?)
     }
 
     pub fn with_models(mut self, models: std::sync::Arc<phoenix_models::ModelRouter>) -> Self {

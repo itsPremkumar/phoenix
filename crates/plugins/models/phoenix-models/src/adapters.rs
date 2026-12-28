@@ -380,7 +380,7 @@ impl ProviderAdapter {
         }
         // Credentials never go in URLs (audit Z-01): query strings leak into
         // proxy logs, error messages and captured events. The Gemini key
-        // rides in the `x-goog-api-key` header instead — see `request_builder`
+        // rides in the `x-goog-api-key` header instead â€” see `request_builder`
         // and `get_builder`, which also cover callers that pass a pre-set
         // header so an operator-configured key always wins.
         format!("{}{}", base, path)
@@ -394,6 +394,49 @@ impl ProviderAdapter {
     /// this first.
     fn redactor(&self) -> Redactor {
         provider_redactor(&self.inner.api_key)
+    }
+
+    fn provider_error(&self, detail: impl std::fmt::Display) -> phoenix_core::PhoenixError {
+        phoenix_core::PhoenixError::provider(self.inner.id.clone(), detail.to_string())
+    }
+
+    fn transport_error(&self, error: reqwest::Error) -> phoenix_core::PhoenixError {
+        phoenix_core::PhoenixError::provider(
+            self.inner.id.clone(),
+            transport_detail(error, &self.redactor()),
+        )
+    }
+
+    fn transport_error_recorded(
+        &self,
+        path: &str,
+        body: &Value,
+        started: std::time::Instant,
+        error: reqwest::Error,
+    ) -> phoenix_core::PhoenixError {
+        let detail = transport_detail(error, &self.redactor());
+        self.record_capture(
+            "provider-transport-stream",
+            path,
+            body,
+            None,
+            None,
+            started,
+            Some(detail.clone()),
+        );
+        phoenix_core::PhoenixError::provider(self.inner.id.clone(), detail)
+    }
+
+    async fn decode_json_body(&self, resp: reqwest::Response) -> PResult<Value> {
+        resp.json().await.map_err(|e| self.provider_error(e))
+    }
+
+    async fn ensure_success_response(&self, resp: reqwest::Response) -> PResult<reqwest::Response> {
+        if resp.status().is_success() {
+            Ok(resp)
+        } else {
+            Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await)
+        }
     }
 
     fn completion_path(&self) -> &str {
@@ -579,19 +622,13 @@ impl ChatProvider for ProviderAdapter {
                 // reported OpenRouter unreachable even though chat worked.
                 // endpoint() strips a base that already ends in "/v1", so a
                 // base like "https://api.openai.com/v1" is not doubled.
-                let resp = self.get_builder("/v1/models").send().await.map_err(|e| {
-                    phoenix_core::PhoenixError::provider(
-                        self.inner.id.clone(),
-                        transport_detail(e, &self.redactor()),
-                    )
-                })?;
-                let status = resp.status();
-                if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
-                }
-                let v: Value = resp.json().await.map_err(|e| {
-                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                })?;
+                let resp = self
+                    .get_builder("/v1/models")
+                    .send()
+                    .await
+                    .map_err(|e| self.transport_error(e))?;
+                let resp = self.ensure_success_response(resp).await?;
+                let v = self.decode_json_body(resp).await?;
                 let mut out = Vec::new();
                 if let Some(arr) = v["data"].as_array() {
                     for m in arr {
@@ -606,19 +643,13 @@ impl ChatProvider for ProviderAdapter {
                 Ok(out)
             }
             ProviderKind::Ollama => {
-                let resp = self.get_builder("/api/tags").send().await.map_err(|e| {
-                    phoenix_core::PhoenixError::provider(
-                        self.inner.id.clone(),
-                        transport_detail(e, &self.redactor()),
-                    )
-                })?;
-                let status = resp.status();
-                if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
-                }
-                let v: Value = resp.json().await.map_err(|e| {
-                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                })?;
+                let resp = self
+                    .get_builder("/api/tags")
+                    .send()
+                    .await
+                    .map_err(|e| self.transport_error(e))?;
+                let resp = self.ensure_success_response(resp).await?;
+                let v = self.decode_json_body(resp).await?;
                 let mut out = Vec::new();
                 if let Some(arr) = v["models"].as_array() {
                     for m in arr {
@@ -639,19 +670,9 @@ impl ChatProvider for ProviderAdapter {
                     .get_builder("/v1beta/models")
                     .send()
                     .await
-                    .map_err(|e| {
-                        phoenix_core::PhoenixError::provider(
-                            self.inner.id.clone(),
-                            transport_detail(e, &self.redactor()),
-                        )
-                    })?;
-                let status = resp.status();
-                if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
-                }
-                let v: Value = resp.json().await.map_err(|e| {
-                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                })?;
+                    .map_err(|e| self.transport_error(e))?;
+                let resp = self.ensure_success_response(resp).await?;
+                let v = self.decode_json_body(resp).await?;
                 let mut out = Vec::new();
                 if let Some(arr) = v["models"].as_array() {
                     for m in arr {
@@ -682,19 +703,9 @@ impl ChatProvider for ProviderAdapter {
                     .json(&body)
                     .send()
                     .await
-                    .map_err(|e| {
-                        phoenix_core::PhoenixError::provider(
-                            self.inner.id.clone(),
-                            transport_detail(e, &self.redactor()),
-                        )
-                    })?;
-                let status = resp.status();
-                if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
-                }
-                let v: Value = resp.json().await.map_err(|e| {
-                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                })?;
+                    .map_err(|e| self.transport_error(e))?;
+                let resp = self.ensure_success_response(resp).await?;
+                let v = self.decode_json_body(resp).await?;
                 let mut out = Vec::with_capacity(texts.len());
                 if let Some(arr) = v["data"].as_array() {
                     for item in arr {
@@ -716,19 +727,9 @@ impl ChatProvider for ProviderAdapter {
                     .json(&body)
                     .send()
                     .await
-                    .map_err(|e| {
-                        phoenix_core::PhoenixError::provider(
-                            self.inner.id.clone(),
-                            transport_detail(e, &self.redactor()),
-                        )
-                    })?;
-                let status = resp.status();
-                if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
-                }
-                let v: Value = resp.json().await.map_err(|e| {
-                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                })?;
+                    .map_err(|e| self.transport_error(e))?;
+                let resp = self.ensure_success_response(resp).await?;
+                let v = self.decode_json_body(resp).await?;
                 let mut out = Vec::with_capacity(texts.len());
                 if let Some(arr) = v["embeddings"].as_array() {
                     for item in arr {
@@ -759,19 +760,9 @@ impl ChatProvider for ProviderAdapter {
                     .json(&body)
                     .send()
                     .await
-                    .map_err(|e| {
-                        phoenix_core::PhoenixError::provider(
-                            self.inner.id.clone(),
-                            transport_detail(e, &self.redactor()),
-                        )
-                    })?;
-                let status = resp.status();
-                if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
-                }
-                let v: Value = resp.json().await.map_err(|e| {
-                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                })?;
+                    .map_err(|e| self.transport_error(e))?;
+                let resp = self.ensure_success_response(resp).await?;
+                let v = self.decode_json_body(resp).await?;
                 let mut out = Vec::with_capacity(texts.len());
                 if let Some(arr) = v["embeddings"].as_array() {
                     for item in arr {
@@ -806,34 +797,17 @@ impl ChatProvider for ProviderAdapter {
                         .body(body)
                         .send()
                         .await
-                        .map_err(|e| {
-                            phoenix_core::PhoenixError::provider(
-                                self.inner.id.clone(),
-                                transport_detail(e, &self.redactor()),
-                            )
-                        })?
+                        .map_err(|e| self.transport_error(e))?
                 } else {
                     let body = request.body();
                     self.request_builder("/images/generations")
                         .json(&body)
                         .send()
                         .await
-                        .map_err(|e| {
-                            phoenix_core::PhoenixError::provider(
-                                self.inner.id.clone(),
-                                transport_detail(e, &self.redactor()),
-                            )
-                        })?
+                        .map_err(|e| self.transport_error(e))?
                 };
-                let status = response.status();
-                if !status.is_success() {
-                    return Err(
-                        map_http_error(&self.inner.id, &self.inner.api_key, response).await,
-                    );
-                }
-                let value: Value = response.json().await.map_err(|e| {
-                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                })?;
+                let response = self.ensure_success_response(response).await?;
+                let value = self.decode_json_body(response).await?;
                 crate::images::parse_response(value)
             }
             other => Err(phoenix_core::PhoenixError::provider(
@@ -841,6 +815,15 @@ impl ChatProvider for ProviderAdapter {
                 format!("{other:?} does not implement image generation"),
             )),
         }
+    }
+}
+
+fn apply_sampling(body: &mut Value, req: &ChatRequest) {
+    if let Some(t) = req.temperature {
+        body["temperature"] = json!(t);
+    }
+    if let Some(tp) = req.top_p {
+        body["top_p"] = json!(tp);
     }
 }
 
@@ -864,12 +847,7 @@ impl ProviderAdapter {
         if let Some(mt) = req.max_tokens {
             body["max_tokens"] = json!(mt);
         }
-        if let Some(t) = req.temperature {
-            body["temperature"] = json!(t);
-        }
-        if let Some(tp) = req.top_p {
-            body["top_p"] = json!(tp);
-        }
+        apply_sampling(&mut body, req);
         if !req.stop.is_empty() {
             body["stop"] = json!(req.stop);
         }
@@ -949,12 +927,7 @@ impl ProviderAdapter {
         if let Some(mt) = req.max_tokens {
             body["max_output_tokens"] = json!(mt);
         }
-        if let Some(t) = req.temperature {
-            body["temperature"] = json!(t);
-        }
-        if let Some(tp) = req.top_p {
-            body["top_p"] = json!(tp);
-        }
+        apply_sampling(&mut body, req);
         if let Some(re) = req.reasoning_effort {
             body["reasoning"] = json!({ "effort": re.as_str() });
         }
@@ -994,12 +967,7 @@ impl ProviderAdapter {
             body["tool_choice"] = anthropic_tool_choice(tc);
         }
         body["max_tokens"] = json!(req.max_tokens.unwrap_or(4096));
-        if let Some(t) = req.temperature {
-            body["temperature"] = json!(t);
-        }
-        if let Some(tp) = req.top_p {
-            body["top_p"] = json!(tp);
-        }
+        apply_sampling(&mut body, req);
         if let Some(rf) = &req.response_format {
             if let ResponseFormat::JsonSchema { schema, name } = rf {
                 body["response_format"] = json!({ "type": "json_schema", "json_schema": { "name": name, "schema": schema } });
@@ -1423,12 +1391,7 @@ impl ProviderAdapter {
             .json(&body)
             .send()
             .await
-            .map_err(|error| {
-                phoenix_core::PhoenixError::provider(
-                    self.inner.id.clone(),
-                    transport_detail(error, &self.redactor()),
-                )
-            })?;
+            .map_err(|error| self.transport_error(error))?;
         let status = resp.status();
         self.record_capture(
             "provider-transport-stream",
@@ -1439,9 +1402,7 @@ impl ProviderAdapter {
             started,
             None,
         );
-        if !status.is_success() {
-            return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
-        }
+        let resp = self.ensure_success_response(resp).await?;
         let provider = self.inner.id.clone();
         let redactor = self.redactor();
         let events = sse_data_lines(resp, &provider, redactor.clone());
@@ -1583,17 +1544,7 @@ impl ProviderAdapter {
             .send()
             .await
             .map_err(|e| {
-                let detail = transport_detail(e, &self.redactor());
-                self.record_capture(
-                    "provider-transport-stream",
-                    self.completion_path(),
-                    &body,
-                    None,
-                    None,
-                    started,
-                    Some(detail.clone()),
-                );
-                phoenix_core::PhoenixError::provider(self.inner.id.clone(), detail)
+                self.transport_error_recorded(self.completion_path(), &body, started, e)
             })?;
         let status = resp.status();
         self.record_capture(
@@ -1605,9 +1556,7 @@ impl ProviderAdapter {
             started,
             None,
         );
-        if !status.is_success() {
-            return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
-        }
+        let resp = self.ensure_success_response(resp).await?;
         let provider = self.inner.id.clone();
         let s = sse_data_lines(resp, &provider, self.redactor());
         let st = stream! {
@@ -1688,17 +1637,7 @@ impl ProviderAdapter {
             .send()
             .await
             .map_err(|e| {
-                let detail = transport_detail(e, &self.redactor());
-                self.record_capture(
-                    "provider-transport-stream",
-                    self.completion_path(),
-                    &body,
-                    None,
-                    None,
-                    started,
-                    Some(detail.clone()),
-                );
-                phoenix_core::PhoenixError::provider(self.inner.id.clone(), detail)
+                self.transport_error_recorded(self.completion_path(), &body, started, e)
             })?;
         let status = resp.status();
         self.record_capture(
@@ -1710,9 +1649,7 @@ impl ProviderAdapter {
             started,
             None,
         );
-        if !status.is_success() {
-            return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
-        }
+        let resp = self.ensure_success_response(resp).await?;
         let provider = self.inner.id.clone();
         let redactor = self.redactor();
         let s = sse_event_lines(resp, &provider, redactor.clone());
@@ -1816,17 +1753,7 @@ impl ProviderAdapter {
             .send()
             .await
             .map_err(|e| {
-                let detail = transport_detail(e, &self.redactor());
-                self.record_capture(
-                    "provider-transport-stream",
-                    self.completion_path(),
-                    &body,
-                    None,
-                    None,
-                    started,
-                    Some(detail.clone()),
-                );
-                phoenix_core::PhoenixError::provider(self.inner.id.clone(), detail)
+                self.transport_error_recorded(self.completion_path(), &body, started, e)
             })?;
         let status = resp.status();
         self.record_capture(
@@ -1838,9 +1765,7 @@ impl ProviderAdapter {
             started,
             None,
         );
-        if !status.is_success() {
-            return Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await);
-        }
+        let resp = self.ensure_success_response(resp).await?;
         let provider = self.inner.id.clone();
         let redactor = self.redactor();
         let s = ndjson_lines(resp, &provider, redactor.clone());
@@ -1991,7 +1916,7 @@ fn map_finish_reason(reason: Option<&str>) -> (FinishReason, Option<String>) {
 }
 
 /// AL-05: a missing usage object is "unknown", not a measured zero. The same
-/// applies to an object that carries none of the provider's token fields —
+/// applies to an object that carries none of the provider's token fields â€”
 /// `{}` is an absent observation, not a measured zero-token response.
 fn usage_object_has_counts(value: &Value, fields: &[&str]) -> bool {
     value.is_object() && fields.iter().any(|field| value.get(*field).is_some())
@@ -2591,7 +2516,7 @@ mod tests {
             }
             out
         }
-        let input = "alpha\r\nbeta\n\nmulti-byte héllo 🦀\nno trailing newline";
+        let input = "alpha\r\nbeta\n\nmulti-byte hÃ©llo ðŸ¦€\nno trailing newline";
         for chunks in chunk_variants(input) {
             assert_eq!(new(&chunks), old(&chunks), "chunks: {chunks:?}");
         }
@@ -2634,7 +2559,7 @@ mod tests {
             }
             out
         }
-        let input = "data: first\r\n\ndata: second\n: comment\ndata: multi héllo 🦀\n\ndata: [DONE]\ndata: after done\n";
+        let input = "data: first\r\n\ndata: second\n: comment\ndata: multi hÃ©llo ðŸ¦€\n\ndata: [DONE]\ndata: after done\n";
         for chunks in chunk_variants(input) {
             assert_eq!(new(&chunks), old(&chunks), "chunks: {chunks:?}");
         }
@@ -2692,7 +2617,7 @@ mod tests {
             }
             out
         }
-        let input = "event: message_start\r\ndata: {\"a\": 1}\n\nevent: content\ndata: héllo 🦀\n\ndata: orphan\nevent: done\ndata: [DONE]\ndata: after done\n";
+        let input = "event: message_start\r\ndata: {\"a\": 1}\n\nevent: content\ndata: hÃ©llo ðŸ¦€\n\ndata: orphan\nevent: done\ndata: [DONE]\ndata: after done\n";
         for chunks in chunk_variants(input) {
             assert_eq!(new(&chunks), old(&chunks), "chunks: {chunks:?}");
         }
@@ -2729,7 +2654,7 @@ mod tests {
             }
             out
         }
-        let input = "{\"a\": 1}\r\n\n   \n{\"b\": \"héllo 🦀\"}\n{\"c\": 3}";
+        let input = "{\"a\": 1}\r\n\n   \n{\"b\": \"hÃ©llo ðŸ¦€\"}\n{\"c\": 3}";
         for chunks in chunk_variants(input) {
             assert_eq!(new(&chunks), old(&chunks), "chunks: {chunks:?}");
         }
