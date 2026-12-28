@@ -30,7 +30,6 @@
 
 import type React from "react";
 import { useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Check, ChevronDown, Gauge, Search, X } from "lucide-react";
 import {
   availableChatModeSections,
@@ -40,6 +39,7 @@ import {
   type ChatMode,
   type ExecutionModeSettings,
 } from "@/lib/chat-modes";
+import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 import { SwarmModeControl } from "@/components/SwarmModeControl";
 
@@ -122,7 +122,7 @@ export function ComposerModes({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDialogElement>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
 
   const { panel, close } = useFloatingMenu(triggerRef, panelRef, {
     open,
@@ -227,23 +227,15 @@ export function ComposerModes({
         />
       </button>
 
-      {open
-        ? createPortal(
-            <dialog
-              open
-              ref={panelRef}
-              id={PANEL_ID}
-              aria-label="Execution modes"
-              style={{
-                position: "fixed",
-                top: panel?.top ?? 0,
-                left: panel?.left ?? 0,
-                width: PANEL_WIDTH,
-                maxHeight: panel?.maxHeight ?? undefined,
-                visibility: panel ? undefined : "hidden",
-              }}
-              className="z-[100] m-0 max-h-none max-w-none overflow-y-auto overscroll-contain rounded-2xl border-0 bg-popover p-2 text-popover-foreground elev-3 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-reduce:animate-none dur-fast focus:outline-none"
-            >
+      <FloatingPortalPanel
+        open={open}
+        panel={panel}
+        panelRef={panelRef}
+        id={PANEL_ID}
+        ariaLabel="Execution modes"
+        width={PANEL_WIDTH}
+        className="z-[100] m-0 max-h-none max-w-none overflow-y-auto overscroll-contain rounded-2xl border-0 bg-popover p-2 text-popover-foreground elev-3 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-reduce:animate-none dur-fast focus:outline-none"
+      >
               <div className="flex items-center justify-between gap-2 px-1 pb-1.5">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-foreground">Execution mode</p>
@@ -378,10 +370,7 @@ export function ComposerModes({
                   {children}
                 </div>
               )}
-            </dialog>,
-            document.body,
-          )
-        : null}
+      </FloatingPortalPanel>
     </div>
   );
 }

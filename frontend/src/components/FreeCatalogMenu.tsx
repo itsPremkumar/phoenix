@@ -34,8 +34,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { AlertTriangle, CalendarClock, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
+import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 import { relTime } from "@/lib/time";
 import type { FreeProviderHealth } from "@/lib/freeModels";
@@ -83,7 +83,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
   // is not 10/10, so the filter is a toggle rather than a filter applied silently.
   const [healthyOnly, setHealthyOnly] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDialogElement>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
 
   // The durable free-router state: ranked eligible candidates under the
   // current cooldowns, read live when the panel opens and after every sync.
@@ -171,23 +171,15 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
         <ChevronDown className={`size-3 transition-transform dur-fast ${open ? "rotate-180" : ""}`} aria-hidden="true" />
       </button>
 
-      {open
-        ? createPortal(
-            <dialog
-              open
-              ref={panelRef}
-              id={MENU_ID}
-              aria-label="Free model providers and model IDs"
-              style={{
-                position: "fixed",
-                top: panel?.top ?? 0,
-                left: panel?.left ?? 0,
-                width: PANEL_WIDTH,
-                maxHeight: panel?.maxHeight ?? undefined,
-                visibility: panel ? undefined : "hidden",
-              }}
-              className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 p-3 space-y-2 focus:outline-none animate-in fade-in zoom-in-95 dur-fast m-0 max-h-none max-w-none text-inherit"
-            >
+      <FloatingPortalPanel
+        open={open}
+        panel={panel}
+        panelRef={panelRef}
+        id={MENU_ID}
+        ariaLabel="Free model providers and model IDs"
+        width={PANEL_WIDTH}
+        className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 p-3 space-y-2 focus:outline-none animate-in fade-in zoom-in-95 dur-fast m-0 max-h-none max-w-none text-inherit"
+      >
               {/* The headline counts, spelled out per state rather than as one
                   healthy/total fraction: "8/10 healthy" alone cannot say whether
                   the other 2 failed or were simply never probed. */}
@@ -438,10 +430,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                 {props.selectionMethod ? `${props.selectionMethod} ` : ""}
                 {props.disclaimer ?? ""}
               </p>
-            </dialog>,
-            document.body,
-          )
-        : null}
+      </FloatingPortalPanel>
     </div>
   );
 }

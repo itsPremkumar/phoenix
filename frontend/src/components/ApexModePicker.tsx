@@ -43,7 +43,6 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Check, ChevronDown, Rocket } from "lucide-react";
 import {
   APEX_COMPOSER_DISCLOSURE,
@@ -57,6 +56,7 @@ import {
 } from "@/lib/apex";
 import { errMsg } from "@/lib/http";
 import { APEX_DOT_TONE as DOT_TONE, APEX_STATE_TONE as STATE_TONE } from "@/lib/ui-catalog";
+import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 
 /** `w-72`. Pinned so the width and the geometry cap agree, as `PANEL_WIDTH` is. */
@@ -69,7 +69,7 @@ export function ApexModePicker() {
   const [pending, setPending] = useState<ApexProfile | null>(null);
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
 
   const readMode = useCallback(() => fetchApexMode(), []);
   const land = useCallback((next: ApexMode) => {
@@ -169,99 +169,90 @@ export function ApexModePicker() {
         <ChevronDown className={`size-3 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
       </button>
 
-      {open &&
-        createPortal(
-          <div
-            ref={panelRef}
-            role="menu"
-            aria-label="APEX autopilot"
-            style={{
-              position: "fixed",
-              top: panel?.top ?? 0,
-              left: panel?.left ?? 0,
-              width: PANEL_WIDTH,
-              maxHeight: panel?.maxHeight ?? undefined,
-              visibility: panel ? undefined : "hidden",
-            }}
-            className="z-[100] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1 text-popover-foreground elev-3 focus:outline-none"
-          >
-            <div className="px-2.5 pb-1.5 pt-2">
-              <p className="text-xs font-semibold">APEX autopilot</p>
-              <p className="text-[11px] text-muted-foreground">
-                scope {mode ? mode.scope_key : readError ? "not read" : "…"} — the same switch as the APEX panel
-              </p>
-            </div>
+      <FloatingPortalPanel
+        open={open}
+        panel={panel}
+        panelRef={panelRef}
+        role="menu"
+        ariaLabel="APEX autopilot"
+        width={PANEL_WIDTH}
+        className="z-[100] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1 text-popover-foreground elev-3 focus:outline-none"
+      >
+        <div className="px-2.5 pb-1.5 pt-2">
+          <p className="text-xs font-semibold">APEX autopilot</p>
+          <p className="text-[11px] text-muted-foreground">
+            scope {mode ? mode.scope_key : readError ? "not read" : "…"} — the same switch as the APEX panel
+          </p>
+        </div>
 
-            {readError ? (
-              <div className="border-t border-border/60 px-2.5 py-2">
-                <p className="text-[11px] leading-snug text-muted-foreground">
-                  The mode could not be read, so whether APEX is on is <strong>not known</strong> — not the same as off.
-                  No rung is offered until it can be read again.
-                </p>
-                <p className="mt-1 break-words font-mono text-[11px] text-amber-600">{readError}</p>
-                <button
-                  type="button"
-                  onClick={() => void load()}
-                  className="mt-1.5 rounded-lg border border-border/80 px-2 py-1 text-[11px] font-medium transition-colors hover:bg-muted"
-                >
-                  Retry
-                </button>
-              </div>
-            ) : reading ? (
-              <div className="border-t border-border/60 px-2.5 py-2 text-[11px] text-muted-foreground">
-                Reading the APEX mode…
-              </div>
-            ) : (
-              <div className="border-t border-border/60 pt-1">
-                {APEX_RUNGS.map((rung) => {
-                  const isSelected = rung.value === selected;
-                  const isPending = pending === rung.value;
-                  return (
-                    <button
-                      key={rung.value}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={isSelected}
-                      disabled={pending !== null}
-                      onClick={() => void apply(rung.value)}
-                      className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent hover:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <span className="flex w-4 shrink-0 justify-center pt-0.5">
-                        {isSelected && <Check className="size-3.5" aria-hidden />}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1.5 text-xs font-semibold">
-                          {rung.label}
-                          {isPending && (
-                            <span className="text-[9px] font-medium uppercase tracking-wide text-muted-foreground">
-                              applying…
-                            </span>
-                          )}
-                        </span>
-                        <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{rung.hint}</span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {mode?.load_note && (
-              <p className="border-t border-border/60 px-2.5 py-1.5 text-[11px] leading-snug text-amber-600">
-                Stored profile was not recognised — {mode.load_note}
-              </p>
-            )}
-            {writeError && (
-              <p className="border-t border-border/60 px-2.5 py-1.5 text-[11px] leading-snug text-red-500">
-                {writeError}
-              </p>
-            )}
-            <p className="border-t border-border/60 px-2.5 py-1.5 text-[11px] leading-snug text-muted-foreground">
-              {APEX_COMPOSER_DISCLOSURE}
+        {readError ? (
+          <div className="border-t border-border/60 px-2.5 py-2">
+            <p className="text-[11px] leading-snug text-muted-foreground">
+              The mode could not be read, so whether APEX is on is <strong>not known</strong> — not the same as off.
+              No rung is offered until it can be read again.
             </p>
-          </div>,
-          document.body,
+            <p className="mt-1 break-words font-mono text-[11px] text-amber-600">{readError}</p>
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="mt-1.5 rounded-lg border border-border/80 px-2 py-1 text-[11px] font-medium transition-colors hover:bg-muted"
+            >
+              Retry
+            </button>
+          </div>
+        ) : reading ? (
+          <div className="border-t border-border/60 px-2.5 py-2 text-[11px] text-muted-foreground">
+            Reading the APEX mode…
+          </div>
+        ) : (
+          <div className="border-t border-border/60 pt-1">
+            {APEX_RUNGS.map((rung) => {
+              const isSelected = rung.value === selected;
+              const isPending = pending === rung.value;
+              return (
+                <button
+                  key={rung.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={isSelected}
+                  disabled={pending !== null}
+                  onClick={() => void apply(rung.value)}
+                  className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent hover:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <span className="flex w-4 shrink-0 justify-center pt-0.5">
+                    {isSelected && <Check className="size-3.5" aria-hidden />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold">
+                      {rung.label}
+                      {isPending && (
+                        <span className="text-[9px] font-medium uppercase tracking-wide text-muted-foreground">
+                          applying…
+                        </span>
+                      )}
+                    </span>
+                    <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{rung.hint}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         )}
+
+        {mode?.load_note && (
+          <p className="border-t border-border/60 px-2.5 py-1.5 text-[11px] leading-snug text-amber-600">
+            Stored profile was not recognised — {mode.load_note}
+          </p>
+        )}
+        {writeError && (
+          <p className="border-t border-border/60 px-2.5 py-1.5 text-[11px] leading-snug text-red-500">
+            {writeError}
+          </p>
+        )}
+        <p className="border-t border-border/60 px-2.5 py-1.5 text-[11px] leading-snug text-muted-foreground">
+          {APEX_COMPOSER_DISCLOSURE}
+        </p>
+      </FloatingPortalPanel>
     </div>
   );
 }

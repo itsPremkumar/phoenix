@@ -37,8 +37,8 @@
  */
 
 import { useCallback, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { AlertTriangle, Check, ChevronDown, Filter, Key, RefreshCw, Settings } from "lucide-react";
+import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 import { formatContextWindow, modelCapabilities } from "@/lib/model-capabilities";
 import type { AIModel } from "@/types/chat";
@@ -111,7 +111,7 @@ export function ModelMenu(props: ModelMenuProps) {
   const [savingKey, setSavingKey] = useState(false);
   const [keyStatusMsg, setKeyStatusMsg] = useState<string | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDialogElement>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
 
   // Placement, re-placement, outside-click and Escape are the shared
   // floating-menu behaviour. This menu focuses the trigger on open and
@@ -211,22 +211,15 @@ export function ModelMenu(props: ModelMenuProps) {
         <ChevronDown className={`size-3 shrink-0 transition-transform dur-fast ${open ? "rotate-180" : ""}`} aria-hidden="true" />
       </button>
 
-      {open ? createPortal(
-            <dialog
-              open
-              ref={panelRef}
-              id={MENU_ID}
-              aria-label="Model picker, free-model probe and API key setup"
-              style={{
-                position: "fixed",
-                top: panel?.top ?? 0,
-                left: panel?.left ?? 0,
-                width: PANEL_WIDTH,
-                maxHeight: panel?.maxHeight ?? undefined,
-                visibility: panel ? undefined : "hidden",
-              }}
-              className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 p-2.5 space-y-2 focus:outline-none animate-in fade-in zoom-in-95 dur-fast m-0 max-h-none max-w-none text-inherit"
-            >
+      <FloatingPortalPanel
+        open={open}
+        panel={panel}
+        panelRef={panelRef}
+        id={MENU_ID}
+        ariaLabel="Model picker, free-model probe and API key setup"
+        width={PANEL_WIDTH}
+        className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 p-2.5 space-y-2 focus:outline-none animate-in fade-in zoom-in-95 dur-fast m-0 max-h-none max-w-none text-inherit"
+      >
               <button
                 type="button"
                 onClick={() => pick("default")}
@@ -409,10 +402,7 @@ export function ModelMenu(props: ModelMenuProps) {
                   ) : null}
                 </div>
               ) : null}
-            </dialog>,
-            document.body,
-          )
-        : null}
+      </FloatingPortalPanel>
     </div>
   );
 }

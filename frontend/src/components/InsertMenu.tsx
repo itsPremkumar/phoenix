@@ -34,8 +34,8 @@
 
 import type React from "react";
 import { useCallback, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { ChevronDown, Code2, FileText, ImageIcon, Paperclip } from "lucide-react";
+import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 import {
   acceptForActionKey,
@@ -69,7 +69,7 @@ export function InsertMenu(props: InsertMenuProps) {
 
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDialogElement>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
   /** One input per file class — sharing one is what made the old pair identical. */
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -158,52 +158,41 @@ export function InsertMenu(props: InsertMenuProps) {
         </>
       ) : null}
 
-      {open
-        ? createPortal(
-            <dialog
-              open
-              ref={panelRef}
-              id={MENU_ID}
-              aria-label="Attach a file or insert content"
-              style={{
-                position: "fixed",
-                top: panel?.top ?? 0,
-                left: panel?.left ?? 0,
-                width: PANEL_WIDTH,
-                maxHeight: panel?.maxHeight ?? undefined,
-                visibility: panel ? undefined : "hidden",
-              }}
-              className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 p-2.5 space-y-1.5 focus:outline-none animate-in fade-in zoom-in-95 dur-fast m-0 max-h-none max-w-none text-inherit"
-            >
-              {sections.map((section) => (
-                <div key={section.key} className="space-y-0.5">
-                  <div className="px-2 pt-1 pb-0.5 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    {section.label}
-                  </div>
-                  <ul className="space-y-0.5">
-                    {section.actions.map((action) => (
-                      <li key={action.key}>
-                        <button
-                          type="button"
-                          onClick={() => runAction(action)}
-                          title={insertActionTitle(action)}
-                          className="w-full flex items-start gap-2 px-2 py-1.5 rounded-lg text-left hover:bg-muted/50 transition-colors"
-                        >
-                          <span className="mt-0.5 text-muted-foreground">{ACTION_ICONS[action.key]}</span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-[11px] font-medium text-foreground">{action.label}</span>
-                            <span className="block text-[9px] leading-snug text-muted-foreground">{action.hint}</span>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+      <FloatingPortalPanel
+        open={open}
+        panel={panel}
+        panelRef={panelRef}
+        id={MENU_ID}
+        ariaLabel="Attach a file or insert content"
+        width={PANEL_WIDTH}
+        className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 p-2.5 space-y-1.5 focus:outline-none animate-in fade-in zoom-in-95 dur-fast m-0 max-h-none max-w-none text-inherit"
+      >
+        {sections.map((section) => (
+          <div key={section.key} className="space-y-0.5">
+            <div className="px-2 pt-1 pb-0.5 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {section.label}
+            </div>
+            <ul className="space-y-0.5">
+              {section.actions.map((action) => (
+                <li key={action.key}>
+                  <button
+                    type="button"
+                    onClick={() => runAction(action)}
+                    title={insertActionTitle(action)}
+                    className="w-full flex items-start gap-2 px-2 py-1.5 rounded-lg text-left hover:bg-muted/50 transition-colors"
+                  >
+                    <span className="mt-0.5 text-muted-foreground">{ACTION_ICONS[action.key]}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[11px] font-medium text-foreground">{action.label}</span>
+                      <span className="block text-[9px] leading-snug text-muted-foreground">{action.hint}</span>
+                    </span>
+                  </button>
+                </li>
               ))}
-            </dialog>,
-            document.body,
-          )
-        : null}
+            </ul>
+          </div>
+        ))}
+      </FloatingPortalPanel>
     </div>
   );
 }
