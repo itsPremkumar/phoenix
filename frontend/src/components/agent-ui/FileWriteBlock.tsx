@@ -14,7 +14,6 @@
 
 import { useState, type ReactNode } from "react";
 import {
-  ChevronDown,
   FileCode2,
   FilePlus2,
   FilePenLine,
@@ -24,7 +23,7 @@ import {
 import type { ToolCall } from "@/types/chat";
 import { extractFilePath, parseDiff } from "@/lib/agent-ui";
 import { toolStatusView } from "@/components/ToolPill";
-import { CopyButton } from "./shared";
+import { CopyButton, DisclosureChevron } from "./shared";
 import { DiffView } from "./DiffView";
 
 interface FileWriteBlockProps {
@@ -132,10 +131,7 @@ export function FileWriteBlock({
         <span className={`shrink-0 text-[11px] font-medium ${status.className}`}>
           {status.label}
         </span>
-        <ChevronDown
-          className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${open ? "" : "-rotate-90"}`}
-          aria-hidden="true"
-        />
+        <DisclosureChevron open={open} />
         </button>
         <CopyButton text={path} label="Copy file path" />
       </div>

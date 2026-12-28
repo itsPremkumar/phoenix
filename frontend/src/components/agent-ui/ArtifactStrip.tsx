@@ -16,14 +16,13 @@
 import { useState, type ReactNode } from "react";
 import {
   Braces,
-  ChevronDown,
   FileText,
   FileCode2,
   Image as ImageIcon,
   type LucideIcon,
 } from "lucide-react";
 import type { ArtifactItem } from "@/types/chat";
-import { CopyButton } from "./shared";
+import { CopyButton, DisclosureChevron } from "./shared";
 
 interface ArtifactStripProps {
   artifacts: ArtifactItem[];
@@ -93,10 +92,7 @@ function ArtifactChip({ artifact }: { artifact: ArtifactItem }) {
             {artifact.content.length} chars
           </span>
         )}
-        <ChevronDown
-          className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${open ? "" : "-rotate-90"}`}
-          aria-hidden="true"
-        />
+        <DisclosureChevron open={open} />
         </button>
         <CopyButton
           text={isText ? artifact.content : artifact.name}

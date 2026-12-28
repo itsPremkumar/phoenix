@@ -31,7 +31,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { ChevronDown, Wrench } from "lucide-react";
+import { Wrench } from "lucide-react";
 import { subscribeClock } from "@/lib/clock";
 import type { ToolCall } from "@/types/chat";
 import type { ToolTiming } from "@/lib/activity";
@@ -51,6 +51,7 @@ import { BrowserBlock } from "./BrowserBlock";
 import { ReadBlock } from "./ReadBlock";
 import { ToolCallCard } from "./ToolCallCard";
 import { TurnSummaryStrip } from "./TurnSummaryStrip";
+import { DisclosureChevron } from "./shared";
 
 interface AgentToolBlocksProps {
   toolCalls: ToolCall[];
@@ -240,13 +241,11 @@ function OtherToolGroup({
   live: boolean;
 }) {
   const unreported = calls.filter((call) => !call.status).length;
-  const names = calls
+  const uniqueNames = calls
     .map((c) => c.name)
-    .filter((v, i, a) => a.indexOf(v) === i)
-    .slice(0, 3)
-    .join(", ");
-  const extra =
-    calls.map((c) => c.name).filter((v, i, a) => a.indexOf(v) === i).length - 3;
+    .filter((v, i, a) => a.indexOf(v) === i);
+  const names = uniqueNames.slice(0, 3).join(", ");
+  const extra = uniqueNames.length - 3;
 
   return (
     <div className="rounded-lg border border-border/60 bg-muted/30 text-xs overflow-hidden">
@@ -272,10 +271,7 @@ function OtherToolGroup({
             {unreported} {live ? "running" : "without result"}
           </span>
         )}
-        <ChevronDown
-          className={`ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform ${open ? "" : "-rotate-90"}`}
-          aria-hidden="true"
-        />
+        <DisclosureChevron open={open} className="ml-auto" />
       </button>
 
       {open && (

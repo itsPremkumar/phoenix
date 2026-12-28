@@ -14,7 +14,6 @@
 
 import { useState } from "react";
 import {
-  ChevronDown,
   CircleDashed,
   ExternalLink,
   Globe,
@@ -22,7 +21,7 @@ import {
 } from "lucide-react";
 import type { ToolCall } from "@/types/chat";
 import { extractBrowserAction, extractUrl } from "@/lib/agent-ui";
-import { CopyButton } from "./shared";
+import { CopyButton, DisclosureChevron } from "./shared";
 
 interface BrowserBlockProps {
   toolCall: ToolCall;
@@ -96,10 +95,7 @@ export function BrowserBlock({
               aria-label="Browser action running"
             />
           )}
-          <ChevronDown
-            className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${open ? "" : "-rotate-90"}`}
-            aria-hidden="true"
-          />
+          <DisclosureChevron open={open} />
         </button>
         <CopyButton text={url} label="Copy URL" />
       </div>

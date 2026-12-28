@@ -12,7 +12,8 @@
  */
 
 import { useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, ChevronDown, Copy } from "lucide-react";
+import { formatCost, formatTokenCount } from "@/lib/runs";
 import { TONE_TEXT, TONE_BG, TONE_BORDER } from "@/lib/ui-catalog";
 import { COPIED_FEEDBACK_MS } from "@/lib/timings";
 
@@ -77,5 +78,50 @@ export function CopyButton({ text, label, className = "" }: CopyButtonProps) {
       )}
       <span>{copied ? "Copied" : failed ? "Copy failed" : "Copy"}</span>
     </button>
+  );
+}
+
+/** Chevron used by collapsible agent-UI blocks. */
+export function DisclosureChevron({
+  open,
+  className = "",
+}: {
+  open: boolean;
+  className?: string;
+}) {
+  return (
+    <ChevronDown
+      className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${open ? "" : "-rotate-90"} ${className}`.trim()}
+      aria-hidden="true"
+    />
+  );
+}
+
+/** Per-model usage row shared by run usage surfaces. */
+export function UsageModelRow(props: {
+  row: {
+    model: string | null;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    cache_read_tokens: number | null;
+    cost: number | null;
+  };
+  currency: string | null;
+  unknownModelLabel: string;
+}) {
+  const { row, currency, unknownModelLabel } = props;
+  return (
+    <div className="rounded-lg bg-muted/30 px-2 py-1.5 text-[11px] flex items-center gap-2 flex-wrap">
+      <span className="font-mono font-semibold">{row.model ?? unknownModelLabel}</span>
+      <span className="text-muted-foreground font-mono">
+        {formatTokenCount(row.input_tokens)} in / {formatTokenCount(row.output_tokens)} out
+      </span>
+      {row.cache_read_tokens !== null && (
+        <span className="text-muted-foreground">
+          · {formatTokenCount(row.cache_read_tokens)} cache hit
+        </span>
+      )}
+      <span className="ml-auto font-mono">{formatCost(row.cost, currency) ?? "—"}</span>
+    </div>
   );
 }

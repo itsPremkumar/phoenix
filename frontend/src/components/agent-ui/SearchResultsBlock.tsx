@@ -20,7 +20,6 @@
 
 import { useState } from "react";
 import {
-  ChevronDown,
   CircleDashed,
   ExternalLink,
   Search,
@@ -33,7 +32,7 @@ import {
   parseSearchResults,
 } from "@/lib/agent-ui";
 import { keyedList } from "@/lib/stable-keys";
-import { CopyButton } from "./shared";
+import { CopyButton, DisclosureChevron } from "./shared";
 
 interface SearchResultsBlockProps {
   toolCall: ToolCall;
@@ -129,10 +128,7 @@ export function SearchResultsBlock({
             {duration}
           </span>
         )}
-        <ChevronDown
-          className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${open ? "" : "-rotate-90"}`}
-          aria-hidden="true"
-        />
+        <DisclosureChevron open={open} />
         </button>
         <CopyButton text={query} label="Copy search query" />
       </div>
@@ -146,6 +142,22 @@ export function SearchResultsBlock({
                 const initial = (domain || result.title || "?")
                   .slice(0, 1)
                   .toUpperCase();
+                const avatar = (
+                  <span
+                    className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-bold ${avatarTone(domain)}`}
+                    aria-hidden="true"
+                  >
+                    {initial}
+                  </span>
+                );
+                const snippet = result.snippet ? (
+                  <span
+                    className="block truncate text-[11px] text-muted-foreground"
+                    title={result.snippet}
+                  >
+                    {result.snippet}
+                  </span>
+                ) : null;
                 return (
                   <li key={key}>
                     {result.url ? (
@@ -156,24 +168,12 @@ export function SearchResultsBlock({
                         className="flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-muted/60 transition-colors"
                         title={result.url}
                       >
-                        <span
-                          className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-bold ${avatarTone(domain)}`}
-                          aria-hidden="true"
-                        >
-                          {initial}
-                        </span>
+                        {avatar}
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[11px] font-medium text-foreground/90">
                             {result.title}
                           </span>
-                          {result.snippet && (
-                            <span
-                              className="block truncate text-[11px] text-muted-foreground"
-                              title={result.snippet}
-                            >
-                              {result.snippet}
-                            </span>
-                          )}
+                          {snippet}
                           {domain && (
                             <span className="mt-0.5 block font-mono text-[9px] text-muted-foreground/80">
                               {domain}
@@ -190,24 +190,12 @@ export function SearchResultsBlock({
                         className="flex items-start gap-2 rounded-md px-2 py-1.5"
                         title="No URL reported for this result"
                       >
-                        <span
-                          className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-bold ${avatarTone(domain)}`}
-                          aria-hidden="true"
-                        >
-                          {initial}
-                        </span>
+                        {avatar}
                         <span className="min-w-0 flex-1">
                           <span className="block text-[11px] font-medium text-foreground/90">
                             {result.title}
                           </span>
-                          {result.snippet && (
-                            <span
-                              className="block truncate text-[11px] text-muted-foreground"
-                              title={result.snippet}
-                            >
-                              {result.snippet}
-                            </span>
-                          )}
+                          {snippet}
                         </span>
                       </div>
                     )}

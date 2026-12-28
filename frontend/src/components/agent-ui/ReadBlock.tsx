@@ -14,14 +14,13 @@
 import { useState, type ReactNode } from "react";
 import {
   BookOpen,
-  ChevronDown,
   FileCode2,
   FileText,
   type LucideIcon,
 } from "lucide-react";
 import type { ToolCall } from "@/types/chat";
 import { extractFilePath, textCounts } from "@/lib/agent-ui";
-import { CopyButton } from "./shared";
+import { CopyButton, DisclosureChevron } from "./shared";
 
 interface ReadBlockProps {
   toolCall: ToolCall;
@@ -135,10 +134,7 @@ export function ReadBlock({
             reading
           </span>
         )}
-        <ChevronDown
-          className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${open ? "" : "-rotate-90"}`}
-          aria-hidden="true"
-        />
+        <DisclosureChevron open={open} />
         </button>
         <CopyButton text={path} label="Copy file path" />
       </div>

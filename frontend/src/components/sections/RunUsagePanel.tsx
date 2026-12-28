@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { type RunInfo, type RunUsage, fetchRunUsage, formatCost, formatTokenCount } from "@/lib/runs";
 import { Badge, Btn, ErrorBox, SkeletonList } from "@/components/ui";
+import { UsageModelRow } from "@/components/agent-ui/shared";
 import { errMsg } from "@/lib/http";
 import { Coins, Cpu } from "lucide-react";
 
@@ -126,15 +127,13 @@ export function RunUsagePanel(props: { threadId: string; runId: string; run: Run
               )}
               {usage.by_model_source === "unavailable" && <span className="font-normal text-muted-foreground"> — this run reported no token usage</span>}
             </p>
-            {usage.by_model.map((row) => (
-              <div key={row.model ?? "unknown"} className="rounded-lg bg-muted/30 px-2 py-1.5 text-[11px] flex items-center gap-2 flex-wrap">
-                <span className="font-mono font-semibold">{row.model ?? "unknown"}</span>
-                <span className="text-muted-foreground font-mono">
-                  {formatTokenCount(row.input_tokens)} in / {formatTokenCount(row.output_tokens)} out
-                </span>
-                {row.cache_read_tokens !== null && <span className="text-muted-foreground">· {formatTokenCount(row.cache_read_tokens)} cache hit</span>}
-                <span className="ml-auto font-mono">{formatCost(row.cost, usage.currency) ?? "—"}</span>
-              </div>
+                        {usage.by_model.map((row) => (
+              <UsageModelRow
+                key={row.model ?? "unknown"}
+                row={row}
+                currency={usage.currency}
+                unknownModelLabel="unknown"
+              />
             ))}
           </div>
 

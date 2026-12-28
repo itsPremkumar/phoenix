@@ -16,6 +16,7 @@ import {
   MeasuredNumber,
   UnavailableNotice,
 } from "@/components/ui";
+import { UsageModelRow } from "./shared";
 
 /** Rows of the per-call table rendered before it is capped. */
 const MAX_CALL_ROWS = 50;
@@ -248,25 +249,13 @@ export function TurnCostStrip(props: {
 
               {usage.by_model.length > 0 && (
                 <div className="space-y-1">
-                  {usage.by_model.map((row) => (
-                    <div
+                                    {usage.by_model.map((row) => (
+                    <UsageModelRow
                       key={row.model ?? "unknown"}
-                      className="rounded-lg bg-muted/30 px-2 py-1.5 text-[11px] flex items-center gap-2 flex-wrap"
-                    >
-                      <span className="font-mono font-semibold">{row.model ?? "model unknown"}</span>
-                      <span className="text-muted-foreground font-mono">
-                        {formatTokenCount(row.input_tokens)} in /{" "}
-                        {formatTokenCount(row.output_tokens)} out
-                      </span>
-                      {row.cache_read_tokens !== null && (
-                        <span className="text-muted-foreground">
-                          · {formatTokenCount(row.cache_read_tokens)} cache hit
-                        </span>
-                      )}
-                      <span className="ml-auto font-mono">
-                        {formatCost(row.cost, usage.currency) ?? "—"}
-                      </span>
-                    </div>
+                      row={row}
+                      currency={usage.currency}
+                      unknownModelLabel="model unknown"
+                    />
                   ))}
                 </div>
               )}
