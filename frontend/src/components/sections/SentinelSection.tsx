@@ -1,20 +1,19 @@
 "use client";
-import { useNoticeTimer } from "@/lib/use-notice";
 
-// SentinelSection — the Sentinel plane, finally readable: what it observed,
+// SentinelSection â€” the Sentinel plane, finally readable: what it observed,
 // and what a human still has to decide. It repairs nothing.
 //
 // Every number on this page comes from the Sentinel routes in the Rust host
 // (crates/hosts/phoenix-api-parity-ext/src/autonomy.rs, prefix /api/autonomy):
 //
-//   GET  /sentinel/analytics            — signals by kind/severity + handoff states
-//   GET  /sentinel/kinds               — the declared fault kinds + their detail
-//   GET  /sentinel/escalations         — human handoffs (ledger records)
-//   GET  /sentinel/reports             — the pass ledger records
-//   GET  /sentinel/signals             — the signal ledger records
-//   POST /sentinel/run                 — one observe-only pass (auto_heal=false;
+//   GET  /sentinel/analytics            â€” signals by kind/severity + handoff states
+//   GET  /sentinel/kinds               â€” the declared fault kinds + their detail
+//   GET  /sentinel/escalations         â€” human handoffs (ledger records)
+//   GET  /sentinel/reports             â€” the pass ledger records
+//   GET  /sentinel/signals             â€” the signal ledger records
+//   POST /sentinel/run                 â€” one observe-only pass (auto_heal=false;
 //                                        the server refuses true with 422)
-//   POST /sentinel/escalations/{id}/acknowledge | /resolve  — admin decisions
+//   POST /sentinel/escalations/{id}/acknowledge | /resolve  â€” admin decisions
 //
 // The ground rules this page is built on:
 //
@@ -31,7 +30,7 @@ import { useNoticeTimer } from "@/lib/use-notice";
 //     server's own sentence under it.
 //  4. **A ledger record is read as a record.** Id, state and body come from
 //     `{ id, state, body }`, never from a flat shape the route stopped sending.
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   acknowledgeSentinelEscalation,
   analyticsHealthView,
@@ -76,8 +75,9 @@ import {
 } from "@/components/patterns";
 import { Activity, Radar, RefreshCw } from "lucide-react";
 import { SectionTabPanelById } from "./SectionTabPanel";
+import { formatByKind, formatCheckedYesNo, PassHistoryTableHead, useSectionTabs } from "./sentinelFormat";
 
-/* ══ Page shell ═════════════════════════════════════════════════════════ */
+/* â•â• Page shell â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 /** The page's real domains; every tab is one `role="tabpanel"` below. */
 type SentinelTab = "overview" | "kinds" | "handoffs" | "passes" | "signals";
@@ -95,29 +95,22 @@ const TAB_IDS: SentinelTab[] = ["overview", "kinds", "handoffs", "passes", "sign
 
 
 export function SentinelSection() {
-  const [tab, setTab] = useState<SentinelTab>("overview");
-  const [refreshKey, setRefreshKey] = useState(0);
-  const [notice, setNotice] = useState<string | null>(null);
   // One id base for the strip and its panels, so every tab controls the panel
   // it really renders and every panel is named by its tab.
-  const tabsBaseId = useId();
-
-  const { flash } = useNoticeTimer(setNotice, 9000);
-
-  /** Narrow a PageTabs selection back to the section's own tab union. */
-  const selectTab = (id: string) => {
-    const next = TAB_IDS.find((candidate) => candidate === id);
-    if (next) setTab(next);
-  };
+  const { tab, refreshKey, notice, flash, tabsBaseId, selectTab, bumpRefresh } = useSectionTabs(
+    TAB_IDS,
+    "overview",
+    9000,
+  );
 
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
       <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
         <PageHeader
           title="Sentinel"
-          description="The Sentinel plane: what it observed, and what a human still has to decide. This server runs observe-only passes — it repairs nothing. Every value below is read from the Sentinel ledger, never simulated."
+          description="The Sentinel plane: what it observed, and what a human still has to decide. This server runs observe-only passes â€” it repairs nothing. Every value below is read from the Sentinel ledger, never simulated."
           actions={
-            <Btn variant="ghost" onClick={() => setRefreshKey((key) => key + 1)}>
+            <Btn variant="ghost" onClick={bumpRefresh}>
               <RefreshCw className="size-3.5" /> Refresh
             </Btn>
           }
@@ -145,7 +138,7 @@ export function SentinelSection() {
           <HandoffPanel refreshKey={refreshKey} onNotice={flash} />
         </SectionTabPanelById>
         <SectionTabPanelById id="passes" active={tab === "passes"} baseId={tabsBaseId}>
-          <PassControls onNotice={flash} onRan={() => setRefreshKey((key) => key + 1)} />
+          <PassControls onNotice={flash} onRan={bumpRefresh} />
           <HistoryPanel refreshKey={refreshKey} />
         </SectionTabPanelById>
         <SectionTabPanelById id="signals" active={tab === "signals"} baseId={tabsBaseId}>
@@ -156,7 +149,7 @@ export function SentinelSection() {
   );
 }
 
-/* ══ Aggregate readings ═════════════════════════════════════════════════ */
+/* â•â• Aggregate readings â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 function AnalyticsPanel(_props: { refreshKey: number }) {
   const [analytics, setAnalytics] = useState<SentinelAnalytics | null>(null);
@@ -223,7 +216,7 @@ function AnalyticsPanel(_props: { refreshKey: number }) {
                 <StatCard
                   label="Handoffs"
                   value={String(analytics.escalations.total)}
-                  sub={`${analytics.escalations.open} open · ${analytics.escalations.acknowledged} acknowledged · ${analytics.escalations.resolved} resolved`}
+                  sub={`${analytics.escalations.open} open Â· ${analytics.escalations.acknowledged} acknowledged Â· ${analytics.escalations.resolved} resolved`}
                 />
                 <StatCard
                   label="Open handoffs"
@@ -305,7 +298,7 @@ function KindCountTable(props: { entries: Array<{ kind: string; occurrences: num
   );
 }
 
-/* ══ The declared fault kinds ═══════════════════════════════════════════ */
+/* â•â• The declared fault kinds â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 function KindRegistryPanel(_props: { refreshKey: number }) {
   const [kinds, setKinds] = useState<SentinelKinds | null>(null);
@@ -376,7 +369,7 @@ function KindRegistryPanel(_props: { refreshKey: number }) {
   );
 }
 
-/* ══ Human handoffs ════════════════════════════════════════════════════ */
+/* â•â• Human handoffs â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) => void }) {
   const [rows, setRows] = useState<SentinelEscalations | null>(null);
@@ -461,11 +454,11 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
                       <div className="space-y-0.5">
                         <div className="font-mono text-xs text-agent-ink-secondary">
                           {row.kind ?? "kind not reported"}
-                          {row.subject ? ` · ${row.subject}` : ""}
+                          {row.subject ? ` Â· ${row.subject}` : ""}
                         </div>
                         <div>{row.detail ?? "no detail recorded"}</div>
                         <div className="text-agent-ink-secondary">
-                          signal: {row.signal_id ?? "not reported"} · raised: {row.raised_at ?? "not reported"}
+                          signal: {row.signal_id ?? "not reported"} Â· raised: {row.raised_at ?? "not reported"}
                         </div>
                       </div>
                     ),
@@ -524,7 +517,7 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
                             {row.state === "resolved" ? "resolved" : "no decision offered"}
                           </span>
                         )}
-                        {(pending === `acknowledge:${row.escalation_id}` || pending === `resolve:${row.escalation_id}`) && <span className="ml-1 text-agent-ink-secondary">recording…</span>}
+                        {(pending === `acknowledge:${row.escalation_id}` || pending === `resolve:${row.escalation_id}`) && <span className="ml-1 text-agent-ink-secondary">recordingâ€¦</span>}
                         {rowError?.id === row.escalation_id && (
                           <div className="mt-1 text-agent-status-error">{rowError.message}</div>
                         )}
@@ -535,7 +528,7 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
                 empty={
                   <EmptyState
                     title="Nothing is waiting on a human"
-                    hint="The store was read and held no Sentinel escalation — a measurement, not a success claim."
+                    hint="The store was read and held no Sentinel escalation â€” a measurement, not a success claim."
                   />
                 }
               />
@@ -552,7 +545,7 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
   );
 }
 
-/* ══ Pass controls ═════════════════════════════════════════════════════ */
+/* â•â• Pass controls â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 function PassControls(props: { onNotice: (message: string) => void; onRan: () => void }) {
   const [running, setRunning] = useState(false);
@@ -592,7 +585,7 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
           onClick={() => void runPass()}
           ariaLabel={`${running ? "Running" : "Run Sentinel pass"}: POST /api/autonomy/sentinel/run with auto_heal=false - runs observe-only on a worker thread and is journaled at the same choke point the supervisor loop uses. The server refuses auto_heal=true with 422; there is no repair mode.`}
         >
-          <Activity className="size-3.5" /> {running ? "Running…" : "Run Sentinel pass (observe-only)"}
+          <Activity className="size-3.5" /> {running ? "Runningâ€¦" : "Run Sentinel pass (observe-only)"}
         </Btn>
       </SettingsRow>
       <div className="space-y-2 py-3">
@@ -619,7 +612,7 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
                 pass {report.state ?? "state not reported"}
               </Badge>
               <span className="text-agent-ink-secondary">
-                signals {report.signals ?? "not reported"} · escalations {report.escalations ?? "not reported"}
+                signals {report.signals ?? "not reported"} Â· escalations {report.escalations ?? "not reported"}
               </span>
               <span className="text-agent-ink-secondary">
                 finished {report.finished_at ?? "not reported"}
@@ -627,15 +620,13 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
               {report.id && <span className="font-mono text-agent-ink-secondary">{report.id}</span>}
             </div>
             {kindEntries.length > 0 && (
-              <p className="text-agent-ink-secondary">
-                by kind: {kindEntries.map(([kind, count]) => `${kind} ${count}`).join(", ")}
-              </p>
+              <p className="text-agent-ink-secondary">by kind: {formatByKind(report.by_kind)}</p>
             )}
             <p className="text-agent-ink-secondary">
               checked:{" "}
               {checkedEntries.length === 0
                 ? "the pass reported no checked sources"
-                : checkedEntries.map(([name, ok]) => `${name} ${ok ? "yes" : "no"}`).join(" · ")}
+                : formatCheckedYesNo(report.checked)}
             </p>
           </div>
         )}
@@ -644,7 +635,7 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
   );
 }
 
-/* ══ Pass history ══════════════════════════════════════════════════════ */
+/* â•â• Pass history â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 function HistoryPanel(_props: { refreshKey: number }) {
   const [reports, setReports] = useState<SentinelReports | null>(null);
@@ -695,17 +686,7 @@ function HistoryPanel(_props: { refreshKey: number }) {
                       <caption className="sr-only">
                         Pass history: one row per recorded pass, in the order the store returned them
                       </caption>
-                      <thead className="text-agent-ink-tertiary">
-                        <tr>
-                          <th scope="col" className="py-1 pr-3">Recorded</th>
-                          <th scope="col" className="py-1 pr-3">State</th>
-                          <th scope="col" className="py-1 pr-3">Finished</th>
-                          <th scope="col" className="py-1 pr-3">Signals</th>
-                          <th scope="col" className="py-1 pr-3">Escalations</th>
-                          <th scope="col" className="py-1 pr-3">By kind</th>
-                          <th scope="col" className="py-1 pr-3">Checked</th>
-                        </tr>
-                      </thead>
+                      <PassHistoryTableHead />
                       <tbody>
                         {reports.reports.map((entry) => (
                           <tr key={entry.id} className="border-t border-agent-line-subtle align-top">
@@ -722,18 +703,10 @@ function HistoryPanel(_props: { refreshKey: number }) {
                             <td className="py-1.5 pr-3 tabular-nums">{entry.signals ?? "not reported"}</td>
                             <td className="py-1.5 pr-3 tabular-nums">{entry.escalations ?? "not reported"}</td>
                             <td className="py-1.5 pr-3">
-                              {Object.keys(entry.by_kind).length === 0
-                                ? "none recorded"
-                                : Object.entries(entry.by_kind)
-                                    .map(([kind, count]) => `${kind} ${count}`)
-                                    .join(", ")}
+                              {Object.keys(entry.by_kind).length === 0 ? "none recorded" : formatByKind(entry.by_kind)}
                             </td>
                             <td className="py-1.5 pr-3">
-                              {Object.keys(entry.checked).length === 0
-                                ? "not reported"
-                                : Object.entries(entry.checked)
-                                    .map(([name, ok]) => `${name} ${ok ? "yes" : "no"}`)
-                                    .join(" · ")}
+                              {Object.keys(entry.checked).length === 0 ? "not reported" : formatCheckedYesNo(entry.checked)}
                             </td>
                           </tr>
                         ))}
@@ -750,7 +723,7 @@ function HistoryPanel(_props: { refreshKey: number }) {
   );
 }
 
-/* ══ Signals ══════════════════════════════════════════════════════════ */
+/* â•â• Signals â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 function SignalsPanel() {
   const [signals, setSignals] = useState<SentinelSignals | null>(null);
@@ -776,7 +749,7 @@ function SignalsPanel() {
     >
       <div className="space-y-2 py-3">
         <Btn variant="ghost" disabled={loading} onClick={() => void observe()}>
-          <Radar className="size-3.5" /> {loading ? "Reading…" : "Read signals"}
+          <Radar className="size-3.5" /> {loading ? "Readingâ€¦" : "Read signals"}
         </Btn>
         <StateBoundary
           loading={loading}
@@ -793,7 +766,7 @@ function SignalsPanel() {
               {signals.signals.length === 0 ? (
                 <EmptyState
                   title="No signals observed"
-                  hint="The ledger held no signal record on this read — that is a measurement, not a success claim."
+                  hint="The ledger held no signal record on this read â€” that is a measurement, not a success claim."
                 />
               ) : (
                 <ul className="space-y-1 text-xs">

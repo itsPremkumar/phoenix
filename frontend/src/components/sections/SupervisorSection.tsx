@@ -1,5 +1,4 @@
 "use client";
-import { useNoticeTimer } from "@/lib/use-notice";
 import { stampOr } from "@/lib/time";
 
 // SupervisorSection — the Sentinel autonomy plane as the gateway really reports it.
@@ -17,7 +16,7 @@ import { stampOr } from "@/lib/time";
 //   * Report and signal rows are read from each record's `body`; the flat
 //     wrapper carries no counts of its own.
 //   * Reading the signal list fixes nothing, and the page never says it did.
-import React, { useCallback, useEffect, useId, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   getSupervisorStatus,
   getSentinelReports,
@@ -42,6 +41,7 @@ import {
 import { errMsg } from "@/lib/http";
 import { RefreshCw, Play, ShieldAlert, Radar } from "lucide-react";
 import { SectionTabPanelById } from "./SectionTabPanel";
+import { PassHistoryTableHead, useSectionTabs } from "./sentinelFormat";
 
 type Tone = "green" | "amber" | "gray" | "blue" | "red" | "purple" | "cyan" | "indigo";
 
@@ -97,20 +97,13 @@ const TAB_IDS: SupervisorTab[] = ["loops", "sentinel", "history", "signals"];
 
 
 export function SupervisorSection() {
-  const [tab, setTab] = useState<SupervisorTab>("loops");
-  const [refreshKey, setRefreshKey] = useState(0);
-  const [notice, setNotice] = useState<string | null>(null);
   // One id base for the strip and its panels, so every tab controls the panel
   // it really renders and every panel is named by its tab.
-  const tabsBaseId = useId();
-
-  const { flash } = useNoticeTimer(setNotice, 8000);
-
-  /** Narrow a PageTabs selection back to the section's own tab union. */
-  const selectTab = (id: string) => {
-    const next = TAB_IDS.find((candidate) => candidate === id);
-    if (next) setTab(next);
-  };
+  const { tab, refreshKey, notice, flash, tabsBaseId, selectTab, bumpRefresh } = useSectionTabs(
+    TAB_IDS,
+    "loops",
+    8000,
+  );
 
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
@@ -119,7 +112,7 @@ export function SupervisorSection() {
           title="Supervisor"
           description="The Sentinel autonomy plane as the gateway measured it: sentinel state, signal and escalation counts, and the passes on disk."
           actions={
-            <Btn variant="ghost" onClick={() => setRefreshKey((k) => k + 1)}>
+            <Btn variant="ghost" onClick={bumpRefresh}>
               <RefreshCw className="size-3.5" /> Refresh
             </Btn>
           }
@@ -141,7 +134,7 @@ export function SupervisorSection() {
           <StatusPanel refreshKey={refreshKey} />
         </SectionTabPanelById>
         <SectionTabPanelById id="sentinel" active={tab === "sentinel"} baseId={tabsBaseId}>
-          <RunPanel onNotice={flash} onRan={() => setRefreshKey((k) => k + 1)} />
+          <RunPanel onNotice={flash} onRan={bumpRefresh} />
         </SectionTabPanelById>
         <SectionTabPanelById id="history" active={tab === "history"} baseId={tabsBaseId}>
           <HistoryPanel refreshKey={refreshKey} />
@@ -334,17 +327,7 @@ function HistoryPanel(_props: { refreshKey: number }) {
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left text-xs">
                   <caption className="sr-only">Sentinel pass history</caption>
-                  <thead className="text-agent-ink-tertiary">
-                    <tr>
-                      <th scope="col" className="py-1 pr-3">Recorded</th>
-                      <th scope="col" className="py-1 pr-3">State</th>
-                      <th scope="col" className="py-1 pr-3">Finished</th>
-                      <th scope="col" className="py-1 pr-3">Signals</th>
-                      <th scope="col" className="py-1 pr-3">Escalations</th>
-                      <th scope="col" className="py-1 pr-3">By kind</th>
-                      <th scope="col" className="py-1 pr-3">Checked</th>
-                    </tr>
-                  </thead>
+                  <PassHistoryTableHead />
                   <tbody>
                     {reports.reports.map((entry) => (
                       <React.Fragment key={entry.id ?? `${entry.recorded_at ?? ""}-${entry.state ?? ""}`}>
