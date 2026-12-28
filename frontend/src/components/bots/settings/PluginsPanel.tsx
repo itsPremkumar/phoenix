@@ -32,7 +32,7 @@ import {
   type PluginsSettings,
 } from "@/lib/bot-tools-settings";
 import {
-  clearSettingsActionState,
+  reloadIfSavedListsLost,
   FilteredSelectionList,
   matchesSearchQuery,
   normalizeSearchQuery,
@@ -70,7 +70,7 @@ export function PluginsPanel({
   const [draft, setDraft] = useState<string[] | null>(null);
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
-  const { phase, setPhase, actionError, setActionError, notice, setNotice, reload } =
+  const { phase, setPhase, actionError, setActionError, notice, setNotice, reload, clearAction } =
     useSettingsPanelResource<PluginsSettings>({
       name,
       load: fetchPluginsSettings,
@@ -113,7 +113,11 @@ export function PluginsPanel({
         setDraft(null);
         // A PUT answer that omitted the list we just wrote is not evidence the
         // list is gone: re-read rather than render "not reported" over a save.
-        const next = selected !== null && saved.value.enabled === null ? await fetchPluginsSettings(name) : saved;
+        const next = await reloadIfSavedListsLost({
+          saved,
+          pairs: [{ selected, savedValue: saved.value.enabled }],
+          reload: () => fetchPluginsSettings(name),
+        });
         setPhase({ kind: "ready", settings: next });
         setNotice("Saved. The Gateway's stored answer is shown above.");
       },
@@ -164,7 +168,7 @@ export function PluginsPanel({
         disabled={saving}
         ariaLabel={(plugin, checked) => `${checked ? "Disable" : "Enable"} plugin ${plugin}`}
         onToggle={(plugin, enabled) => {
-          clearSettingsActionState(setActionError, setNotice);
+          clearAction();
           setDraft(toggleSelection(selected, plugin, enabled));
         }}
         emptyMessage={

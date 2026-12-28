@@ -60,7 +60,11 @@ export function useSettingsPanelResource<T>({
     };
   }, [name, land]);
 
-  return { phase, setPhase, actionError, setActionError, notice, setNotice, reload };
+  const clearAction = useCallback(() => {
+    clearSettingsActionState(setActionError, setNotice);
+  }, []);
+
+  return { phase, setPhase, actionError, setActionError, notice, setNotice, reload, clearAction };
 }
 
 export function normalizeSearchQuery(value: string): string {
@@ -121,6 +125,19 @@ export async function runSaveAction({
 }): Promise<void> {
   if (!dirty) return;
   await runSettingsAction(action);
+}
+
+/**
+ * A save response that omitted a list we just wrote is not evidence the list is
+ * gone. Re-read when any written list came back as null.
+ */
+export async function reloadIfSavedListsLost<T>(opts: {
+  saved: T;
+  pairs: Array<{ selected: string[] | null; savedValue: string[] | null }>;
+  reload: () => Promise<T>;
+}): Promise<T> {
+  const lost = opts.pairs.some((pair) => pair.selected !== null && pair.savedValue === null);
+  return lost ? opts.reload() : opts.saved;
 }
 
 type BotSettingsDraftOptions<TSettings, TDraft, TPayload> = {

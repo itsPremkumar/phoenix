@@ -8,22 +8,17 @@
  * Gateway validates and stores them.
  */
 
-import { type BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
 import { getCapabilities, type CapabilitiesReport } from "@/lib/multimodal";
 import { speechOptions } from "@/lib/speech-settings";
 import { useAsyncRead } from "@/lib/use-async-read";
 
-import { useSectionEditor } from "./section-editor";
+import { useBotSettingSection } from "./section-editor";
 import { EditorSaveBar, SettingsCard, TextField, TriToggle } from "./section-ui";
 
 export function VoiceSettingsPanel({ name }: { name: string }) {
-  const { read, reload } = useAsyncRead<BotSettingEntry<"voice">>({
-    load: () => fetchBotSetting(name, "voice"),
-    deps: [name],
-  });
+  const { read, reload, editor } = useBotSettingSection(name, "voice");
   const capabilities = useAsyncRead<CapabilitiesReport>({ load: getCapabilities, deps: [] });
   const speech = speechOptions(capabilities.read.state === "ok" ? capabilities.read.value : null);
-  const editor = useSectionEditor(name, "voice", read);
 
   const runtimeStatus = (() => {
     switch (capabilities.read.state) {

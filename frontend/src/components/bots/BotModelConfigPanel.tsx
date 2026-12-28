@@ -55,12 +55,8 @@ import {
   isExpanded,
   toggleDisclosure,
 } from "./settings/settings-disclosure";
+import type { Phase } from "./settings/settings-panel-shared";
 import { SettingsPanelError, SettingsPanelLoading } from "./settings/settings-panel-shared";
-
-type Phase =
-  | { kind: "loading" }
-  | { kind: "error"; reason: string }
-  | { kind: "ready" };
 
 /** Local edit state: the draft plus everything the server last confirmed. */
 interface EditorState {

@@ -39,10 +39,10 @@ import {
 } from "@/lib/bot-tools-settings";
 import { installSkill as defaultInstallSkill } from "@/lib/skills";
 import {
-  clearSettingsActionState,
   matchesSearchQuery,
   NameList,
   normalizeSearchQuery,
+  reloadIfSavedListsLost,
   runSaveAction,
   SelectionSaveBar,
   SettingsActionMessages,
@@ -83,7 +83,7 @@ export function ToolsSkillsPanel({
   const [hubSearch, setHubSearch] = useState("");
   const [installing, setInstalling] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const { phase, setPhase, actionError, setActionError, notice, setNotice, reload } =
+  const { phase, setPhase, actionError, setActionError, notice, setNotice, reload, clearAction } =
     useSettingsPanelResource<ToolsSettings>({
       name,
       load: fetchToolsSettings,
@@ -130,7 +130,7 @@ export function ToolsSkillsPanel({
   const edit = (update: () => void) => {
     // Editing starts a new intent: the last action's message no longer
     // describes this draft.
-    clearSettingsActionState(setActionError, setNotice);
+    clearAction();
     update();
   };
 
@@ -151,10 +151,14 @@ export function ToolsSkillsPanel({
         setDraftSkills(null);
         // A PUT answer that omitted a list we just wrote is not evidence the
         // list is gone: re-read rather than render "not reported" over a save.
-        const lostLists =
-          (selectedToolsets !== null && saved.value.enabled_toolsets === null) ||
-          (selectedSkills !== null && saved.value.enabled_tools === null);
-        const next = lostLists ? await fetchToolsSettings(name) : saved;
+        const next = await reloadIfSavedListsLost({
+          saved,
+          pairs: [
+            { selected: selectedToolsets, savedValue: saved.value.enabled_toolsets },
+            { selected: selectedSkills, savedValue: saved.value.enabled_tools },
+          ],
+          reload: () => fetchToolsSettings(name),
+        });
         setPhase({ kind: "ready", settings: next });
         setNotice("Saved. The Gateway's stored answer is shown above.");
       },
@@ -164,8 +168,7 @@ export function ToolsSkillsPanel({
   const runInstall = async (skill: string) => {
     if (!install.available || typeof installer !== "function" || installing !== null) return;
     setInstalling(skill);
-    setActionError(null);
-    setNotice(null);
+    clearAction();
     try {
       // The message is the server's own answer; nothing here claims success.
       setNotice(await installer(skill));

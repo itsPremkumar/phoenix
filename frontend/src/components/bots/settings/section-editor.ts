@@ -22,11 +22,13 @@
 import { useCallback, useMemo, useState } from "react";
 
 import { errMsg } from "@/lib/http";
+import { useAsyncRead } from "@/lib/use-async-read";
 import type { AsyncRead } from "@/lib/use-async-read";
 import {
   type BotSettingEntry,
   type BotSettingSection,
   type SectionValueMap,
+  fetchBotSetting,
   saveBotSetting,
 } from "@/lib/bot-settings";
 
@@ -164,4 +166,14 @@ export function useSectionEditor<S extends BotSettingSection>(
     saved,
     save,
   };
+}
+
+/** Convenience wrapper: load one bot settings section and wire it to the editor. */
+export function useBotSettingSection<S extends BotSettingSection>(name: string, section: S) {
+  const { read, reload } = useAsyncRead<BotSettingEntry<S>>({
+    load: () => fetchBotSetting(name, section),
+    deps: [name],
+  });
+  const editor = useSectionEditor(name, section, read);
+  return { read, reload, editor };
 }

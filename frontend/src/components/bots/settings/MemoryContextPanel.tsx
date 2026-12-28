@@ -14,18 +14,12 @@ import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 
 import { Btn, Field, inputCls } from "@/components/ui";
-import { type BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
-import { useAsyncRead } from "@/lib/use-async-read";
 
-import { useSectionEditor } from "./section-editor";
+import { useBotSettingSection } from "./section-editor";
 import { EditorSaveBar, SettingsCard, TextField, TriToggle } from "./section-ui";
 
 export function MemoryContextPanel({ name }: { name: string }) {
-  const { read, reload } = useAsyncRead<BotSettingEntry<"memory">>({
-    load: () => fetchBotSetting(name, "memory"),
-    deps: [name],
-  });
-  const editor = useSectionEditor(name, "memory", read);
+  const { read, reload, editor } = useBotSettingSection(name, "memory");
   const [newFile, setNewFile] = useState("");
 
   const files = editor.draft.context_files ?? [];

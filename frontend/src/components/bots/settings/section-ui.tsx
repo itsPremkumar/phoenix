@@ -59,44 +59,43 @@ export function SettingsCard<T>(props: {
   );
 }
 
-export function TextField(props: {
+type TextSettingFieldProps = {
   label: string;
   hint?: string;
   value: string | undefined;
   placeholder?: string;
-  /** Shown when the value is absent; defaults to the honest "not reported". */
-  emptyPlaceholder?: string;
   onChange: (value: string) => void;
-}) {
+};
+
+function textPlaceholder(
+  value: string | undefined,
+  placeholder: string | undefined,
+  emptyPlaceholder = "not reported",
+): string | undefined {
+  return value === undefined ? emptyPlaceholder : placeholder;
+}
+
+export function TextField(props: TextSettingFieldProps & { emptyPlaceholder?: string }) {
   return (
     <Field label={props.label} hint={props.hint}>
       <input
         className={inputCls}
         value={props.value ?? ""}
-        placeholder={
-          props.value === undefined ? (props.emptyPlaceholder ?? "not reported") : props.placeholder
-        }
+        placeholder={textPlaceholder(props.value, props.placeholder, props.emptyPlaceholder)}
         onChange={(event) => props.onChange(event.target.value)}
       />
     </Field>
   );
 }
 
-export function TextAreaField(props: {
-  label: string;
-  hint?: string;
-  value: string | undefined;
-  placeholder?: string;
-  rows?: number;
-  onChange: (value: string) => void;
-}) {
+export function TextAreaField(props: TextSettingFieldProps & { rows?: number }) {
   return (
     <Field label={props.label} hint={props.hint}>
       <textarea
         className={`${inputCls} min-h-24 resize-y`}
         rows={props.rows ?? 5}
         value={props.value ?? ""}
-        placeholder={props.value === undefined ? "not reported" : props.placeholder}
+        placeholder={textPlaceholder(props.value, props.placeholder)}
         onChange={(event) => props.onChange(event.target.value)}
       />
     </Field>
