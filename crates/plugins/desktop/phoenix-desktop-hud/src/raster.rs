@@ -792,7 +792,7 @@ mod tests {
 
     #[test]
     fn a_rect_partially_off_each_edge_is_clipped_not_dropped() -> TestResult {
-        for (rect, expected) in super::super::edge_clip_cases() {
+        for (rect, expected) in crate::raster::edge_clip_cases() {
             let raster = rasterize(
                 &[DrawCommand::FillRect { rect, color: WHITE }],
                 WIDTH,
@@ -1153,63 +1153,23 @@ mod tests {
         )?;
         assert_eq!(painted(&raster)?, 0);
         // Extreme points, radii and text origins neither panic nor wrap.
-        let raster = rasterize(
-            &[
-                DrawCommand::Line {
-                    from: Point {
-                        x: -1.0e300,
-                        y: -1.0e300,
-                    },
-                    to: Point {
-                        x: 1.0e300,
-                        y: 1.0e300,
-                    },
-                    color: WHITE,
-                    width_px: 2,
+        let mut commands = crate::paint::extreme_coordinate_commands(WHITE);
+        commands.insert(
+            1,
+            DrawCommand::Line {
+                from: Point {
+                    x: f64::MAX,
+                    y: 0.0,
                 },
-                DrawCommand::Line {
-                    from: Point {
-                        x: f64::MAX,
-                        y: 0.0,
-                    },
-                    to: Point {
-                        x: f64::MAX,
-                        y: 10.0,
-                    },
-                    color: WHITE,
-                    width_px: u32::MAX,
+                to: Point {
+                    x: f64::MAX,
+                    y: 10.0,
                 },
-                DrawCommand::Line {
-                    from: Point {
-                        x: f64::NAN,
-                        y: f64::NAN,
-                    },
-                    to: Point { x: 3.0, y: 2.0 },
-                    color: WHITE,
-                    width_px: 1,
-                },
-                DrawCommand::CircleOutline {
-                    center: Point {
-                        x: f64::MAX,
-                        y: f64::MAX,
-                    },
-                    radius_px: f64::MAX,
-                    color: WHITE,
-                    width_px: 2,
-                },
-                DrawCommand::TextRun {
-                    origin: Point {
-                        x: -1.0e300,
-                        y: 1.0e300,
-                    },
-                    text: "huge".into(),
-                    color: WHITE,
-                    size_px: u32::MAX,
-                },
-            ],
-            4,
-            3,
-        )?;
+                color: WHITE,
+                width_px: u32::MAX,
+            },
+        );
+        let raster = rasterize(&commands, 4, 3)?;
         // Every painted pixel is inside by construction; the point is that the
         // call returned and the buffer stayed addressable.
         for y in 0..3 {

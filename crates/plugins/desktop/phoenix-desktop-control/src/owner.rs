@@ -466,6 +466,21 @@ impl ControlHandle {
         lock(&self.records).clone()
     }
 
+    /// Send one command that answers through a oneshot channel.
+    async fn request<T>(
+        &self,
+        build: impl FnOnce(oneshot::Sender<Result<T, ControlError>>) -> Command,
+    ) -> Result<T, ControlError> {
+        let (reply, receiver) = oneshot::channel();
+        self.commands
+            .send(build(reply))
+            .await
+            .map_err(|_| ControlError::InvalidRequest("the owner task is gone".into()))?;
+        receiver
+            .await
+            .map_err(|_| ControlError::InvalidRequest("the owner task ended".into()))?
+    }
+
     /// Capture a fresh observation through the owner.
     ///
     /// The returned observation is the one an [`Envelope`] must reference to
@@ -478,14 +493,7 @@ impl ControlHandle {
     /// around the capture, or [`ControlError::InvalidRequest`] when the owner
     /// task is gone.
     pub async fn capture(&self) -> Result<Observation, ControlError> {
-        let (reply, receiver) = oneshot::channel();
-        self.commands
-            .send(Command::Capture { reply })
-            .await
-            .map_err(|_| ControlError::InvalidRequest("the owner task is gone".into()))?;
-        receiver
-            .await
-            .map_err(|_| ControlError::InvalidRequest("the owner task ended".into()))?
+        self.request(|reply| Command::Capture { reply }).await
     }
 
     /// Queue `action` for execution against `envelope`.
@@ -583,14 +591,7 @@ impl ControlHandle {
     /// session without a healthy listener cannot be resumed and must be
     /// restarted.
     pub async fn resume(&self) -> Result<(), ControlError> {
-        let (reply, receiver) = oneshot::channel();
-        self.commands
-            .send(Command::Resume { reply })
-            .await
-            .map_err(|_| ControlError::InvalidRequest("the owner task is gone".into()))?;
-        receiver
-            .await
-            .map_err(|_| ControlError::InvalidRequest("the owner task ended".into()))?
+        self.request(|reply| Command::Resume { reply }).await
     }
 
     /// Draw one annotation batch on the HUD and record it.
@@ -607,14 +608,8 @@ impl ControlHandle {
     /// owner task is gone, and [`ControlError::Overlay`] when the HUD cannot
     /// present the annotations.
     pub async fn annotate(&self, shapes: Vec<OverlayShape>) -> Result<(), ControlError> {
-        let (reply, receiver) = oneshot::channel();
-        self.commands
-            .send(Command::Annotate { shapes, reply })
+        self.request(|reply| Command::Annotate { shapes, reply })
             .await
-            .map_err(|_| ControlError::InvalidRequest("the owner task is gone".into()))?;
-        receiver
-            .await
-            .map_err(|_| ControlError::InvalidRequest("the owner task ended".into()))?
     }
 
     /// Store the element identities a new `computer_observe` sentinel was
@@ -1261,7 +1256,7 @@ impl Session {
     /// has no direct `Reviewing -> Paused` edge, so the withdrawal passes
     /// through `Active`, which is only observable inside the owner loop.
     async fn withdraw_review_for_pause(&mut self) {
-        self.cancel_pending_for_pause().await;
+        self.cancel_pending().await;
         if !self.review_to_paused().await {
             return;
         }
@@ -1299,7 +1294,7 @@ impl Session {
     }
 
     /// Record the parked review as withdrawn and clear it.
-    async fn cancel_pending_for_pause(&mut self) {
+    async fn cancel_pending(&mut self) {
         if let Some(pending) = self.pending.take() {
             self.records
                 .approval_decided(pending.review_id, APPROVAL_CANCELLED, SYSTEM_PRINCIPAL)
@@ -1380,18 +1375,7 @@ impl Session {
     /// termination.
     async fn shutdown(&mut self) {
         self.release_held();
-        if let Some(pending) = self.pending.take() {
-            self.records
-                .approval_decided(pending.review_id, APPROVAL_CANCELLED, SYSTEM_PRINCIPAL)
-                .await;
-            self.record_action(
-                pending.baseline.id,
-                &pending.action,
-                ACTION_OUTCOME_CANCELLED,
-                pending.started,
-            )
-            .await;
-        }
+        self.cancel_pending().await;
         if self.shared.status().state != SessionState::Terminated {
             if let Err(error) = self.shared.transition(SessionState::Terminated) {
                 tracing::error!(%error, "failed to terminate the session");
@@ -1753,10 +1737,31 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::{
-        command_baseline, lock, ElementBinding, Owner, StopSignal, COMMAND_QUEUE_CAPACITY,
+        command_baseline, lock, ControlHandle, ElementBinding, Owner, StopSignal,
+        COMMAND_QUEUE_CAPACITY,
     };
     use crate::support::{self, point, settle, ScriptedAccessibility};
     use crate::{MAX_ANNOTATION_SHAPES, MAX_ANNOTATION_TEXT_CHARS};
+
+    macro_rules! forward_driver_common {
+        () => {
+            fn active_window(&self) -> Result<Option<WindowInfo>, DesktopError> {
+                self.inner.active_window()
+            }
+
+            fn pointer(&self) -> Result<Option<PointerState>, DesktopError> {
+                self.inner.pointer()
+            }
+
+            fn input_events(&self) -> mpsc::Receiver<InputSignal> {
+                self.inner.input_events()
+            }
+
+            fn capabilities(&self) -> Capabilities {
+                self.inner.capabilities()
+            }
+        };
+    }
 
     /// Driver wrapper that fails one scripted primitive once and records
     /// release attempts.
@@ -1789,14 +1794,6 @@ mod tests {
             self.inner.capture(request)
         }
 
-        fn active_window(&self) -> Result<Option<WindowInfo>, DesktopError> {
-            self.inner.active_window()
-        }
-
-        fn pointer(&self) -> Result<Option<PointerState>, DesktopError> {
-            self.inner.pointer()
-        }
-
         fn perform(&self, primitive: Primitive) -> Result<(), DesktopError> {
             let is_release = matches!(
                 primitive,
@@ -1816,13 +1813,7 @@ mod tests {
             self.inner.perform(primitive)
         }
 
-        fn input_events(&self) -> mpsc::Receiver<InputSignal> {
-            self.inner.input_events()
-        }
-
-        fn capabilities(&self) -> Capabilities {
-            self.inner.capabilities()
-        }
+        forward_driver_common!();
     }
 
     /// Driver wrapper whose reported monitors can change between captures.
@@ -1855,31 +1846,26 @@ mod tests {
             Ok(observation)
         }
 
-        fn active_window(&self) -> Result<Option<WindowInfo>, DesktopError> {
-            self.inner.active_window()
-        }
-
-        fn pointer(&self) -> Result<Option<PointerState>, DesktopError> {
-            self.inner.pointer()
-        }
-
         fn perform(&self, primitive: Primitive) -> Result<(), DesktopError> {
             self.inner.perform(primitive)
         }
 
-        fn input_events(&self) -> mpsc::Receiver<InputSignal> {
-            self.inner.input_events()
-        }
-
-        fn capabilities(&self) -> Capabilities {
-            self.inner.capabilities()
-        }
+        forward_driver_common!();
     }
 
     fn envelope(observation_id: u64) -> Envelope {
         Envelope {
             observation_id: ObservationId(observation_id),
             revision: 0,
+        }
+    }
+
+    fn rect(x: i32, y: i32, width: u32, height: u32) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
         }
     }
 
@@ -1891,12 +1877,102 @@ mod tests {
         }
     }
 
+    fn focused_window(title: &str, bounds: Rect) -> WindowInfo {
+        WindowInfo {
+            focused: true,
+            ..window(title, bounds)
+        }
+    }
+
+    fn left_click(target: Target) -> Action {
+        Action::Click {
+            target,
+            button: MouseButton::Left,
+            count: 1,
+        }
+    }
+
+    fn hud_mentions(hud: &FakeHud, needle: &str) -> bool {
+        hud.presented()
+            .iter()
+            .any(|scene| scene.context.status_text.contains(needle))
+    }
+
+    fn spawn_session(
+        policy: SafetyPolicy,
+    ) -> (
+        Arc<FakeDriver>,
+        Arc<FakeHud>,
+        ControlHandle,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let driver = Arc::new(FakeDriver::new());
+        let hud = Arc::new(FakeHud::new());
+        let (handle, task) = support::spawn(driver.clone(), hud.clone(), policy);
+        (driver, hud, handle, task)
+    }
+
+    fn spawn_with_accessibility(
+        active_window: Option<WindowInfo>,
+        windows: Vec<WindowInfo>,
+        allowed_windows: &[&str],
+    ) -> (Arc<FakeDriver>, Arc<FakeHud>, ControlHandle) {
+        let driver = Arc::new(FakeDriver::new());
+        if let Some(active) = active_window {
+            driver.set_active_window(Some(active));
+        }
+        let accessibility = Arc::new(ScriptedAccessibility::new(windows));
+        let policy = SafetyPolicy {
+            allowed_windows: allowed_windows.iter().map(|name| (*name).into()).collect(),
+            ..SafetyPolicy::default()
+        };
+        let hud = Arc::new(FakeHud::new());
+        let (handle, _task) = Owner::new(driver.clone(), hud.clone(), policy)
+            .with_accessibility(accessibility)
+            .spawn();
+        (driver, hud, handle)
+    }
+
+    async fn capture_and_submit(
+        handle: &ControlHandle,
+        action: Action,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let observation = handle.capture().await?;
+        handle.submit(envelope(observation.id.0), action)?;
+        settle().await;
+        Ok(())
+    }
+
+    async fn enqueue_wait_then_move(
+        handle: &ControlHandle,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let observation = handle.capture().await?;
+        // Both are enqueued before the owner runs: no await in between.
+        handle.submit(envelope(observation.id.0), Action::Wait { ms: 60_000 })?;
+        handle.submit(
+            envelope(observation.id.0),
+            Action::Move {
+                to: point(0.25, 0.25),
+            },
+        )?;
+        settle().await;
+        Ok(())
+    }
+
+    fn spawn_terminal_and_editor(
+        allowed_windows: &[&str],
+    ) -> (Arc<FakeDriver>, Arc<FakeHud>, ControlHandle) {
+        spawn_with_accessibility(
+            Some(focused_window("Terminal", rect(1200, 0, 700, 600))),
+            vec![window("Editor", rect(0, 0, 800, 600))],
+            allowed_windows,
+        )
+    }
+
     #[tokio::test]
     async fn a_stale_envelope_is_refused_without_touching_the_driver(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
-        let (handle, _task) = support::spawn(driver.clone(), hud, SafetyPolicy::default());
+        let (driver, _hud, handle, _task) = spawn_session(SafetyPolicy::default());
         let first = handle.capture().await?;
         let _second = handle.capture().await?;
         let result = handle.submit(
@@ -1913,19 +1989,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_fresh_envelope_executes_the_action_once() -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
-        let (handle, _task) = support::spawn(driver.clone(), hud, SafetyPolicy::default());
-        let observation = handle.capture().await?;
-        handle.submit(
-            envelope(observation.id.0),
-            Action::Click {
-                target: point(0.5, 0.5),
-                button: MouseButton::Left,
-                count: 1,
-            },
-        )?;
-        settle().await;
+        let (driver, _hud, handle, _task) = spawn_session(SafetyPolicy::default());
+        capture_and_submit(&handle, left_click(point(0.5, 0.5))).await?;
         assert_eq!(
             driver.performed(),
             vec![
@@ -1957,26 +2022,15 @@ mod tests {
         let hud = Arc::new(FakeHud::new());
         let (handle, _task) = support::spawn(driver, hud, SafetyPolicy::default());
 
-        let observation = handle.capture().await?;
-        handle.submit(
-            envelope(observation.id.0),
+        capture_and_submit(
+            &handle,
             Action::Key {
                 chord: "ctrl".into(),
                 down: true,
             },
-        )?;
-        settle().await;
-
-        let observation = handle.capture().await?;
-        handle.submit(
-            envelope(observation.id.0),
-            Action::Click {
-                target: point(0.5, 0.5),
-                button: MouseButton::Left,
-                count: 1,
-            },
-        )?;
-        settle().await;
+        )
+        .await?;
+        capture_and_submit(&handle, left_click(point(0.5, 0.5))).await?;
         assert_eq!(
             inner.held_inputs(),
             vec![
@@ -2015,19 +2069,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn stop_interrupts_an_in_flight_wait_before_the_next_action(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
-        let (handle, task) = support::spawn(driver.clone(), hud.clone(), SafetyPolicy::default());
-        let observation = handle.capture().await?;
-        // Both are enqueued before the owner runs: no await in between.
-        handle.submit(envelope(observation.id.0), Action::Wait { ms: 60_000 })?;
-        handle.submit(
-            envelope(observation.id.0),
-            Action::Move {
-                to: point(0.25, 0.25),
-            },
-        )?;
-        settle().await;
+        let (driver, hud, handle, task) = spawn_session(SafetyPolicy::default());
+        enqueue_wait_then_move(&handle).await?;
         // The wait parked on the paused clock, so the move is still queued;
         // the capture pair proves the wait started.
         assert_eq!(hud.capture_steps().len(), 4);
@@ -2054,15 +2097,14 @@ mod tests {
         let hud = Arc::new(FakeHud::new());
         let (handle, _task) = support::spawn(driver.clone(), hud, SafetyPolicy::default());
 
-        let observation = handle.capture().await?;
-        handle.submit(
-            envelope(observation.id.0),
+        capture_and_submit(
+            &handle,
             Action::Key {
                 chord: "ctrl".into(),
                 down: true,
             },
-        )?;
-        settle().await;
+        )
+        .await?;
 
         handle.stop().await?;
         assert_eq!(
@@ -2082,50 +2124,38 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_rate_limit_refuses_actions_over_the_budget(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
         let policy = SafetyPolicy {
             max_actions_per_second: 2,
             ..SafetyPolicy::default()
         };
-        let (handle, _task) = support::spawn(driver.clone(), hud.clone(), policy);
+        let (driver, hud, handle, _task) = spawn_session(policy);
 
         // Two actions fit in the full bucket.
         for text in ["first", "second"] {
-            let observation = handle.capture().await?;
-            handle.submit(
-                envelope(observation.id.0),
-                Action::Type { text: text.into() },
-            )?;
-            settle().await;
+            capture_and_submit(&handle, Action::Type { text: text.into() }).await?;
         }
         assert_eq!(driver.performed().len(), 2);
 
         // A third, different action within the same second is refused.
-        let observation = handle.capture().await?;
-        handle.submit(
-            envelope(observation.id.0),
+        capture_and_submit(
+            &handle,
             Action::Type {
                 text: "third".into(),
             },
-        )?;
-        settle().await;
+        )
+        .await?;
         assert_eq!(driver.performed().len(), 2);
-        assert!(hud
-            .presented()
-            .iter()
-            .any(|scene| scene.context.status_text.contains("rate")));
+        assert!(hud_mentions(&hud, "rate"));
 
         // Half a second at two actions per second earns one token.
         tokio::time::advance(Duration::from_millis(500)).await;
-        let observation = handle.capture().await?;
-        handle.submit(
-            envelope(observation.id.0),
+        capture_and_submit(
+            &handle,
             Action::Type {
                 text: "fourth".into(),
             },
-        )?;
-        settle().await;
+        )
+        .await?;
         assert_eq!(driver.performed().len(), 3);
         Ok(())
     }
@@ -2141,12 +2171,7 @@ mod tests {
 
         driver.set_monitors(vec![MonitorInfo {
             id: "hdmi".into(),
-            bounds: Rect {
-                x: 0,
-                y: 0,
-                width: 1920,
-                height: 1080,
-            },
+            bounds: rect(0, 0, 1920, 1080),
             scale: 1.0,
         }]);
         handle.submit(
@@ -2157,31 +2182,17 @@ mod tests {
         )?;
         settle().await;
         assert_eq!(inner.performed(), Vec::new());
-        assert!(hud
-            .presented()
-            .iter()
-            .any(|scene| scene.context.status_text.contains("changed")));
+        assert!(hud_mentions(&hud, "changed"));
         Ok(())
     }
 
     #[tokio::test]
     async fn a_changed_active_window_refuses_the_envelope() -> Result<(), Box<dyn std::error::Error>>
     {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
-        let (handle, _task) = support::spawn(driver.clone(), hud.clone(), SafetyPolicy::default());
+        let (driver, hud, handle, _task) = spawn_session(SafetyPolicy::default());
         let observation = handle.capture().await?;
 
-        driver.set_active_window(Some(WindowInfo {
-            title: "Terminal".into(),
-            bounds: Rect {
-                x: 0,
-                y: 0,
-                width: 800,
-                height: 600,
-            },
-            focused: true,
-        }));
+        driver.set_active_window(Some(focused_window("Terminal", rect(0, 0, 800, 600))));
         handle.submit(
             envelope(observation.id.0),
             Action::Move {
@@ -2190,145 +2201,58 @@ mod tests {
         )?;
         settle().await;
         assert_eq!(driver.performed(), Vec::new());
-        assert!(hud
-            .presented()
-            .iter()
-            .any(|scene| scene.context.status_text.contains("changed")));
+        assert!(hud_mentions(&hud, "changed"));
         Ok(())
     }
 
     #[tokio::test]
     async fn allowed_windows_govern_the_element_target_over_the_focused_window(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        driver.set_active_window(Some(WindowInfo {
-            focused: true,
-            ..window(
-                "Terminal",
-                Rect {
-                    x: 1200,
-                    y: 0,
-                    width: 700,
-                    height: 600,
-                },
-            )
-        }));
-        let accessibility = Arc::new(ScriptedAccessibility::new(vec![window(
-            "Editor",
-            Rect {
-                x: 0,
-                y: 0,
-                width: 800,
-                height: 600,
-            },
-        )]));
-        let policy = SafetyPolicy {
-            allowed_windows: vec!["Editor".into()],
-            ..SafetyPolicy::default()
-        };
-        let hud = Arc::new(FakeHud::new());
-        let (handle, _task) = Owner::new(driver.clone(), hud.clone(), policy)
-            .with_accessibility(accessibility)
-            .spawn();
+        let (driver, hud, handle) = spawn_terminal_and_editor(&["Editor"]);
 
-        let observation = handle.capture().await?;
-        handle.submit(
-            envelope(observation.id.0),
-            Action::Click {
-                target: Target::Element(0),
-                button: MouseButton::Left,
-                count: 1,
-            },
-        )?;
-        settle().await;
+        capture_and_submit(&handle, left_click(Target::Element(0))).await?;
         assert!(
             !driver.performed().is_empty(),
             "the element action reaches Editor, which the allowlist names"
         );
 
         let before = driver.performed().len();
-        let observation = handle.capture().await?;
-        handle.submit(
-            envelope(observation.id.0),
+        capture_and_submit(
+            &handle,
             Action::Move {
                 to: point(0.5, 0.5),
             },
-        )?;
-        settle().await;
+        )
+        .await?;
         assert_eq!(
             driver.performed().len(),
             before,
             "the point action is governed by the focused Terminal, which is denied"
         );
-        assert!(hud
-            .presented()
-            .iter()
-            .any(|scene| scene.context.status_text.contains("allowed window list")));
+        assert!(hud_mentions(&hud, "allowed window list"));
         Ok(())
     }
 
     #[tokio::test]
     async fn allowed_windows_govern_the_focused_window_for_point_actions(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        driver.set_active_window(Some(WindowInfo {
-            focused: true,
-            ..window(
-                "Terminal",
-                Rect {
-                    x: 1200,
-                    y: 0,
-                    width: 700,
-                    height: 600,
-                },
-            )
-        }));
-        let accessibility = Arc::new(ScriptedAccessibility::new(vec![window(
-            "Editor",
-            Rect {
-                x: 0,
-                y: 0,
-                width: 800,
-                height: 600,
-            },
-        )]));
-        let policy = SafetyPolicy {
-            allowed_windows: vec!["Terminal".into()],
-            ..SafetyPolicy::default()
-        };
-        let hud = Arc::new(FakeHud::new());
-        let (handle, _task) = Owner::new(driver.clone(), hud.clone(), policy)
-            .with_accessibility(accessibility)
-            .spawn();
+        let (driver, hud, handle) = spawn_terminal_and_editor(&["Terminal"]);
 
-        let observation = handle.capture().await?;
-        handle.submit(
-            envelope(observation.id.0),
-            Action::Click {
-                target: Target::Element(0),
-                button: MouseButton::Left,
-                count: 1,
-            },
-        )?;
-        settle().await;
+        capture_and_submit(&handle, left_click(Target::Element(0))).await?;
         assert_eq!(
             driver.performed(),
             Vec::new(),
             "the element action reaches Editor, which the allowlist does not name"
         );
-        assert!(hud
-            .presented()
-            .iter()
-            .any(|scene| scene.context.status_text.contains("Editor")));
+        assert!(hud_mentions(&hud, "Editor"));
 
-        let observation = handle.capture().await?;
-        handle.submit(
-            envelope(observation.id.0),
+        capture_and_submit(
+            &handle,
             Action::Move {
                 to: point(0.5, 0.5),
             },
-        )?;
-        settle().await;
+        )
+        .await?;
         assert_eq!(
             driver.performed(),
             vec![Primitive::PointerMove { x: 960, y: 540 }],
@@ -2340,44 +2264,19 @@ mod tests {
     #[tokio::test]
     async fn a_bound_element_is_gated_by_its_binding_window(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let accessibility = Arc::new(ScriptedAccessibility::new(vec![window(
-            "Terminal",
-            Rect {
-                x: 0,
-                y: 0,
-                width: 800,
-                height: 600,
-            },
-        )]));
-        let policy = SafetyPolicy {
-            allowed_windows: vec!["Editor".into()],
-            ..SafetyPolicy::default()
-        };
-        let hud = Arc::new(FakeHud::new());
-        let (handle, _task) = Owner::new(driver.clone(), hud.clone(), policy)
-            .with_accessibility(accessibility)
-            .spawn();
+        let (driver, hud, handle) = spawn_with_accessibility(
+            None,
+            vec![window("Terminal", rect(0, 0, 800, 600))],
+            &["Editor"],
+        );
 
         let observation = handle.capture().await?;
         handle.submit_bound(
             envelope(observation.id.0),
-            Action::Click {
-                target: Target::Element(0),
-                button: MouseButton::Left,
-                count: 1,
-            },
+            left_click(Target::Element(0)),
             ElementBinding::new(
                 0,
-                window(
-                    "Editor",
-                    Rect {
-                        x: 100,
-                        y: 100,
-                        width: 400,
-                        height: 300,
-                    },
-                ),
+                window("Editor", rect(100, 100, 400, 300)),
                 "window".into(),
                 "Editor".into(),
             ),
@@ -2388,14 +2287,9 @@ mod tests {
             Vec::new(),
             "the bound identity is gone from the fresh tree"
         );
-        let scenes = hud.presented();
-        assert!(scenes
-            .iter()
-            .any(|scene| scene.context.status_text.contains("replaced")));
+        assert!(hud_mentions(&hud, "replaced"));
         assert!(
-            !scenes
-                .iter()
-                .any(|scene| scene.context.status_text.contains("allowed window list")),
+            !hud_mentions(&hud, "allowed window list"),
             "the gate follows the binding window, not the resolved or focused one"
         );
         Ok(())
@@ -2404,74 +2298,39 @@ mod tests {
     #[tokio::test]
     async fn a_paste_named_window_does_not_classify_a_click_as_paste(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        driver.set_active_window(Some(WindowInfo {
-            focused: true,
-            ..window(
-                "Paste",
-                Rect {
-                    x: 0,
-                    y: 0,
-                    width: 800,
-                    height: 600,
-                },
-            )
-        }));
-        let hud = Arc::new(FakeHud::new());
         let policy = SafetyPolicy {
             allow_paste: false,
             ..SafetyPolicy::default()
         };
-        let (handle, _task) = support::spawn(driver.clone(), hud.clone(), policy);
+        let (driver, hud, handle, _task) = spawn_session(policy);
+        driver.set_active_window(Some(focused_window("Paste", rect(0, 0, 800, 600))));
 
-        let observation = handle.capture().await?;
-        handle.submit(
-            envelope(observation.id.0),
-            Action::Click {
-                target: point(0.5, 0.5),
-                button: MouseButton::Left,
-                count: 1,
-            },
-        )?;
-        settle().await;
+        capture_and_submit(&handle, left_click(point(0.5, 0.5))).await?;
         assert_eq!(
             driver.performed().len(),
             3,
             "a click on a window titled `Paste` is not itself a paste"
         );
 
-        let observation = handle.capture().await?;
-        handle.submit(
-            envelope(observation.id.0),
+        capture_and_submit(
+            &handle,
             Action::Type {
                 text: "paste".into(),
             },
-        )?;
-        settle().await;
+        )
+        .await?;
         assert_eq!(
             driver.performed().len(),
             3,
             "an action that really is a paste stays denied"
         );
-        assert!(hud
-            .presented()
-            .iter()
-            .any(|scene| scene.context.status_text.contains("paste")));
+        assert!(hud_mentions(&hud, "paste"));
         Ok(())
     }
 
     #[test]
     fn a_binding_refuses_a_same_title_window_at_another_position() {
-        let bound = WindowInfo {
-            title: "Editor".into(),
-            bounds: Rect {
-                x: 0,
-                y: 0,
-                width: 800,
-                height: 600,
-            },
-            focused: true,
-        };
+        let bound = focused_window("Editor", rect(0, 0, 800, 600));
         let element = ObservedElement {
             index: 0,
             role: "window".into(),
@@ -2514,12 +2373,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_wait_ends_early_on_takeover() -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
-        let (handle, _task) = support::spawn(driver, hud.clone(), SafetyPolicy::default());
-        let observation = handle.capture().await?;
-        handle.submit(envelope(observation.id.0), Action::Wait { ms: 60_000 })?;
-        settle().await;
+        let (_driver, hud, handle, _task) = spawn_session(SafetyPolicy::default());
+        capture_and_submit(&handle, Action::Wait { ms: 60_000 }).await?;
         // The capture pair proves the wait started on the paused clock.
         assert_eq!(hud.capture_steps().len(), 4);
 
@@ -2532,18 +2387,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_queued_action_does_not_run_after_takeover() -> Result<(), Box<dyn std::error::Error>>
     {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
-        let (handle, _task) = support::spawn(driver.clone(), hud, SafetyPolicy::default());
-        let observation = handle.capture().await?;
-        handle.submit(envelope(observation.id.0), Action::Wait { ms: 60_000 })?;
-        handle.submit(
-            envelope(observation.id.0),
-            Action::Move {
-                to: point(0.25, 0.25),
-            },
-        )?;
-        settle().await;
+        let (driver, _hud, handle, _task) = spawn_session(SafetyPolicy::default());
+        enqueue_wait_then_move(&handle).await?;
 
         handle.pause();
         settle().await;
@@ -2708,18 +2553,9 @@ mod tests {
     #[tokio::test]
     async fn a_pause_and_resume_reset_the_repeat_streak() -> Result<(), Box<dyn std::error::Error>>
     {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
-        let (handle, _task) = support::spawn(driver.clone(), hud, SafetyPolicy::default());
-        let click = || Action::Click {
-            target: point(0.5, 0.5),
-            button: MouseButton::Left,
-            count: 1,
-        };
+        let (driver, _hud, handle, _task) = spawn_session(SafetyPolicy::default());
         for _ in 0..3 {
-            let observation = handle.capture().await?;
-            handle.submit(envelope(observation.id.0), click())?;
-            settle().await;
+            capture_and_submit(&handle, left_click(point(0.5, 0.5))).await?;
         }
         // Three clicks, each three primitives.
         assert_eq!(driver.performed().len(), 9);
@@ -2730,9 +2566,7 @@ mod tests {
         handle.resume().await?;
         assert_eq!(handle.status().state, SessionState::Active);
 
-        let observation = handle.capture().await?;
-        handle.submit(envelope(observation.id.0), click())?;
-        settle().await;
+        capture_and_submit(&handle, left_click(point(0.5, 0.5))).await?;
         assert_eq!(
             driver.performed().len(),
             12,
@@ -2744,32 +2578,18 @@ mod tests {
     #[tokio::test]
     async fn identical_clicks_are_blocked_on_the_fourth_without_a_pause(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
-        let (handle, _task) = support::spawn(driver.clone(), hud.clone(), SafetyPolicy::default());
-        let click = || Action::Click {
-            target: point(0.5, 0.5),
-            button: MouseButton::Left,
-            count: 1,
-        };
+        let (driver, hud, handle, _task) = spawn_session(SafetyPolicy::default());
         for _ in 0..4 {
-            let observation = handle.capture().await?;
-            handle.submit(envelope(observation.id.0), click())?;
-            settle().await;
+            capture_and_submit(&handle, left_click(point(0.5, 0.5))).await?;
         }
         assert_eq!(driver.performed().len(), 9, "the fourth click is blocked");
-        assert!(hud
-            .presented()
-            .iter()
-            .any(|scene| scene.context.status_text.contains("repeated")));
+        assert!(hud_mentions(&hud, "repeated"));
         Ok(())
     }
 
     #[tokio::test]
     async fn shutdown_presents_a_neutral_final_scene() -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
-        let (handle, task) = support::spawn(driver, hud.clone(), SafetyPolicy::default());
+        let (_driver, hud, handle, task) = spawn_session(SafetyPolicy::default());
         let observation = handle.capture().await?;
         handle.stop().await?;
         task.await?;
@@ -2829,9 +2649,7 @@ mod tests {
     #[tokio::test]
     async fn annotate_refuses_unbounded_batches_at_the_owner(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
-        let (handle, _task) = support::spawn(driver, hud.clone(), SafetyPolicy::default());
+        let (_driver, hud, handle, _task) = spawn_session(SafetyPolicy::default());
         let _observation = handle.capture().await?;
         let presented_before = hud.presented().len();
 

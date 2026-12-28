@@ -116,15 +116,7 @@ fn paint_command(pixmap: &mut Pixmap, command: &DrawCommand) -> Result<(), Overl
             let mut builder = PathBuilder::new();
             builder.move_to(coordinate(from.x), coordinate(from.y));
             builder.line_to(coordinate(to.x), coordinate(to.y));
-            if let Some(path) = builder.finish() {
-                pixmap.stroke_path(
-                    &path,
-                    &brush(*color),
-                    &stroke(*width_px),
-                    Transform::identity(),
-                    None,
-                );
-            }
+            stroke_path(pixmap, builder, *color, *width_px);
         }
         DrawCommand::CircleOutline {
             center,
@@ -141,15 +133,7 @@ fn paint_command(pixmap: &mut Pixmap, command: &DrawCommand) -> Result<(), Overl
                 coordinate(center.y),
                 coordinate(*radius_px),
             );
-            if let Some(path) = builder.finish() {
-                pixmap.stroke_path(
-                    &path,
-                    &brush(*color),
-                    &stroke(*width_px),
-                    Transform::identity(),
-                    None,
-                );
-            }
+            stroke_path(pixmap, builder, *color, *width_px);
         }
         DrawCommand::TextRun {
             origin,
@@ -159,6 +143,19 @@ fn paint_command(pixmap: &mut Pixmap, command: &DrawCommand) -> Result<(), Overl
         } => paint_text(pixmap, *origin, text, *color, *size_px)?,
     }
     Ok(())
+}
+
+/// Stroke a finished path builder onto the pixmap with a solid brush.
+fn stroke_path(pixmap: &mut Pixmap, builder: PathBuilder, color: Rgba, width_px: u32) {
+    if let Some(path) = builder.finish() {
+        pixmap.stroke_path(
+            &path,
+            &brush(color),
+            &stroke(width_px),
+            Transform::identity(),
+            None,
+        );
+    }
 }
 
 /// Fill one layout rectangle, clipped by the pixmap.
@@ -368,6 +365,51 @@ fn round_shift(value: u64, shift: i32) -> u64 {
     } else {
         kept
     }
+}
+
+#[cfg(test)]
+pub(crate) fn extreme_coordinate_commands(color: Rgba) -> Vec<DrawCommand> {
+    vec![
+        DrawCommand::Line {
+            from: Point {
+                x: -1.0e300,
+                y: -1.0e300,
+            },
+            to: Point {
+                x: 1.0e300,
+                y: 1.0e300,
+            },
+            color,
+            width_px: 2,
+        },
+        DrawCommand::Line {
+            from: Point {
+                x: f64::NAN,
+                y: f64::NAN,
+            },
+            to: Point { x: 3.0, y: 2.0 },
+            color,
+            width_px: 1,
+        },
+        DrawCommand::CircleOutline {
+            center: Point {
+                x: f64::MAX,
+                y: f64::MAX,
+            },
+            radius_px: f64::MAX,
+            color,
+            width_px: 2,
+        },
+        DrawCommand::TextRun {
+            origin: Point {
+                x: -1.0e300,
+                y: 1.0e300,
+            },
+            text: "huge".into(),
+            color,
+            size_px: u32::MAX,
+        },
+    ]
 }
 
 #[cfg(test)]
@@ -719,60 +761,17 @@ mod tests {
 
     #[test]
     fn huge_coordinates_clip_without_failing() -> TestResult {
-        let pixmap = paint(
-            &[
-                DrawCommand::FillRect {
-                    rect: Rect {
-                        x: i32::MIN,
-                        y: i32::MIN,
-                        width: u32::MAX,
-                        height: u32::MAX,
-                    },
-                    color: WHITE,
-                },
-                DrawCommand::Line {
-                    from: Point {
-                        x: -1.0e300,
-                        y: -1.0e300,
-                    },
-                    to: Point {
-                        x: 1.0e300,
-                        y: 1.0e300,
-                    },
-                    color: WHITE,
-                    width_px: 2,
-                },
-                DrawCommand::Line {
-                    from: Point {
-                        x: f64::NAN,
-                        y: f64::NAN,
-                    },
-                    to: Point { x: 3.0, y: 2.0 },
-                    color: WHITE,
-                    width_px: 1,
-                },
-                DrawCommand::CircleOutline {
-                    center: Point {
-                        x: f64::MAX,
-                        y: f64::MAX,
-                    },
-                    radius_px: f64::MAX,
-                    color: WHITE,
-                    width_px: 2,
-                },
-                DrawCommand::TextRun {
-                    origin: Point {
-                        x: -1.0e300,
-                        y: 1.0e300,
-                    },
-                    text: "huge".into(),
-                    color: WHITE,
-                    size_px: u32::MAX,
-                },
-            ],
-            4,
-            3,
-        )?;
+        let mut commands = vec![DrawCommand::FillRect {
+            rect: Rect {
+                x: i32::MIN,
+                y: i32::MIN,
+                width: u32::MAX,
+                height: u32::MAX,
+            },
+            color: WHITE,
+        }];
+        commands.extend(super::extreme_coordinate_commands(WHITE));
+        let pixmap = paint(&commands, 4, 3)?;
         // The painter returned and every pixel stayed addressable.
         for y in 0..3 {
             for x in 0..4 {

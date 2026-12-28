@@ -1,4 +1,5 @@
 use phoenix_tui::style::palette::{parse_hex, to_hex, Palette, Role, ALL_ROLES};
+use phoenix_tui::style::theme_mode::{hsl_to_rgb, rgb_to_hsl};
 use phoenix_tui::style::{analyze_harmony, HarmonyReport, Oklab};
 
 const LIGHT_BG: (u8, u8, u8) = (255, 255, 255);
@@ -19,54 +20,6 @@ fn flipped_defaults() -> Palette {
         palette.set(role, hsl_to_rgb(h, s, 1.0 - l));
     }
     palette
-}
-
-fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
-    let r = r as f32 / 255.0;
-    let g = g as f32 / 255.0;
-    let b = b as f32 / 255.0;
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let l = (max + min) / 2.0;
-    if (max - min).abs() < f32::EPSILON {
-        return (0.0, 0.0, l);
-    }
-    let d = max - min;
-    let s = if l > 0.5 {
-        d / (2.0 - max - min)
-    } else {
-        d / (max + min)
-    };
-    let h = if (max - r).abs() < f32::EPSILON {
-        ((g - b) / d).rem_euclid(6.0)
-    } else if (max - g).abs() < f32::EPSILON {
-        (b - r) / d + 2.0
-    } else {
-        (r - g) / d + 4.0
-    } * 60.0;
-    (h, s, l)
-}
-
-fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (u8, u8, u8) {
-    let l = l.clamp(0.0, 1.0);
-    if s <= 0.0 {
-        let v = (l * 255.0).round() as u8;
-        return (v, v, v);
-    }
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let hp = (h.rem_euclid(360.0)) / 60.0;
-    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
-    let (r1, g1, b1) = match hp as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = l - c / 2.0;
-    let to_u8 = |v: f32| ((v + m).clamp(0.0, 1.0) * 255.0).round() as u8;
-    (to_u8(r1), to_u8(g1), to_u8(b1))
 }
 
 fn hand_tuned() -> Palette {
