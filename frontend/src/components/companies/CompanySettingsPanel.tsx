@@ -19,6 +19,22 @@ import {
 } from "./company-state";
 import { CompanyTabPanel, CompanyTabs } from "./company-tabs";
 
+async function runBusyAction(
+  setBusy: (value: boolean) => void,
+  setErr: (value: string | null) => void,
+  action: () => Promise<void>,
+): Promise<void> {
+  setBusy(true);
+  setErr(null);
+  try {
+    await action();
+  } catch (failure) {
+    setErr(reasonOf(failure));
+  } finally {
+    setBusy(false);
+  }
+}
+
 /** The charter form. It sends exactly the patch the old Overview panel sent. */
 function CharterForm({ data, onReload }: { data: Overview; onReload: () => Promise<void> }): ReactElement {
   const company = data.company;
@@ -30,22 +46,15 @@ function CharterForm({ data, onReload }: { data: Overview; onReload: () => Promi
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const save = async () => {
-    setBusy(true);
-    setErr(null);
-    try {
+  const save = () =>
+    void runBusyAction(setBusy, setErr, async () => {
       const patch: Record<string, unknown> = { autonomy_tier: tier };
       if (daily.trim() !== "") patch["budget_daily_usd"] = Number(daily);
       if (name.trim() !== "" && name.trim() !== company.name) patch["name"] = name.trim();
       await api.setLoopPolicy(company.company_id, {});
       await api.patchCompany(company.company_id, patch);
       await onReload();
-    } catch (failure) {
-      setErr(reasonOf(failure));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   return (
     <CompanyCard
@@ -189,32 +198,18 @@ function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<
     };
   }, [companyId, landTicks]);
 
-  const toggle = async () => {
-    setBusy(true);
-    setErr(null);
-    try {
+  const toggle = () =>
+    void runBusyAction(setBusy, setErr, async () => {
       await api.setLoopPolicy(companyId, { enabled: !data.loop.enabled });
       await onReload();
-    } catch (failure) {
-      setErr(reasonOf(failure));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
-  const runTick = async () => {
-    setBusy(true);
-    setErr(null);
-    try {
+  const runTick = () =>
+    void runBusyAction(setBusy, setErr, async () => {
       await api.runTick(companyId);
       await reloadTicks();
       await onReload();
-    } catch (failure) {
-      setErr(reasonOf(failure));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   return (
     <CompanyCard

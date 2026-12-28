@@ -91,6 +91,11 @@ type ReadResult<T> = { ok: true; value: T } | { ok: false; error: string };
 /** Names to name, not to dump: a fleet of 57 with 30 in a state is a sentence, not a wall of text. */
 const NAMED_ATTENTION_BOTS = 5;
 
+const SELECT_CLS =
+  "text-xs bg-card border border-border/70 rounded-xl px-2.5 py-2 font-medium cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary/40";
+const GALLERY_ALERT_CLS =
+  "rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 px-3 py-2 text-xs text-agent-status-attention";
+
 const ACTIVITY_FACETS: Array<{ value: ActivityFacet; label: string }> = [
   { value: "all", label: "Any inbox state" },
   { value: "unread", label: "Unread messages" },
@@ -404,12 +409,12 @@ export function BotGallery({
   return (
     <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-4 max-w-6xl w-full mx-auto">
       {prefsError && (
-        <p role="alert" className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 px-3 py-2 text-xs text-agent-status-attention">
+        <p role="alert" className={GALLERY_ALERT_CLS}>
           {prefsError} — showing the current local view.
         </p>
       )}
       {previewError && (
-        <p role="alert" className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 px-3 py-2 text-xs text-agent-status-attention">
+        <p role="alert" className={GALLERY_ALERT_CLS}>
           Roster previews could not be read: {previewError}. Cards show no message preview rather than an empty one.
         </p>
       )}
@@ -628,7 +633,7 @@ export function BotGallery({
             value={filters.department}
             onChange={(e) => patch({ department: e.target.value })}
             aria-label="Filter by department"
-            className="text-xs bg-card border border-border/70 rounded-xl px-2.5 py-2 font-medium cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary/40"
+            className={SELECT_CLS}
           >
             <option value="all">All departments</option>
             {departments.map((d) => (
@@ -641,7 +646,7 @@ export function BotGallery({
             value={filters.status}
             onChange={(e) => patch({ status: e.target.value })}
             aria-label="Filter by status"
-            className="text-xs bg-card border border-border/70 rounded-xl px-2.5 py-2 font-medium cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary/40"
+            className={SELECT_CLS}
           >
             <option value="all">Any status</option>
             {statuses.map((s) => (
@@ -659,7 +664,7 @@ export function BotGallery({
             value={filters.working}
             onChange={(e) => patch({ working: e.target.value as WorkingFacet })}
             aria-label="Filter by working state"
-            className="text-xs bg-card border border-border/70 rounded-xl px-2.5 py-2 font-medium cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary/40"
+            className={SELECT_CLS}
           >
             {WORKING_FACETS.map((f) => (
               <option key={f.value} value={f.value}>
@@ -671,7 +676,7 @@ export function BotGallery({
             value={filters.model}
             onChange={(e) => patch({ model: e.target.value })}
             aria-label="Filter by model"
-            className="text-xs bg-card border border-border/70 rounded-xl px-2.5 py-2 font-medium cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary/40"
+            className={SELECT_CLS}
           >
             <option value="all">Any model</option>
             {models.map((m) => (
@@ -689,7 +694,7 @@ export function BotGallery({
               patch({ activity: e.target.value as ActivityFacet })
             }
             aria-label="Filter by inbox activity"
-            className="text-xs bg-card border border-border/70 rounded-xl px-2.5 py-2 font-medium cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary/40"
+            className={SELECT_CLS}
           >
             {ACTIVITY_FACETS.map((f) => (
               <option key={f.value} value={f.value}>
@@ -701,7 +706,7 @@ export function BotGallery({
             value={filters.runs}
             onChange={(e) => patch({ runs: e.target.value as RunsFacet })}
             aria-label="Filter by run history"
-            className="text-xs bg-card border border-border/70 rounded-xl px-2.5 py-2 font-medium cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary/40"
+            className={SELECT_CLS}
           >
             {RUNS_FACETS.map((f) => (
               <option key={f.value} value={f.value}>
@@ -713,7 +718,7 @@ export function BotGallery({
             value={filters.sort}
             onChange={(e) => patch({ sort: e.target.value as SortKey })}
             aria-label="Sort bots"
-            className="text-xs bg-card border border-border/70 rounded-xl px-2.5 py-2 font-medium cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary/40"
+            className={SELECT_CLS}
           >
             {SORT_KEYS.map((s) => (
               <option key={s.value} value={s.value}>

@@ -55,22 +55,12 @@ type ProviderKeyState =
   | { state: "error"; reason: string }
   | { state: "ok"; value: BotProviderKey };
 
-/** The channels read as a `Section` state; `idle` is rendered outside it. */
-function sectionState(channels: ChannelsState): DetailState<BotChannels> | { state: "loading" } {
-  switch (channels.state) {
-    case "ok":
-      return { state: "ok", value: channels.value };
-    case "error":
-      return { state: "error", reason: channels.reason };
-    default:
-      return { state: "loading" };
-  }
-}
-
-/** The provider-key read as a `Section` state (an unstarted read is loading). */
-function providerKeySection(providerKey: ProviderKeyState): DetailState<BotProviderKey> | { state: "loading" } {
-  if (providerKey.state === "ok") return { state: "ok", value: providerKey.value };
-  if (providerKey.state === "error") return { state: "error", reason: providerKey.reason };
+/** Map an idle/loading/error/ok read to the `Section` state shape. */
+function asSection<T>(
+  read: { state: "ok"; value: T } | { state: "error"; reason: string } | { state: "idle" } | { state: "loading" },
+): DetailState<T> | { state: "loading" } {
+  if (read.state === "ok") return { state: "ok", value: read.value };
+  if (read.state === "error") return { state: "error", reason: read.reason };
   return { state: "loading" };
 }
 
@@ -251,7 +241,7 @@ export function BotAccessTab({
       ) : (
         <Section
           title={SECTION_TITLES.providerKey}
-          state={providerKeySection(providerKey)}
+          state={asSection(providerKey)}
           action={
             <Btn
               variant="ghost"
@@ -393,7 +383,7 @@ export function BotAccessTab({
       ) : (
         <Section
           title={SECTION_TITLES.channels}
-          state={sectionState(channels)}
+          state={asSection(channels)}
           action={
             <Btn
               variant="ghost"

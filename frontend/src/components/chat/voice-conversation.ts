@@ -88,13 +88,7 @@ export function useVoiceConversation({
       const localThreadRemap =
         turnRef.current && previousView === "chat" && nextView === "chat";
       if (!localThreadRemap) {
-        if (turnRef.current) abortRef.current?.abort();
-        turnGenerationRef.current += 1;
-        turnRef.current = false;
-        resumePendingRef.current = false;
-        enabledRef.current = false;
-        setEnabled(false);
-        cancelSpeech();
+        resetTurn({ abort: true, disable: true, clearTurnActive: false, cancel: true });
       }
     }
     scopeRef.current = nextScope;
@@ -107,6 +101,29 @@ export function useVoiceConversation({
     resumePendingRef.current = false;
     setResumeToken((token) => token + 1);
   }, [isLoading]);
+
+  const resetTurn = ({
+    abort,
+    disable,
+    clearTurnActive,
+    cancel,
+  }: {
+    abort: boolean;
+    disable: boolean;
+    clearTurnActive: boolean;
+    cancel: boolean;
+  }) => {
+    if (abort && turnRef.current) abortRef.current?.abort();
+    turnGenerationRef.current += 1;
+    turnRef.current = false;
+    resumePendingRef.current = false;
+    if (disable) {
+      enabledRef.current = false;
+      setEnabled(false);
+    }
+    if (clearTurnActive) setTurnActive(false);
+    if (cancel) cancelSpeech();
+  };
 
   useEffect(
     () => () => {
@@ -152,24 +169,12 @@ export function useVoiceConversation({
   };
 
   const stopForNavigation = () => {
-    if (turnRef.current) abortRef.current?.abort();
-    turnGenerationRef.current += 1;
-    turnRef.current = false;
-    resumePendingRef.current = false;
-    enabledRef.current = false;
-    setTurnActive(false);
-    setEnabled(false);
-    cancelSpeech();
+    resetTurn({ abort: true, disable: true, clearTurnActive: true, cancel: true });
   };
 
   const stopTurn = () => {
     if (!turnRef.current) return;
-    turnGenerationRef.current += 1;
-    turnRef.current = false;
-    resumePendingRef.current = false;
-    enabledRef.current = false;
-    setTurnActive(false);
-    setEnabled(false);
+    resetTurn({ abort: false, disable: true, clearTurnActive: true, cancel: false });
   };
 
   return {

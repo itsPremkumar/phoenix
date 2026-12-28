@@ -58,6 +58,30 @@ function SkillRow({ skill }: { skill: BotSkillRow }) {
   );
 }
 
+function SkillList({
+  list,
+  noListText,
+  emptyText,
+  fallbackKey,
+}: {
+  list: BotSkillRow[] | null;
+  noListText: string;
+  emptyText: string;
+  fallbackKey: string;
+}) {
+  return (
+    <ListState list={list} noListText={noListText} emptyText={emptyText}>
+      {(rows) => (
+        <ul className="space-y-1.5">
+          {rows.map((skill) => (
+            <SkillRow key={skill.path ?? skill.name ?? fallbackKey} skill={skill} />
+          ))}
+        </ul>
+      )}
+    </ListState>
+  );
+}
+
 export function BotSkillsTab({
   profile,
   state,
@@ -120,19 +144,12 @@ export function BotSkillsTab({
                     ? "The Gateway sent no selected list."
                     : `${workspace.selected.length} selected skill${workspace.selected.length === 1 ? "" : "s"}.`}
                 </p>
-                <ListState
+                <SkillList
                   list={workspace.selected}
                   noListText="The Gateway sent no selected list, so the selection is unknown rather than empty."
                   emptyText="The server reported an empty selection: no catalog skill is selected."
-                >
-                  {(rows) => (
-                    <ul className="space-y-1.5">
-                      {rows.map((skill) => (
-                        <SkillRow key={skill.path ?? skill.name ?? "selected-skill"} skill={skill} />
-                      ))}
-                    </ul>
-                  )}
-                </ListState>
+                  fallbackKey="selected-skill"
+                />
               </>
             )}
           </div>
@@ -148,19 +165,12 @@ export function BotSkillsTab({
                 ? "The Gateway sent no authored list."
                 : `${workspace.authored.length} skill${workspace.authored.length === 1 ? "" : "s"} authored in this bot's workspace.`}
             </p>
-            <ListState
+            <SkillList
               list={workspace.authored}
               noListText="The Gateway sent no authored list, so the workspace library is unknown rather than empty."
               emptyText="This bot has authored no skill in its workspace."
-            >
-              {(rows) => (
-                <ul className="space-y-1.5">
-                  {rows.map((skill) => (
-                    <SkillRow key={skill.path ?? skill.name ?? "authored-skill"} skill={skill} />
-                  ))}
-                </ul>
-              )}
-            </ListState>
+              fallbackKey="authored-skill"
+            />
           </div>
         )}
       </Section>
