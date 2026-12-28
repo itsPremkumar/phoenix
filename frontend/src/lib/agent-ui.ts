@@ -249,6 +249,18 @@ export function toolKindMeta(kind: ToolKind): ToolKindMeta {
   }
 }
 
+function firstStringArg(
+  args: Record<string, unknown> | undefined | null,
+  keys: readonly string[],
+): string {
+  if (!args) return "";
+  for (const key of keys) {
+    const value = args[key];
+    if (typeof value === "string" && value.trim()) return value;
+  }
+  return "";
+}
+
 /**
  * The command line a shell tool was asked to run, or `""` when the
  * args carry no command-like field. Reads the common field names the
@@ -257,19 +269,14 @@ export function toolKindMeta(kind: ToolKind): ToolKindMeta {
 export function extractCommand(
   args: Record<string, unknown> | undefined | null,
 ): string {
-  if (!args) return "";
-  for (const key of [
+  return firstStringArg(args, [
     "command",
     "cmd",
     "shell",
     "script",
     "input",
     "command_line",
-  ]) {
-    const value = args[key];
-    if (typeof value === "string" && value.trim()) return value;
-  }
-  return "";
+  ]);
 }
 
 /**
@@ -279,8 +286,7 @@ export function extractCommand(
 export function extractFilePath(
   args: Record<string, unknown> | undefined | null,
 ): string {
-  if (!args) return "";
-  for (const key of [
+  return firstStringArg(args, [
     "file_path",
     "path",
     "filename",
@@ -288,11 +294,7 @@ export function extractFilePath(
     "target",
     "location",
     "destination",
-  ]) {
-    const value = args[key];
-    if (typeof value === "string" && value.trim()) return value;
-  }
-  return "";
+  ]);
 }
 
 /**
@@ -457,12 +459,7 @@ export function estimateTokens(text: string | undefined | null): number | null {
 export function extractQuery(
   args: Record<string, unknown> | undefined | null,
 ): string {
-  if (!args) return "";
-  for (const key of ["query", "q", "topic", "pattern", "question", "prompt"]) {
-    const value = args[key];
-    if (typeof value === "string" && value.trim()) return value;
-  }
-  return "";
+  return firstStringArg(args, ["query", "q", "topic", "pattern", "question", "prompt"]);
 }
 
 /**
@@ -484,12 +481,7 @@ export function extractDepth(
 export function extractUrl(
   args: Record<string, unknown> | undefined | null,
 ): string {
-  if (!args) return "";
-  for (const key of ["url", "href", "link", "uri"]) {
-    const value = args[key];
-    if (typeof value === "string" && value.trim()) return value;
-  }
-  return "";
+  return firstStringArg(args, ["url", "href", "link", "uri"]);
 }
 
 /**
@@ -499,8 +491,7 @@ export function extractUrl(
 export function extractBrowserAction(
   args: Record<string, unknown> | undefined | null,
 ): string {
-  const value = args?.["action"];
-  return typeof value === "string" && value.trim() ? value : "";
+  return firstStringArg(args, ["action"]);
 }
 
 /**

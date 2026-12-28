@@ -77,32 +77,26 @@ export type WorkingStatusOf = (bot: BotProfile) => WorkingStatus | undefined;
 /* Derived option lists                                                       */
 /* -------------------------------------------------------------------------- */
 
+function uniqueStringField(
+  bots: readonly BotProfile[],
+  pick: (bot: BotProfile) => unknown,
+): string[] {
+  const seen = new Set<string>();
+  for (const bot of bots) {
+    const value = pick(bot);
+    if (typeof value === "string" && value) seen.add(value);
+  }
+  return Array.from(seen).sort(compareText);
+}
+
 /** Statuses the roster actually reports, verbatim and sorted. */
 export function uniqueStatuses(bots: readonly BotProfile[]): string[] {
-  const seen = new Set<string>();
-  for (const b of bots)
-    if (typeof b.status === "string" && b.status) seen.add(b.status);
-  return Array.from(seen).sort((a, b) =>
-    a.toLowerCase() < b.toLowerCase()
-      ? -1
-      : a.toLowerCase() > b.toLowerCase()
-        ? 1
-        : 0,
-  );
+  return uniqueStringField(bots, (bot) => bot.status);
 }
 
 /** Models the roster actually reports, verbatim and sorted. */
 export function uniqueModels(bots: readonly BotProfile[]): string[] {
-  const seen = new Set<string>();
-  for (const b of bots)
-    if (typeof b.model === "string" && b.model) seen.add(b.model);
-  return Array.from(seen).sort((a, b) =>
-    a.toLowerCase() < b.toLowerCase()
-      ? -1
-      : a.toLowerCase() > b.toLowerCase()
-        ? 1
-        : 0,
-  );
+  return uniqueStringField(bots, (bot) => bot.model);
 }
 
 /** Whether any bot has a missing status / model, which earns its own option. */

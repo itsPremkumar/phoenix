@@ -285,6 +285,34 @@ export interface OrgNode {
 
 
 /** Rejects on failure — an unreachable catalogue must not read as "no archetypes". */
+function toApproval(a: Record<string, unknown>): Approval {
+  return {
+    approval_id: String(pick(a, ["approval_id"], "")),
+    kind: String(pick(a, ["kind"], "")),
+    title: String(pick(a, ["title"], "")),
+    rationale: String(pick(a, ["rationale"], "")),
+    status: String(pick(a, ["status"], "")),
+    requested_at: Number(pick(a, ["requested_at"], 0)),
+    decision_note: String(pick(a, ["decision_note"], "")),
+  };
+}
+
+function toTickRecord(t: Record<string, unknown>): TickRecord {
+  return {
+    tick_id: String(pick(t, ["tick_id"], "")),
+    outcome: String(pick(t, ["outcome"], "unknown")),
+    reason: String(pick(t, ["reason"], "")),
+    started_at: Number(pick(t, ["started_at"], 0)),
+    duration_ms: pick(t, ["duration_ms"], null) as number | null,
+    dispatched: Array.isArray(t["dispatched"]) ? (t["dispatched"] as Array<Record<string, unknown>>) : [],
+    deferred: Array.isArray(t["deferred"]) ? (t["deferred"] as Array<Record<string, unknown>>) : [],
+    failures: Array.isArray(t["failures"]) ? (t["failures"] as Array<Record<string, unknown>>) : [],
+    cost_usd: pick(t, ["cost_usd"], null) as number | null,
+    cost_basis: String(pick(t, ["cost_basis"], "unmeasured")),
+    observed: (t["observed"] ?? {}) as Record<string, number>,
+  };
+}
+
 export async function listArchetypes(): Promise<CompanyArchetype[]> {
   const d = await get<Record<string, unknown>>("/companies/archetypes");
   return asList(d, ["archetypes", "data"]).map((a) => ({
@@ -397,15 +425,7 @@ export async function getCompany(companyId: string): Promise<Overview> {
     },
     loop: (d["loop"] ?? {}) as LoopState,
     rituals: (d["rituals"] ?? { due: [], ran: [], last_ritual_at: {}, cadence: {} }) as Rituals,
-    approvals: asList({ approvals: d["approvals"] }, ["approvals"]).map((a) => ({
-      approval_id: String(pick(a, ["approval_id"], "")),
-      kind: String(pick(a, ["kind"], "")),
-      title: String(pick(a, ["title"], "")),
-      rationale: String(pick(a, ["rationale"], "")),
-      status: String(pick(a, ["status"], "")),
-      requested_at: Number(pick(a, ["requested_at"], 0)),
-      decision_note: String(pick(a, ["decision_note"], "")),
-    })) as Approval[],
+    approvals: asList({ approvals: d["approvals"] }, ["approvals"]).map((a) => toApproval(a)),
     invariants_ok: rec_bool(d["invariants_ok"]),
     invariant_problems: Array.isArray(d["invariant_problems"]) ? (d["invariant_problems"] as string[]) : [],
   };
@@ -531,37 +551,13 @@ export async function attachProject(
 export async function listTicks(companyId: string, limit = 25): Promise<TickRecord[]> {
   const bounded = Math.max(1, Math.min(Math.floor(limit), 200));
   const d = await get<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/loop?limit=${bounded}`);
-  return asList(d, ["ticks"]).map((t) => ({
-    tick_id: String(pick(t, ["tick_id"], "")),
-    outcome: String(pick(t, ["outcome"], "unknown")),
-    reason: String(pick(t, ["reason"], "")),
-    started_at: Number(pick(t, ["started_at"], 0)),
-    duration_ms: pick(t, ["duration_ms"], null) as number | null,
-    dispatched: Array.isArray(t["dispatched"]) ? (t["dispatched"] as Array<Record<string, unknown>>) : [],
-    deferred: Array.isArray(t["deferred"]) ? (t["deferred"] as Array<Record<string, unknown>>) : [],
-    failures: Array.isArray(t["failures"]) ? (t["failures"] as Array<Record<string, unknown>>) : [],
-    cost_usd: pick(t, ["cost_usd"], null) as number | null,
-    cost_basis: String(pick(t, ["cost_basis"], "unmeasured")),
-    observed: (t["observed"] ?? {}) as Record<string, number>,
-  }));
+  return asList(d, ["ticks"]).map((t) => toTickRecord(t));
 }
 
 export async function runTick(companyId: string): Promise<TickRecord> {
   const d = await send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/loop/tick`, "POST", {});
   const t = (d["tick"] ?? {}) as Record<string, unknown>;
-  return {
-    tick_id: String(pick(t, ["tick_id"], "")),
-    outcome: String(pick(t, ["outcome"], "unknown")),
-    reason: String(pick(t, ["reason"], "")),
-    started_at: Number(pick(t, ["started_at"], 0)),
-    duration_ms: pick(t, ["duration_ms"], null) as number | null,
-    dispatched: Array.isArray(t["dispatched"]) ? (t["dispatched"] as Array<Record<string, unknown>>) : [],
-    deferred: Array.isArray(t["deferred"]) ? (t["deferred"] as Array<Record<string, unknown>>) : [],
-    failures: Array.isArray(t["failures"]) ? (t["failures"] as Array<Record<string, unknown>>) : [],
-    cost_usd: pick(t, ["cost_usd"], null) as number | null,
-    cost_basis: String(pick(t, ["cost_basis"], "unmeasured")),
-    observed: (t["observed"] ?? {}) as Record<string, number>,
-  };
+  return toTickRecord(t);
 }
 
 export async function setLoopPolicy(
@@ -640,15 +636,7 @@ export async function deleteCompany(companyId: string): Promise<{ deleted: boole
 export async function listApprovals(companyId: string, status?: string): Promise<Approval[]> {
   const q = status ? `?status=${encodeURIComponent(status)}` : "";
   const d = await get<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/approvals${q}`);
-  return asList(d, ["approvals"]).map((a) => ({
-    approval_id: String(pick(a, ["approval_id"], "")),
-    kind: String(pick(a, ["kind"], "")),
-    title: String(pick(a, ["title"], "")),
-    rationale: String(pick(a, ["rationale"], "")),
-    status: String(pick(a, ["status"], "")),
-    requested_at: Number(pick(a, ["requested_at"], 0)),
-    decision_note: String(pick(a, ["decision_note"], "")),
-  })) as Approval[];
+  return asList(d, ["approvals"]).map((a) => toApproval(a));
 }
 
 export async function decideApproval(

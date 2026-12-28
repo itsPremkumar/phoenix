@@ -252,16 +252,7 @@ export function deleteCard(id: string, onError?: (reason: string) => void): Card
 }
 
 export function clearBoard(onError?: (reason: string) => void): void {
-  const previous = inMemoryCards;
-  inMemoryCards = [];
-  void import("./preferences")
-    .then(({ writeServerPreference }) =>
-      writeServerPreference(KANBAN_PREF_NS, { cards: [] }, () => {
-        inMemoryCards = previous;
-      }))
-    .catch((error: unknown) => {
-      onError?.(error instanceof Error ? error.message : String(error));
-    });
+  write([], onError);
 }
 
 /**
