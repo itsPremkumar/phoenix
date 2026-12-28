@@ -171,6 +171,10 @@ impl SurrealMcpTaskRepository {
     }
 }
 
+fn bounded_error(error: &str) -> String {
+    error.chars().take(4_000).collect()
+}
+
 #[async_trait]
 impl McpTaskRepository for SurrealMcpTaskRepository {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn McpTaskRepository> {
@@ -419,7 +423,7 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
         observed_at: &str,
     ) -> Result<bool> {
         let next_status = if delivered { "delivered" } else { "pending" };
-        let bounded = error.map(|value| value.chars().take(4_000).collect::<String>());
+        let bounded = error.map(bounded_error);
         let rows: Vec<McpTaskRecord> = self.engine.query_with(
             "UPDATE mcp_task SET notification_status = $status, notification_error = $error, notification_run_id = IF $status = 'delivered' THEN notification_run_id ELSE NONE END, notification_next_at = $next_at, notification_lease_owner = NONE, notification_lease_expires_at = NONE, updated_at = $at WHERE owner_id = $owner AND record_id = $id AND notification_lease_owner = $lease_owner AND notification_lease_expires_at >= $at AND notification_status = 'dispatched' RETURN AFTER;",
             vec![("owner", value(self.owner_id.clone())), ("id", value(task_id.to_owned())), ("lease_owner", value(lease_owner.to_owned())), ("status", value(next_status)), ("error", value(bounded)), ("next_at", value(next_notification_at.map(str::to_owned))), ("at", value(observed_at.to_owned()))],
@@ -449,7 +453,7 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
         error: Option<&str>,
         count_failure: bool,
     ) -> Result<bool> {
-        let bounded = error.map(|value| value.chars().take(4_000).collect::<String>());
+        let bounded = error.map(bounded_error);
         let query = if count_failure {
             "UPDATE mcp_task SET notification_status = 'pending', notification_error = $error, notification_attempt_count += 1, notification_capacity_wait_count = 0, notification_next_at = $next_at, notification_lease_owner = NONE, notification_lease_expires_at = NONE, notification_run_id = NONE, updated_at = type::string(time::now()) WHERE owner_id = $owner AND record_id = $id AND notification_lease_owner = $lease_owner AND notification_lease_expires_at >= type::string(time::now()) RETURN AFTER;"
         } else {
@@ -480,7 +484,7 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
         error: &str,
         deferred_at: &str,
     ) -> Result<bool> {
-        let bounded = error.chars().take(4_000).collect::<String>();
+        let bounded = bounded_error(error);
         let rows: Vec<McpTaskRecord> = self.engine.query_with(
             "UPDATE mcp_task SET notification_status = 'pending', notification_error = $error, notification_capacity_wait_count += 1, notification_next_at = $next_at, notification_lease_owner = NONE, notification_lease_expires_at = NONE, notification_run_id = NONE, updated_at = $at WHERE owner_id = $owner AND record_id = $id AND notification_lease_owner = $lease_owner AND notification_lease_expires_at >= $at AND notification_status = 'pending' RETURN AFTER;",
             vec![("owner", value(self.owner_id.clone())), ("id", value(task_id.to_owned())), ("lease_owner", value(lease_owner.to_owned())), ("next_at", value(next_notification_at.to_owned())), ("error", value(bounded)), ("at", value(deferred_at.to_owned()))],
@@ -496,7 +500,7 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
         count_failure: bool,
         dead_lettered_at: &str,
     ) -> Result<bool> {
-        let bounded = error.chars().take(4_000).collect::<String>();
+        let bounded = bounded_error(error);
         let rows: Vec<McpTaskRecord> = self.engine.query_with(
             "UPDATE mcp_task SET notification_status = 'failed', notification_error = $error, notification_attempt_count += $failure, notification_next_at = NONE, notification_lease_owner = NONE, notification_lease_expires_at = NONE, updated_at = $at WHERE owner_id = $owner AND record_id = $id AND notification_lease_owner = $lease_owner AND notification_lease_expires_at >= $at RETURN AFTER;",
             vec![("owner", value(self.owner_id.clone())), ("id", value(task_id.to_owned())), ("lease_owner", value(lease_owner.to_owned())), ("error", value(bounded)), ("failure", value(if count_failure { 1_i64 } else { 0_i64 })), ("at", value(dead_lettered_at.to_owned()))],
@@ -645,7 +649,7 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
         next_poll_at: &str,
         error: &str,
     ) -> Result<bool> {
-        let bounded = error.chars().take(4_000).collect::<String>();
+        let bounded = bounded_error(error);
         let rows: Vec<McpTaskRecord> = self.engine.query_with(
             "UPDATE mcp_task SET next_poll_at = $next_poll_at, last_poll_error = $error, consecutive_poll_error_count += 1, lease_owner = NONE, lease_expires_at = NONE, updated_at = type::string(time::now()) WHERE owner_id = $owner AND record_id = $id AND lease_owner = $lease_owner AND lease_expires_at >= type::string(time::now()) RETURN AFTER;",
             vec![
@@ -773,7 +777,7 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
         next_cancel_at: &str,
         error: &str,
     ) -> Result<bool> {
-        let bounded = error.chars().take(4_000).collect::<String>();
+        let bounded = bounded_error(error);
         let rows: Vec<McpTaskRecord> = self.engine.query_with(
             "UPDATE mcp_task SET next_cancel_at = $next_cancel_at, last_cancel_error = $error, lease_owner = NONE, lease_expires_at = NONE, updated_at = type::string(time::now()) WHERE owner_id = $owner AND record_id = $id AND lease_owner = $lease_owner AND lease_expires_at >= type::string(time::now()) RETURN AFTER;",
             vec![

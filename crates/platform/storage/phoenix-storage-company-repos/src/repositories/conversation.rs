@@ -175,6 +175,23 @@ impl SurrealConversationRepository {
             .map_err(|error| PhoenixError::Invalid(format!("invalid message timestamp: {error}")))
     }
 
+    async fn ensure_thread_exists(&self, id: ThreadId) -> Result<()> {
+        if self.get_thread(id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "thread",
+                id: id.to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    async fn ensure_thread_owned(&self, thread_id: &str) -> Result<ThreadId> {
+        let id = ThreadId::from_str(thread_id)
+            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
+        self.ensure_thread_exists(id).await?;
+        Ok(id)
+    }
+
     fn thread_row(row: ThreadRecord) -> Result<ThreadRow> {
         Ok(ThreadRow {
             id: row.record_id,
@@ -701,12 +718,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn list_thread_state(&self, id: ThreadId) -> Result<Vec<ThreadStateRow>> {
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: id.to_string(),
-            });
-        }
+        self.ensure_thread_exists(id).await?;
         let rows: Vec<ThreadStateRecord> = self
             .core
             .engine()
@@ -723,12 +735,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn set_thread_state(&self, id: ThreadId, key: &str, value: &str) -> Result<()> {
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: id.to_string(),
-            });
-        }
+        self.ensure_thread_exists(id).await?;
         let record_id = format!("{}__{}", id, key);
         let record = ThreadStateRecord {
             id: RecordId::new("thread_state", record_id.as_str()),
@@ -755,12 +762,7 @@ impl ConversationRepository for SurrealConversationRepository {
         id: ThreadId,
         limit: usize,
     ) -> Result<Vec<ThreadHistoryRow>> {
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: id.to_string(),
-            });
-        }
+        self.ensure_thread_exists(id).await?;
         let rows: Vec<ThreadHistoryRecord> = self
             .core
             .engine()
@@ -778,14 +780,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn append_thread_history(&self, row: &ThreadHistoryRow) -> Result<i64> {
-        let thread_id = ThreadId::from_str(&row.thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(thread_id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: row.thread_id.clone(),
-            });
-        }
+        let thread_id = self.ensure_thread_owned(&row.thread_id).await?;
         let created_at = Self::parse_time(&row.created_at)?;
         let next_seq: Vec<i64> = self
             .core
@@ -819,14 +814,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn insert_thread_branch(&self, row: &ThreadBranchRow) -> Result<()> {
-        let thread_id = ThreadId::from_str(&row.thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(thread_id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: row.thread_id.clone(),
-            });
-        }
+        let thread_id = self.ensure_thread_owned(&row.thread_id).await?;
         let record = ThreadBranchRecord {
             id: RecordId::new("thread_branch", row.id.as_str()),
             record_id: row.id.clone(),
@@ -849,12 +837,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn list_thread_branches(&self, id: ThreadId) -> Result<Vec<ThreadBranchRow>> {
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: id.to_string(),
-            });
-        }
+        self.ensure_thread_exists(id).await?;
         let rows: Vec<ThreadBranchRecord> = self
             .core
             .engine()
@@ -874,14 +857,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn insert_thread_artifact(&self, row: &ThreadArtifactRow) -> Result<()> {
-        let thread_id = ThreadId::from_str(&row.thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(thread_id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: row.thread_id.clone(),
-            });
-        }
+        let thread_id = self.ensure_thread_owned(&row.thread_id).await?;
         let record = ThreadArtifactRecord {
             id: RecordId::new("thread_artifact", row.id.as_str()),
             record_id: row.id.clone(),
@@ -909,14 +885,7 @@ impl ConversationRepository for SurrealConversationRepository {
         thread_id: &str,
         run_id: Option<&str>,
     ) -> Result<Vec<ThreadArtifactRow>> {
-        let id = ThreadId::from_str(thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: thread_id.to_string(),
-            });
-        }
+        let id = self.ensure_thread_owned(thread_id).await?;
         let rows: Vec<ThreadArtifactRecord> = self.core.engine().query_with(
             "SELECT * FROM thread_artifact WHERE thread_id = $thread AND owner_id = $owner AND ($run IS NONE OR run_id = $run) ORDER BY created_at ASC;",
             vec![
@@ -929,14 +898,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn insert_thread_feedback(&self, row: &ThreadFeedbackRow) -> Result<()> {
-        let thread_id = ThreadId::from_str(&row.thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(thread_id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: row.thread_id.clone(),
-            });
-        }
+        let thread_id = self.ensure_thread_owned(&row.thread_id).await?;
         let record = ThreadFeedbackRecord {
             id: RecordId::new("thread_feedback", row.id.as_str()),
             record_id: row.id.clone(),
@@ -964,14 +926,7 @@ impl ConversationRepository for SurrealConversationRepository {
         thread_id: &str,
         run_id: Option<&str>,
     ) -> Result<Vec<ThreadFeedbackRow>> {
-        let id = ThreadId::from_str(thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: thread_id.to_string(),
-            });
-        }
+        let id = self.ensure_thread_owned(thread_id).await?;
         let rows: Vec<ThreadFeedbackRecord> = self.core.engine().query_with(
             "SELECT * FROM thread_feedback WHERE thread_id = $thread AND owner_id = $owner AND ($run IS NONE OR run_id = $run) ORDER BY created_at ASC;",
             vec![
@@ -984,14 +939,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn delete_thread_feedback(&self, thread_id: &str, feedback_id: &str) -> Result<bool> {
-        let id = ThreadId::from_str(thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: thread_id.to_string(),
-            });
-        }
+        let id = self.ensure_thread_owned(thread_id).await?;
         let deleted: Vec<ThreadFeedbackRecord> = self.core.engine().query_with(
             "DELETE thread_feedback WHERE record_id = $feedback AND thread_id = $thread AND owner_id = $owner RETURN BEFORE;",
             vec![
@@ -1004,14 +952,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn insert_thread_upload(&self, row: &ThreadUploadRow) -> Result<()> {
-        let thread_id = ThreadId::from_str(&row.thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(thread_id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: row.thread_id.clone(),
-            });
-        }
+        let thread_id = self.ensure_thread_owned(&row.thread_id).await?;
         let record = ThreadUploadRecord {
             id: RecordId::new("thread_upload", row.id.as_str()),
             record_id: row.id.clone(),
@@ -1035,14 +976,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn list_thread_uploads(&self, thread_id: &str) -> Result<Vec<ThreadUploadRow>> {
-        let id = ThreadId::from_str(thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: thread_id.to_string(),
-            });
-        }
+        let id = self.ensure_thread_owned(thread_id).await?;
         let rows: Vec<ThreadUploadRecord> = self.core.engine().query_with(
             "SELECT * FROM thread_upload WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at ASC;",
             vec![("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
@@ -1052,14 +986,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn delete_thread_upload(&self, thread_id: &str, filename: &str) -> Result<bool> {
-        let id = ThreadId::from_str(thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: thread_id.to_string(),
-            });
-        }
+        let id = self.ensure_thread_owned(thread_id).await?;
         let deleted: Vec<ThreadUploadRecord> = self.core.engine().query_with(
             "DELETE thread_upload WHERE thread_id = $thread AND owner_id = $owner AND filename = $filename RETURN BEFORE;",
             vec![
@@ -1072,14 +999,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn insert_thread_agent_message(&self, row: &ThreadAgentMessageRow) -> Result<()> {
-        let thread_id = ThreadId::from_str(&row.thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(thread_id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: row.thread_id.clone(),
-            });
-        }
+        let thread_id = self.ensure_thread_owned(&row.thread_id).await?;
         let record = ThreadAgentMessageRecord {
             id: RecordId::new("thread_agent_message", row.id.as_str()),
             record_id: row.id.clone(),
@@ -1110,14 +1030,7 @@ impl ConversationRepository for SurrealConversationRepository {
         thread_id: &str,
         agent: Option<&str>,
     ) -> Result<Vec<ThreadAgentMessageRow>> {
-        let id = ThreadId::from_str(thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: thread_id.to_string(),
-            });
-        }
+        let id = self.ensure_thread_owned(thread_id).await?;
         let rows: Vec<ThreadAgentMessageRecord> = self.core.engine().query_with(
             "SELECT * FROM thread_agent_message WHERE thread_id = $thread AND owner_id = $owner AND ($agent IS NONE OR to_agent = $agent) ORDER BY created_at ASC;",
             vec![("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
@@ -1131,14 +1044,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn list_thread_suggestions(&self, thread_id: &str) -> Result<Vec<ThreadSuggestionRow>> {
-        let id = ThreadId::from_str(thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: thread_id.to_string(),
-            });
-        }
+        let id = self.ensure_thread_owned(thread_id).await?;
         let rows: Vec<ThreadSuggestionRecord> = self.core.engine().query_with(
             "SELECT * FROM thread_suggestion WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at ASC;",
             vec![
@@ -1150,14 +1056,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn insert_thread_scheduled_task(&self, row: &ThreadScheduledTaskRow) -> Result<()> {
-        let thread_id = ThreadId::from_str(&row.thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(thread_id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: row.thread_id.clone(),
-            });
-        }
+        let thread_id = self.ensure_thread_owned(&row.thread_id).await?;
         let record = ThreadScheduledTaskRecord {
             id: RecordId::new("thread_scheduled_task", row.id.as_str()),
             record_id: row.id.clone(),
@@ -1185,14 +1084,7 @@ impl ConversationRepository for SurrealConversationRepository {
         &self,
         thread_id: &str,
     ) -> Result<Vec<ThreadScheduledTaskRow>> {
-        let id = ThreadId::from_str(thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: thread_id.to_string(),
-            });
-        }
+        let id = self.ensure_thread_owned(thread_id).await?;
         let rows: Vec<ThreadScheduledTaskRecord> = self.core.engine().query_with(
             "SELECT * FROM thread_scheduled_task WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at ASC;",
             vec![
@@ -1213,14 +1105,7 @@ impl ConversationRepository for SurrealConversationRepository {
         role: Option<&str>,
         status: &str,
     ) -> Result<()> {
-        let id = ThreadId::from_str(thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: thread_id.to_string(),
-            });
-        }
+        let id = self.ensure_thread_owned(thread_id).await?;
         let record_id = format!("{}__{}__{}", self.owner_id, id, agent_name);
         let record = ThreadAgentRosterRecord {
             id: RecordId::new("thread_agent_roster", record_id.as_str()),
@@ -1244,14 +1129,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn list_thread_agent_roster(&self, thread_id: &str) -> Result<Vec<ThreadAgentRosterRow>> {
-        let id = ThreadId::from_str(thread_id)
-            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: thread_id.to_string(),
-            });
-        }
+        let id = self.ensure_thread_owned(thread_id).await?;
         let rows: Vec<ThreadAgentRosterRecord> = self.core.engine().query_with(
             "SELECT * FROM thread_agent_roster WHERE thread_id = $thread AND owner_id = $owner ORDER BY agent_name ASC;",
             vec![
@@ -1277,12 +1155,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 "a queued message must be at most 64 KiB".into(),
             ));
         }
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: id.to_string(),
-            });
-        }
+        self.ensure_thread_exists(id).await?;
         let id_string = phoenix_core::EventId::new().to_string();
         let created_at = Datetime::now();
         let record = QueuedMessageRecord {
@@ -1310,12 +1183,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn list_queued_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<QueuedMessage>> {
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: id.to_string(),
-            });
-        }
+        self.ensure_thread_exists(id).await?;
         let rows: Vec<QueuedMessageRecord> = self
             .core
             .engine()
@@ -1337,12 +1205,7 @@ impl ConversationRepository for SurrealConversationRepository {
     }
 
     async fn take_queued_messages(&self, id: ThreadId) -> Result<Vec<QueuedMessage>> {
-        if self.get_thread(id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: id.to_string(),
-            });
-        }
+        self.ensure_thread_exists(id).await?;
         let rows: Vec<QueuedMessageRecord> = self
             .core
             .engine()

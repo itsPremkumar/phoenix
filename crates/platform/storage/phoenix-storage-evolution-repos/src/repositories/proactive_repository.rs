@@ -88,6 +88,119 @@ async fn save_owner_cursor(
     Ok(())
 }
 
+async fn load_source_cursor_record(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    cursor_id: &RecordId,
+) -> SurrealResult<Option<ProactiveSourceCursorRecord>> {
+    let mut response = transaction
+        .query("SELECT * FROM $id LIMIT 1;")
+        .bind(("id", value(cursor_id.clone())))
+        .await
+        .map_err(|error| SurrealError::Query(error.to_string()))?
+        .check()
+        .map_err(|error| SurrealError::Query(error.to_string()))?;
+    response
+        .take::<Vec<ProactiveSourceCursorRecord>>(0)
+        .map_err(|error| SurrealError::Record(error.to_string()))
+        .map(|rows| rows.into_iter().next())
+}
+
+fn source_cursor_record(
+    cursor_id: RecordId,
+    record_id: &str,
+    source: &str,
+    last_event_at: Option<Datetime>,
+    last_event_id: Option<String>,
+) -> ProactiveSourceCursorRecord {
+    ProactiveSourceCursorRecord {
+        id: cursor_id,
+        record_id: record_id.to_owned(),
+        source: source.to_owned(),
+        last_event_at,
+        last_event_id,
+        updated_at: Datetime::now(),
+    }
+}
+
+async fn create_source_cursor_record(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    cursor: ProactiveSourceCursorRecord,
+) -> SurrealResult<()> {
+    transaction
+        .query("CREATE $id CONTENT $record;")
+        .bind(("id", value(cursor.id.clone())))
+        .bind(("record", value(cursor)))
+        .await
+        .map_err(|error| SurrealError::Query(error.to_string()))?
+        .check()
+        .map_err(|error| SurrealError::Query(error.to_string()))?;
+    Ok(())
+}
+
+async fn upsert_source_cursor_record(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    cursor: ProactiveSourceCursorRecord,
+) -> SurrealResult<()> {
+    transaction
+        .query("UPSERT $id CONTENT $record;")
+        .bind(("id", value(cursor.id.clone())))
+        .bind(("record", value(cursor)))
+        .await
+        .map_err(|error| SurrealError::Query(error.to_string()))?
+        .check()
+        .map_err(|error| SurrealError::Query(error.to_string()))?;
+    Ok(())
+}
+
+async fn signal_inbox_exists(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    signal_key: &str,
+) -> SurrealResult<bool> {
+    let mut exists = transaction
+        .query("SELECT record_id FROM $id LIMIT 1;")
+        .bind((
+            "id",
+            value(RecordId::new("proactive_signal_inbox", signal_key)),
+        ))
+        .await
+        .map_err(|error| SurrealError::Query(error.to_string()))?
+        .check()
+        .map_err(|error| SurrealError::Query(error.to_string()))?;
+    Ok(!exists
+        .take::<Vec<SignalInboxIdentity>>(0)
+        .map_err(|error| SurrealError::Record(error.to_string()))?
+        .is_empty())
+}
+
+async fn insert_signal_inbox_ignore(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    inbox: SignalInboxRecord,
+) -> SurrealResult<()> {
+    transaction
+        .query("INSERT IGNORE INTO proactive_signal_inbox $record;")
+        .bind(("record", value(inbox)))
+        .await
+        .map_err(|error| SurrealError::Query(error.to_string()))?
+        .check()
+        .map_err(|error| SurrealError::Query(error.to_string()))?;
+    Ok(())
+}
+
+async fn create_candidate_event_record(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    event: CandidateEventRecord,
+) -> SurrealResult<()> {
+    transaction
+        .query("CREATE $id CONTENT $record RETURN AFTER;")
+        .bind(("id", value(event.id.clone())))
+        .bind(("record", value(event)))
+        .await
+        .map_err(|error| SurrealError::Query(error.to_string()))?
+        .check()
+        .map_err(|error| SurrealError::Query(error.to_string()))?;
+    Ok(())
+}
+
 /// Bounded owner enumeration for the background sweep. Only non-empty,
 /// non-legacy owners are swept; each is passed to an owner-filtered query.
 async fn task_event_owners(engine: &SurrealEngine) -> SurrealResult<Vec<String>> {
@@ -614,6 +727,40 @@ impl SurrealProactiveCandidateRepository {
         hex::encode(hash.finalize())
     }
 
+    fn plan_graph_json(
+        goal_id: &str,
+        goal: &crate::GoalRecord,
+        tasks: &[TaskRecord],
+        edges: &[DependencyEdge],
+        routes: &[TaskRouteRecord],
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "goal_id": goal_id,
+            "plan": goal.plan,
+            "budget": goal.budget,
+            "tasks": tasks.iter().map(|task| serde_json::json!({
+                "id": task.record_id,
+                "title": task.title,
+                "description": task.description,
+                "role": task.role,
+                "acceptance": task.acceptance,
+                "priority": task.priority,
+            })).collect::<Vec<_>>(),
+            "edges": edges.iter().map(|edge| (Self::key(&edge.task.key), Self::key(&edge.dependency.key))).collect::<Vec<_>>(),
+            "routes": routes.iter().map(|route| serde_json::json!({
+                "source": Self::key(&route.source_task_id.key),
+                "target": Self::key(&route.target_task_id.key),
+                "condition": route.condition_json,
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    fn plan_graph_digest(graph: &serde_json::Value) -> Result<String> {
+        let canonical =
+            serde_json::to_vec(graph).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        Ok(hex::encode(Sha256::digest(canonical)))
+    }
+
     fn candidate_key(owner: &str, dedup_key: &str) -> String {
         format!("pcand_{}", Self::digest(&[owner, dedup_key]))
     }
@@ -871,13 +1018,7 @@ impl SurrealProactiveCandidateRepository {
         let cursor_id = Self::id("proactive_source_cursor", "phoenix_scheduled_failure_v1");
         self.engine.transaction(move |transaction| {
             Box::pin(async move {
-                let mut cursor_response = transaction.query("SELECT * FROM $id LIMIT 1;")
-                    .bind(("id", value(cursor_id.clone())))
-                    .await.map_err(|error| SurrealError::Query(error.to_string()))?
-                    .check().map_err(|error| SurrealError::Query(error.to_string()))?;
-                let cursor = cursor_response.take::<Vec<ProactiveSourceCursorRecord>>(0)
-                    .map_err(|error| SurrealError::Record(error.to_string()))?
-                    .into_iter().next();
+                let cursor = load_source_cursor_record(transaction, &cursor_id).await?;
                 let cursor_missing = cursor.is_none();
                 let baseline = Datetime::now();
                 let cursor_time = cursor.as_ref().and_then(|row| row.last_event_at).or(Some(baseline));
@@ -892,16 +1033,17 @@ impl SurrealProactiveCandidateRepository {
                     .map_err(|error| SurrealError::Record(error.to_string()))?;
                 if events.is_empty() {
                     if cursor_missing {
-                        let cursor = ProactiveSourceCursorRecord {
-                            id: cursor_id.clone(), record_id: "phoenix_scheduled_failure_v1".into(),
-                            source: "phoenix_scheduled_run".into(), last_event_at: Some(baseline),
-                            last_event_id: Some(String::new()), updated_at: Datetime::now(),
-                        };
-                        transaction.query("CREATE $id CONTENT $record;")
-                            .bind(("id", value(cursor.id.clone())))
-                            .bind(("record", value(cursor)))
-                            .await.map_err(|error| SurrealError::Query(error.to_string()))?
-                            .check().map_err(|error| SurrealError::Query(error.to_string()))?;
+                        create_source_cursor_record(
+                            transaction,
+                            source_cursor_record(
+                                cursor_id.clone(),
+                                "phoenix_scheduled_failure_v1",
+                                "phoenix_scheduled_run",
+                                Some(baseline),
+                                Some(String::new()),
+                            ),
+                        )
+                        .await?;
                     }
                     return Ok(0);
                 }
@@ -962,26 +1104,24 @@ impl SurrealProactiveCandidateRepository {
                                 available_at: now, lease_until: None, lease_token: None,
                                 last_error: None, created_at: now, updated_at: now,
                             };
-                            transaction.query("INSERT IGNORE INTO proactive_signal_inbox $record;")
-                                .bind(("record", value(inbox)))
-                                .await.map_err(|error| SurrealError::Query(error.to_string()))?
-                                .check().map_err(|error| SurrealError::Query(error.to_string()))?;
+                            insert_signal_inbox_ignore(transaction, inbox).await?;
                             enqueued += 1;
                         }
                     }
                     last_event_at = event.finished_at;
                     last_event_id = Some(event.record_id.clone());
                 }
-                let cursor = ProactiveSourceCursorRecord {
-                    id: cursor_id.clone(), record_id: "phoenix_scheduled_failure_v1".into(),
-                    source: "phoenix_scheduled_run".into(), last_event_at,
-                    last_event_id, updated_at: Datetime::now(),
-                };
-                transaction.query("UPSERT $id CONTENT $record;")
-                    .bind(("id", value(cursor.id.clone())))
-                    .bind(("record", value(cursor)))
-                    .await.map_err(|error| SurrealError::Query(error.to_string()))?
-                    .check().map_err(|error| SurrealError::Query(error.to_string()))?;
+                upsert_source_cursor_record(
+                    transaction,
+                    source_cursor_record(
+                        cursor_id.clone(),
+                        "phoenix_scheduled_failure_v1",
+                        "phoenix_scheduled_run",
+                        last_event_at,
+                        last_event_id,
+                    ),
+                )
+                .await?;
                 Ok(enqueued)
             })
         }).await
@@ -990,11 +1130,7 @@ impl SurrealProactiveCandidateRepository {
     async fn collect_run_failure_signals(&self, limit: usize) -> SurrealResult<usize> {
         let cursor_id = Self::id("proactive_source_cursor", "phoenix_run_failure_v1");
         self.engine.transaction(move |transaction| Box::pin(async move {
-            let mut cursor_response = transaction.query("SELECT * FROM $id LIMIT 1;")
-                .bind(("id", value(cursor_id.clone())))
-                .await.map_err(|error| SurrealError::Query(error.to_string()))?.check().map_err(|error| SurrealError::Query(error.to_string()))?;
-            let cursor = cursor_response.take::<Vec<ProactiveSourceCursorRecord>>(0)
-                .map_err(|error| SurrealError::Record(error.to_string()))?.into_iter().next();
+            let cursor = load_source_cursor_record(transaction, &cursor_id).await?;
             let cursor_missing = cursor.is_none();
             let baseline = Datetime::now();
             let cursor_time = cursor.as_ref().and_then(|row| row.last_event_at).unwrap_or(baseline);
@@ -1008,9 +1144,17 @@ impl SurrealProactiveCandidateRepository {
                 .map_err(|error| SurrealError::Record(error.to_string()))?;
             if events.is_empty() {
                 if cursor_missing {
-                    let cursor = ProactiveSourceCursorRecord { id: cursor_id.clone(), record_id: "phoenix_run_failure_v1".into(), source: "phoenix_run".into(), last_event_at: Some(baseline), last_event_id: Some(String::new()), updated_at: Datetime::now() };
-                    transaction.query("CREATE $id CONTENT $record;").bind(("id", value(cursor.id.clone()))).bind(("record", value(cursor))).await
-                        .map_err(|error| SurrealError::Query(error.to_string()))?.check().map_err(|error| SurrealError::Query(error.to_string()))?;
+                    create_source_cursor_record(
+                        transaction,
+                        source_cursor_record(
+                            cursor_id.clone(),
+                            "phoenix_run_failure_v1",
+                            "phoenix_run",
+                            Some(baseline),
+                            Some(String::new()),
+                        ),
+                    )
+                    .await?;
                 }
                 return Ok(0);
             }
@@ -1028,10 +1172,7 @@ impl SurrealProactiveCandidateRepository {
                 let source = if completed { "phoenix_run_completion" } else { "phoenix_run_failure" };
                 let dedup_key = format!("phoenix:run:{}:{}", event.record_id, if completed { "completion" } else { "failure" });
                 let signal_key = Self::signal_key(owner_id, source, &event.record_id);
-                let mut exists = transaction.query("SELECT record_id FROM $id LIMIT 1;")
-                    .bind(("id", value(Self::id("proactive_signal_inbox", &signal_key))))
-                    .await.map_err(|error| SurrealError::Query(error.to_string()))?.check().map_err(|error| SurrealError::Query(error.to_string()))?;
-                if exists.take::<Vec<SignalInboxIdentity>>(0).map_err(|error| SurrealError::Record(error.to_string()))?.is_empty() {
+                if !signal_inbox_exists(transaction, &signal_key).await? {
                     let detail = Self::truncate_utf8(if completed { event.output.as_deref().unwrap_or("No run output was recorded.") } else { event.error.as_deref().unwrap_or("No failure details were recorded.") }, 1_500);
                     let goal_id = event.goal_id.as_ref().map(|goal| Self::key(&goal.key));
                     let input = ProactiveCandidateInput {
@@ -1044,16 +1185,23 @@ impl SurrealProactiveCandidateRepository {
                     validate_candidate_input(&input).map_err(|error| SurrealError::Record(error.to_string()))?;
                     let now = Datetime::now();
                     let inbox = SignalInboxRecord { id: Self::id("proactive_signal_inbox", &signal_key), record_id: signal_key, owner_id: owner_id.to_owned(), source: source.into(), origin: Some("internal".into()), source_event_id: event.record_id.clone(), input_json: serde_json::to_string(&input).map_err(|error| SurrealError::Record(error.to_string()))?, status: "queued".into(), attempts: 0, cycle_attempts: 0, retry_cycles: 0, available_at: now, lease_until: None, lease_token: None, last_error: None, created_at: now, updated_at: now };
-                    transaction.query("INSERT IGNORE INTO proactive_signal_inbox $record;").bind(("record", value(inbox))).await
-                        .map_err(|error| SurrealError::Query(error.to_string()))?.check().map_err(|error| SurrealError::Query(error.to_string()))?;
+                    insert_signal_inbox_ignore(transaction, inbox).await?;
                     enqueued += 1;
                 }
                 last_event_at = event.finished_at;
                 last_event_id = Some(event.record_id.clone());
             }
-            let cursor = ProactiveSourceCursorRecord { id: cursor_id.clone(), record_id: "phoenix_run_failure_v1".into(), source: "phoenix_run".into(), last_event_at, last_event_id, updated_at: Datetime::now() };
-            transaction.query("UPSERT $id CONTENT $record;").bind(("id", value(cursor.id.clone()))).bind(("record", value(cursor))).await
-                .map_err(|error| SurrealError::Query(error.to_string()))?.check().map_err(|error| SurrealError::Query(error.to_string()))?;
+            upsert_source_cursor_record(
+                transaction,
+                source_cursor_record(
+                    cursor_id.clone(),
+                    "phoenix_run_failure_v1",
+                    "phoenix_run",
+                    last_event_at,
+                    last_event_id,
+                ),
+            )
+            .await?;
             Ok(enqueued)
         })).await
     }
@@ -1061,12 +1209,7 @@ impl SurrealProactiveCandidateRepository {
     async fn collect_goal_completion_signals(&self, limit: usize) -> SurrealResult<usize> {
         let cursor_id = Self::id("proactive_source_cursor", "phoenix_goal_completion_v1");
         self.engine.transaction(move |transaction| Box::pin(async move {
-            let mut cursor_response = transaction.query("SELECT * FROM $id LIMIT 1;")
-                .bind(("id", value(cursor_id.clone())))
-                .await.map_err(|error| SurrealError::Query(error.to_string()))?
-                .check().map_err(|error| SurrealError::Query(error.to_string()))?;
-            let cursor = cursor_response.take::<Vec<ProactiveSourceCursorRecord>>(0)
-                .map_err(|error| SurrealError::Record(error.to_string()))?.into_iter().next();
+            let cursor = load_source_cursor_record(transaction, &cursor_id).await?;
             let cursor_missing = cursor.is_none();
             let baseline = Datetime::now();
             let cursor_time = cursor.as_ref().and_then(|row| row.last_event_at).unwrap_or(baseline);
@@ -1136,9 +1279,17 @@ impl SurrealProactiveCandidateRepository {
                 .map_err(|error| SurrealError::Record(error.to_string()))?;
             if goals.is_empty() {
                 if cursor_missing {
-                    let cursor = ProactiveSourceCursorRecord { id: cursor_id.clone(), record_id: "phoenix_goal_completion_v1".into(), source: "phoenix_goal".into(), last_event_at: Some(baseline), last_event_id: Some(String::new()), updated_at: Datetime::now() };
-                    transaction.query("CREATE $id CONTENT $record;").bind(("id", value(cursor.id.clone()))).bind(("record", value(cursor))).await
-                        .map_err(|error| SurrealError::Query(error.to_string()))?.check().map_err(|error| SurrealError::Query(error.to_string()))?;
+                    create_source_cursor_record(
+                        transaction,
+                        source_cursor_record(
+                            cursor_id.clone(),
+                            "phoenix_goal_completion_v1",
+                            "phoenix_goal",
+                            Some(baseline),
+                            Some(String::new()),
+                        ),
+                    )
+                    .await?;
                 }
                 return Ok(0);
             }
@@ -1189,9 +1340,17 @@ impl SurrealProactiveCandidateRepository {
                 last_event_at = goal.completed_at;
                 last_event_id = Some(goal.record_id.clone());
             }
-            let cursor = ProactiveSourceCursorRecord { id: cursor_id.clone(), record_id: "phoenix_goal_completion_v1".into(), source: "phoenix_goal".into(), last_event_at, last_event_id, updated_at: Datetime::now() };
-            transaction.query("UPSERT $id CONTENT $record;").bind(("id", value(cursor.id.clone()))).bind(("record", value(cursor))).await
-                .map_err(|error| SurrealError::Query(error.to_string()))?.check().map_err(|error| SurrealError::Query(error.to_string()))?;
+            upsert_source_cursor_record(
+                transaction,
+                source_cursor_record(
+                    cursor_id.clone(),
+                    "phoenix_goal_completion_v1",
+                    "phoenix_goal",
+                    last_event_at,
+                    last_event_id,
+                ),
+            )
+            .await?;
             Ok(enqueued)
         })).await
     }
@@ -1275,10 +1434,7 @@ impl SurrealProactiveCandidateRepository {
                     available_at: current, lease_until: None, lease_token: None,
                     last_error: None, created_at: current, updated_at: current,
                 };
-                transaction.query("INSERT IGNORE INTO proactive_signal_inbox $record;")
-                    .bind(("record", value(inbox)))
-                    .await.map_err(|error| SurrealError::Query(error.to_string()))?
-                    .check().map_err(|error| SurrealError::Query(error.to_string()))?;
+                insert_signal_inbox_ignore(transaction, inbox).await?;
                 enqueued += 1;
             }
             Ok(enqueued)
@@ -1357,10 +1513,7 @@ impl SurrealProactiveCandidateRepository {
                     created_at: created,
                     updated_at: created,
                 };
-                transaction.query("INSERT IGNORE INTO proactive_signal_inbox $record;")
-                    .bind(("record", value(inbox)))
-                    .await.map_err(|error| SurrealError::Query(error.to_string()))?
-                    .check().map_err(|error| SurrealError::Query(error.to_string()))?;
+                insert_signal_inbox_ignore(transaction, inbox).await?;
                 enqueued += 1;
             }
             Ok(enqueued)
@@ -2060,14 +2213,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                                 .unwrap_or_else(|_| "{}".to_owned()),
                             created_at: now,
                         };
-                        transaction
-                            .query("CREATE $id CONTENT $record RETURN AFTER;")
-                            .bind(("id", value(event.id.clone())))
-                            .bind(("record", value(event)))
-                            .await
-                            .map_err(|error| SurrealError::Query(error.to_string()))?
-                            .check()
-                            .map_err(|error| SurrealError::Query(error.to_string()))?;
+                        create_candidate_event_record(transaction, event).await?;
                         Ok(ProactiveCandidateUpsert {
                             candidate: Some(Self::candidate_row(record)),
                             deduplicated,
@@ -2128,11 +2274,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                             from_status: Some(previous.status.clone()), to_status: Some(new_status.to_owned()),
                             details_json: "{}".to_owned(), created_at: now,
                         };
-                        transaction.query("CREATE $id CONTENT $record RETURN AFTER;")
-                            .bind(("id", value(event.id.clone())))
-                            .bind(("record", value(event)))
-                            .await.map_err(|error| SurrealError::Query(error.to_string()))?
-                            .check().map_err(|error| SurrealError::Query(error.to_string()))?;
+                        create_candidate_event_record(transaction, event).await?;
                     }
                 }
                 let mut response = transaction.query("SELECT * FROM proactive_candidate WHERE owner_id = $owner AND ($status = NONE OR status = $status) AND ($project_id = NONE OR project_id = $project_id) ORDER BY priority DESC, created_at ASC LIMIT $limit;")
@@ -2290,14 +2432,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                         .unwrap_or_else(|_| "{}".to_owned()),
                         created_at: Datetime::now(),
                     };
-                    transaction
-                        .query("CREATE $id CONTENT $record RETURN AFTER;")
-                        .bind(("id", value(event.id.clone())))
-                        .bind(("record", value(event)))
-                        .await
-                        .map_err(|error| SurrealError::Query(error.to_string()))?
-                        .check()
-                        .map_err(|error| SurrealError::Query(error.to_string()))?;
+                    create_candidate_event_record(transaction, event).await?;
                     Ok(Some(Self::candidate_row(updated)))
                 })
             })
@@ -2354,14 +2489,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                         .map_err(|error| SurrealError::Record(error.to_string()))?,
                         created_at: Datetime::now(),
                     };
-                    transaction
-                        .query("CREATE $id CONTENT $record RETURN AFTER;")
-                        .bind(("id", value(event.id.clone())))
-                        .bind(("record", value(event)))
-                        .await
-                        .map_err(|error| SurrealError::Query(error.to_string()))?
-                        .check()
-                        .map_err(|error| SurrealError::Query(error.to_string()))?;
+                    create_candidate_event_record(transaction, event).await?;
                     Ok(true)
                 })
             })
@@ -2416,14 +2544,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                         created_at: Datetime::now(),
                     };
                     let row = Self::event_row(event.clone());
-                    transaction
-                        .query("CREATE $id CONTENT $record RETURN AFTER;")
-                        .bind(("id", value(event.id.clone())))
-                        .bind(("record", value(event)))
-                        .await
-                        .map_err(|error| SurrealError::Query(error.to_string()))?
-                        .check()
-                        .map_err(|error| SurrealError::Query(error.to_string()))?;
+                    create_candidate_event_record(transaction, event).await?;
                     Ok(Some(row))
                 })
             })
@@ -2474,14 +2595,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                         .unwrap_or_else(|_| "{}".to_owned()),
                         created_at: Datetime::now(),
                     };
-                    transaction
-                        .query("CREATE $id CONTENT $record RETURN AFTER;")
-                        .bind(("id", value(event.id.clone())))
-                        .bind(("record", value(event)))
-                        .await
-                        .map_err(|error| SurrealError::Query(error.to_string()))?
-                        .check()
-                        .map_err(|error| SurrealError::Query(error.to_string()))?;
+                    create_candidate_event_record(transaction, event).await?;
                     Ok(Some((Self::candidate_row(candidate), goal_id, true)))
                 })
             })
@@ -2766,11 +2880,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                             event_type: event_type.to_owned(), from_status: Some(old_status.to_owned()),
                             to_status: Some(new_status.to_owned()), details_json: "{}".to_owned(), created_at: now,
                         };
-                        transaction.query("CREATE $id CONTENT $record RETURN AFTER;")
-                            .bind(("id", value(event.id.clone())))
-                            .bind(("record", value(event)))
-                            .await.map_err(|error| SurrealError::Query(error.to_string()))?
-                            .check().map_err(|error| SurrealError::Query(error.to_string()))?;
+                        create_candidate_event_record(transaction, event).await?;
                     }
                 }
                 Ok(report)
@@ -3059,21 +3169,8 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
             "SELECT * FROM task_route WHERE owner_id = $owner AND goal_id = $goal ORDER BY record_id ASC;",
             vec![("owner", value(owner_id.to_owned())), ("goal", value(goal_record))],
         ).await.map_err(storage_error)?;
-        let graph = serde_json::json!({
-            "goal_id": goal_id, "plan": goal.plan, "budget": goal.budget,
-            "tasks": tasks.iter().map(|task| serde_json::json!({
-                "id": task.record_id, "title": task.title, "description": task.description,
-                "role": task.role, "acceptance": task.acceptance, "priority": task.priority,
-            })).collect::<Vec<_>>(),
-            "edges": edges.iter().map(|edge| (Self::key(&edge.task.key), Self::key(&edge.dependency.key))).collect::<Vec<_>>(),
-            "routes": routes.iter().map(|route| serde_json::json!({
-                "source": Self::key(&route.source_task_id.key), "target": Self::key(&route.target_task_id.key),
-                "condition": route.condition_json,
-            })).collect::<Vec<_>>(),
-        });
-        Ok(hex::encode(Sha256::digest(
-            serde_json::to_vec(&graph).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-        )))
+        let graph = Self::plan_graph_json(goal_id, &goal, &tasks, &edges, &routes);
+        Self::plan_graph_digest(&graph)
     }
 
     async fn approve_plan(
@@ -3129,23 +3226,8 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
             "SELECT * FROM task_route WHERE owner_id = $owner AND goal_id = $goal ORDER BY record_id ASC;",
             vec![("owner", value(owner_id.to_owned())), ("goal", value(goal_record.clone()))],
         ).await.map_err(storage_error)?;
-        let graph = serde_json::json!({
-            "goal_id": goal_id,
-            "plan": goal.plan,
-            "budget": goal.budget,
-            "tasks": tasks.iter().map(|task| serde_json::json!({
-                "id": task.record_id, "title": task.title, "description": task.description,
-                "role": task.role, "acceptance": task.acceptance, "priority": task.priority,
-            })).collect::<Vec<_>>(),
-            "edges": edges.iter().map(|edge| (Self::key(&edge.task.key), Self::key(&edge.dependency.key))).collect::<Vec<_>>(),
-            "routes": routes.iter().map(|route| serde_json::json!({
-                "source": Self::key(&route.source_task_id.key), "target": Self::key(&route.target_task_id.key),
-                "condition": route.condition_json,
-            })).collect::<Vec<_>>(),
-        });
-        let canonical =
-            serde_json::to_vec(&graph).map_err(|error| PhoenixError::Storage(error.to_string()))?;
-        let actual_digest = hex::encode(Sha256::digest(canonical));
+        let graph = Self::plan_graph_json(goal_id, &goal, &tasks, &edges, &routes);
+        let actual_digest = Self::plan_graph_digest(&graph)?;
         if actual_digest != plan_digest {
             return Err(PhoenixError::Invalid(
                 "plan digest does not match the current persisted plan and task graph".into(),
@@ -3348,21 +3430,8 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
             "SELECT * FROM task_route WHERE owner_id = $owner AND goal_id = $goal ORDER BY record_id ASC;",
             vec![("owner", value(owner_id.to_owned())), ("goal", value(goal.clone()))],
         ).await.map_err(storage_error)?;
-        let graph = serde_json::json!({
-            "goal_id": goal_id, "plan": current_goal.plan, "budget": current_goal.budget,
-            "tasks": tasks.iter().map(|task| serde_json::json!({
-                "id": task.record_id, "title": task.title, "description": task.description,
-                "role": task.role, "acceptance": task.acceptance, "priority": task.priority,
-            })).collect::<Vec<_>>(),
-            "edges": edges.iter().map(|edge| (Self::key(&edge.task.key), Self::key(&edge.dependency.key))).collect::<Vec<_>>(),
-            "routes": routes.iter().map(|route| serde_json::json!({
-                "source": Self::key(&route.source_task_id.key), "target": Self::key(&route.target_task_id.key),
-                "condition": route.condition_json,
-            })).collect::<Vec<_>>(),
-        });
-        let actual_digest = hex::encode(Sha256::digest(
-            serde_json::to_vec(&graph).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-        ));
+        let graph = Self::plan_graph_json(goal_id, &current_goal, &tasks, &edges, &routes);
+        let actual_digest = Self::plan_graph_digest(&graph)?;
         if actual_digest != approved.plan_digest || actual_digest != plan_digest {
             return Err(PhoenixError::Invalid(
                 "plan changed after approval; review and approve the new digest".into(),
