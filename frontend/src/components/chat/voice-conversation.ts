@@ -13,7 +13,7 @@
  * `lib/speech`; this module only decides when a voice turn starts, stops or
  * resumes.
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { cancelSpeech } from "@/lib/speech";
 import type { WorkspaceView } from "@/lib/workspace-view";
@@ -75,6 +75,32 @@ export function useVoiceConversation({
     enabledRef.current = enabled;
   }, [enabled]);
 
+  const resetTurn = useCallback(
+    ({
+      abort,
+      disable,
+      clearTurnActive,
+      cancel,
+    }: {
+      abort: boolean;
+      disable: boolean;
+      clearTurnActive: boolean;
+      cancel: boolean;
+    }) => {
+      if (abort && turnRef.current) abortRef.current?.abort();
+      turnGenerationRef.current += 1;
+      turnRef.current = false;
+      resumePendingRef.current = false;
+      if (disable) {
+        enabledRef.current = false;
+        setEnabled(false);
+      }
+      if (clearTurnActive) setTurnActive(false);
+      if (cancel) cancelSpeech();
+    },
+    [abortRef],
+  );
+
   // Voice is scoped to this ChatView/thread. A local thread id can be remapped
   // to its server id during the first voice turn, so that transition is kept;
   // explicit navigation paths also stop the mode below.
@@ -92,7 +118,7 @@ export function useVoiceConversation({
       }
     }
     scopeRef.current = nextScope;
-  }, [view, activeThreadId, abortRef]);
+  }, [view, activeThreadId, resetTurn]);
 
   // A voice turn that ended while a run was still in flight resumes once the
   // run settles, so the conversation loop continues without a second run.
@@ -101,29 +127,6 @@ export function useVoiceConversation({
     resumePendingRef.current = false;
     setResumeToken((token) => token + 1);
   }, [isLoading]);
-
-  const resetTurn = ({
-    abort,
-    disable,
-    clearTurnActive,
-    cancel,
-  }: {
-    abort: boolean;
-    disable: boolean;
-    clearTurnActive: boolean;
-    cancel: boolean;
-  }) => {
-    if (abort && turnRef.current) abortRef.current?.abort();
-    turnGenerationRef.current += 1;
-    turnRef.current = false;
-    resumePendingRef.current = false;
-    if (disable) {
-      enabledRef.current = false;
-      setEnabled(false);
-    }
-    if (clearTurnActive) setTurnActive(false);
-    if (cancel) cancelSpeech();
-  };
 
   useEffect(
     () => () => {
