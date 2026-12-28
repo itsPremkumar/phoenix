@@ -36,7 +36,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CalendarClock, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
-import { MENU_ACTION_BUTTON_CLASS, MENU_WRAPPER_CLASS, useFloatingMenuShell } from "@/components/floatingMenuShared";
+import { MenuActionButton } from "@/components/MenuActionButton";
+import {
+  MENU_PANEL_BASE_CLASS,
+  MENU_WRAPPER_CLASS,
+  menuChevronClass,
+  menuTriggerA11yProps,
+  useFloatingMenuShell,
+} from "@/components/floatingMenuShared";
 import { relTime } from "@/lib/time";
 import type { FreeProviderHealth } from "@/lib/freeModels";
 import { fetchFreeRouter, syncFreeCatalog, type FreeRouterView } from "@/lib/free-router";
@@ -143,11 +150,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
     <div className={`${MENU_WRAPPER_CLASS} ${props.className ?? ""}`}>
       <button
         ref={triggerRef}
-        type="button"
-        onClick={() => (open ? close() : setOpen(true))}
-        aria-expanded={open}
-        aria-haspopup="true"
-        aria-controls={open ? MENU_ID : undefined}
+        {...menuTriggerA11yProps({ open, menuId: MENU_ID, toggle: () => (open ? close() : setOpen(true)) })}
         className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground px-2 py-1 rounded-lg hover:bg-muted/70 transition-colors"
         title={note || "Free keyless models â€” open the provider list"}
         aria-label={note || "Free keyless models â€” not read yet. Open the provider list."}
@@ -155,7 +158,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
         <span className={`size-1.5 rounded-full ${FREE_TONE_DOT[tone]}`} aria-hidden="true" />
         <span className="hidden lg:inline">{refreshing ? "Refreshing freeâ€¦" : note ? note.split(".")[0] : "Free models"}</span>
         <span className="lg:hidden">Free</span>
-        <ChevronDown className={`size-3 transition-transform dur-fast ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+        <ChevronDown className={menuChevronClass(open)} aria-hidden="true" />
       </button>
 
       <FloatingPortalPanel
@@ -165,7 +168,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
         id={MENU_ID}
         ariaLabel="Free model providers and model IDs"
         width={PANEL_WIDTH}
-        className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 p-3 space-y-2 focus:outline-none animate-in fade-in zoom-in-95 dur-fast m-0 max-h-none max-w-none text-inherit"
+        className={`${MENU_PANEL_BASE_CLASS} p-3`}
       >
               {/* The headline counts, spelled out per state rather than as one
                   healthy/total fraction: "8/10 healthy" alone cannot say whether
@@ -209,30 +212,27 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                   here so opening the list costs no network call, and it is
                   disabled while in flight because a second click would be a
                   second probe of the same gateways. */}
-              <button
-                type="button"
+              <MenuActionButton
+                icon={RefreshCw}
+                busy={refreshing}
+                busyLabel={"Re-probing providersâ€¦"}
+                label={"Re-probe live"}
                 onClick={onRefresh}
-                disabled={refreshing}
-                className={MENU_ACTION_BUTTON_CLASS}
-              >
-                <RefreshCw className={`size-3 ${refreshing ? "animate-spin" : ""}`} aria-hidden="true" />
-                {refreshing ? "Re-probing providersâ€¦" : "Re-probe live"}
-              </button>
+              />
 
               {/* The daily sync the autonomy loop would drive: forced
                   discovery plus the durable sync stamp. Candidates below are
                   re-read from the router after it lands. */}
-              <button
-                type="button"
+              <MenuActionButton
+                icon={CalendarClock}
+                busy={syncing}
+                busyIconClassName="animate-pulse"
+                busyLabel={"Syncing catalogâ€¦"}
+                label={"Sync daily now"}
                 onClick={() => {
                   void onSync();
                 }}
-                disabled={syncing}
-                className={MENU_ACTION_BUTTON_CLASS}
-              >
-                <CalendarClock className={`size-3 ${syncing ? "animate-pulse" : ""}`} aria-hidden="true" />
-                {syncing ? "Syncing catalogâ€¦" : "Sync daily now"}
-              </button>
+              />
               {syncError ? (
                 <p className="text-[11px] text-red-600">Sync failed: {syncError}</p>
               ) : null}

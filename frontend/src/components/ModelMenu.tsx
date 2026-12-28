@@ -39,7 +39,14 @@
 import { useCallback, useState } from "react";
 import { AlertTriangle, Check, ChevronDown, Filter, Key, RefreshCw, Settings } from "lucide-react";
 import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
-import { MENU_ACTION_BUTTON_CLASS, MENU_WRAPPER_CLASS, useFloatingMenuShell } from "@/components/floatingMenuShared";
+import { MenuActionButton } from "@/components/MenuActionButton";
+import {
+  MENU_PANEL_BASE_CLASS,
+  MENU_WRAPPER_CLASS,
+  menuChevronClass,
+  menuTriggerA11yProps,
+  useFloatingMenuShell,
+} from "@/components/floatingMenuShared";
 import { formatContextWindow, modelCapabilities } from "@/lib/model-capabilities";
 import type { AIModel } from "@/types/chat";
 import type { FreeProviderHealth } from "@/lib/freeModels";
@@ -185,17 +192,13 @@ export function ModelMenu(props: ModelMenuProps) {
     <div className={`${MENU_WRAPPER_CLASS} ${props.className ?? ""}`}>
       <button
         ref={triggerRef}
-        type="button"
-        onClick={() => (open ? close() : setOpen(true))}
-        aria-expanded={open}
-        aria-haspopup="true"
-        aria-controls={open ? MENU_ID : undefined}
+        {...menuTriggerA11yProps({ open, menuId: MENU_ID, toggle: () => (open ? close() : setOpen(true)) })}
         className="flex items-center gap-1 text-xs bg-muted/60 border border-border/80 rounded-lg px-2.5 py-1 text-foreground hover:bg-muted transition-colors focus:outline-none focus:ring-1 focus:ring-primary/40 font-medium cursor-pointer max-w-60"
         title={`${triggerLabel ?? "Default (auto-routed)"}${note ? ` — ${note}` : " — select a model, probe free providers, or configure an API key"}`}
         aria-label={`Language model: ${triggerLabel ?? "Default (auto-routed)"}`}
       >
         <span className="truncate">{triggerLabel ?? "Default (auto-routed)"}</span>
-        <ChevronDown className={`size-3 shrink-0 transition-transform dur-fast ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+        <ChevronDown className={menuChevronClass(open, "size-3 shrink-0")} aria-hidden="true" />
       </button>
 
       <FloatingPortalPanel
@@ -205,7 +208,7 @@ export function ModelMenu(props: ModelMenuProps) {
         id={MENU_ID}
         ariaLabel="Model picker, free-model probe and API key setup"
         width={PANEL_WIDTH}
-        className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-card elev-3 p-2.5 space-y-2 focus:outline-none animate-in fade-in zoom-in-95 dur-fast m-0 max-h-none max-w-none text-inherit"
+        className={`${MENU_PANEL_BASE_CLASS} p-2.5`}
       >
               <button
                 type="button"
@@ -298,15 +301,13 @@ export function ModelMenu(props: ModelMenuProps) {
                       {/* The probe that used to be an unlabelled amber icon beside
                           the control. Its result is the sentence below — the list
                           rows themselves carry the per-provider chips. */}
-                      <button
-                        type="button"
+                      <MenuActionButton
+                        icon={RefreshCw}
+                        busy={refreshing}
+                        busyLabel={"Probing free providers…"}
+                        label={"Find & probe today's free models"}
                         onClick={onRefresh}
-                        disabled={refreshing}
-                        className={MENU_ACTION_BUTTON_CLASS}
-                      >
-                        <RefreshCw className={`size-3 ${refreshing ? "animate-spin" : ""}`} aria-hidden="true" />
-                        {refreshing ? "Probing free providers…" : "Find & probe today's free models"}
-                      </button>
+                      />
                       <p className="px-1 text-[11px] leading-relaxed text-muted-foreground">{note ?? summary}</p>
                     </>
                   ) : null}
