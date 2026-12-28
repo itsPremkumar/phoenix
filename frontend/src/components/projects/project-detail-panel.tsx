@@ -18,7 +18,6 @@ import {
   archiveProject,
   restoreProject,
   type Project,
-  type ProjectMember,
   type ProjectThread,
 } from "@/lib/projects";
 import { projectStatusText } from "@/lib/chat-shell";
@@ -43,11 +42,11 @@ import {
 import { FolderPicker } from "@/components/common/FolderPicker";
 import { ProjectCard } from "@/components/projects/ProjectCard";
 import { ProjectConversationRows } from "@/components/projects/project-conversations";
-import { ProjectStaffingPanel } from "@/components/projects/project-staffing-panel";
+import { ProjectStaffingPanel, type ProjectStaffingPanelProps } from "@/components/projects/project-staffing-panel";
 import { ProjectCrewPanel } from "@/components/projects/ProjectCrewPanel";
 import { ProjectOverviewPanel } from "@/components/projects/project-overview-panel";
 import { presentationRows } from "@/components/projects/project-presentation";
-import type { ProjectBot, ProjectConversationListRow } from "@/components/projects/project-types";
+import type { ProjectConversationListRow } from "@/components/projects/project-types";
 import Link from "@/components/Link";
 import type { Thread } from "@/types/chat";
 
@@ -86,32 +85,11 @@ function DetailPanel(props: { tab: DetailTab; active: DetailTab; children: React
   );
 }
 
-export interface ProjectDetailPanelProps {
-  project: Project;
+export interface ProjectDetailPanelProps extends ProjectStaffingPanelProps {
   detailTab: DetailTab;
   total: number;
   companyLabel: string | null;
   companyNote: string;
-  members: ProjectMember[];
-  membersKnown: boolean;
-  teamLoading: Record<string, boolean>;
-  teamError: string | null | undefined;
-  refreshTeam: (projectId: string, options?: { background?: boolean }) => Promise<void>;
-  botLabel: (botName: string | null) => string;
-  removeBot: (projectId: string, botName: string) => Promise<void>;
-  memberBusy: string | null;
-  bots: ProjectBot[];
-  addAgentOpen: boolean;
-  setAddAgentOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  selectedCount: number;
-  attachSelectedBots: (projectId: string) => Promise<void>;
-  memberRole: string;
-  setMemberRole: React.Dispatch<React.SetStateAction<string>>;
-  staffQuery: string;
-  setStaffQuery: React.Dispatch<React.SetStateAction<string>>;
-  selectedBots: Record<string, string[]>;
-  setSelectedBots: React.Dispatch<React.SetStateAction<Record<string, string[]>>>;
-  addable: ProjectBot[];
   editing: { id: string; name: string; instructions: string } | null;
   setEditing: React.Dispatch<
     React.SetStateAction<{ id: string; name: string; instructions: string } | null>

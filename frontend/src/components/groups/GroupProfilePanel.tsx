@@ -520,20 +520,12 @@ export function GroupProfilePanel(props: {
               buttons and the add form. Withheld until the list has been read —
               there is nothing to edit against yet. */}
           {!linksError && links !== null && (
-            <Btn
-              variant="ghost"
-              onClick={() => setEditingLinks((v) => !v)}
-              title={editingLinks ? "Finish editing links" : "Add or remove this group's links"}
-              className="!px-2 !py-1"
-            >
-              {editingLinks ? (
-                "Done"
-              ) : (
-                <>
-                  <Pencil className="size-3" aria-hidden="true" /> Edit
-                </>
-              )}
-            </Btn>
+            <SectionEditToggle
+              editing={editingLinks}
+              onToggle={() => setEditingLinks((v) => !v)}
+              editTitle="Add or remove this group's links"
+              doneTitle="Finish editing links"
+            />
           )}
         </div>
         {linksError ? (
@@ -639,20 +631,12 @@ export function GroupProfilePanel(props: {
           {/* Same rule as links: the goal list reads; completing a goal and
               adding one only appear once the operator asks to edit. */}
           {!goalsError && goals !== null && (
-            <Btn
-              variant="ghost"
-              onClick={() => setEditingGoals((v) => !v)}
-              title={editingGoals ? "Finish editing goals" : "Add goals or mark them complete"}
-              className="!px-2 !py-1"
-            >
-              {editingGoals ? (
-                "Done"
-              ) : (
-                <>
-                  <Pencil className="size-3" aria-hidden="true" /> Edit
-                </>
-              )}
-            </Btn>
+            <SectionEditToggle
+              editing={editingGoals}
+              onToggle={() => setEditingGoals((v) => !v)}
+              editTitle="Add goals or mark them complete"
+              doneTitle="Finish editing goals"
+            />
           )}
         </div>
         {goalsError ? (
@@ -823,6 +807,30 @@ export function GroupProfilePanel(props: {
   );
 }
 
+
+function SectionEditToggle(props: {
+  editing: boolean;
+  onToggle: () => void;
+  editTitle: string;
+  doneTitle: string;
+}) {
+  return (
+    <Btn
+      variant="ghost"
+      onClick={props.onToggle}
+      title={props.editing ? props.doneTitle : props.editTitle}
+      className="!px-2 !py-1"
+    >
+      {props.editing ? (
+        "Done"
+      ) : (
+        <>
+          <Pencil className="size-3" aria-hidden="true" /> Edit
+        </>
+      )}
+    </Btn>
+  );
+}
 function fieldLabel(field: string): string {
   return field.replace(/_/g, " ");
 }

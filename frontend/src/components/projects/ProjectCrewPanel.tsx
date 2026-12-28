@@ -540,6 +540,52 @@ function MemoryPanel(props: {
   );
 }
 
+function EnumSettingRow(props: {
+  label: string;
+  description: string;
+  value: string;
+  known: readonly string[];
+  onChange: (value: string) => void;
+}) {
+  const options = props.known.includes(props.value) ? props.known : [props.value, ...props.known];
+  return (
+    <SettingsRow label={props.label} description={props.description}>
+      <select
+        value={props.value}
+        onChange={(e) => props.onChange(e.target.value)}
+        className={`${inputCls} w-44`}
+        aria-label={props.label}
+      >
+        {options.map((option) => (
+          <option key={option} value={option}>
+            {option}
+          </option>
+        ))}
+      </select>
+    </SettingsRow>
+  );
+}
+
+function NumberSettingRow(props: {
+  label: string;
+  description: string;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <SettingsRow label={props.label} description={props.description}>
+      <input
+        type="number"
+        min={1}
+        value={props.value}
+        onChange={(e) => props.onChange(Number(e.target.value) || 1)}
+        className={`${inputCls} w-44`}
+        aria-label={props.label}
+      />
+    </SettingsRow>
+  );
+}
+
 /**
  * Advanced coordination settings.
  *
@@ -558,23 +604,15 @@ function CollaborationForm(props: {
   const set = <K extends keyof CollaborationSettings>(key: K, value: CollaborationSettings[K]) =>
     props.onChange({ ...props.draft, [key]: value });
 
-  const enumOptions = (known: readonly string[], current: string) =>
-    known.includes(current) ? known : [current, ...known];
-
   return (
     <SettingsCard title="Coordination settings">
-      <SettingsRow label="Orchestration mode" description="How the crew takes turns once it has a room.">
-        <select
-          value={props.draft.orchestration_mode}
-          onChange={(e) => set("orchestration_mode", e.target.value)}
-          className={`${inputCls} w-44`}
-          aria-label="Orchestration mode"
-        >
-          {enumOptions(ORCHESTRATION_MODES, props.draft.orchestration_mode).map((mode) => (
-            <option key={mode} value={mode}>{mode}</option>
-          ))}
-        </select>
-      </SettingsRow>
+      <EnumSettingRow
+        label="Orchestration mode"
+        description="How the crew takes turns once it has a room."
+        value={props.draft.orchestration_mode}
+        known={ORCHESTRATION_MODES}
+        onChange={(value) => set("orchestration_mode", value)}
+      />
 
       <SettingsRow label="Moderator" description="Leave empty to let the server pick the architect, else the first member.">
         <select
@@ -585,7 +623,9 @@ function CollaborationForm(props: {
         >
           <option value="">Automatic</option>
           {props.crew.members.map((member) => (
-            <option key={member.bot_name} value={member.bot_name}>{member.bot_name}</option>
+            <option key={member.bot_name} value={member.bot_name}>
+              {member.bot_name}
+            </option>
           ))}
           {/* A moderator the roster no longer lists must stay visible. */}
           {props.draft.moderator && !props.crew.members.some((m) => m.bot_name === props.draft.moderator) && (
@@ -594,77 +634,50 @@ function CollaborationForm(props: {
         </select>
       </SettingsRow>
 
-      <SettingsRow label="Mention policy" description="Strict replies only to mentioned agents; advisory allows more.">
-        <select
-          value={props.draft.mention_policy}
-          onChange={(e) => set("mention_policy", e.target.value)}
-          className={`${inputCls} w-44`}
-          aria-label="Mention policy"
-        >
-          {enumOptions(MENTION_POLICIES, props.draft.mention_policy).map((policy) => (
-            <option key={policy} value={policy}>{policy}</option>
-          ))}
-        </select>
-      </SettingsRow>
+      <EnumSettingRow
+        label="Mention policy"
+        description="Strict replies only to mentioned agents; advisory allows more."
+        value={props.draft.mention_policy}
+        known={MENTION_POLICIES}
+        onChange={(value) => set("mention_policy", value)}
+      />
 
-      <SettingsRow label="Conflict policy" description="What happens when two agents touch the same thing.">
-        <select
-          value={props.draft.conflict_policy}
-          onChange={(e) => set("conflict_policy", e.target.value)}
-          className={`${inputCls} w-44`}
-          aria-label="Conflict policy"
-        >
-          {enumOptions(CONFLICT_POLICIES, props.draft.conflict_policy).map((policy) => (
-            <option key={policy} value={policy}>{policy}</option>
-          ))}
-        </select>
-      </SettingsRow>
+      <EnumSettingRow
+        label="Conflict policy"
+        description="What happens when two agents touch the same thing."
+        value={props.draft.conflict_policy}
+        known={CONFLICT_POLICIES}
+        onChange={(value) => set("conflict_policy", value)}
+      />
 
-      <SettingsRow label="Lock policy" description="Strict blocks a second writer; advisory only warns.">
-        <select
-          value={props.draft.lock_policy}
-          onChange={(e) => set("lock_policy", e.target.value)}
-          className={`${inputCls} w-44`}
-          aria-label="Lock policy"
-        >
-          {enumOptions(LOCK_POLICIES, props.draft.lock_policy).map((policy) => (
-            <option key={policy} value={policy}>{policy}</option>
-          ))}
-        </select>
-      </SettingsRow>
+      <EnumSettingRow
+        label="Lock policy"
+        description="Strict blocks a second writer; advisory only warns."
+        value={props.draft.lock_policy}
+        known={LOCK_POLICIES}
+        onChange={(value) => set("lock_policy", value)}
+      />
 
-      <SettingsRow label="Max concurrent speakers" description="How many agents may hold the floor at once.">
-        <input
-          type="number"
-          min={1}
-          value={props.draft.max_concurrent_speakers}
-          onChange={(e) => set("max_concurrent_speakers", Number(e.target.value) || 1)}
-          className={`${inputCls} w-44`}
-          aria-label="Max concurrent speakers"
-        />
-      </SettingsRow>
+      <NumberSettingRow
+        label="Max concurrent speakers"
+        description="How many agents may hold the floor at once."
+        value={props.draft.max_concurrent_speakers}
+        onChange={(value) => set("max_concurrent_speakers", value)}
+      />
 
-      <SettingsRow label="Memory budget (chars)" description="Shared-memory budget before the oldest content is summarised.">
-        <input
-          type="number"
-          min={1}
-          value={props.draft.memory_budget_chars}
-          onChange={(e) => set("memory_budget_chars", Number(e.target.value) || 1)}
-          className={`${inputCls} w-44`}
-          aria-label="Memory budget"
-        />
-      </SettingsRow>
+      <NumberSettingRow
+        label="Memory budget (chars)"
+        description="Shared-memory budget before the oldest content is summarised."
+        value={props.draft.memory_budget_chars}
+        onChange={(value) => set("memory_budget_chars", value)}
+      />
 
-      <SettingsRow label="Standup interval (turns)" description="How often the crew posts a shared status digest.">
-        <input
-          type="number"
-          min={1}
-          value={props.draft.standup_interval_turns}
-          onChange={(e) => set("standup_interval_turns", Number(e.target.value) || 1)}
-          className={`${inputCls} w-44`}
-          aria-label="Standup interval"
-        />
-      </SettingsRow>
+      <NumberSettingRow
+        label="Standup interval (turns)"
+        description="How often the crew posts a shared status digest."
+        value={props.draft.standup_interval_turns}
+        onChange={(value) => set("standup_interval_turns", value)}
+      />
 
       <div className="flex items-center gap-3 flex-wrap py-3">
         <label className="inline-flex items-center gap-1.5 text-xs">
