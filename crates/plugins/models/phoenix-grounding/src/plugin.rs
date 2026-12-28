@@ -226,15 +226,10 @@ impl PhoenixPlugin for GroundingPlugin {
 #[cfg(test)]
 mod tests {
     use std::any::TypeId;
-    use std::collections::{BTreeSet, HashMap, VecDeque};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+    use std::collections::{BTreeSet, HashMap};
+    use std::sync::{Arc, Mutex};
 
-    use async_trait::async_trait;
-    use phoenix_desktop_types::{
-        Check, DesktopError, GroundRequest, ModelError, NormPoint, Observation, ObservationId,
-        Rect, Verdict,
-    };
+    use phoenix_desktop_types::{Check, Observation, ObservationId, Rect, Verdict};
     use phoenix_plugin_sdk::{
         validate_manifest, ContextBackend, ErasedService, PhoenixPlugin, PhoenixTool,
         PluginActivation, PluginCategory, PluginContext, PluginError, PLUGIN_API_VERSION,
@@ -245,8 +240,12 @@ mod tests {
         GroundingHandle, GroundingPlugin, GROUNDING_SERVICE, GROUNDING_SERVICE_KEY, PLUGIN_ID,
     };
     use crate::error::GroundingError;
-    use crate::frame::test_support::sample_frame;
-    use crate::model::{GroundingCandidate, GroundingModel, OsCheck, OsCheckOutcome};
+    use crate::model::{GroundingModel, OsCheck, OsCheckOutcome};
+    use crate::service::test_support::{
+        candidate, check as check_for, lock, observation as observation_for, request,
+        ScriptedModel, ScriptedOsCheck,
+    };
+    use phoenix_desktop_types::ModelError;
     use crate::service::GroundingService;
 
     const SOURCE: Rect = Rect {
@@ -255,137 +254,13 @@ mod tests {
         width: 1000,
         height: 500,
     };
-    const ROI: Rect = Rect {
-        x: 0,
-        y: 100,
-        width: 400,
-        height: 200,
-    };
-
-    fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-        mutex.lock().unwrap_or_else(PoisonError::into_inner)
-    }
 
     fn observation(id: u64) -> Result<Observation, Box<dyn std::error::Error>> {
-        Ok(Observation {
-            id: ObservationId(id),
-            at_ms: 0,
-            monitors: Vec::new(),
-            bounds: SOURCE,
-            frame: Some(sample_frame(SOURCE)?),
-            pointer: None,
-            active_window: None,
-        })
-    }
-
-    fn request() -> GroundRequest {
-        GroundRequest {
-            query: "the submit button".into(),
-            roi: ROI,
-        }
+        observation_for(id, SOURCE)
     }
 
     fn check() -> Result<Check, Box<dyn std::error::Error>> {
-        Ok(Check {
-            expected_effect: "the dialog closes".into(),
-            stop_condition: None,
-            before: observation(1)?,
-            after: observation(2)?,
-            roi: None,
-        })
-    }
-
-    fn candidate() -> GroundingCandidate {
-        GroundingCandidate {
-            point: NormPoint { x: 0.5, y: 0.5 },
-            bounds: None,
-            confidence: 0.9,
-        }
-    }
-
-    type GroundingResponses = Arc<Mutex<VecDeque<Result<Vec<GroundingCandidate>, ModelError>>>>;
-    type VerificationResponses = Arc<Mutex<VecDeque<Result<Verdict, ModelError>>>>;
-
-    #[derive(Clone, Default)]
-    struct ScriptedModel {
-        ground_responses: GroundingResponses,
-        verify_responses: VerificationResponses,
-        ground_calls: Arc<AtomicUsize>,
-        verify_calls: Arc<AtomicUsize>,
-    }
-
-    impl ScriptedModel {
-        fn with_ground(self, response: Result<Vec<GroundingCandidate>, ModelError>) -> Self {
-            lock(&self.ground_responses).push_back(response);
-            self
-        }
-
-        fn with_verify(self, response: Result<Verdict, ModelError>) -> Self {
-            lock(&self.verify_responses).push_back(response);
-            self
-        }
-
-        fn ground_calls(&self) -> usize {
-            self.ground_calls.load(Ordering::SeqCst)
-        }
-
-        fn verify_calls(&self) -> usize {
-            self.verify_calls.load(Ordering::SeqCst)
-        }
-    }
-
-    #[async_trait]
-    impl GroundingModel for ScriptedModel {
-        async fn ground(
-            &self,
-            _request: &GroundRequest,
-            _frame: Option<&[u8]>,
-        ) -> Result<Vec<GroundingCandidate>, ModelError> {
-            self.ground_calls.fetch_add(1, Ordering::SeqCst);
-            lock(&self.ground_responses).pop_front().unwrap_or_else(|| {
-                Err(ModelError::Unavailable(
-                    "no scripted grounding response".into(),
-                ))
-            })
-        }
-
-        async fn verify(&self, _check: &Check) -> Result<Verdict, ModelError> {
-            self.verify_calls.fetch_add(1, Ordering::SeqCst);
-            lock(&self.verify_responses).pop_front().unwrap_or_else(|| {
-                Err(ModelError::Unavailable(
-                    "no scripted verification response".into(),
-                ))
-            })
-        }
-    }
-
-    #[derive(Clone, Default)]
-    struct ScriptedOsCheck {
-        outcome: Arc<Mutex<Option<Result<OsCheckOutcome, DesktopError>>>>,
-        calls: Arc<AtomicUsize>,
-    }
-
-    impl ScriptedOsCheck {
-        fn returning(self, outcome: OsCheckOutcome) -> Self {
-            *lock(&self.outcome) = Some(Ok(outcome));
-            self
-        }
-
-        fn calls(&self) -> usize {
-            self.calls.load(Ordering::SeqCst)
-        }
-    }
-
-    #[async_trait]
-    impl OsCheck for ScriptedOsCheck {
-        async fn check(&self, _check: &Check) -> Result<OsCheckOutcome, DesktopError> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            lock(&self.outcome)
-                .take()
-                .unwrap_or(Ok(OsCheckOutcome::Inconclusive {
-                    reason: "no scripted OS outcome".into(),
-                }))
-        }
+        check_for(SOURCE)
     }
 
     /// Context backend that records services so tests can resolve them.

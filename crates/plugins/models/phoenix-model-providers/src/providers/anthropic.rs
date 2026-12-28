@@ -61,6 +61,54 @@ pub struct AnthropicProviderBuilder {
     format_options: AnthropicFormatOptions,
 }
 
+macro_rules! impl_common_provider_builder_methods {
+    ($builder:ty) => {
+        impl $builder {
+            pub fn api_client(mut self, api_client: ApiClient) -> Self {
+                self.api_client = api_client;
+                self
+            }
+
+            pub fn map_api_client(mut self, f: impl FnOnce(ApiClient) -> ApiClient) -> Self {
+                self.api_client = f(self.api_client);
+                self
+            }
+
+            pub fn try_map_api_client(
+                mut self,
+                f: impl FnOnce(ApiClient) -> Result<ApiClient>,
+            ) -> Result<Self> {
+                self.api_client = f(self.api_client)?;
+                Ok(self)
+            }
+
+            pub fn name(mut self, name: impl Into<String>) -> Self {
+                self.name = name.into();
+                self
+            }
+
+            pub fn custom_models(mut self, custom_models: Option<Vec<ModelInfo>>) -> Self {
+                self.custom_models = custom_models;
+                self
+            }
+
+            pub fn dynamic_models(mut self, dynamic_models: Option<bool>) -> Self {
+                self.dynamic_models = dynamic_models;
+                self
+            }
+
+            pub fn skip_canonical_filtering(mut self, skip_canonical_filtering: bool) -> Self {
+                self.skip_canonical_filtering = skip_canonical_filtering;
+                self
+            }
+        }
+    };
+}
+
+pub(super) use impl_common_provider_builder_methods;
+
+impl_common_provider_builder_methods!(AnthropicProviderBuilder);
+
 impl AnthropicProviderBuilder {
     pub fn new(api_client: ApiClient) -> Self {
         Self {
@@ -74,46 +122,8 @@ impl AnthropicProviderBuilder {
         }
     }
 
-    pub fn api_client(mut self, api_client: ApiClient) -> Self {
-        self.api_client = api_client;
-        self
-    }
-
-    pub fn map_api_client(mut self, f: impl FnOnce(ApiClient) -> ApiClient) -> Self {
-        self.api_client = f(self.api_client);
-        self
-    }
-
-    pub fn try_map_api_client(
-        mut self,
-        f: impl FnOnce(ApiClient) -> Result<ApiClient>,
-    ) -> Result<Self> {
-        self.api_client = f(self.api_client)?;
-        Ok(self)
-    }
-
     pub fn supports_streaming(mut self, supports_streaming: bool) -> Self {
         self.supports_streaming = supports_streaming;
-        self
-    }
-
-    pub fn name(mut self, name: impl Into<String>) -> Self {
-        self.name = name.into();
-        self
-    }
-
-    pub fn custom_models(mut self, custom_models: Option<Vec<ModelInfo>>) -> Self {
-        self.custom_models = custom_models;
-        self
-    }
-
-    pub fn dynamic_models(mut self, dynamic_models: Option<bool>) -> Self {
-        self.dynamic_models = dynamic_models;
-        self
-    }
-
-    pub fn skip_canonical_filtering(mut self, skip_canonical_filtering: bool) -> Self {
-        self.skip_canonical_filtering = skip_canonical_filtering;
         self
     }
 
@@ -275,14 +285,7 @@ impl AnthropicProvider {
             return Err(ProviderError::EndpointNotFound(msg));
         }
 
-        let response = handle_status(response).await?;
-
-        let body = response.bytes().await.map_err(|e| {
-            ProviderError::NetworkError(format!("Failed to read response body: {}", e))
-        })?;
-        let json: Value = serde_json::from_slice(&body).map_err(|e| {
-            ProviderError::EndpointNotFound(format!("Response body is not valid JSON: {}", e))
-        })?;
+        let json = read_models_json_response(response).await?;
 
         if let Some(err_obj) = json.get("error").filter(|error| !error.is_null()) {
             let message = err_obj
@@ -354,6 +357,106 @@ impl ProviderDescriptor for AnthropicProvider {
     }
 }
 
+pub(super) async fn read_models_json_response(
+    response: reqwest::Response,
+) -> Result<Value, ProviderError> {
+    let response = handle_status(response).await?;
+
+    let body = response
+        .bytes()
+        .await
+        .map_err(|e| ProviderError::NetworkError(format!("Failed to read response body: {}", e)))?;
+    serde_json::from_slice(&body).map_err(|e| {
+        ProviderError::EndpointNotFound(format!("Response body is not valid JSON: {}", e))
+    })
+}
+
+pub(super) fn context_limit_resolver(
+    provider_name: &str,
+    custom_models: Option<&[ModelInfo]>,
+) -> crate::providers::context_limit::ContextLimitResolver {
+    let configured_limits = custom_models
+        .into_iter()
+        .flatten()
+        .filter_map(|model| model.context_limit.map(|limit| (model.name.clone(), limit)));
+    crate::providers::context_limit::ContextLimitResolver::new(provider_name)
+        .with_configured_limits(configured_limits)
+}
+
+pub(super) fn apply_request_params_if_allowed(
+    payload: &mut Value,
+    params: &HashMap<String, Value>,
+    is_reserved: fn(&str) -> bool,
+) {
+    let Some(object) = payload.as_object_mut() else {
+        return;
+    };
+    for (key, value) in params {
+        if !is_reserved(key) {
+            object.insert(key.clone(), value.clone());
+        }
+    }
+}
+
+pub(super) fn resolve_declarative_custom_models(
+    config: &DeclarativeProviderConfig,
+) -> Result<Option<Vec<ModelInfo>>> {
+    let custom_models = (!config.models.is_empty()).then(|| config.models.clone());
+    if config.dynamic_models == Some(false) && custom_models.is_none() {
+        return Err(anyhow::anyhow!(
+            "Provider '{}' has dynamic_models: false but no static models listed; \
+             at least one entry in `models` is required.",
+            config.name
+        ));
+    }
+    Ok(custom_models)
+}
+
+pub(super) fn resolve_declarative_api_key(
+    config: &DeclarativeProviderConfig,
+    key_resolver: &impl KeyResolver,
+) -> Result<Option<String>> {
+    config.validate_auth()?;
+    if config.api_key_env.is_empty() {
+        return Ok(None);
+    }
+    match key_resolver.resolve_key(config.api_key_env.as_str()) {
+        Ok(key) => Ok(Some(key)),
+        Err(err) => {
+            if config.requires_auth {
+                anyhow::bail!("missing required key {}: {}", config.api_key_env, err);
+            }
+            Ok(None)
+        }
+    }
+}
+
+pub(super) fn apply_declarative_headers(
+    api_client: ApiClient,
+    headers: Option<&HashMap<String, String>>,
+    default_header: Option<(&'static str, &'static str)>,
+) -> Result<ApiClient> {
+    if let Some(headers) = headers {
+        let mut header_map = reqwest::header::HeaderMap::new();
+        if let Some((name, value)) = default_header {
+            header_map.insert(
+                reqwest::header::HeaderName::from_static(name),
+                reqwest::header::HeaderValue::from_static(value),
+            );
+        }
+        for (key, value) in headers {
+            let header_name = reqwest::header::HeaderName::from_bytes(key.as_bytes())?;
+            let header_value = reqwest::header::HeaderValue::from_str(value)?;
+            header_map.insert(header_name, header_value);
+        }
+        api_client.with_headers(header_map)
+    } else if let Some((name, value)) = default_header {
+        api_client.with_header(name, value)
+    } else {
+        Ok(api_client)
+    }
+}
+
 pub(super) async fn fetch_supported_models_with_custom<F, Fut>(
     provider_name: &str,
     custom_models: Option<&[ModelInfo]>,
@@ -409,13 +512,7 @@ impl Provider for AnthropicProvider {
     }
 
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
-        let configured_limits = self
-            .custom_models
-            .iter()
-            .flatten()
-            .filter_map(|model| model.context_limit.map(|limit| (model.name.clone(), limit)));
-        crate::providers::context_limit::ContextLimitResolver::new(&self.name)
-            .with_configured_limits(configured_limits)
+        context_limit_resolver(&self.name, self.custom_models.as_deref())
             .resolve(model, override_limit, || async { Ok(None) })
             .await
     }
@@ -490,14 +587,7 @@ fn beta_header_value(
 }
 
 fn apply_declared_request_params(payload: &mut Value, params: &HashMap<String, Value>) {
-    let Some(object) = payload.as_object_mut() else {
-        return;
-    };
-    for (key, value) in params {
-        if !is_reserved_request_param_key(key) {
-            object.insert(key.clone(), value.clone());
-        }
-    }
+    apply_request_params_if_allowed(payload, params, is_reserved_request_param_key);
 }
 
 fn format_options_for_provider(
@@ -517,35 +607,8 @@ pub fn from_declarative_config(
     tls_config: Option<TlsConfig>,
     key_resolver: impl KeyResolver,
 ) -> Result<AnthropicProviderBuilder> {
-    let custom_models = if !config.models.is_empty() {
-        Some(config.models.clone())
-    } else {
-        None
-    };
-
-    if config.dynamic_models == Some(false) && custom_models.is_none() {
-        return Err(anyhow::anyhow!(
-            "Provider '{}' has dynamic_models: false but no static models listed; \
-             at least one entry in `models` is required.",
-            config.name
-        ));
-    }
-
-    config.validate_auth()?;
-
-    let api_key = if config.api_key_env.is_empty() {
-        None
-    } else {
-        match key_resolver.resolve_key(config.api_key_env.as_str()) {
-            Ok(key) => Some(key),
-            Err(err) => {
-                if config.requires_auth {
-                    anyhow::bail!("missing required key {}: {}", config.api_key_env, err);
-                }
-                None
-            }
-        }
-    };
+    let custom_models = resolve_declarative_custom_models(&config)?;
+    let api_key = resolve_declarative_api_key(&config, &key_resolver)?;
 
     let auth = match api_key {
         Some(key) if !key.is_empty() => AuthMethod::ApiKey {
@@ -561,28 +624,17 @@ pub fn from_declarative_config(
     let timeout_secs = config
         .timeout_seconds
         .unwrap_or(DEFAULT_ANTHROPIC_TIMEOUT_SECONDS);
-    let mut api_client = ApiClient::with_timeout_and_tls(
+    let api_client = ApiClient::with_timeout_and_tls(
         config.base_url,
         auth,
         std::time::Duration::from_secs(timeout_secs),
         tls_config,
     )?;
-
-    if let Some(headers) = &config.headers {
-        let mut header_map = reqwest::header::HeaderMap::new();
-        header_map.insert(
-            reqwest::header::HeaderName::from_static("anthropic-version"),
-            reqwest::header::HeaderValue::from_static(ANTHROPIC_API_VERSION),
-        );
-        for (key, value) in headers {
-            let header_name = reqwest::header::HeaderName::from_bytes(key.as_bytes())?;
-            let header_value = reqwest::header::HeaderValue::from_str(value)?;
-            header_map.insert(header_name, header_value);
-        }
-        api_client = api_client.with_headers(header_map)?;
-    } else {
-        api_client = api_client.with_header("anthropic-version", ANTHROPIC_API_VERSION)?;
-    }
+    let api_client = apply_declarative_headers(
+        api_client,
+        config.headers.as_ref(),
+        Some(("anthropic-version", ANTHROPIC_API_VERSION)),
+    )?;
 
     let supports_streaming = config.supports_streaming.unwrap_or(true);
 
@@ -679,23 +731,38 @@ mod tests {
         }
     }
 
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    async fn mock_models_provider(
+        response: ResponseTemplate,
+        expected_calls: Option<u64>,
+        custom_models: Vec<&str>,
+    ) -> (MockServer, AnthropicProvider) {
+        let server = MockServer::start().await;
+        let mut mock = Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(response);
+        if let Some(calls) = expected_calls {
+            mock = mock.expect(calls);
+        }
+        mock.mount(&server).await;
+
+        let provider = make_provider_with_custom_models(
+            &server.uri(),
+            custom_models.into_iter().map(str::to_string).collect(),
+        );
+        (server, provider)
+    }
+
     #[tokio::test]
     async fn fetch_models_treats_invalid_json_as_endpoint_not_found() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/models"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_string("<html>not a models endpoint</html>"),
-            )
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let provider =
-            make_provider_with_custom_models(&server.uri(), vec!["static-model".to_string()]);
+        let (_server, provider) = mock_models_provider(
+            ResponseTemplate::new(200).set_body_string("<html>not a models endpoint</html>"),
+            Some(1),
+            vec!["static-model"],
+        )
+        .await;
 
         let err = provider.fetch_models_from_api().await.unwrap_err();
         assert!(
@@ -707,19 +774,12 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_models_treats_missing_data_field_as_request_failed() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/models"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "ok"})))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let provider =
-            make_provider_with_custom_models(&server.uri(), vec!["static-model".to_string()]);
+        let (_server, provider) = mock_models_provider(
+            ResponseTemplate::new(200).set_body_json(json!({"status": "ok"})),
+            Some(1),
+            vec!["static-model"],
+        )
+        .await;
 
         let err = provider.fetch_models_from_api().await.unwrap_err();
         assert!(
@@ -731,43 +791,28 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_supported_models_falls_back_on_invalid_payload() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/models"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("<html>error page</html>"))
-            .mount(&server)
-            .await;
-
-        let predefined = vec![
-            "claude-sonnet-4-5".to_string(),
-            "claude-haiku-4-5".to_string(),
-        ];
-        let provider = make_provider_with_custom_models(&server.uri(), predefined.clone());
+        let (_server, provider) = mock_models_provider(
+            ResponseTemplate::new(200).set_body_string("<html>error page</html>"),
+            None,
+            vec!["claude-sonnet-4-5", "claude-haiku-4-5"],
+        )
+        .await;
 
         let models = provider
             .fetch_supported_models()
             .await
             .expect("should fall back to predefined list on invalid payload");
-        assert_eq!(models, predefined);
+        assert_eq!(models, vec!["claude-sonnet-4-5", "claude-haiku-4-5"]);
     }
 
     #[tokio::test]
     async fn fetch_supported_models_does_not_fall_back_on_missing_data() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/models"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "ok"})))
-            .mount(&server)
-            .await;
-
-        let provider =
-            make_provider_with_custom_models(&server.uri(), vec!["static-model".to_string()]);
+        let (_server, provider) = mock_models_provider(
+            ResponseTemplate::new(200).set_body_json(json!({"status": "ok"})),
+            None,
+            vec!["static-model"],
+        )
+        .await;
 
         let err = provider.fetch_supported_models().await.unwrap_err();
         assert!(
@@ -777,26 +822,19 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn fetch_supported_models_propagates_auth_error() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/models"))
-            .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+    async fn assert_models_auth_error(status: u16) {
+        let (_server, provider) = mock_models_provider(
+            ResponseTemplate::new(status).set_body_json(json!({
                 "type": "error",
                 "error": {
                     "type": "authentication_error",
                     "message": "invalid api key"
                 }
-            })))
-            .mount(&server)
-            .await;
-
-        let provider =
-            make_provider_with_custom_models(&server.uri(), vec!["static-model".to_string()]);
+            })),
+            None,
+            vec!["static-model"],
+        )
+        .await;
 
         let err = provider.fetch_supported_models().await.unwrap_err();
         assert!(
@@ -807,22 +845,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_supported_models_accepts_null_error() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
+    async fn fetch_supported_models_propagates_auth_error() {
+        assert_models_auth_error(401).await;
+    }
 
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/models"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    #[tokio::test]
+    async fn fetch_supported_models_accepts_null_error() {
+        let (_server, provider) = mock_models_provider(
+            ResponseTemplate::new(200).set_body_json(json!({
                 "data": [{"id": "model-a"}],
                 "error": null
-            })))
-            .mount(&server)
-            .await;
-
-        let provider =
-            make_provider_with_custom_models(&server.uri(), vec!["static-model".to_string()]);
+            })),
+            None,
+            vec!["static-model"],
+        )
+        .await;
 
         assert_eq!(
             provider.fetch_supported_models().await.unwrap(),
@@ -832,24 +869,18 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_supported_models_preserves_200_error_type() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/models"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        let (_server, provider) = mock_models_provider(
+            ResponseTemplate::new(200).set_body_json(json!({
                 "type": "error",
                 "error": {
                     "type": "rate_limit_error",
                     "message": "quota exceeded"
                 }
-            })))
-            .mount(&server)
-            .await;
-
-        let provider =
-            make_provider_with_custom_models(&server.uri(), vec!["static-model".to_string()]);
+            })),
+            None,
+            vec!["static-model"],
+        )
+        .await;
 
         assert!(matches!(
             provider.fetch_supported_models().await.unwrap_err(),
@@ -859,31 +890,7 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_supported_models_propagates_auth_error_from_200_payload() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/models"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "type": "error",
-                "error": {
-                    "type": "authentication_error",
-                    "message": "invalid api key"
-                }
-            })))
-            .mount(&server)
-            .await;
-
-        let provider =
-            make_provider_with_custom_models(&server.uri(), vec!["static-model".to_string()]);
-
-        let err = provider.fetch_supported_models().await.unwrap_err();
-        assert!(
-            matches!(err, ProviderError::Authentication(_)),
-            "expected Authentication error, got: {:?}",
-            err
-        );
+        assert_models_auth_error(200).await;
     }
 
     #[test]

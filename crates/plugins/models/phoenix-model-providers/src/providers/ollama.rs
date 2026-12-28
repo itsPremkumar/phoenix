@@ -91,6 +91,8 @@ pub struct OllamaProviderBuilder {
     options: OllamaOptions,
 }
 
+super::anthropic::impl_common_provider_builder_methods!(OllamaProviderBuilder);
+
 impl OllamaProviderBuilder {
     pub fn new(api_client: ApiClient) -> Self {
         Self {
@@ -101,44 +103,6 @@ impl OllamaProviderBuilder {
             skip_canonical_filtering: false,
             options: OllamaOptions::default(),
         }
-    }
-
-    pub fn api_client(mut self, api_client: ApiClient) -> Self {
-        self.api_client = api_client;
-        self
-    }
-
-    pub fn map_api_client(mut self, f: impl FnOnce(ApiClient) -> ApiClient) -> Self {
-        self.api_client = f(self.api_client);
-        self
-    }
-
-    pub fn try_map_api_client(
-        mut self,
-        f: impl FnOnce(ApiClient) -> Result<ApiClient>,
-    ) -> Result<Self> {
-        self.api_client = f(self.api_client)?;
-        Ok(self)
-    }
-
-    pub fn name(mut self, name: impl Into<String>) -> Self {
-        self.name = name.into();
-        self
-    }
-
-    pub fn custom_models(mut self, custom_models: Option<Vec<ModelInfo>>) -> Self {
-        self.custom_models = custom_models;
-        self
-    }
-
-    pub fn dynamic_models(mut self, dynamic_models: Option<bool>) -> Self {
-        self.dynamic_models = dynamic_models;
-        self
-    }
-
-    pub fn skip_canonical_filtering(mut self, skip_canonical_filtering: bool) -> Self {
-        self.skip_canonical_filtering = skip_canonical_filtering;
-        self
     }
 
     pub fn options(mut self, options: OllamaOptions) -> Self {
@@ -326,19 +290,7 @@ pub fn from_declarative_config(
     tls_config: Option<TlsConfig>,
     key_resolver: impl KeyResolver,
 ) -> Result<OllamaProviderBuilder> {
-    let custom_models = if !config.models.is_empty() {
-        Some(config.models.clone())
-    } else {
-        None
-    };
-
-    if config.dynamic_models == Some(false) && custom_models.is_none() {
-        return Err(anyhow::anyhow!(
-            "Provider '{}' has dynamic_models: false but no static models listed; \
-             at least one entry in `models` is required.",
-            config.name
-        ));
-    }
+    let custom_models = super::anthropic::resolve_declarative_custom_models(&config)?;
 
     let timeout = Duration::from_secs(config.timeout_seconds.unwrap_or(OLLAMA_TIMEOUT));
 
@@ -361,39 +313,17 @@ pub fn from_declarative_config(
             .map_err(|_| anyhow::anyhow!("Failed to set default port"))?;
     }
 
-    config.validate_auth()?;
-
-    let api_key = if config.api_key_env.is_empty() {
-        None
-    } else {
-        match key_resolver.resolve_key(config.api_key_env.as_str()) {
-            Ok(key) => Some(key),
-            Err(err) => {
-                if config.requires_auth {
-                    anyhow::bail!("missing required key {}: {}", config.api_key_env, err);
-                }
-                None
-            }
-        }
-    };
+    let api_key = super::anthropic::resolve_declarative_api_key(&config, &key_resolver)?;
 
     let auth = match api_key {
         Some(key) if !key.is_empty() => AuthMethod::BearerToken(key),
         _ => AuthMethod::NoAuth,
     };
 
-    let mut api_client =
+    let api_client =
         ApiClient::with_timeout_and_tls(base_url.to_string(), auth, timeout, tls_config)?;
-
-    if let Some(headers) = &config.headers {
-        let mut header_map = reqwest::header::HeaderMap::new();
-        for (key, value) in headers {
-            let header_name = reqwest::header::HeaderName::from_bytes(key.as_bytes())?;
-            let header_value = reqwest::header::HeaderValue::from_str(value)?;
-            header_map.insert(header_name, header_value);
-        }
-        api_client = api_client.with_headers(header_map)?;
-    }
+    let api_client =
+        super::anthropic::apply_declarative_headers(api_client, config.headers.as_ref(), None)?;
 
     let supports_streaming = config.supports_streaming.unwrap_or(true);
 
@@ -497,13 +427,7 @@ impl Provider for OllamaProvider {
     }
 
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
-        let configured_limits = self
-            .custom_models
-            .iter()
-            .flatten()
-            .filter_map(|model| model.context_limit.map(|limit| (model.name.clone(), limit)));
-        crate::providers::context_limit::ContextLimitResolver::new(&self.name)
-            .with_configured_limits(configured_limits)
+        super::anthropic::context_limit_resolver(&self.name, self.custom_models.as_deref())
             .resolve(model, override_limit, || async {
                 Ok(self.options.input_limit)
             })
@@ -865,21 +789,25 @@ mod tests {
         assert_eq!(payload["reasoning_effort"], "none");
     }
 
-    #[test]
-    fn test_apply_ollama_options_drops_name_derived_reasoning_effort() {
-        let model_config =
-            ModelConfig::new("gpt-5-mini").with_thinking_effort(ThinkingEffort::High);
+    fn sample_ollama_request(model_config: &ModelConfig) -> Value {
         let messages =
             vec![crate::providers::conversation::message::Message::user().with_text("hi")];
-        let mut payload = create_request(
-            &model_config,
+        create_request(
+            model_config,
             "You are a helpful assistant.",
             &messages,
             &[],
             &ImageFormat::OpenAi,
             true,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn test_apply_ollama_options_drops_name_derived_reasoning_effort() {
+        let model_config =
+            ModelConfig::new("gpt-5-mini").with_thinking_effort(ThinkingEffort::High);
+        let mut payload = sample_ollama_request(&model_config);
         assert!(payload.get("reasoning_effort").is_some());
 
         apply_ollama_options(&mut payload, &OllamaOptions::default(), None);
@@ -889,21 +817,8 @@ mod tests {
 
     #[test]
     fn test_raw_create_request_contains_unsupported_ollama_fields() {
-        use crate::providers::formats::ollama::create_request;
-
         let model_config = ModelConfig::new("llama3.1").with_max_tokens(Some(4096));
-        let messages =
-            vec![crate::providers::conversation::message::Message::user().with_text("hi")];
-
-        let payload = create_request(
-            &model_config,
-            "You are a helpful assistant.",
-            &messages,
-            &[],
-            &ImageFormat::OpenAi,
-            true,
-        )
-        .unwrap();
+        let payload = sample_ollama_request(&model_config);
 
         assert!(
             payload.get("stream_options").is_some(),
@@ -917,22 +832,9 @@ mod tests {
 
     #[test]
     fn test_apply_ollama_options_preserves_stream_options_by_default() {
-        use crate::providers::formats::ollama::create_request;
-
         let options = OllamaOptions::default();
         let model_config = ModelConfig::new("llama3.1").with_max_tokens(Some(4096));
-        let messages =
-            vec![crate::providers::conversation::message::Message::user().with_text("hi")];
-
-        let mut payload = create_request(
-            &model_config,
-            "You are a helpful assistant.",
-            &messages,
-            &[],
-            &ImageFormat::OpenAi,
-            true,
-        )
-        .unwrap();
+        let mut payload = sample_ollama_request(&model_config);
 
         apply_ollama_options(&mut payload, &options, None);
 
@@ -957,26 +859,13 @@ mod tests {
 
     #[test]
     fn test_apply_ollama_options_strips_stream_options_when_disabled() {
-        use crate::providers::formats::ollama::create_request;
-
         let options = OllamaOptions {
             input_limit: None,
             stream_usage: false,
             chunk_timeout_secs: 120,
         };
         let model_config = ModelConfig::new("llama3.1").with_max_tokens(Some(4096));
-        let messages =
-            vec![crate::providers::conversation::message::Message::user().with_text("hi")];
-
-        let mut payload = create_request(
-            &model_config,
-            "You are a helpful assistant.",
-            &messages,
-            &[],
-            &ImageFormat::OpenAi,
-            true,
-        )
-        .unwrap();
+        let mut payload = sample_ollama_request(&model_config);
 
         apply_ollama_options(&mut payload, &options, None);
 

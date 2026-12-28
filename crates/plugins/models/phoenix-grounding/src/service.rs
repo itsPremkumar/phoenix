@@ -137,7 +137,7 @@ fn exactly_one(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod test_support {
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -148,32 +148,24 @@ mod tests {
         Rect, Verdict,
     };
 
-    use super::GroundingService;
-    use crate::crop::CropTransform;
-    use crate::error::GroundingError;
-    use crate::frame::test_support::{decode_frame, pixel, sample_frame};
-    use crate::model::{
-        GroundingCandidate, GroundingModel, NoOsCheck, NormRect, OsCheck, OsCheckOutcome,
-    };
+    use crate::frame::test_support::sample_frame;
+    use crate::model::{GroundingCandidate, GroundingModel, OsCheck, OsCheckOutcome};
 
-    const SOURCE: Rect = Rect {
-        x: -100,
-        y: 50,
-        width: 1000,
-        height: 500,
-    };
-    const ROI: Rect = Rect {
+    pub(crate) const ROI: Rect = Rect {
         x: 0,
         y: 100,
         width: 400,
         height: 200,
     };
 
-    fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         mutex.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn observation(id: u64, bounds: Rect) -> Result<Observation, Box<dyn std::error::Error>> {
+    pub(crate) fn observation(
+        id: u64,
+        bounds: Rect,
+    ) -> Result<Observation, Box<dyn std::error::Error>> {
         Ok(Observation {
             id: ObservationId(id),
             at_ms: 0,
@@ -185,24 +177,24 @@ mod tests {
         })
     }
 
-    fn request() -> GroundRequest {
+    pub(crate) fn request() -> GroundRequest {
         GroundRequest {
             query: "the submit button".into(),
             roi: ROI,
         }
     }
 
-    fn check() -> Result<Check, Box<dyn std::error::Error>> {
+    pub(crate) fn check(bounds: Rect) -> Result<Check, Box<dyn std::error::Error>> {
         Ok(Check {
             expected_effect: "the dialog closes".into(),
             stop_condition: None,
-            before: observation(1, SOURCE)?,
-            after: observation(2, SOURCE)?,
+            before: observation(1, bounds)?,
+            after: observation(2, bounds)?,
             roi: None,
         })
     }
 
-    fn candidate() -> GroundingCandidate {
+    pub(crate) fn candidate() -> GroundingCandidate {
         GroundingCandidate {
             point: NormPoint { x: 0.5, y: 0.5 },
             bounds: None,
@@ -215,7 +207,7 @@ mod tests {
     type RecordedFrames = Arc<Mutex<Vec<Option<Vec<u8>>>>>;
 
     #[derive(Clone, Default)]
-    struct ScriptedModel {
+    pub(crate) struct ScriptedModel {
         ground_responses: GroundingResponses,
         verify_responses: VerificationResponses,
         ground_frames: RecordedFrames,
@@ -224,26 +216,29 @@ mod tests {
     }
 
     impl ScriptedModel {
-        fn with_ground(self, response: Result<Vec<GroundingCandidate>, ModelError>) -> Self {
+        pub(crate) fn with_ground(
+            self,
+            response: Result<Vec<GroundingCandidate>, ModelError>,
+        ) -> Self {
             lock(&self.ground_responses).push_back(response);
             self
         }
 
-        fn with_verify(self, response: Result<Verdict, ModelError>) -> Self {
+        pub(crate) fn with_verify(self, response: Result<Verdict, ModelError>) -> Self {
             lock(&self.verify_responses).push_back(response);
             self
         }
 
-        fn ground_calls(&self) -> usize {
+        pub(crate) fn ground_calls(&self) -> usize {
             self.ground_calls.load(Ordering::SeqCst)
         }
 
-        fn verify_calls(&self) -> usize {
+        pub(crate) fn verify_calls(&self) -> usize {
             self.verify_calls.load(Ordering::SeqCst)
         }
 
         /// Every frame the model was handed, in call order.
-        fn ground_frames(&self) -> Vec<Option<Vec<u8>>> {
+        pub(crate) fn ground_frames(&self) -> Vec<Option<Vec<u8>>> {
             lock(&self.ground_frames).clone()
         }
     }
@@ -275,23 +270,23 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct ScriptedOsCheck {
+    pub(crate) struct ScriptedOsCheck {
         outcome: Arc<Mutex<Option<Result<OsCheckOutcome, DesktopError>>>>,
         calls: Arc<AtomicUsize>,
     }
 
     impl ScriptedOsCheck {
-        fn returning(self, outcome: OsCheckOutcome) -> Self {
+        pub(crate) fn returning(self, outcome: OsCheckOutcome) -> Self {
             *lock(&self.outcome) = Some(Ok(outcome));
             self
         }
 
-        fn failing(self, error: DesktopError) -> Self {
+        pub(crate) fn failing(self, error: DesktopError) -> Self {
             *lock(&self.outcome) = Some(Err(error));
             self
         }
 
-        fn calls(&self) -> usize {
+        pub(crate) fn calls(&self) -> usize {
             self.calls.load(Ordering::SeqCst)
         }
     }
@@ -306,6 +301,33 @@ mod tests {
                     reason: "no scripted OS outcome".into(),
                 }))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use phoenix_desktop_types::{
+        Check, DesktopError, GroundRequest, ModelError, NormPoint, ObservationId, Rect, Verdict,
+    };
+
+    use super::test_support::{
+        candidate, check as check_for, observation, request, ScriptedModel, ScriptedOsCheck,
+    };
+    use super::GroundingService;
+    use crate::crop::CropTransform;
+    use crate::error::GroundingError;
+    use crate::frame::test_support::{decode_frame, pixel, sample_frame};
+    use crate::model::{GroundingCandidate, NoOsCheck, NormRect, OsCheckOutcome};
+
+    const SOURCE: Rect = Rect {
+        x: -100,
+        y: 50,
+        width: 1000,
+        height: 500,
+    };
+
+    fn check() -> Result<Check, Box<dyn std::error::Error>> {
+        check_for(SOURCE)
     }
 
     #[tokio::test]

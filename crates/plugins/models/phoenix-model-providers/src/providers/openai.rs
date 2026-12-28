@@ -6,7 +6,7 @@ use super::base::{
 use super::retry::ProviderRetry;
 use crate::providers::api_client::{AuthMethod, TlsConfig};
 use crate::providers::conversation::message::Message;
-use crate::providers::conversation::token_usage::{CostSource, ProviderUsage};
+use crate::providers::conversation::token_usage::{CostSource, ProviderUsage, Usage};
 use crate::providers::declarative::{DeclarativeProviderConfig, KeyResolver};
 use crate::providers::errors::ProviderError;
 use crate::providers::formats::openai::is_openai_responses_model;
@@ -24,7 +24,7 @@ use crate::providers::openai_compatible::{
     annotate_request_id, handle_response_openai_compat, handle_status, stream_openai_compat,
     stream_responses_compat,
 };
-use crate::providers::request_log::{start_log, LoggerHandleExt};
+use crate::providers::request_log::{start_log, LoggerHandleExt, RequestLogHandle};
 use crate::providers::thinking::ThinkingEffort;
 use anyhow::Result;
 use async_trait::async_trait;
@@ -164,6 +164,8 @@ pub struct OpenAiProviderBuilder {
     native_openai: bool,
 }
 
+super::anthropic::impl_common_provider_builder_methods!(OpenAiProviderBuilder);
+
 impl OpenAiProviderBuilder {
     pub fn new(api_client: ApiClient) -> Self {
         Self {
@@ -181,24 +183,6 @@ impl OpenAiProviderBuilder {
             session_id_provider: None,
             native_openai: false,
         }
-    }
-
-    pub fn api_client(mut self, api_client: ApiClient) -> Self {
-        self.api_client = api_client;
-        self
-    }
-
-    pub fn map_api_client(mut self, f: impl FnOnce(ApiClient) -> ApiClient) -> Self {
-        self.api_client = f(self.api_client);
-        self
-    }
-
-    pub fn try_map_api_client(
-        mut self,
-        f: impl FnOnce(ApiClient) -> Result<ApiClient>,
-    ) -> Result<Self> {
-        self.api_client = f(self.api_client)?;
-        Ok(self)
     }
 
     pub fn base_path(mut self, base_path: impl Into<String>) -> Self {
@@ -223,26 +207,6 @@ impl OpenAiProviderBuilder {
 
     pub fn supports_streaming(mut self, supports_streaming: bool) -> Self {
         self.supports_streaming = supports_streaming;
-        self
-    }
-
-    pub fn name(mut self, name: impl Into<String>) -> Self {
-        self.name = name.into();
-        self
-    }
-
-    pub fn custom_models(mut self, custom_models: Option<Vec<ModelInfo>>) -> Self {
-        self.custom_models = custom_models;
-        self
-    }
-
-    pub fn dynamic_models(mut self, dynamic_models: Option<bool>) -> Self {
-        self.dynamic_models = dynamic_models;
-        self
-    }
-
-    pub fn skip_canonical_filtering(mut self, skip_canonical_filtering: bool) -> Self {
-        self.skip_canonical_filtering = skip_canonical_filtering;
         self
     }
 
@@ -359,9 +323,8 @@ impl OpenAiProvider {
         if self.supports_streaming {
             stream_responses_compat(response, log)
         } else {
-            let request_id = extract_request_id(response.headers());
+            let (json, request_id) = read_annotated_json_response(response).await?;
             let annotate = |e| annotate_request_id(e, request_id.as_deref());
-            let json: serde_json::Value = read_json_response(response).await.map_err(annotate)?;
             let parsed: ResponsesApiResponse =
                 serde_json::from_value(json.clone()).map_err(|e| {
                     annotate(ProviderError::ExecutionError(format!(
@@ -372,44 +335,29 @@ impl OpenAiProvider {
             let message =
                 responses_api_to_message(&parsed).map_err(|e| annotate(ProviderError::from(e)))?;
             let usage_data = get_responses_usage(&parsed);
-            let usage_json = json.get("usage").unwrap_or(&serde_json::Value::Null);
-            let mut usage = ProviderUsage::new(model_config.model_name.clone(), usage_data);
-            usage.request_id = request_id;
-            usage.response_id = Some(parsed.id.clone());
             let finish_reason = json
                 .pointer("/incomplete_details/reason")
                 .and_then(serde_json::Value::as_str)
-                .unwrap_or(&parsed.status);
-            usage.finish_reasons = Some(vec![finish_reason.to_string()]);
-            if let Some(cost) = get_cost(usage_json) {
-                usage = usage.with_cost(cost, CostSource::ProviderReported);
-            }
-            log.write(
-                &serde_json::to_value(&message).unwrap_or_default(),
-                Some(&usage_data),
-            )?;
-            Ok(super::base::stream_from_single_message(message, usage))
+                .unwrap_or(&parsed.status)
+                .to_string();
+            finalize_single_message_stream(
+                &model_config.model_name,
+                message,
+                usage_data,
+                &json,
+                request_id,
+                |usage| {
+                    usage.response_id = Some(parsed.id.clone());
+                    usage.finish_reasons = Some(vec![finish_reason]);
+                },
+                log,
+            )
         }
     }
 
     #[doc(hidden)]
     pub fn new(api_client: ApiClient) -> Self {
-        Self {
-            api_client,
-            base_path: OPEN_AI_DEFAULT_BASE_PATH.to_string(),
-            organization: None,
-            project: None,
-            custom_headers: None,
-            supports_streaming: true,
-            name: OPEN_AI_PROVIDER_NAME.to_string(),
-            custom_models: None,
-            dynamic_models: None,
-            skip_canonical_filtering: false,
-            preserve_thinking_context: false,
-            session_id_provider: None,
-            native_openai: false,
-            n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
-        }
+        OpenAiProviderBuilder::new(api_client).build()
     }
 
     fn normalize_base_path(base_path: &str) -> String {
@@ -576,24 +524,21 @@ impl OpenAiProvider {
         }
     }
 
-    async fn fetch_models_from_api(&self) -> Result<Vec<String>, ProviderError> {
+    async fn request_models_endpoint(&self) -> Result<reqwest::Response, ProviderError> {
         let models_path =
             Self::map_base_path(&self.base_path, "models", OPEN_AI_DEFAULT_MODELS_PATH);
-        let response = self.api_client.request(&models_path).response_get().await?;
+        Ok(self.api_client.request(&models_path).response_get().await?)
+    }
+
+    async fn fetch_models_from_api(&self) -> Result<Vec<String>, ProviderError> {
+        let response = self.request_models_endpoint().await?;
 
         if response.status() == StatusCode::NOT_FOUND {
             let body = response.text().await.unwrap_or_default();
             return Err(ProviderError::EndpointNotFound(body));
         }
 
-        let response = handle_status(response).await?;
-
-        let body = response.bytes().await.map_err(|e| {
-            ProviderError::NetworkError(format!("Failed to read response body: {}", e))
-        })?;
-        let json: serde_json::Value = serde_json::from_slice(&body).map_err(|e| {
-            ProviderError::EndpointNotFound(format!("Response body is not valid JSON: {}", e))
-        })?;
+        let json = super::anthropic::read_models_json_response(response).await?;
 
         if let Some(err_obj) = json.get("error").filter(|error| !error.is_null()) {
             let msg = err_obj
@@ -607,9 +552,7 @@ impl OpenAiProvider {
     }
 
     async fn fetch_n_ctx_from_api(&self, model_name: &str) -> Result<Option<usize>, ProviderError> {
-        let models_path =
-            Self::map_base_path(&self.base_path, "models", OPEN_AI_DEFAULT_MODELS_PATH);
-        let response = self.api_client.request(&models_path).response_get().await?;
+        let response = self.request_models_endpoint().await?;
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
@@ -622,6 +565,39 @@ impl OpenAiProvider {
         })?;
         Ok(parse_n_ctx_from_models(&json, model_name))
     }
+}
+
+async fn read_annotated_json_response(
+    response: reqwest::Response,
+) -> Result<(serde_json::Value, Option<String>), ProviderError> {
+    let request_id = extract_request_id(response.headers());
+    let json = read_json_response(response)
+        .await
+        .map_err(|error| annotate_request_id(error, request_id.as_deref()))?;
+    Ok((json, request_id))
+}
+
+fn finalize_single_message_stream(
+    model_name: &str,
+    message: Message,
+    usage_data: Usage,
+    json: &serde_json::Value,
+    request_id: Option<String>,
+    configure_usage: impl FnOnce(&mut ProviderUsage),
+    mut log: Option<Box<dyn RequestLogHandle>>,
+) -> Result<MessageStream, ProviderError> {
+    let usage_json = json.get("usage").unwrap_or(&serde_json::Value::Null);
+    let mut usage = ProviderUsage::new(model_name.to_string(), usage_data);
+    usage.request_id = request_id;
+    configure_usage(&mut usage);
+    if let Some(cost) = get_cost(usage_json) {
+        usage = usage.with_cost(cost, CostSource::ProviderReported);
+    }
+    log.write(
+        &serde_json::to_value(&message).unwrap_or_default(),
+        Some(&usage_data),
+    )?;
+    Ok(super::base::stream_from_single_message(message, usage))
 }
 
 fn parse_model_ids(json: &serde_json::Value) -> Result<Vec<String>, ProviderError> {
@@ -717,13 +693,8 @@ impl Provider for OpenAiProvider {
     }
 
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
-        let configured_limits = self
-            .custom_models
-            .iter()
-            .flatten()
-            .filter_map(|model| model.context_limit.map(|limit| (model.name.clone(), limit)));
-        let resolver = phoenix_provider_types::context_limit::ContextLimitResolver::new(&self.name)
-            .with_configured_limits(configured_limits);
+        let resolver =
+            super::anthropic::context_limit_resolver(&self.name, self.custom_models.as_deref());
 
         resolver
             .resolve(model, override_limit, || async {
@@ -764,26 +735,13 @@ impl Provider for OpenAiProvider {
     }
 
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        if let Some(custom_models) = &self.custom_models {
-            let names: Vec<String> = custom_models.iter().map(|m| m.name.clone()).collect();
-            if self.dynamic_models == Some(false) {
-                return Ok(names);
-            }
-            match self.fetch_models_from_api().await {
-                Ok(models) => return Ok(models),
-                Err(e) if e.is_endpoint_not_found() => {
-                    tracing::debug!(
-                        "Models endpoint not implemented for provider '{}' ({}), using predefined list",
-                        self.name,
-                        e
-                    );
-                    return Ok(names);
-                }
-                Err(e) => return Err(e),
-            }
-        }
-
-        self.fetch_models_from_api().await
+        super::anthropic::fetch_supported_models_with_custom(
+            &self.name,
+            self.custom_models.as_deref(),
+            self.dynamic_models,
+            || self.fetch_models_from_api(),
+        )
+        .await
     }
 
     async fn fetch_supported_model_info(&self) -> Result<Vec<ModelInfo>, ProviderError> {
@@ -862,33 +820,25 @@ impl Provider for OpenAiProvider {
             if self.supports_streaming {
                 stream_openai_compat(response, log)
             } else {
-                let request_id = extract_request_id(response.headers());
-                let annotate = |e| annotate_request_id(e, request_id.as_deref());
-                let json: serde_json::Value =
-                    read_json_response(response).await.map_err(annotate)?;
-
+                let (json, request_id) = read_annotated_json_response(response).await?;
                 let message = response_to_message(&json).map_err(|e| {
-                    annotate(ProviderError::RequestFailed(format!(
-                        "Failed to parse message: {}",
-                        e
-                    )))
+                    annotate_request_id(
+                        ProviderError::RequestFailed(format!("Failed to parse message: {}", e)),
+                        request_id.as_deref(),
+                    )
                 })?;
 
                 let usage_json = json.get("usage").unwrap_or(&serde_json::Value::Null);
                 let usage_data = get_usage(usage_json);
-                let mut usage = ProviderUsage::new(model_config.model_name.clone(), usage_data);
-                usage.request_id = request_id;
-                record_response_metadata(&mut usage, &json);
-                if let Some(cost) = get_cost(usage_json) {
-                    usage = usage.with_cost(cost, CostSource::ProviderReported);
-                }
-
-                log.write(
-                    &serde_json::to_value(&message).unwrap_or_default(),
-                    Some(&usage_data),
-                )?;
-
-                Ok(super::base::stream_from_single_message(message, usage))
+                finalize_single_message_stream(
+                    &model_config.model_name,
+                    message,
+                    usage_data,
+                    &json,
+                    request_id,
+                    |usage| record_response_metadata(usage, &json),
+                    log,
+                )
             }
         }
     }
@@ -898,15 +848,11 @@ fn apply_declared_request_params(
     payload: &mut serde_json::Value,
     params: &HashMap<String, serde_json::Value>,
 ) {
-    let Some(object) = payload.as_object_mut() else {
-        return;
-    };
-
-    for (key, value) in params {
-        if !is_reserved_request_param_key(key) {
-            object.insert(key.clone(), value.clone());
-        }
-    }
+    super::anthropic::apply_request_params_if_allowed(
+        payload,
+        params,
+        is_reserved_request_param_key,
+    );
 }
 
 pub fn from_declarative_config(
@@ -914,35 +860,8 @@ pub fn from_declarative_config(
     tls_config: Option<TlsConfig>,
     key_resolver: impl KeyResolver,
 ) -> Result<OpenAiProviderBuilder> {
-    let custom_models = if !config.models.is_empty() {
-        Some(config.models.clone())
-    } else {
-        None
-    };
-
-    if config.dynamic_models == Some(false) && custom_models.is_none() {
-        return Err(anyhow::anyhow!(
-            "Provider '{}' has dynamic_models: false but no static models listed; \
-             at least one entry in `models` is required.",
-            config.name
-        ));
-    }
-
-    config.validate_auth()?;
-
-    let api_key = if config.api_key_env.is_empty() {
-        None
-    } else {
-        match key_resolver.resolve_key(config.api_key_env.as_str()) {
-            Ok(key) => Some(key),
-            Err(err) => {
-                if config.requires_auth {
-                    anyhow::bail!("missing required key {}: {}", config.api_key_env, err);
-                }
-                None
-            }
-        }
-    };
+    let custom_models = super::anthropic::resolve_declarative_custom_models(&config)?;
+    let api_key = super::anthropic::resolve_declarative_api_key(&config, &key_resolver)?;
 
     let normalized_base_url = ensure_url_scheme(&config.base_url);
     let url = url::Url::parse(&normalized_base_url)
@@ -975,15 +894,8 @@ pub fn from_declarative_config(
         api_client = api_client.with_query(query_params);
     }
 
-    if let Some(headers) = &config.headers {
-        let mut header_map = reqwest::header::HeaderMap::new();
-        for (key, value) in headers {
-            let header_name = reqwest::header::HeaderName::from_bytes(key.as_bytes())?;
-            let header_value = reqwest::header::HeaderValue::from_str(value)?;
-            header_map.insert(header_name, header_value);
-        }
-        api_client = api_client.with_headers(header_map)?;
-    }
+    let api_client =
+        super::anthropic::apply_declarative_headers(api_client, config.headers.as_ref(), None)?;
 
     Ok(OpenAiProviderBuilder::new(api_client)
         .base_path(base_path)
@@ -1034,27 +946,10 @@ mod tests {
     use serde_json::json;
 
     fn make_provider(name: &str) -> OpenAiProvider {
-        OpenAiProvider {
-            api_client: ApiClient::new_with_tls(
-                "http://localhost".to_string(),
-                AuthMethod::NoAuth,
-                None,
-            )
-            .unwrap(),
-            base_path: "v1/chat/completions".to_string(),
-            organization: None,
-            project: None,
-            custom_headers: None,
-            supports_streaming: true,
-            name: name.to_string(),
-            custom_models: None,
-            dynamic_models: None,
-            skip_canonical_filtering: false,
-            preserve_thinking_context: false,
-            session_id_provider: None,
-            native_openai: false,
-            n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
-        }
+        let api_client =
+            ApiClient::new_with_tls("http://localhost".to_string(), AuthMethod::NoAuth, None)
+                .unwrap();
+        OpenAiProviderBuilder::new(api_client).name(name).build()
     }
 
     #[test]
@@ -1079,39 +974,38 @@ mod tests {
         }
     }
 
-    #[test]
-    fn sanitize_remaps_max_completion_tokens_for_compat_provider() {
-        let provider = make_provider("mistral");
-        let payload = json!({
-            "model": "mistral-medium-latest",
-            "messages": [],
-            "max_completion_tokens": 16384
-        });
-
-        let result = provider
+    fn assert_mistral_max_tokens_remap(payload: serde_json::Value, expected_max_tokens: u64) {
+        let result = make_provider("mistral")
             .sanitize_request_for_compat(payload, &ModelConfig::new("mistral-medium-latest"));
         let obj = result.as_object().unwrap();
 
         assert!(!obj.contains_key("max_completion_tokens"));
-        assert_eq!(obj.get("max_tokens").unwrap(), &json!(16384));
+        assert_eq!(obj.get("max_tokens").unwrap(), &json!(expected_max_tokens));
+    }
+
+    #[test]
+    fn sanitize_remaps_max_completion_tokens_for_compat_provider() {
+        assert_mistral_max_tokens_remap(
+            json!({
+                "model": "mistral-medium-latest",
+                "messages": [],
+                "max_completion_tokens": 16384
+            }),
+            16384,
+        );
     }
 
     #[test]
     fn sanitize_preserves_existing_max_tokens_for_compat_provider() {
-        let provider = make_provider("mistral");
-        let payload = json!({
-            "model": "mistral-medium-latest",
-            "messages": [],
-            "max_tokens": 4096,
-            "max_completion_tokens": 16384
-        });
-
-        let result = provider
-            .sanitize_request_for_compat(payload, &ModelConfig::new("mistral-medium-latest"));
-        let obj = result.as_object().unwrap();
-
-        assert!(!obj.contains_key("max_completion_tokens"));
-        assert_eq!(obj.get("max_tokens").unwrap(), &json!(4096));
+        assert_mistral_max_tokens_remap(
+            json!({
+                "model": "mistral-medium-latest",
+                "messages": [],
+                "max_tokens": 4096,
+                "max_completion_tokens": 16384
+            }),
+            4096,
+        );
     }
 
     #[test]
@@ -1583,54 +1477,71 @@ mod tests {
         assert_eq!(r, "api/voice/v1/chat/completions");
     }
 
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
     fn make_provider_with_custom_models(
         host: &str,
         base_path: &str,
-        custom_models: Vec<String>,
+        custom_models: Option<Vec<&str>>,
     ) -> OpenAiProvider {
-        OpenAiProvider {
-            api_client: ApiClient::new_with_tls(host.to_string(), AuthMethod::NoAuth, None)
-                .unwrap(),
-            base_path: base_path.to_string(),
-            organization: None,
-            project: None,
-            custom_headers: None,
-            supports_streaming: true,
-            name: "test-provider".to_string(),
-            custom_models: Some(
-                custom_models
+        let api_client =
+            ApiClient::new_with_tls(host.to_string(), AuthMethod::NoAuth, None).unwrap();
+        OpenAiProviderBuilder::new(api_client)
+            .base_path(base_path)
+            .name("test-provider")
+            .custom_models(custom_models.map(|models| {
+                models
                     .into_iter()
                     .map(|model| ModelInfo::new(model).with_context_limit(4096))
-                    .collect(),
-            ),
-            dynamic_models: Some(true),
-            skip_canonical_filtering: false,
-            preserve_thinking_context: false,
-            session_id_provider: None,
-            native_openai: false,
-            n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
-        }
+                    .collect()
+            }))
+            .dynamic_models(Some(true))
+            .build()
     }
 
-    #[tokio::test]
-    async fn context_limit_caches_failed_models_probe() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
+    async fn mock_models_provider(
+        response: ResponseTemplate,
+        expected_calls: Option<u64>,
+        custom_models: Option<Vec<&str>>,
+    ) -> (MockServer, OpenAiProvider) {
         let server = MockServer::start().await;
-        Mock::given(method("GET"))
+        let mut mock = Mock::given(method("GET"))
             .and(path("/v1/models"))
-            .respond_with(ResponseTemplate::new(500))
-            .expect(1)
+            .respond_with(response);
+        if let Some(calls) = expected_calls {
+            mock = mock.expect(calls);
+        }
+        mock.mount(&server).await;
+
+        let provider =
+            make_provider_with_custom_models(&server.uri(), "v1/chat/completions", custom_models);
+        (server, provider)
+    }
+
+    async fn mock_nonstreaming_chat_provider(
+        response: ResponseTemplate,
+    ) -> (MockServer, OpenAiProvider) {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(response)
             .mount(&server)
             .await;
 
         let mut provider = make_provider_with_custom_models(
             &server.uri(),
             "v1/chat/completions",
-            vec!["other-model".to_string()],
+            Some(vec!["test-model"]),
         );
-        provider.custom_models = None;
+        provider.supports_streaming = false;
+        (server, provider)
+    }
+
+    #[tokio::test]
+    async fn context_limit_caches_failed_models_probe() {
+        let (_server, provider) =
+            mock_models_provider(ResponseTemplate::new(500), Some(1), None).await;
 
         for _ in 0..2 {
             assert_eq!(
@@ -1642,23 +1553,8 @@ mod tests {
 
     #[tokio::test]
     async fn context_limit_retries_expired_models_probe_failure() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/models"))
-            .respond_with(ResponseTemplate::new(500))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let mut provider = make_provider_with_custom_models(
-            &server.uri(),
-            "v1/chat/completions",
-            vec!["other-model".to_string()],
-        );
-        provider.custom_models = None;
+        let (_server, provider) =
+            mock_models_provider(ResponseTemplate::new(500), Some(1), None).await;
         provider.n_ctx_cache.lock().unwrap().insert(
             "unknown-model".to_string(),
             CachedContextLimit::Failure(Instant::now() - N_CTX_FAILURE_TTL),
@@ -1672,23 +1568,12 @@ mod tests {
 
     #[tokio::test]
     async fn context_limit_caches_unsupported_models_endpoint() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/models"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let mut provider = make_provider_with_custom_models(
-            &server.uri(),
-            "v1/chat/completions",
-            vec!["other-model".to_string()],
-        );
-        provider.custom_models = None;
+        let (_server, provider) = mock_models_provider(
+            ResponseTemplate::new(200).set_body_string("not json"),
+            Some(1),
+            None,
+        )
+        .await;
 
         assert_eq!(
             provider.get_context_limit("unknown-model", None).await,
@@ -1702,24 +1587,12 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_models_treats_invalid_json_as_endpoint_not_found() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/models"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_string("<html>not a models endpoint</html>"),
-            )
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let provider = make_provider_with_custom_models(
-            &server.uri(),
-            "v1/chat/completions",
-            vec!["static-model".to_string()],
-        );
+        let (_server, provider) = mock_models_provider(
+            ResponseTemplate::new(200).set_body_string("<html>not a models endpoint</html>"),
+            Some(1),
+            Some(vec!["static-model"]),
+        )
+        .await;
 
         let err = provider.fetch_models_from_api().await.unwrap_err();
         assert!(err.is_endpoint_not_found(), "got: {:?}", err);
@@ -1727,22 +1600,12 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_models_returns_request_failed_for_missing_data_field() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/models"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "ok"})))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let provider = make_provider_with_custom_models(
-            &server.uri(),
-            "v1/chat/completions",
-            vec!["static-model".to_string()],
-        );
+        let (_server, provider) = mock_models_provider(
+            ResponseTemplate::new(200).set_body_json(json!({"status": "ok"})),
+            Some(1),
+            Some(vec!["static-model"]),
+        )
+        .await;
 
         let err = provider.fetch_models_from_api().await.unwrap_err();
         assert!(
@@ -1754,49 +1617,30 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_supported_models_falls_back_on_invalid_payload() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/models"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("<html>error page</html>"))
-            .mount(&server)
-            .await;
-
-        let predefined = vec!["glm-4.5".to_string(), "glm-5".to_string()];
-        let provider = make_provider_with_custom_models(
-            &server.uri(),
-            "v1/chat/completions",
-            predefined.clone(),
-        );
+        let (_server, provider) = mock_models_provider(
+            ResponseTemplate::new(200).set_body_string("<html>error page</html>"),
+            None,
+            Some(vec!["glm-4.5", "glm-5"]),
+        )
+        .await;
 
         let models = provider
             .fetch_supported_models()
             .await
             .expect("should fall back");
-        assert_eq!(models, predefined);
+        assert_eq!(models, vec!["glm-4.5", "glm-5"]);
     }
 
     #[tokio::test]
     async fn fetch_supported_models_propagates_auth_error() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/models"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        let (_server, provider) = mock_models_provider(
+            ResponseTemplate::new(200).set_body_json(json!({
                 "error": {"message": "invalid api key"}
-            })))
-            .mount(&server)
-            .await;
-
-        let provider = make_provider_with_custom_models(
-            &server.uri(),
-            "v1/chat/completions",
-            vec!["static-model".to_string()],
-        );
+            })),
+            None,
+            Some(vec!["static-model"]),
+        )
+        .await;
 
         let err = provider.fetch_supported_models().await.unwrap_err();
         assert!(
@@ -1808,23 +1652,14 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_supported_models_does_not_reclassify_400_as_endpoint_not_found() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/models"))
-            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+        let (_server, provider) = mock_models_provider(
+            ResponseTemplate::new(400).set_body_json(json!({
                 "error": {"message": "request is not valid JSON"}
-            })))
-            .mount(&server)
-            .await;
-
-        let provider = make_provider_with_custom_models(
-            &server.uri(),
-            "v1/chat/completions",
-            vec!["static-model".to_string()],
-        );
+            })),
+            None,
+            Some(vec!["static-model"]),
+        )
+        .await;
 
         let err = provider.fetch_supported_models().await.unwrap_err();
         assert!(!err.is_endpoint_not_found(), "got: {:?}", err);
@@ -1832,13 +1667,8 @@ mod tests {
 
     #[tokio::test]
     async fn nonstreaming_chat_accepts_legitimate_response() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/v1/chat/completions"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        let (_server, provider) =
+            mock_nonstreaming_chat_provider(ResponseTemplate::new(200).set_body_json(json!({
                 "choices": [{
                     "index": 0,
                     "message": {"role": "assistant", "content": "hello"},
@@ -1846,15 +1676,7 @@ mod tests {
                 }],
                 "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
             })))
-            .mount(&server)
             .await;
-
-        let mut provider = make_provider_with_custom_models(
-            &server.uri(),
-            "v1/chat/completions",
-            vec!["test-model".to_string()],
-        );
-        provider.supports_streaming = false;
 
         let _stream = provider
             .stream(&ModelConfig::new("test-model"), "", &[], &[])
@@ -1865,13 +1687,9 @@ mod tests {
     #[tokio::test]
     async fn nonstreaming_chat_rejects_oversized_response_body() {
         use crate::providers::http_status::MAX_PROVIDER_JSON_RESPONSE_BYTES;
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
 
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/v1/chat/completions"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        let (_server, provider) =
+            mock_nonstreaming_chat_provider(ResponseTemplate::new(200).set_body_json(json!({
                 "choices": [{
                     "index": 0,
                     "message": {
@@ -1881,15 +1699,7 @@ mod tests {
                     "finish_reason": "stop"
                 }]
             })))
-            .mount(&server)
             .await;
-
-        let mut provider = make_provider_with_custom_models(
-            &server.uri(),
-            "v1/chat/completions",
-            vec!["test-model".to_string()],
-        );
-        provider.supports_streaming = false;
 
         let err = match provider
             .stream(&ModelConfig::new("test-model"), "", &[], &[])
@@ -1906,25 +1716,16 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_supported_models_accepts_payload_with_extra_fields() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/v1/models"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        let (_server, provider) = mock_models_provider(
+            ResponseTemplate::new(200).set_body_json(json!({
                 "data": [{"id": "model-a"}, {"id": "model-b"}],
                 "message": "ok",
                 "error": null
-            })))
-            .mount(&server)
-            .await;
-
-        let provider = make_provider_with_custom_models(
-            &server.uri(),
-            "v1/chat/completions",
-            vec!["static-model".to_string()],
-        );
+            })),
+            None,
+            Some(vec!["static-model"]),
+        )
+        .await;
 
         let models = provider.fetch_supported_models().await.unwrap();
         assert_eq!(models, vec!["model-a".to_string(), "model-b".to_string()]);
