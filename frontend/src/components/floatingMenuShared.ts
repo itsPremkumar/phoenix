@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 
 /** Shared class tokens for the composer's portalled menus. */
@@ -66,4 +66,39 @@ export function useFloatingMenuShell(panelWidth: number) {
   });
   const toggle = () => (open ? close() : setOpen(true));
   return { open, setOpen, triggerRef, panelRef, panel, close, toggle };
+}
+
+/**
+ * Close an inline menu when the user presses Escape or points outside its
+ * container. Escape is stopped so a global key handler cannot also react to the
+ * same press. No-op while closed.
+ */
+export function useDismissMenu(
+  open: boolean,
+  containerRef: RefObject<HTMLElement | null>,
+  onClose: () => void,
+): void {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    if (!open) return;
+    const close = () => onCloseRef.current();
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (containerRef.current && target instanceof Node && !containerRef.current.contains(target)) {
+        close();
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      close();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, containerRef]);
 }

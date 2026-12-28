@@ -40,6 +40,7 @@ import { countMentionTokens } from "@/lib/agent-mentions";
 import { Btn, inputCls } from "@/components/ui";
 import { composerState, insertAtCaret } from "./composer";
 import { FOCUS_RING, initials } from "./shared";
+import { useDismissMenu } from "@/components/floatingMenuShared";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
 /** One icon control in the composer's core row: 44px on touch, visible focus. */
@@ -115,30 +116,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
 
   // An open composer menu owns Escape and a click outside closes it. Escape is
   // stopped here so the workspace dispatcher cannot also clear the draft.
-  useEffect(() => {
-    if (!menu) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (
-        composerCardRef.current &&
-        target instanceof Node &&
-        !composerCardRef.current.contains(target)
-      ) {
-        setMenu(null);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      setMenu(null);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [menu]);
+  useDismissMenu(menu !== null, composerCardRef, () => setMenu(null));
 
   // The shell mounts this composer only for an open conversation.
   if (!sel) return null;

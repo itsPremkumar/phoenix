@@ -8,7 +8,7 @@
 // rail toggle - is still here, joined by a conversation search and a more menu
 // that keeps closing the conversation reachable without a browser confirm.
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   ArrowLeft,
   Building2,
@@ -30,6 +30,7 @@ import { resolveIdentity } from "./identity";
 import { ATTENTION_LABELS, type AttentionKind } from "./inbox";
 import { busySummary } from "./roster";
 import { roomHeaderContract } from "./room-header";
+import { useDismissMenu } from "@/components/floatingMenuShared";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
 /**
@@ -83,30 +84,7 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
   // An open menu owns Escape and a click anywhere else closes it. Escape is
   // stopped here because the workspace dispatcher would otherwise also clear
   // the composer draft - one keypress, two unrelated effects.
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (
-        menuRef.current &&
-        target instanceof Node &&
-        !menuRef.current.contains(target)
-      ) {
-        setMenuOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      setMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [menuOpen]);
+  useDismissMenu(menuOpen, menuRef, () => setMenuOpen(false));
 
   // The shell mounts this header only for an open conversation.
   if (!sel) return null;
