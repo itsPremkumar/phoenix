@@ -21,21 +21,27 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Check, Loader2, RefreshCw, Search } from "lucide-react";
+import { Check, Loader2, RefreshCw } from "lucide-react";
 
-import { Btn, inputCls } from "@/components/ui";
+import { Btn } from "@/components/ui";
 import { pluginCatalogueFailure } from "@/lib/bot-hub-reads";
 import { errMsg } from "@/lib/http";
 import { type AsyncRead, settleRead } from "@/lib/use-async-read";
 import {
   fetchPluginsSettings,
   mergeNames,
-  reportedState,
   savePluginsSettings,
   selectionDiff,
   toggleSelection,
   type PluginsSettings,
 } from "@/lib/bot-tools-settings";
+import {
+  SelectionToggleRow,
+  SettingsActionMessages,
+  SettingsPanelError,
+  SettingsPanelLoading,
+  SettingsSearchInput,
+} from "./settings-panel-shared";
 
 type Phase =
   | { kind: "loading" }
@@ -95,36 +101,20 @@ export function PluginsPanel({
   const query = search.trim().toLowerCase();
 
   if (phase.kind === "loading") {
-    return (
-      <output className="block rounded-xl border border-border/60 bg-card/40 p-4" data-panel="plugins">
-        <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Plugins</h2>
-        <p className="text-sm text-muted-foreground">Loading the plugin settings…</p>
-      </output>
-    );
+    return <SettingsPanelLoading title="Plugins" message="Loading the plugin settings…" panel="plugins" />;
   }
 
   if (phase.kind === "error") {
     return (
-      <section
-        className="rounded-xl border border-destructive/40 bg-destructive/5 p-4"
-        role="alert"
-        data-panel="plugins"
-      >
-        <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Plugins</h2>
-        <p className="flex items-start gap-2 text-sm text-destructive">
-          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-          <span>
-            <span className="font-medium">Could not load the plugin settings.</span> The gateway said:{" "}
-            <span className="font-mono text-xs">{phase.reason}</span>
-          </span>
-        </p>
-        <Btn variant="ghost" className="mt-3" onClick={() => void reload()}>
-          <RefreshCw className="size-3" /> Retry
-        </Btn>
-      </section>
+      <SettingsPanelError
+        title="Plugins"
+        errorTitle="Could not load the plugin settings."
+        reason={phase.reason}
+        panel="plugins"
+        onRetry={() => void reload()}
+      />
     );
   }
-
   const settings = phase.settings;
   const baseline = settings.value.enabled;
   const selected = draft ?? baseline;
@@ -174,7 +164,7 @@ export function PluginsPanel({
       )}
 
       {catalogueLoading && (
-        <p className="text-xs text-muted-foreground">Reading the installation&apos;s plugin catalogue…</p>
+        <p className="text-xs text-muted-foreground">Reading the installation&apos;s plugin catalogueâ€¦</p>
       )}
 
       {catalogueError !== null && (
@@ -186,16 +176,12 @@ export function PluginsPanel({
         </p>
       )}
 
-      <div className="relative">
-        <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search plugins…"
-          className={`${inputCls} pl-8`}
-          aria-label="Search plugins"
-        />
-      </div>
+      <SettingsSearchInput
+        value={search}
+        onChange={setSearch}
+        placeholder="Search plugins…"
+        ariaLabel="Search plugins"
+      />
 
       {names.length === 0 ? (
         <p className="text-xs italic text-muted-foreground">
@@ -206,48 +192,25 @@ export function PluginsPanel({
               : "The installation's plugin catalogue offers no plugins."}
         </p>
       ) : filtered.length === 0 ? (
-        <p className="text-xs italic text-muted-foreground">Nothing matches “{search.trim()}”.</p>
+        <p className="text-xs italic text-muted-foreground">Nothing matches â€œ{search.trim()}â€.</p>
       ) : (
         <ul className="space-y-1">
           {filtered.map((plugin) => {
-            const state = reportedState(baseline, plugin);
             const checked = selected?.includes(plugin) ?? false;
             return (
-              <li key={plugin} className="flex items-center gap-2 rounded-lg border border-border/50 px-2.5 py-1.5">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={checked}
-                  aria-label={`${checked ? "Disable" : "Enable"} plugin ${plugin}`}
-                  disabled={saving}
-                  onClick={() => {
-                    setNotice(null);
-                    setActionError(null);
-                    setDraft(toggleSelection(selected, plugin, !checked));
-                  }}
-                  className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                    checked ? "bg-primary" : "bg-muted"
-                  } disabled:opacity-40`}
-                >
-                  <span
-                    className={`absolute top-0.5 size-4 rounded-full bg-white shadow transition-all ${
-                      checked ? "left-[18px]" : "left-0.5"
-                    }`}
-                  />
-                </button>
-                <span className="min-w-0 flex-1 truncate font-mono text-xs">{plugin}</span>
-                <span
-                  className={`shrink-0 rounded-full border px-1.5 py-0.5 text-xs ${
-                    state === "enabled"
-                      ? "border-agent-status-online/40 bg-agent-status-online/10 text-agent-status-online"
-                      : state === "disabled"
-                        ? "border-border/60 bg-muted/30 text-muted-foreground"
-                        : "border-agent-status-attention/40 bg-agent-status-attention/10 text-agent-status-attention"
-                  }`}
-                >
-                  {state}
-                </span>
-              </li>
+              <SelectionToggleRow
+                key={plugin}
+                item={plugin}
+                reported={baseline}
+                checked={checked}
+                disabled={saving}
+                ariaLabel={`${checked ? "Disable" : "Enable"} plugin ${plugin}`}
+                onToggle={(enabled) => {
+                  setNotice(null);
+                  setActionError(null);
+                  setDraft(toggleSelection(selected, plugin, enabled));
+                }}
+              />
             );
           })}
         </ul>
@@ -264,22 +227,10 @@ export function PluginsPanel({
       </div>
 
       <p className="text-xs text-muted-foreground">
-        Version {settings.version ?? "not reported"} · updated {settings.updated_at ?? "not reported"}
+        Version {settings.version ?? "not reported"} Â· updated {settings.updated_at ?? "not reported"}
       </p>
 
-      {actionError && (
-        <div
-          className="rounded-lg border border-destructive/40 bg-destructive/5 p-2.5 text-xs text-destructive"
-          role="alert"
-        >
-          {actionError}
-        </div>
-      )}
-      {notice && (
-        <output className="block rounded-lg border border-border/60 bg-muted/30 p-2.5 text-xs text-muted-foreground">
-          {notice}
-        </output>
-      )}
+      <SettingsActionMessages actionError={actionError} notice={notice} />
     </section>
   );
 }

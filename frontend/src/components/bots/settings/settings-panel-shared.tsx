@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Loader2, Save } from "lucide-react";
+import { AlertTriangle, Loader2, RefreshCw, Save, Search } from "lucide-react";
 
-import { Btn } from "@/components/ui";
+import { Btn, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { type AsyncRead, settleRead } from "@/lib/use-async-read";
+import { reportedState } from "@/lib/bot-tools-settings";
 
 export type Phase = { kind: "loading" } | { kind: "error"; reason: string } | { kind: "ready" };
 
@@ -201,5 +202,155 @@ export function SettingsActionFooter({
         </p>
       ) : null}
     </>
+  );
+}
+
+export function SettingsPanelLoading({
+  title,
+  message,
+  panel,
+}: {
+  title: string;
+  message: string;
+  panel: string;
+}) {
+  return (
+    <output className="block rounded-xl border border-border/60 bg-card/40 p-4" data-panel={panel}>
+      <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h2>
+      <p className="text-sm text-muted-foreground">{message}</p>
+    </output>
+  );
+}
+
+export function SettingsPanelError({
+  title,
+  errorTitle,
+  reason,
+  panel,
+  onRetry,
+}: {
+  title: string;
+  errorTitle: string;
+  reason: string;
+  panel: string;
+  onRetry: () => void;
+}) {
+  return (
+    <section className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert" data-panel={panel}>
+      <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h2>
+      <p className="flex items-start gap-2 text-sm text-destructive">
+        <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+        <span>
+          <span className="font-medium">{errorTitle}</span> The gateway said:{" "}
+          <span className="font-mono text-xs">{reason}</span>
+        </span>
+      </p>
+      <Btn variant="ghost" className="mt-3" onClick={onRetry}>
+        <RefreshCw className="size-3" /> Retry
+      </Btn>
+    </section>
+  );
+}
+
+export function SettingsSearchInput({
+  value,
+  onChange,
+  placeholder,
+  ariaLabel,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  ariaLabel: string;
+}) {
+  return (
+    <div className="relative">
+      <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+      <input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className={`${inputCls} pl-8`}
+        aria-label={ariaLabel}
+      />
+    </div>
+  );
+}
+
+export function SettingsActionMessages({
+  actionError,
+  notice,
+}: {
+  actionError: string | null;
+  notice: string | null;
+}) {
+  return (
+    <>
+      {actionError && (
+        <div
+          className="rounded-lg border border-destructive/40 bg-destructive/5 p-2.5 text-xs text-destructive"
+          role="alert"
+        >
+          {actionError}
+        </div>
+      )}
+      {notice && (
+        <output className="block rounded-lg border border-border/60 bg-muted/30 p-2.5 text-xs text-muted-foreground">
+          {notice}
+        </output>
+      )}
+    </>
+  );
+}
+
+export function SelectionToggleRow({
+  item,
+  reported,
+  checked,
+  disabled,
+  ariaLabel,
+  onToggle,
+}: {
+  item: string;
+  /** The server's reported list, or `null` when it did not report one. */
+  reported: readonly string[] | null;
+  checked: boolean;
+  disabled: boolean;
+  ariaLabel: string;
+  onToggle: (enabled: boolean) => void;
+}) {
+  const state = reportedState(reported, item);
+  return (
+    <li className="flex items-center gap-2 rounded-lg border border-border/50 px-2.5 py-1.5">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={ariaLabel}
+        disabled={disabled}
+        onClick={() => onToggle(!checked)}
+        className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+          checked ? "bg-primary" : "bg-muted"
+        } disabled:opacity-40`}
+      >
+        <span
+          className={`absolute top-0.5 size-4 rounded-full bg-white shadow transition-all ${
+            checked ? "left-[18px]" : "left-0.5"
+          }`}
+        />
+      </button>
+      <span className="min-w-0 flex-1 truncate font-mono text-xs">{item}</span>
+      <span
+        className={`shrink-0 rounded-full border px-1.5 py-0.5 text-xs ${
+          state === "enabled"
+            ? "border-agent-status-online/40 bg-agent-status-online/10 text-agent-status-online"
+            : state === "disabled"
+              ? "border-border/60 bg-muted/30 text-muted-foreground"
+              : "border-agent-status-attention/40 bg-agent-status-attention/10 text-agent-status-attention"
+        }`}
+      >
+        {state}
+      </span>
+    </li>
   );
 }

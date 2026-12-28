@@ -25,22 +25,28 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Check, Download, Loader2, RefreshCw, Search } from "lucide-react";
+import { AlertTriangle, Check, Download, Loader2, RefreshCw } from "lucide-react";
 
-import { Btn, inputCls } from "@/components/ui";
+import { Btn } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { type AsyncRead, settleRead } from "@/lib/use-async-read";
 import {
   fetchToolsSettings,
   installAvailability,
   mergeNames,
-  reportedState,
   saveToolsSettings,
   selectionDiff,
   toggleSelection,
   type ToolsSettings,
 } from "@/lib/bot-tools-settings";
 import { installSkill as defaultInstallSkill } from "@/lib/skills";
+import {
+  SelectionToggleRow,
+  SettingsActionMessages,
+  SettingsPanelError,
+  SettingsPanelLoading,
+  SettingsSearchInput,
+} from "./settings-panel-shared";
 
 type Phase =
   | { kind: "loading" }
@@ -115,33 +121,18 @@ export function ToolsSkillsPanel({
   const hubSkills = availableSkills.filter((skill) => !hubQuery || skill.toLowerCase().includes(hubQuery));
 
   if (phase.kind === "loading") {
-    return (
-      <output className="block rounded-xl border border-border/60 bg-card/40 p-4" data-panel="tools-skills">
-        <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tools &amp; skills</h2>
-        <p className="text-sm text-muted-foreground">Loading the tools and skills settings…</p>
-      </output>
-    );
+    return <SettingsPanelLoading title="Tools & skills" message="Loading the tools and skills settings…" panel="tools-skills" />;
   }
 
   if (phase.kind === "error") {
     return (
-      <section
-        className="rounded-xl border border-destructive/40 bg-destructive/5 p-4"
-        role="alert"
-        data-panel="tools-skills"
-      >
-        <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tools &amp; skills</h2>
-        <p className="flex items-start gap-2 text-sm text-destructive">
-          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-          <span>
-            <span className="font-medium">Could not load the tools and skills settings.</span> The gateway said:{" "}
-            <span className="font-mono text-xs">{phase.reason}</span>
-          </span>
-        </p>
-        <Btn variant="ghost" className="mt-3" onClick={() => void reload()}>
-          <RefreshCw className="size-3" /> Retry
-        </Btn>
-      </section>
+      <SettingsPanelError
+        title="Tools & skills"
+        errorTitle="Could not load the tools and skills settings."
+        reason={phase.reason}
+        panel="tools-skills"
+        onRetry={() => void reload()}
+      />
     );
   }
 
@@ -230,16 +221,12 @@ export function ToolsSkillsPanel({
 
       {tab === "lists" ? (
         <div className="space-y-4" data-subview="tools-skills-lists">
-          <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search toolsets and skills…"
-              className={`${inputCls} pl-8`}
-              aria-label="Search toolsets and skills"
-            />
-          </div>
+          <SettingsSearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="Search toolsets and skills…"
+            ariaLabel="Search toolsets and skills"
+          />
 
           <NameList
             title="Toolsets"
@@ -273,7 +260,7 @@ export function ToolsSkillsPanel({
           </div>
 
           <p className="text-xs text-muted-foreground">
-            Version {settings.version ?? "not reported"} · updated {settings.updated_at ?? "not reported"}
+            Version {settings.version ?? "not reported"} Â· updated {settings.updated_at ?? "not reported"}
           </p>
         </div>
       ) : (
@@ -293,21 +280,17 @@ export function ToolsSkillsPanel({
             </output>
           )}
 
-          <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <input
-              value={hubSearch}
-              onChange={(e) => setHubSearch(e.target.value)}
-              placeholder="Search the skills hub…"
-              className={`${inputCls} pl-8`}
-              aria-label="Search the skills hub"
-            />
-          </div>
+          <SettingsSearchInput
+            value={hubSearch}
+            onChange={setHubSearch}
+            placeholder="Search the skills hub…"
+            ariaLabel="Search the skills hub"
+          />
 
           {availableSkills.length === 0 ? (
             <p className="text-xs italic text-muted-foreground">No skills were offered to browse.</p>
           ) : hubSkills.length === 0 ? (
-            <p className="text-xs italic text-muted-foreground">Nothing matches “{hubSearch.trim()}”.</p>
+            <p className="text-xs italic text-muted-foreground">Nothing matches â€œ{hubSearch.trim()}â€.</p>
           ) : (
             <ul className="space-y-1">
               {hubSkills.map((skill) => (
@@ -336,19 +319,7 @@ export function ToolsSkillsPanel({
         </div>
       )}
 
-      {actionError && (
-        <div
-          className="rounded-lg border border-destructive/40 bg-destructive/5 p-2.5 text-xs text-destructive"
-          role="alert"
-        >
-          {actionError}
-        </div>
-      )}
-      {notice && (
-        <output className="block rounded-lg border border-border/60 bg-muted/30 p-2.5 text-xs text-muted-foreground">
-          {notice}
-        </output>
-      )}
+      <SettingsActionMessages actionError={actionError} notice={notice} />
     </section>
   );
 }
@@ -399,43 +370,17 @@ function NameList({
       ) : (
         <ul className="mt-1.5 space-y-1">
           {filtered.map((item) => {
-            const state = reportedState(reported, item);
             const checked = selected?.includes(item) ?? false;
             return (
-              <li
+              <SelectionToggleRow
                 key={item}
-                className="flex items-center gap-2 rounded-lg border border-border/50 px-2.5 py-1.5"
-              >
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={checked}
-                  aria-label={`${checked ? "Disable" : "Enable"} ${item}`}
-                  disabled={disabled}
-                  onClick={() => onToggle(item, !checked)}
-                  className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                    checked ? "bg-primary" : "bg-muted"
-                  } disabled:opacity-40`}
-                >
-                  <span
-                    className={`absolute top-0.5 size-4 rounded-full bg-white shadow transition-all ${
-                      checked ? "left-[18px]" : "left-0.5"
-                    }`}
-                  />
-                </button>
-                <span className="min-w-0 flex-1 truncate font-mono text-xs">{item}</span>
-                <span
-                  className={`shrink-0 rounded-full border px-1.5 py-0.5 text-xs ${
-                    state === "enabled"
-                      ? "border-agent-status-online/40 bg-agent-status-online/10 text-agent-status-online"
-                      : state === "disabled"
-                        ? "border-border/60 bg-muted/30 text-muted-foreground"
-                        : "border-agent-status-attention/40 bg-agent-status-attention/10 text-agent-status-attention"
-                  }`}
-                >
-                  {state}
-                </span>
-              </li>
+                item={item}
+                reported={reported}
+                checked={checked}
+                disabled={disabled}
+                ariaLabel={`${checked ? "Disable" : "Enable"} ${item}`}
+                onToggle={(enabled) => onToggle(item, enabled)}
+              />
             );
           })}
         </ul>
