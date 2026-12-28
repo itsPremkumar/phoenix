@@ -254,6 +254,20 @@ impl SurrealEvolutionRepository {
             })
         }
     }
+    async fn create_for_experiment<T, R>(
+        &self,
+        experiment_id: &str,
+        table: &'static str,
+        id: &str,
+        record: T,
+    ) -> Result<R>
+    where
+        T: SurrealValue + Clone + Into<R>,
+    {
+        self.require_owned_experiment(experiment_id).await?;
+        self.create(table, id, record.clone()).await?;
+        Ok(record.into())
+    }
     async fn create<T: SurrealValue>(&self, table: &'static str, id: &str, row: T) -> Result<()> {
         let _: Option<T> = self
             .engine
@@ -357,41 +371,25 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         &self,
         spec: EvolutionCandidateSpec<'_>,
     ) -> Result<EvolutionCandidateRow> {
-        let EvolutionCandidateSpec {
-            id,
-            experiment_id: exp,
-            iteration,
-            target_kind: kind,
-            target_name: name,
-            body,
-            parent_id: parent,
-            state,
-            score_json: score,
-            composite,
-            constraints_json: constraints,
-            rejection_reason: rejection,
-            rationale,
-        } = spec;
-        self.require_owned_experiment(exp).await?;
-        let r = Candidate {
-            record_id: id.into(),
-            experiment_id: exp.into(),
+        let record = Candidate {
+            record_id: spec.id.into(),
+            experiment_id: spec.experiment_id.into(),
             owner_id: self.owner_id.clone(),
-            iteration,
-            target_kind: kind.into(),
-            target_name: name.into(),
-            body: body.into(),
-            parent_id: parent.map(str::to_owned),
-            state: state.into(),
-            score_json: score.map(str::to_owned),
-            composite,
-            constraints_json: constraints.into(),
-            rejection_reason: rejection.map(str::to_owned),
-            rationale: rationale.map(str::to_owned),
+            iteration: spec.iteration,
+            target_kind: spec.target_kind.into(),
+            target_name: spec.target_name.into(),
+            body: spec.body.into(),
+            parent_id: spec.parent_id.map(str::to_owned),
+            state: spec.state.into(),
+            score_json: spec.score_json.map(str::to_owned),
+            composite: spec.composite,
+            constraints_json: spec.constraints_json.into(),
+            rejection_reason: spec.rejection_reason.map(str::to_owned),
+            rationale: spec.rationale.map(str::to_owned),
             created_at: chrono::Utc::now().to_rfc3339(),
         };
-        self.create("evolution_candidate", id, r.clone()).await?;
-        Ok(r.into())
+        self.create_for_experiment(spec.experiment_id, "evolution_candidate", spec.id, record)
+            .await
     }
     async fn list_evolution_candidates(&self, exp: &str) -> Result<Vec<EvolutionCandidateRow>> {
         let rows:Vec<Candidate>=self.engine.query_with("SELECT * FROM evolution_candidate WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY iteration ASC, created_at ASC, record_id ASC;",vec![("id",value(exp.to_owned())),("owner",self.owner())]).await.map_err(storage_error)?;
@@ -434,33 +432,21 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         &self,
         spec: EvolutionEvaluationSpec<'_>,
     ) -> Result<EvolutionEvaluationRow> {
-        let EvolutionEvaluationSpec {
-            id,
-            experiment_id: exp,
-            candidate_id: candidate,
-            dataset_name: dataset,
-            split,
-            examples,
-            score,
-            metrics_json: metrics,
-            report_json: report,
-        } = spec;
-        self.require_owned_experiment(exp).await?;
-        let r = Evaluation {
-            record_id: id.into(),
-            experiment_id: exp.into(),
+        let record = Evaluation {
+            record_id: spec.id.into(),
+            experiment_id: spec.experiment_id.into(),
             owner_id: self.owner_id.clone(),
-            candidate_id: candidate.map(str::to_owned),
-            dataset_name: dataset.into(),
-            split: split.into(),
-            examples,
-            score,
-            metrics_json: metrics.into(),
-            report_json: report.map(str::to_owned),
+            candidate_id: spec.candidate_id.map(str::to_owned),
+            dataset_name: spec.dataset_name.into(),
+            split: spec.split.into(),
+            examples: spec.examples,
+            score: spec.score,
+            metrics_json: spec.metrics_json.into(),
+            report_json: spec.report_json.map(str::to_owned),
             created_at: chrono::Utc::now().to_rfc3339(),
         };
-        self.create("evolution_evaluation", id, r.clone()).await?;
-        Ok(r.into())
+        self.create_for_experiment(spec.experiment_id, "evolution_evaluation", spec.id, record)
+            .await
     }
     async fn list_evolution_evaluations(&self, exp: &str) -> Result<Vec<EvolutionEvaluationRow>> {
         let rows:Vec<Evaluation>=self.engine.query_with("SELECT * FROM evolution_evaluation WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY created_at ASC, record_id ASC;",vec![("id",value(exp.to_owned())),("owner",self.owner())]).await.map_err(storage_error)?;
@@ -949,39 +935,53 @@ async fn write_version(
             version,
         }) => {
             clear_live_version(transaction, target_kind, target_name, owner_id).await?;
-            transaction
-                .query(
-                    "UPDATE evolution_version SET live = true \
-                     WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name \
-                     AND version = $version;",
-                )
-                .bind(("owner", optional(owner_id.map(str::to_owned))))
-                .bind(("kind", value(target_kind.clone())))
-                .bind(("name", value(target_name.clone())))
-                .bind(("version", value(*version)))
-                .await
-                .map_err(query_error)?
-                .check()
-                .map_err(query_error)?;
-            let mut response = transaction
-                .query(
-                    "SELECT * FROM evolution_version \
-                     WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name \
-                     AND version = $version LIMIT 1;",
-                )
-                .bind(("owner", optional(owner_id.map(str::to_owned))))
-                .bind(("kind", value(target_kind.clone())))
-                .bind(("name", value(target_name.clone())))
-                .bind(("version", value(*version)))
-                .await
-                .map_err(query_error)?
-                .check()
-                .map_err(query_error)?;
-            let rows: Vec<Version> = response.take(0).map_err(query_error)?;
+            let _: Vec<surrealdb::types::Value> = query_version_stmt(
+                transaction,
+                "UPDATE evolution_version SET live = true \
+                 WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name \
+                 AND version = $version;",
+                owner_id,
+                target_kind,
+                target_name,
+                *version,
+            )
+            .await?;
+            let rows: Vec<Version> = query_version_stmt(
+                transaction,
+                "SELECT * FROM evolution_version \
+                 WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name \
+                 AND version = $version LIMIT 1;",
+                owner_id,
+                target_kind,
+                target_name,
+                *version,
+            )
+            .await?;
             Ok(rows.into_iter().next().map(Into::into))
         }
         None => Ok(None),
     }
+}
+
+async fn query_version_stmt<T: SurrealValue>(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    sql: &'static str,
+    owner_id: Option<&str>,
+    target_kind: &str,
+    target_name: &str,
+    version: i64,
+) -> crate::SurrealResult<Vec<T>> {
+    let mut response = transaction
+        .query(sql)
+        .bind(("owner", optional(owner_id.map(str::to_owned))))
+        .bind(("kind", value(target_kind.to_owned())))
+        .bind(("name", value(target_name.to_owned())))
+        .bind(("version", value(version)))
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    response.take(0).map_err(query_error)
 }
 
 async fn clear_live_version(

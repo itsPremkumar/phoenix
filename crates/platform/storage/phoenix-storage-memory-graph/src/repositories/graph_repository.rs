@@ -150,6 +150,14 @@ struct CountRow {
     count: i64,
 }
 
+struct VectorTarget<'a> {
+    table: &'static str,
+    key_field: &'static str,
+    key: &'a str,
+    owner_id: &'a str,
+    workspace: &'a str,
+}
+
 #[derive(Debug, Clone)]
 pub struct GraphScope {
     pub owner_id: String,
@@ -267,26 +275,21 @@ impl SurrealGraphRepository {
             row.owner_id.clone(),
             row.workspace.clone(),
         );
-        let _: Option<GraphChunkRow> = self
-            .engine
-            .db()
-            .upsert(id)
-            .content(row)
-            .await
-            .map_err(|error| SurrealError::Query(format!("cannot upsert graph chunk: {error}")))?;
-        if let Some(vector) = embedding {
-            self.put_vector(
-                GRAPH_CHUNK_VECTOR_TABLE,
-                "chunk_id",
-                &chunk_id,
-                &owner,
-                &workspace,
-                vector,
-                embedding_model,
-            )
-            .await?;
-        }
-        Ok(())
+        self.upsert_with_vector(
+            id,
+            row,
+            "graph chunk",
+            VectorTarget {
+                table: GRAPH_CHUNK_VECTOR_TABLE,
+                key_field: "chunk_id",
+                key: &chunk_id,
+                owner_id: &owner,
+                workspace: &workspace,
+            },
+            embedding,
+            embedding_model,
+        )
+        .await
     }
 
     pub async fn chunks_by_ids(
@@ -341,26 +344,21 @@ impl SurrealGraphRepository {
             row.owner_id.clone(),
             row.workspace.clone(),
         );
-        let _: Option<GraphEntityRow> = self
-            .engine
-            .db()
-            .upsert(id)
-            .content(row)
-            .await
-            .map_err(|error| SurrealError::Query(format!("cannot upsert graph entity: {error}")))?;
-        if let Some(vector) = embedding {
-            self.put_vector(
-                GRAPH_ENTITY_VECTOR_TABLE,
-                "entity_id",
-                &entity_id,
-                &owner,
-                &workspace,
-                vector,
-                embedding_model,
-            )
-            .await?;
-        }
-        Ok(())
+        self.upsert_with_vector(
+            id,
+            row,
+            "graph entity",
+            VectorTarget {
+                table: GRAPH_ENTITY_VECTOR_TABLE,
+                key_field: "entity_id",
+                key: &entity_id,
+                owner_id: &owner,
+                workspace: &workspace,
+            },
+            embedding,
+            embedding_model,
+        )
+        .await
     }
 
     pub async fn find_entity(
@@ -451,33 +449,16 @@ impl SurrealGraphRepository {
         pool: usize,
         limit: usize,
     ) -> SurrealResult<Vec<FusedGraphRow>> {
-        let statement = if vector.is_some() {
-            ENTITY_HYBRID_SEARCH
-        } else {
-            ENTITY_LEXICAL_SEARCH
-        };
-        let at = if vector.is_some() { 2 } else { 1 };
-        let vector = match &vector {
-            Some(vector) => {
-                let values: Vec<f64> = vector.iter().map(|item| *item as f64).collect();
-                value(values)
-            }
-            None => surrealdb::types::Value::None,
-        };
-        self.engine
-            .query_with_at(
-                statement,
-                vec![
-                    ("q", value(text.to_string())),
-                    ("owner", value(scope.owner_id.clone())),
-                    ("ws", value(scope.workspace.clone())),
-                    ("pool", value(pool as i64)),
-                    ("limit", value(limit as i64)),
-                    ("v", vector),
-                ],
-                at,
-            )
-            .await
+        self.search_fused_hybrid(
+            scope,
+            text,
+            vector,
+            pool,
+            limit,
+            ENTITY_HYBRID_SEARCH,
+            ENTITY_LEXICAL_SEARCH,
+        )
+        .await
     }
 
     pub async fn upsert_relation(
@@ -609,33 +590,16 @@ impl SurrealGraphRepository {
         pool: usize,
         limit: usize,
     ) -> SurrealResult<Vec<FusedGraphRow>> {
-        let statement = if vector.is_some() {
-            RELATION_HYBRID_SEARCH
-        } else {
-            RELATION_LEXICAL_SEARCH
-        };
-        let at = if vector.is_some() { 2 } else { 1 };
-        let vector = match &vector {
-            Some(vector) => {
-                let values: Vec<f64> = vector.iter().map(|item| *item as f64).collect();
-                value(values)
-            }
-            None => surrealdb::types::Value::None,
-        };
-        self.engine
-            .query_with_at(
-                statement,
-                vec![
-                    ("q", value(text.to_string())),
-                    ("owner", value(scope.owner_id.clone())),
-                    ("ws", value(scope.workspace.clone())),
-                    ("pool", value(pool as i64)),
-                    ("limit", value(limit as i64)),
-                    ("v", vector),
-                ],
-                at,
-            )
-            .await
+        self.search_fused_hybrid(
+            scope,
+            text,
+            vector,
+            pool,
+            limit,
+            RELATION_HYBRID_SEARCH,
+            RELATION_LEXICAL_SEARCH,
+        )
+        .await
     }
 
     pub async fn relations_by_ids(
@@ -934,6 +898,82 @@ impl SurrealGraphRepository {
             )
             .await?;
         Ok(rows.first().map(|row| row.count).unwrap_or(0))
+    }
+
+    async fn upsert_with_vector<T>(
+        &self,
+        id: RecordId,
+        row: T,
+        entity_label: &'static str,
+        vector_target: VectorTarget<'_>,
+        embedding: Option<Vec<f32>>,
+        embedding_model: Option<&str>,
+    ) -> SurrealResult<()>
+    where
+        T: SurrealValue,
+    {
+        self.engine
+            .db()
+            .upsert::<Option<T>>(id)
+            .content(row)
+            .await
+            .map_err(|error| {
+                SurrealError::Query(format!("cannot upsert {entity_label}: {error}"))
+            })?;
+        if let Some(vector) = embedding {
+            self.put_vector(
+                vector_target.table,
+                vector_target.key_field,
+                vector_target.key,
+                vector_target.owner_id,
+                vector_target.workspace,
+                vector,
+                embedding_model,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn search_fused_hybrid(
+        &self,
+        scope: &GraphScope,
+        text: &str,
+        vector: Option<Vec<f32>>,
+        pool: usize,
+        limit: usize,
+        hybrid_statement: &'static str,
+        lexical_statement: &'static str,
+    ) -> SurrealResult<Vec<FusedGraphRow>> {
+        let statement = if vector.is_some() {
+            hybrid_statement
+        } else {
+            lexical_statement
+        };
+        let at = if vector.is_some() { 2 } else { 1 };
+        let vector = match &vector {
+            Some(vector) => {
+                let values: Vec<f64> = vector.iter().map(|item| f64::from(*item)).collect();
+                value(values)
+            }
+            None => surrealdb::types::Value::None,
+        };
+        let pool = i64::try_from(pool).unwrap_or(i64::MAX);
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        self.engine
+            .query_with_at(
+                statement,
+                vec![
+                    ("q", value(text.to_string())),
+                    ("owner", value(scope.owner_id.clone())),
+                    ("ws", value(scope.workspace.clone())),
+                    ("pool", value(pool)),
+                    ("limit", value(limit)),
+                    ("v", vector),
+                ],
+                at,
+            )
+            .await
     }
 
     async fn put_vector(

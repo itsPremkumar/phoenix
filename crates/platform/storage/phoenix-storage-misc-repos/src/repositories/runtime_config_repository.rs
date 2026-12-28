@@ -364,55 +364,17 @@ impl RuntimeConfigRepository for SurrealRuntimeConfigRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_surreal_engine::config::DatabaseSettings;
-    use phoenix_surreal_engine::SurrealConfig;
-    use std::path::Path;
 
     async fn isolated_repository() -> (
         SurrealRuntimeConfigRepository,
         phoenix_surreal_engine::SurrealEngine,
         String,
     ) {
-        let mut settings = DatabaseSettings {
-            namespace: phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE.into(),
-            database: format!("runtime_config_{}", uuid::Uuid::new_v4().simple()),
-            ..Default::default()
-        };
-        if settings.endpoint.is_none() && settings.path.is_none() {
-            settings.endpoint = std::env::var("PHOENIX_SURREAL_ENDPOINT").ok();
-            if settings.endpoint.is_none() {
-                let endpoints =
-                    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../config/endpoints.json");
-                if let Ok(content) = std::fs::read_to_string(endpoints) {
-                    let value: serde_json::Value =
-                        serde_json::from_str(&content).expect("endpoints config is valid JSON");
-                    let host = value["host"].as_str().expect("endpoint host is configured");
-                    let port = value["surreal"]
-                        .as_u64()
-                        .expect("SurrealDB port is configured");
-                    settings.endpoint = Some(format!("ws://{host}:{port}"));
-                }
-            }
-        }
-        settings
-            .apply_env_overrides()
-            .expect("resolve external database settings");
-        settings
-            .resolve_credentials()
-            .expect("resolve database credentials");
-        let config =
-            SurrealConfig::from_settings(&settings).expect("configured external SurrealDB");
-        assert!(
-            matches!(
-                config.endpoint,
-                phoenix_surreal_engine::config::SurrealEndpoint::Remote { .. }
-            ),
-            "runtime config storage tests require the configured external SurrealDB service"
-        );
-        let database = settings.database.clone();
-        let engine = phoenix_surreal_engine::SurrealEngine::open(&config)
-            .await
-            .expect("open isolated external database");
+        let (engine, database) = super::super::bot_config_repository::open_isolated_test_engine(
+            "runtime_config",
+            "runtime config storage tests require the configured external SurrealDB service",
+        )
+        .await;
         let repository = SurrealRuntimeConfigRepository::new(SurrealCoreStore::new(engine.clone()));
         (repository, engine, database)
     }

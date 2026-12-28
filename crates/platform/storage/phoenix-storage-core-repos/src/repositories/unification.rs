@@ -173,6 +173,53 @@ impl SurrealUnificationRepository {
         &self.engine
     }
 
+    fn limit_i64(limit: usize) -> i64 {
+        i64::try_from(limit).unwrap_or(i64::MAX)
+    }
+
+    async fn query_rows<T: SurrealValue>(
+        &self,
+        sql: &'static str,
+        params: Vec<(&'static str, surrealdb::types::Value)>,
+    ) -> Result<Vec<T>> {
+        self.engine
+            .query_with(sql, params)
+            .await
+            .map_err(|e| PhoenixError::Storage(e.to_string()))
+    }
+
+    async fn query_one_required<T: SurrealValue>(
+        &self,
+        sql: &'static str,
+        params: Vec<(&'static str, surrealdb::types::Value)>,
+        op: &'static str,
+    ) -> Result<T> {
+        self.query_rows(sql, params)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| PhoenixError::Storage(format!("{op} returned no row")))
+    }
+
+    async fn query_one_opt<T: SurrealValue>(
+        &self,
+        sql: &'static str,
+        params: Vec<(&'static str, surrealdb::types::Value)>,
+    ) -> Result<Option<T>> {
+        Ok(self.query_rows(sql, params).await?.into_iter().next())
+    }
+
+    async fn execute_sql(
+        &self,
+        sql: &'static str,
+        params: Vec<(&'static str, surrealdb::types::Value)>,
+    ) -> Result<()> {
+        self.engine
+            .execute_with(sql, params)
+            .await
+            .map_err(|e| PhoenixError::Storage(e.to_string()))
+    }
+
     pub async fn upsert_skill_doc(
         &self,
         owner_id: &str,
@@ -193,51 +240,39 @@ impl SurrealUnificationRepository {
             Some(ref row) => row.active_version + 1,
             None => 1,
         };
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "UPSERT skill_doc SET \
-                 owner_id = $owner_id, slug = $slug, name = $name, \
-                 description = $description, body_md = $body_md, tier = $tier, \
-                 active_version = $version, source_hash = $hash, \
-                 embedding = $embedding, updated_at = time::now() \
-                 WHERE owner_id = $owner_id AND slug = $slug \
-                 RETURN AFTER;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("slug", value(slug)))
-            .bind(("name", value(name)))
-            .bind(("description", value(description)))
-            .bind(("body_md", value(body_md)))
-            .bind(("tier", value(tier)))
-            .bind(("version", value(next_version)))
-            .bind(("hash", value(hash)))
-            .bind(("embedding", value(Some(computed_embedding))))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let rows: Vec<SkillDocRecord> = resp
-            .take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        rows.into_iter()
-            .next()
-            .ok_or_else(|| PhoenixError::Storage("upsert_skill_doc returned no row".into()))
+        self.query_one_required(
+            "UPSERT skill_doc SET \
+             owner_id = $owner_id, slug = $slug, name = $name, \
+             description = $description, body_md = $body_md, tier = $tier, \
+             active_version = $version, source_hash = $hash, \
+             embedding = $embedding, updated_at = time::now() \
+             WHERE owner_id = $owner_id AND slug = $slug \
+             RETURN AFTER;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("slug", value(slug)),
+                ("name", value(name)),
+                ("description", value(description)),
+                ("body_md", value(body_md)),
+                ("tier", value(tier)),
+                ("version", value(next_version)),
+                ("hash", value(hash)),
+                ("embedding", value(Some(computed_embedding))),
+            ],
+            "upsert_skill_doc",
+        )
+        .await
     }
 
     /// Removes the indexed document for one owner's skill. Returns the number
     /// of documents deleted (zero when the skill was never indexed).
     pub async fn delete_skill_doc(&self, owner_id: &str, slug: &str) -> Result<usize> {
-        let mut response = self
-            .engine
-            .db()
-            .query("DELETE skill_doc WHERE owner_id = $owner_id AND slug = $slug RETURN BEFORE;")
-            .bind(("owner_id", value(owner_id)))
-            .bind(("slug", value(slug)))
-            .await
-            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-        let rows: Vec<SkillDocRecord> = response
-            .take(0)
-            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        let rows: Vec<SkillDocRecord> = self
+            .query_rows(
+                "DELETE skill_doc WHERE owner_id = $owner_id AND slug = $slug RETURN BEFORE;",
+                vec![("owner_id", value(owner_id)), ("slug", value(slug))],
+            )
+            .await?;
         Ok(rows.len())
     }
 
@@ -246,22 +281,13 @@ impl SurrealUnificationRepository {
         owner_id: &str,
         slug: &str,
     ) -> Result<Option<SkillDocRecord>> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "SELECT owner_id, slug, name, description, body_md, tier, \
-                 active_version, source_hash, embedding \
-                 FROM skill_doc WHERE owner_id = $owner_id AND slug = $slug LIMIT 1;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("slug", value(slug)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let rows: Vec<SkillDocRecord> = resp
-            .take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        Ok(rows.into_iter().next())
+        self.query_one_opt(
+            "SELECT owner_id, slug, name, description, body_md, tier, \
+             active_version, source_hash, embedding \
+             FROM skill_doc WHERE owner_id = $owner_id AND slug = $slug LIMIT 1;",
+            vec![("owner_id", value(owner_id)), ("slug", value(slug))],
+        )
+        .await
     }
 
     pub async fn search_skills_bm25(
@@ -270,23 +296,19 @@ impl SurrealUnificationRepository {
         query: &str,
         limit: usize,
     ) -> Result<Vec<SkillDocRecord>> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "SELECT owner_id, slug, name, description, body_md, tier, \
-                 active_version, source_hash, embedding, search::score(0) AS score \
-                 FROM skill_doc \
-                 WHERE owner_id = $owner_id AND (name @0@ $q OR description @0@ $q OR body_md @0@ $q) \
-                 ORDER BY score DESC LIMIT $limit;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("q", value(query)))
-            .bind(("limit", value(limit as i64)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        resp.take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))
+        self.query_rows(
+            "SELECT owner_id, slug, name, description, body_md, tier, \
+             active_version, source_hash, embedding, search::score(0) AS score \
+             FROM skill_doc \
+             WHERE owner_id = $owner_id AND (name @0@ $q OR description @0@ $q OR body_md @0@ $q) \
+             ORDER BY score DESC LIMIT $limit;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("q", value(query)),
+                ("limit", value(Self::limit_i64(limit))),
+            ],
+        )
+        .await
     }
 
     pub async fn search_skills_hybrid(
@@ -296,29 +318,25 @@ impl SurrealUnificationRepository {
         limit: usize,
     ) -> Result<Vec<SkillDocRecord>> {
         let q_vec = deterministic_embedding_384(query);
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "SELECT owner_id, slug, name, description, body_md, tier, \
-                 active_version, source_hash, embedding, \
-                 ((IF name @1@ $q THEN search::score(1) * 3.0 ELSE 0.0 END) + \
-                  (IF description @2@ $q THEN search::score(2) * 2.0 ELSE 0.0 END) + \
-                  (IF body_md @3@ $q THEN search::score(3) ELSE 0.0 END) + \
-                  (IF embedding != NONE THEN vector::similarity::cosine(embedding, $q_vec) * 2.0 ELSE 0.0 END)) AS _hybrid \
-                 FROM skill_doc \
-                 WHERE owner_id = $owner_id \
-                   AND (name @1@ $q OR description @2@ $q OR body_md @3@ $q) \
-                 ORDER BY _hybrid DESC LIMIT $limit;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("q", value(query)))
-            .bind(("q_vec", value(q_vec)))
-            .bind(("limit", value(limit as i64)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        resp.take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))
+        self.query_rows(
+            "SELECT owner_id, slug, name, description, body_md, tier, \
+             active_version, source_hash, embedding, \
+             ((IF name @1@ $q THEN search::score(1) * 3.0 ELSE 0.0 END) + \
+              (IF description @2@ $q THEN search::score(2) * 2.0 ELSE 0.0 END) + \
+              (IF body_md @3@ $q THEN search::score(3) ELSE 0.0 END) + \
+              (IF embedding != NONE THEN vector::similarity::cosine(embedding, $q_vec) * 2.0 ELSE 0.0 END)) AS _hybrid \
+             FROM skill_doc \
+             WHERE owner_id = $owner_id \
+               AND (name @1@ $q OR description @2@ $q OR body_md @3@ $q) \
+             ORDER BY _hybrid DESC LIMIT $limit;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("q", value(query)),
+                ("q_vec", value(q_vec)),
+                ("limit", value(Self::limit_i64(limit))),
+            ],
+        )
+        .await
     }
 
     pub async fn upsert_soul_doc(
@@ -334,29 +352,22 @@ impl SurrealUnificationRepository {
             Some(ref row) => row.version + 1,
             None => 1,
         };
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "UPSERT soul_doc SET \
-                 owner_id = $owner_id, kind = $kind, scope_id = $scope_id, \
-                 body_md = $body_md, version = $version, updated_at = time::now() \
-                 WHERE owner_id = $owner_id AND kind = $kind AND scope_id = $scope_id \
-                 RETURN AFTER;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("kind", value(kind)))
-            .bind(("scope_id", value(scope_id)))
-            .bind(("body_md", value(body_md)))
-            .bind(("version", value(next_version)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let rows: Vec<SoulDocRecord> = resp
-            .take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        rows.into_iter()
-            .next()
-            .ok_or_else(|| PhoenixError::Storage("upsert_soul_doc returned no row".into()))
+        self.query_one_required(
+            "UPSERT soul_doc SET \
+             owner_id = $owner_id, kind = $kind, scope_id = $scope_id, \
+             body_md = $body_md, version = $version, updated_at = time::now() \
+             WHERE owner_id = $owner_id AND kind = $kind AND scope_id = $scope_id \
+             RETURN AFTER;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("kind", value(kind)),
+                ("scope_id", value(scope_id)),
+                ("body_md", value(body_md)),
+                ("version", value(next_version)),
+            ],
+            "upsert_soul_doc",
+        )
+        .await
     }
 
     pub async fn get_soul_doc(
@@ -365,23 +376,17 @@ impl SurrealUnificationRepository {
         kind: &str,
         scope_id: &str,
     ) -> Result<Option<SoulDocRecord>> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "SELECT owner_id, kind, scope_id, body_md, version \
-                 FROM soul_doc \
-                 WHERE owner_id = $owner_id AND kind = $kind AND scope_id = $scope_id LIMIT 1;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("kind", value(kind)))
-            .bind(("scope_id", value(scope_id)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let rows: Vec<SoulDocRecord> = resp
-            .take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        Ok(rows.into_iter().next())
+        self.query_one_opt(
+            "SELECT owner_id, kind, scope_id, body_md, version \
+             FROM soul_doc \
+             WHERE owner_id = $owner_id AND kind = $kind AND scope_id = $scope_id LIMIT 1;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("kind", value(kind)),
+                ("scope_id", value(scope_id)),
+            ],
+        )
+        .await
     }
 
     pub async fn append_prompt_history(
@@ -390,26 +395,19 @@ impl SurrealUnificationRepository {
         session_id: Option<&str>,
         text: &str,
     ) -> Result<PromptHistoryRecord> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "CREATE prompt_history SET \
-                 owner_id = $owner_id, session_id = $session_id, text = $text, \
-                 created_at = time::now() \
-                 RETURN AFTER;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("session_id", value(session_id)))
-            .bind(("text", value(text)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let rows: Vec<PromptHistoryRecord> = resp
-            .take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        rows.into_iter()
-            .next()
-            .ok_or_else(|| PhoenixError::Storage("append_prompt_history returned no row".into()))
+        self.query_one_required(
+            "CREATE prompt_history SET \
+             owner_id = $owner_id, session_id = $session_id, text = $text, \
+             created_at = time::now() \
+             RETURN AFTER;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("session_id", value(session_id)),
+                ("text", value(text)),
+            ],
+            "append_prompt_history",
+        )
+        .await
     }
 
     pub async fn search_prompt_history(
@@ -418,22 +416,18 @@ impl SurrealUnificationRepository {
         query: &str,
         limit: usize,
     ) -> Result<Vec<PromptHistoryRecord>> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "SELECT owner_id, session_id, text, search::score(0) AS score \
-                 FROM prompt_history \
-                 WHERE owner_id = $owner_id AND text @0@ $q \
-                 ORDER BY score DESC LIMIT $limit;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("q", value(query)))
-            .bind(("limit", value(limit as i64)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        resp.take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))
+        self.query_rows(
+            "SELECT owner_id, session_id, text, search::score(0) AS score \
+             FROM prompt_history \
+             WHERE owner_id = $owner_id AND text @0@ $q \
+             ORDER BY score DESC LIMIT $limit;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("q", value(query)),
+                ("limit", value(Self::limit_i64(limit))),
+            ],
+        )
+        .await
     }
 
     pub async fn upsert_operator_pref(
@@ -442,27 +436,20 @@ impl SurrealUnificationRepository {
         namespace: &str,
         payload: serde_json::Value,
     ) -> Result<OperatorPrefRecord> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "UPSERT operator_pref SET \
-                 owner_id = $owner_id, namespace = $namespace, payload = $payload, \
-                 updated_at = time::now() \
-                 WHERE owner_id = $owner_id AND namespace = $namespace \
-                 RETURN AFTER;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("namespace", value(namespace)))
-            .bind(("payload", value(payload)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let rows: Vec<OperatorPrefRecord> = resp
-            .take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        rows.into_iter()
-            .next()
-            .ok_or_else(|| PhoenixError::Storage("upsert_operator_pref returned no row".into()))
+        self.query_one_required(
+            "UPSERT operator_pref SET \
+             owner_id = $owner_id, namespace = $namespace, payload = $payload, \
+             updated_at = time::now() \
+             WHERE owner_id = $owner_id AND namespace = $namespace \
+             RETURN AFTER;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("namespace", value(namespace)),
+                ("payload", value(payload)),
+            ],
+            "upsert_operator_pref",
+        )
+        .await
     }
 
     pub async fn get_operator_pref(
@@ -470,48 +457,36 @@ impl SurrealUnificationRepository {
         owner_id: &str,
         namespace: &str,
     ) -> Result<Option<OperatorPrefRecord>> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "SELECT owner_id, namespace, payload \
-                 FROM operator_pref \
-                 WHERE owner_id = $owner_id AND namespace = $namespace LIMIT 1;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("namespace", value(namespace)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let rows: Vec<OperatorPrefRecord> = resp
-            .take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        Ok(rows.into_iter().next())
+        self.query_one_opt(
+            "SELECT owner_id, namespace, payload \
+             FROM operator_pref \
+             WHERE owner_id = $owner_id AND namespace = $namespace LIMIT 1;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("namespace", value(namespace)),
+            ],
+        )
+        .await
     }
 
     pub async fn list_operator_prefs(&self, owner_id: &str) -> Result<Vec<OperatorPrefRecord>> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "SELECT owner_id, namespace, payload \
-                 FROM operator_pref WHERE owner_id = $owner_id ORDER BY namespace ASC;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        resp.take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))
+        self.query_rows(
+            "SELECT owner_id, namespace, payload \
+             FROM operator_pref WHERE owner_id = $owner_id ORDER BY namespace ASC;",
+            vec![("owner_id", value(owner_id))],
+        )
+        .await
     }
 
     pub async fn delete_operator_pref(&self, owner_id: &str, namespace: &str) -> Result<()> {
-        self.engine
-            .db()
-            .query("DELETE operator_pref WHERE owner_id = $owner_id AND namespace = $namespace;")
-            .bind(("owner_id", value(owner_id)))
-            .bind(("namespace", value(namespace)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        Ok(())
+        self.execute_sql(
+            "DELETE operator_pref WHERE owner_id = $owner_id AND namespace = $namespace;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("namespace", value(namespace)),
+            ],
+        )
+        .await
     }
 
     pub async fn list_skill_docs(
@@ -531,17 +506,15 @@ impl SurrealUnificationRepository {
              FROM skill_doc WHERE owner_id = $owner_id \
              ORDER BY slug ASC LIMIT $limit;"
         };
-        let mut resp = self
-            .engine
-            .db()
-            .query(query)
-            .bind(("owner_id", value(owner_id)))
-            .bind(("tier", value(tier)))
-            .bind(("limit", value(limit as i64)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        resp.take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))
+        self.query_rows(
+            query,
+            vec![
+                ("owner_id", value(owner_id)),
+                ("tier", value(tier)),
+                ("limit", value(Self::limit_i64(limit))),
+            ],
+        )
+        .await
     }
 
     pub async fn list_prompt_history(
@@ -549,20 +522,16 @@ impl SurrealUnificationRepository {
         owner_id: &str,
         limit: usize,
     ) -> Result<Vec<PromptHistoryRecord>> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "SELECT owner_id, session_id, text \
-                 FROM prompt_history WHERE owner_id = $owner_id \
-                 ORDER BY created_at DESC LIMIT $limit;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("limit", value(limit as i64)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        resp.take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))
+        self.query_rows(
+            "SELECT owner_id, session_id, text \
+             FROM prompt_history WHERE owner_id = $owner_id \
+             ORDER BY created_at DESC LIMIT $limit;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("limit", value(Self::limit_i64(limit))),
+            ],
+        )
+        .await
     }
 
     pub async fn upsert_read_cursor(
@@ -572,28 +541,21 @@ impl SurrealUnificationRepository {
         scope_id: &str,
         seen_at: &str,
     ) -> Result<ReadCursorRecord> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "UPSERT read_cursor SET \
-                 owner_id = $owner_id, channel = $channel, scope_id = $scope_id, \
-                 seen_at = $seen_at, updated_at = time::now() \
-                 WHERE owner_id = $owner_id AND channel = $channel AND scope_id = $scope_id \
-                 RETURN AFTER;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("channel", value(channel)))
-            .bind(("scope_id", value(scope_id)))
-            .bind(("seen_at", value(seen_at)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let rows: Vec<ReadCursorRecord> = resp
-            .take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        rows.into_iter()
-            .next()
-            .ok_or_else(|| PhoenixError::Storage("upsert_read_cursor returned no row".into()))
+        self.query_one_required(
+            "UPSERT read_cursor SET \
+             owner_id = $owner_id, channel = $channel, scope_id = $scope_id, \
+             seen_at = $seen_at, updated_at = time::now() \
+             WHERE owner_id = $owner_id AND channel = $channel AND scope_id = $scope_id \
+             RETURN AFTER;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("channel", value(channel)),
+                ("scope_id", value(scope_id)),
+                ("seen_at", value(seen_at)),
+            ],
+            "upsert_read_cursor",
+        )
+        .await
     }
 
     pub async fn list_read_cursors(
@@ -601,19 +563,12 @@ impl SurrealUnificationRepository {
         owner_id: &str,
         channel: &str,
     ) -> Result<Vec<ReadCursorRecord>> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "SELECT owner_id, channel, scope_id, seen_at \
-                 FROM read_cursor WHERE owner_id = $owner_id AND channel = $channel;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("channel", value(channel)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        resp.take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))
+        self.query_rows(
+            "SELECT owner_id, channel, scope_id, seen_at \
+             FROM read_cursor WHERE owner_id = $owner_id AND channel = $channel;",
+            vec![("owner_id", value(owner_id)), ("channel", value(channel))],
+        )
+        .await
     }
 
     pub async fn upsert_plugin_state(
@@ -623,43 +578,30 @@ impl SurrealUnificationRepository {
         enabled: bool,
         config_json: Option<&str>,
     ) -> Result<PluginStateRecord> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "UPSERT plugin_state SET \
-                 owner_id = $owner_id, plugin_id = $plugin_id, enabled = $enabled, \
-                 config_json = $config_json, updated_at = time::now() \
-                 WHERE owner_id = $owner_id AND plugin_id = $plugin_id \
-                 RETURN AFTER;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("plugin_id", value(plugin_id)))
-            .bind(("enabled", value(enabled)))
-            .bind(("config_json", value(config_json)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let rows: Vec<PluginStateRecord> = resp
-            .take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        rows.into_iter()
-            .next()
-            .ok_or_else(|| PhoenixError::Storage("upsert_plugin_state returned no row".into()))
+        self.query_one_required(
+            "UPSERT plugin_state SET \
+             owner_id = $owner_id, plugin_id = $plugin_id, enabled = $enabled, \
+             config_json = $config_json, updated_at = time::now() \
+             WHERE owner_id = $owner_id AND plugin_id = $plugin_id \
+             RETURN AFTER;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("plugin_id", value(plugin_id)),
+                ("enabled", value(enabled)),
+                ("config_json", value(config_json)),
+            ],
+            "upsert_plugin_state",
+        )
+        .await
     }
 
     pub async fn list_plugin_states(&self, owner_id: &str) -> Result<Vec<PluginStateRecord>> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "SELECT owner_id, plugin_id, enabled, config_json \
-                 FROM plugin_state WHERE owner_id = $owner_id ORDER BY plugin_id ASC;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        resp.take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))
+        self.query_rows(
+            "SELECT owner_id, plugin_id, enabled, config_json \
+             FROM plugin_state WHERE owner_id = $owner_id ORDER BY plugin_id ASC;",
+            vec![("owner_id", value(owner_id))],
+        )
+        .await
     }
 
     pub async fn upsert_prompt_template(
@@ -669,28 +611,21 @@ impl SurrealUnificationRepository {
         name: &str,
         body_md: &str,
     ) -> Result<PromptTemplateRecord> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "UPSERT prompt_template SET \
-                 owner_id = $owner_id, kind = $kind, name = $name, body_md = $body_md, \
-                 updated_at = time::now() \
-                 WHERE owner_id = $owner_id AND kind = $kind AND name = $name \
-                 RETURN AFTER;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("kind", value(kind)))
-            .bind(("name", value(name)))
-            .bind(("body_md", value(body_md)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let rows: Vec<PromptTemplateRecord> = resp
-            .take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        rows.into_iter()
-            .next()
-            .ok_or_else(|| PhoenixError::Storage("upsert_prompt_template returned no row".into()))
+        self.query_one_required(
+            "UPSERT prompt_template SET \
+             owner_id = $owner_id, kind = $kind, name = $name, body_md = $body_md, \
+             updated_at = time::now() \
+             WHERE owner_id = $owner_id AND kind = $kind AND name = $name \
+             RETURN AFTER;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("kind", value(kind)),
+                ("name", value(name)),
+                ("body_md", value(body_md)),
+            ],
+            "upsert_prompt_template",
+        )
+        .await
     }
 
     pub async fn get_prompt_template(
@@ -699,22 +634,16 @@ impl SurrealUnificationRepository {
         kind: &str,
         name: &str,
     ) -> Result<Option<PromptTemplateRecord>> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "SELECT owner_id, kind, name, body_md FROM prompt_template \
-                 WHERE owner_id = $owner_id AND kind = $kind AND name = $name LIMIT 1;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("kind", value(kind)))
-            .bind(("name", value(name)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let rows: Vec<PromptTemplateRecord> = resp
-            .take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        Ok(rows.into_iter().next())
+        self.query_one_opt(
+            "SELECT owner_id, kind, name, body_md FROM prompt_template \
+             WHERE owner_id = $owner_id AND kind = $kind AND name = $name LIMIT 1;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("kind", value(kind)),
+                ("name", value(name)),
+            ],
+        )
+        .await
     }
 
     pub async fn upsert_recipe_doc(
@@ -726,31 +655,24 @@ impl SurrealUnificationRepository {
         prompt: &str,
         params_json: Option<&str>,
     ) -> Result<RecipeDocRecord> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "UPSERT recipe_doc SET \
-                 owner_id = $owner_id, slug = $slug, title = $title, \
-                 description = $description, prompt = $prompt, params_json = $params_json, \
-                 updated_at = time::now() \
-                 WHERE owner_id = $owner_id AND slug = $slug \
-                 RETURN AFTER;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("slug", value(slug)))
-            .bind(("title", value(title)))
-            .bind(("description", value(description)))
-            .bind(("prompt", value(prompt)))
-            .bind(("params_json", value(params_json)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let rows: Vec<RecipeDocRecord> = resp
-            .take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        rows.into_iter()
-            .next()
-            .ok_or_else(|| PhoenixError::Storage("upsert_recipe_doc returned no row".into()))
+        self.query_one_required(
+            "UPSERT recipe_doc SET \
+             owner_id = $owner_id, slug = $slug, title = $title, \
+             description = $description, prompt = $prompt, params_json = $params_json, \
+             updated_at = time::now() \
+             WHERE owner_id = $owner_id AND slug = $slug \
+             RETURN AFTER;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("slug", value(slug)),
+                ("title", value(title)),
+                ("description", value(description)),
+                ("prompt", value(prompt)),
+                ("params_json", value(params_json)),
+            ],
+            "upsert_recipe_doc",
+        )
+        .await
     }
 
     pub async fn search_recipes_bm25(
@@ -759,25 +681,21 @@ impl SurrealUnificationRepository {
         query: &str,
         limit: usize,
     ) -> Result<Vec<RecipeDocRecord>> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "SELECT owner_id, slug, title, description, prompt, params_json, \
-                 (search::score(1) * 3.0 + search::score(2) * 2.0 + search::score(3)) AS _score \
-                 FROM recipe_doc \
-                 WHERE owner_id = $owner_id \
-                   AND (title @1@ $q OR description @2@ $q OR prompt @3@ $q) \
-                 ORDER BY _score DESC \
-                 LIMIT $limit;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("q", value(query)))
-            .bind(("limit", value(limit as i64)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        resp.take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))
+        self.query_rows(
+            "SELECT owner_id, slug, title, description, prompt, params_json, \
+             (search::score(1) * 3.0 + search::score(2) * 2.0 + search::score(3)) AS _score \
+             FROM recipe_doc \
+             WHERE owner_id = $owner_id \
+               AND (title @1@ $q OR description @2@ $q OR prompt @3@ $q) \
+             ORDER BY _score DESC \
+             LIMIT $limit;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("q", value(query)),
+                ("limit", value(Self::limit_i64(limit))),
+            ],
+        )
+        .await
     }
 
     pub async fn upsert_learning_entry(
@@ -789,30 +707,23 @@ impl SurrealUnificationRepository {
         body: &str,
         metadata_json: Option<&str>,
     ) -> Result<LearningEntryRecord> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "UPSERT learning_entry SET \
-                 owner_id = $owner_id, entry_id = $entry_id, kind = $kind, \
-                 title = $title, body = $body, metadata_json = $metadata_json \
-                 WHERE owner_id = $owner_id AND entry_id = $entry_id \
-                 RETURN AFTER;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("entry_id", value(entry_id)))
-            .bind(("kind", value(kind)))
-            .bind(("title", value(title)))
-            .bind(("body", value(body)))
-            .bind(("metadata_json", value(metadata_json)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let rows: Vec<LearningEntryRecord> = resp
-            .take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        rows.into_iter()
-            .next()
-            .ok_or_else(|| PhoenixError::Storage("upsert_learning_entry returned no row".into()))
+        self.query_one_required(
+            "UPSERT learning_entry SET \
+             owner_id = $owner_id, entry_id = $entry_id, kind = $kind, \
+             title = $title, body = $body, metadata_json = $metadata_json \
+             WHERE owner_id = $owner_id AND entry_id = $entry_id \
+             RETURN AFTER;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("entry_id", value(entry_id)),
+                ("kind", value(kind)),
+                ("title", value(title)),
+                ("body", value(body)),
+                ("metadata_json", value(metadata_json)),
+            ],
+            "upsert_learning_entry",
+        )
+        .await
     }
 
     pub async fn list_learning_entries(
@@ -821,21 +732,17 @@ impl SurrealUnificationRepository {
         kind: &str,
         limit: usize,
     ) -> Result<Vec<LearningEntryRecord>> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
-                "SELECT owner_id, entry_id, kind, title, body, metadata_json \
-                 FROM learning_entry WHERE owner_id = $owner_id AND kind = $kind \
-                 ORDER BY created_at DESC LIMIT $limit;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("kind", value(kind)))
-            .bind(("limit", value(limit as i64)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        resp.take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))
+        self.query_rows(
+            "SELECT owner_id, entry_id, kind, title, body, metadata_json \
+             FROM learning_entry WHERE owner_id = $owner_id AND kind = $kind \
+             ORDER BY created_at DESC LIMIT $limit;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("kind", value(kind)),
+                ("limit", value(Self::limit_i64(limit))),
+            ],
+        )
+        .await
     }
 
     pub async fn upsert_roaming_node(
@@ -845,21 +752,19 @@ impl SurrealUnificationRepository {
         node_id: &str,
         payload_json: &str,
     ) -> Result<()> {
-        self.engine
-            .db()
-            .query(
-                "UPSERT roaming_node SET \
-                 owner_id = $owner_id, kind = $kind, node_id = $node_id, \
-                 payload_json = $payload_json, updated_at = time::now() \
-                 WHERE owner_id = $owner_id AND kind = $kind AND node_id = $node_id;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("kind", value(kind)))
-            .bind(("node_id", value(node_id)))
-            .bind(("payload_json", value(payload_json)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        Ok(())
+        self.execute_sql(
+            "UPSERT roaming_node SET \
+             owner_id = $owner_id, kind = $kind, node_id = $node_id, \
+             payload_json = $payload_json, updated_at = time::now() \
+             WHERE owner_id = $owner_id AND kind = $kind AND node_id = $node_id;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("kind", value(kind)),
+                ("node_id", value(node_id)),
+                ("payload_json", value(payload_json)),
+            ],
+        )
+        .await
     }
 
     pub async fn get_roaming_node(
@@ -868,22 +773,18 @@ impl SurrealUnificationRepository {
         kind: &str,
         node_id: &str,
     ) -> Result<Option<String>> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(
+        let row: Option<KeyedJsonRecord> = self
+            .query_one_opt(
                 "SELECT node_id AS key, payload_json FROM roaming_node \
                  WHERE owner_id = $owner_id AND kind = $kind AND node_id = $node_id LIMIT 1;",
+                vec![
+                    ("owner_id", value(owner_id)),
+                    ("kind", value(kind)),
+                    ("node_id", value(node_id)),
+                ],
             )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("kind", value(kind)))
-            .bind(("node_id", value(node_id)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let rows: Vec<KeyedJsonRecord> = resp
-            .take(0)
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        Ok(rows.into_iter().next().map(|r| r.payload_json))
+            .await?;
+        Ok(row.map(|r| r.payload_json))
     }
 
     pub async fn upsert_workflow_gate(
@@ -892,20 +793,18 @@ impl SurrealUnificationRepository {
         gate_id: &str,
         payload_json: &str,
     ) -> Result<()> {
-        self.engine
-            .db()
-            .query(
-                "UPSERT workflow_gate SET \
-                 owner_id = $owner_id, gate_id = $gate_id, payload_json = $payload_json, \
-                 updated_at = time::now() \
-                 WHERE owner_id = $owner_id AND gate_id = $gate_id;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("gate_id", value(gate_id)))
-            .bind(("payload_json", value(payload_json)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        Ok(())
+        self.execute_sql(
+            "UPSERT workflow_gate SET \
+             owner_id = $owner_id, gate_id = $gate_id, payload_json = $payload_json, \
+             updated_at = time::now() \
+             WHERE owner_id = $owner_id AND gate_id = $gate_id;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("gate_id", value(gate_id)),
+                ("payload_json", value(payload_json)),
+            ],
+        )
+        .await
     }
 
     pub async fn upsert_lane_state(
@@ -914,20 +813,18 @@ impl SurrealUnificationRepository {
         lane_id: &str,
         payload_json: &str,
     ) -> Result<()> {
-        self.engine
-            .db()
-            .query(
-                "UPSERT lane_state SET \
-                 owner_id = $owner_id, lane_id = $lane_id, payload_json = $payload_json, \
-                 updated_at = time::now() \
-                 WHERE owner_id = $owner_id AND lane_id = $lane_id;",
-            )
-            .bind(("owner_id", value(owner_id)))
-            .bind(("lane_id", value(lane_id)))
-            .bind(("payload_json", value(payload_json)))
-            .await
-            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        Ok(())
+        self.execute_sql(
+            "UPSERT lane_state SET \
+             owner_id = $owner_id, lane_id = $lane_id, payload_json = $payload_json, \
+             updated_at = time::now() \
+             WHERE owner_id = $owner_id AND lane_id = $lane_id;",
+            vec![
+                ("owner_id", value(owner_id)),
+                ("lane_id", value(lane_id)),
+                ("payload_json", value(payload_json)),
+            ],
+        )
+        .await
     }
 
     /// S-07: only the given owner's unification audit rows are readable.

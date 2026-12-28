@@ -169,6 +169,46 @@ impl CompanyProjectGraphStore {
             .await
     }
 
+    async fn search_hybrid_rrf(
+        &self,
+        owner_id: &str,
+        query_text: &str,
+        query_embedding: Option<&[f32]>,
+        limit: usize,
+        max_limit: usize,
+        hybrid_query: &str,
+        lexical_query: &str,
+    ) -> SurrealResult<Vec<CompanyProjectHit>> {
+        let k = u32::try_from(limit.clamp(1, max_limit)).unwrap_or(u32::MAX);
+        if let Some(emb) = query_embedding {
+            let mut qv = emb.to_vec();
+            qv.resize(EMBEDDING_DIMENSION, 0.0);
+            return self
+                .engine
+                .query_with(
+                    hybrid_query,
+                    vec![
+                        ("owner", value(owner_id.to_string())),
+                        ("q", value(query_text.to_string())),
+                        ("v", value(qv)),
+                        ("k", value(k)),
+                    ],
+                )
+                .await;
+        }
+
+        self.engine
+            .query_with(
+                lexical_query,
+                vec![
+                    ("owner", value(owner_id.to_string())),
+                    ("q", value(query_text.to_string())),
+                    ("k", value(k)),
+                ],
+            )
+            .await
+    }
+
     pub async fn search_project_decisions_hybrid(
         &self,
         owner_id: &str,
@@ -176,49 +216,28 @@ impl CompanyProjectGraphStore {
         query_embedding: Option<&[f32]>,
         limit: usize,
     ) -> SurrealResult<Vec<CompanyProjectHit>> {
-        let k = limit.clamp(1, 50);
-        if let Some(emb) = query_embedding {
-            let mut qv = emb.to_vec();
-            qv.resize(EMBEDDING_DIMENSION, 0.0);
-            let rows: Vec<CompanyProjectHit> = self
-                .engine
-                .query_with(
-                    "LET $lex = (SELECT record_id AS id, title, detail AS snippet, search::score(0) AS score \
-                                 FROM project_decision \
-                                 WHERE owner_id = $owner AND search_text @0@ $q \
-                                 ORDER BY score DESC LIMIT $k); \
-                     LET $vec = (SELECT record_id AS id, title, detail AS snippet, vector::distance::knn() AS distance \
-                                 FROM project_decision \
-                                 WHERE owner_id = $owner AND embedding <|64,128|> $v \
-                                 ORDER BY distance ASC LIMIT $k); \
-                     RETURN search::rrf([$lex, $vec], $k, 60);",
-                    vec![
-                        ("owner", value(owner_id.to_string())),
-                        ("q", value(query_text.to_string())),
-                        ("v", value(qv)),
-                        ("k", value(k as u32)),
-                    ],
-                )
-                .await?;
-            return Ok(rows);
-        }
-
-        let rows: Vec<CompanyProjectHit> = self
-            .engine
-            .query_with(
-                "LET $lex = (SELECT record_id AS id, title, detail AS snippet, search::score(0) AS score \
-                             FROM project_decision \
-                             WHERE owner_id = $owner AND search_text @0@ $q \
-                             ORDER BY score DESC LIMIT $k); \
-                 RETURN search::rrf([$lex], $k, 60);",
-                vec![
-                    ("owner", value(owner_id.to_string())),
-                    ("q", value(query_text.to_string())),
-                    ("k", value(k as u32)),
-                ],
-            )
-            .await?;
-        Ok(rows)
+        self.search_hybrid_rrf(
+            owner_id,
+            query_text,
+            query_embedding,
+            limit,
+            50,
+            "LET $lex = (SELECT record_id AS id, title, detail AS snippet, search::score(0) AS score \
+                         FROM project_decision \
+                         WHERE owner_id = $owner AND search_text @0@ $q \
+                         ORDER BY score DESC LIMIT $k); \
+             LET $vec = (SELECT record_id AS id, title, detail AS snippet, vector::distance::knn() AS distance \
+                         FROM project_decision \
+                         WHERE owner_id = $owner AND embedding <|64,128|> $v \
+                         ORDER BY distance ASC LIMIT $k); \
+             RETURN search::rrf([$lex, $vec], $k, 60);",
+            "LET $lex = (SELECT record_id AS id, title, detail AS snippet, search::score(0) AS score \
+                         FROM project_decision \
+                         WHERE owner_id = $owner AND search_text @0@ $q \
+                         ORDER BY score DESC LIMIT $k); \
+             RETURN search::rrf([$lex], $k, 60);",
+        )
+        .await
     }
 
     pub async fn link_decision_to_memory(
@@ -296,49 +315,28 @@ impl CompanyProjectGraphStore {
         query_embedding: Option<&[f32]>,
         limit: usize,
     ) -> SurrealResult<Vec<CompanyProjectHit>> {
-        let k = limit.clamp(1, 50);
-        if let Some(emb) = query_embedding {
-            let mut qv = emb.to_vec();
-            qv.resize(EMBEDDING_DIMENSION, 0.0);
-            let rows: Vec<CompanyProjectHit> = self
-                .engine
-                .query_with(
-                    "LET $lex = (SELECT company_id AS id, company_id AS title, search_text AS snippet, search::score(0) AS score \
-                                 FROM phoenix_company_document \
-                                 WHERE owner_id = $owner AND search_text @0@ $q \
-                                 ORDER BY score DESC LIMIT $k); \
-                     LET $vec = (SELECT company_id AS id, company_id AS title, search_text AS snippet, vector::distance::knn() AS distance \
-                                 FROM phoenix_company_document \
-                                 WHERE owner_id = $owner AND embedding <|64,128|> $v \
-                                 ORDER BY distance ASC LIMIT $k); \
-                     RETURN search::rrf([$lex, $vec], $k, 60);",
-                    vec![
-                        ("owner", value(owner_id.to_string())),
-                        ("q", value(query_text.to_string())),
-                        ("v", value(qv)),
-                        ("k", value(k as u32)),
-                    ],
-                )
-                .await?;
-            return Ok(rows);
-        }
-
-        let rows: Vec<CompanyProjectHit> = self
-            .engine
-            .query_with(
-                "LET $lex = (SELECT company_id AS id, company_id AS title, search_text AS snippet, search::score(0) AS score \
-                             FROM phoenix_company_document \
-                             WHERE owner_id = $owner AND search_text @0@ $q \
-                             ORDER BY score DESC LIMIT $k); \
-                 RETURN search::rrf([$lex], $k, 60);",
-                vec![
-                    ("owner", value(owner_id.to_string())),
-                    ("q", value(query_text.to_string())),
-                    ("k", value(k as u32)),
-                ],
-            )
-            .await?;
-        Ok(rows)
+        self.search_hybrid_rrf(
+            owner_id,
+            query_text,
+            query_embedding,
+            limit,
+            50,
+            "LET $lex = (SELECT company_id AS id, company_id AS title, search_text AS snippet, search::score(0) AS score \
+                         FROM phoenix_company_document \
+                         WHERE owner_id = $owner AND search_text @0@ $q \
+                         ORDER BY score DESC LIMIT $k); \
+             LET $vec = (SELECT company_id AS id, company_id AS title, search_text AS snippet, vector::distance::knn() AS distance \
+                         FROM phoenix_company_document \
+                         WHERE owner_id = $owner AND embedding <|64,128|> $v \
+                         ORDER BY distance ASC LIMIT $k); \
+             RETURN search::rrf([$lex, $vec], $k, 60);",
+            "LET $lex = (SELECT company_id AS id, company_id AS title, search_text AS snippet, search::score(0) AS score \
+                         FROM phoenix_company_document \
+                         WHERE owner_id = $owner AND search_text @0@ $q \
+                         ORDER BY score DESC LIMIT $k); \
+             RETURN search::rrf([$lex], $k, 60);",
+        )
+        .await
     }
 
     pub async fn archive_cold_memories(
@@ -580,49 +578,28 @@ impl CompanyProjectGraphStore {
         query_embedding: Option<&[f32]>,
         limit: usize,
     ) -> SurrealResult<Vec<CompanyProjectHit>> {
-        let k = limit.clamp(1, 20);
-        if let Some(emb) = query_embedding {
-            let mut qv = emb.to_vec();
-            qv.resize(EMBEDDING_DIMENSION, 0.0);
-            let rows: Vec<CompanyProjectHit> = self
-                .engine
-                .query_with(
-                    "LET $lex = (SELECT record_id AS id, title, summary AS snippet, search::score(0) AS score \
-                                 FROM graph_community \
-                                 WHERE owner_id = $owner AND search_text @0@ $q \
-                                 ORDER BY score DESC LIMIT $k); \
-                     LET $vec = (SELECT record_id AS id, title, summary AS snippet, vector::distance::knn() AS distance \
-                                 FROM graph_community \
-                                 WHERE owner_id = $owner AND embedding <|32,64|> $v \
-                                 ORDER BY distance ASC LIMIT $k); \
-                     RETURN search::rrf([$lex, $vec], $k, 60);",
-                    vec![
-                        ("owner", value(owner_id.to_string())),
-                        ("q", value(query_text.to_string())),
-                        ("v", value(qv)),
-                        ("k", value(k as u32)),
-                    ],
-                )
-                .await?;
-            return Ok(rows);
-        }
-
-        let rows: Vec<CompanyProjectHit> = self
-            .engine
-            .query_with(
-                "LET $lex = (SELECT record_id AS id, title, summary AS snippet, search::score(0) AS score \
-                             FROM graph_community \
-                             WHERE owner_id = $owner AND search_text @0@ $q \
-                             ORDER BY score DESC LIMIT $k); \
-                 RETURN search::rrf([$lex], $k, 60);",
-                vec![
-                    ("owner", value(owner_id.to_string())),
-                    ("q", value(query_text.to_string())),
-                    ("k", value(k as u32)),
-                ],
-            )
-            .await?;
-        Ok(rows)
+        self.search_hybrid_rrf(
+            owner_id,
+            query_text,
+            query_embedding,
+            limit,
+            20,
+            "LET $lex = (SELECT record_id AS id, title, summary AS snippet, search::score(0) AS score \
+                         FROM graph_community \
+                         WHERE owner_id = $owner AND search_text @0@ $q \
+                         ORDER BY score DESC LIMIT $k); \
+             LET $vec = (SELECT record_id AS id, title, summary AS snippet, vector::distance::knn() AS distance \
+                         FROM graph_community \
+                         WHERE owner_id = $owner AND embedding <|32,64|> $v \
+                         ORDER BY distance ASC LIMIT $k); \
+             RETURN search::rrf([$lex, $vec], $k, 60);",
+            "LET $lex = (SELECT record_id AS id, title, summary AS snippet, search::score(0) AS score \
+                         FROM graph_community \
+                         WHERE owner_id = $owner AND search_text @0@ $q \
+                         ORDER BY score DESC LIMIT $k); \
+             RETURN search::rrf([$lex], $k, 60);",
+        )
+        .await
     }
 
     pub async fn create_guarded_handoff(
