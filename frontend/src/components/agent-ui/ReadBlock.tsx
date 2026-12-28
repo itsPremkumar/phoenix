@@ -11,7 +11,7 @@
  * the content the run reported, in a bounded scroll region.
  */
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import {
   BookOpen,
   FileCode2,
@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import type { ToolCall } from "@/types/chat";
 import { extractFilePath, textCounts } from "@/lib/agent-ui";
-import { CopyButton, DisclosureChevron } from "./shared";
+import { CopyButton, DisclosureChevron, renderLucideIcon } from "./shared";
 
 interface ReadBlockProps {
   toolCall: ToolCall;
@@ -56,15 +56,7 @@ function fileIconFor(path: string): LucideIcon {
   return FileText;
 }
 
-/**
- * Renders the file icon. A plain function, not a component chosen during
- * render: the icon is a lookup result, and wrapping the element keeps its
- * identity stable for the compiler.
- */
-function renderFileIcon(path: string, className: string): ReactNode {
-  const Icon = fileIconFor(path);
-  return <Icon className={className} aria-hidden="true" />;
-}
+
 
 function languageOf(path: string): string | null {
   const ext = path.split(".").pop()?.toLowerCase() ?? "";
@@ -102,7 +94,7 @@ export function ReadBlock({
         <span className="text-[11px] font-semibold text-foreground/90">
           Read file
         </span>
-        {renderFileIcon(path, "size-3.5 shrink-0 text-muted-foreground")}
+        {renderLucideIcon(fileIconFor(path), "size-3.5 shrink-0 text-muted-foreground")}
         <code
           className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground/80"
           title={path || "No path reported"}

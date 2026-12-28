@@ -11,16 +11,22 @@
  * a denied permission surfaces a worded remedy, never a silent no-op.
  */
 
-import { useState } from "react";
-import { Check, ChevronDown, Copy } from "lucide-react";
-import { formatCost, formatTokenCount } from "@/lib/runs";
+import { useState, type ReactNode } from "react";
+import { Check, ChevronDown, Coins, Copy, Cpu, type LucideIcon } from "lucide-react";
+import { formatCost, formatTokenCount, type RunUsage } from "@/lib/runs";
 import { TONE_TEXT, TONE_BG, TONE_BORDER } from "@/lib/ui-catalog";
 import { COPIED_FEEDBACK_MS } from "@/lib/timings";
+import { Badge } from "@/components/ui";
 
 /** Stable aliases for existing importers; the tables live in `lib/ui-catalog`. */
 export const KIND_TEXT = TONE_TEXT;
 export const KIND_BG = TONE_BG;
 export const KIND_BORDER = TONE_BORDER;
+
+/** Renders a lucide icon element. Plain function (not a component) so identity stays stable. */
+export function renderLucideIcon(Icon: LucideIcon, className: string): ReactNode {
+  return <Icon className={className} aria-hidden="true" />;
+}
 
 interface CopyButtonProps {
   /** Text to copy. Empty/whitespace renders nothing — there is nothing to copy. */
@@ -122,6 +128,70 @@ export function UsageModelRow(props: {
         </span>
       )}
       <span className="ml-auto font-mono">{formatCost(row.cost, currency) ?? "—"}</span>
+    </div>
+  );
+}
+
+/** Four-tile token/cost summary shared by run usage surfaces. */
+export function UsageStatTiles(props: {
+  totalTokens: number | null;
+  totalInputTokens: number | null;
+  totalOutputTokens: number | null;
+  llmCallCount: number | null;
+  totalCost: number | null;
+  currency: string | null;
+  pricingConfigured: boolean;
+  costIcon: "cpu" | "coins";
+}) {
+  const CostIcon = props.costIcon === "cpu" ? Cpu : Coins;
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <div className="rounded-xl bg-muted/40 p-2.5 text-center">
+        <div className="text-sm font-bold">{formatTokenCount(props.totalTokens)}</div>
+        <div className="text-[11px] text-muted-foreground">total tokens</div>
+      </div>
+      <div className="rounded-xl bg-muted/40 p-2.5 text-center">
+        <div className="text-sm font-bold">
+          {formatTokenCount(props.totalInputTokens)}
+          <span className="text-[11px] font-normal text-muted-foreground"> in</span>
+        </div>
+        <div className="text-[11px] text-muted-foreground">
+          {formatTokenCount(props.totalOutputTokens)} out
+        </div>
+      </div>
+      <div className="rounded-xl bg-muted/40 p-2.5 text-center">
+        <div className="text-sm font-bold">{formatTokenCount(props.llmCallCount)}</div>
+        <div className="text-[11px] text-muted-foreground">LLM calls</div>
+      </div>
+      <div className="rounded-xl bg-muted/40 p-2.5 text-center">
+        <div className="text-sm font-bold flex items-center justify-center gap-1">
+          <CostIcon className="size-3.5 text-primary" aria-hidden="true" /> {formatCost(props.totalCost, props.currency) ?? "—"}
+        </div>
+        <div className="text-[11px] text-muted-foreground">{props.pricingConfigured ? "estimated cost" : "cost unavailable"}</div>
+      </div>
+    </div>
+  );
+}
+
+/** One per-LLM-call usage row shared by run usage surfaces. */
+export function UsageCallRow(props: {
+  row: RunUsage["calls"][number];
+  currency: string | null;
+  showCost: boolean;
+}) {
+  const { row, currency, showCost } = props;
+  return (
+    <div className="rounded-lg bg-muted/30 px-2 py-1.5 text-[11px] flex items-center gap-2 flex-wrap">
+      <span className="font-mono text-[11px] text-muted-foreground w-8 shrink-0">{row.seq ?? "—"}</span>
+      <span className="font-mono font-semibold">{row.model ?? "model unknown"}</span>
+      <Badge tone={row.source === "subagent" ? "purple" : "blue"}>{row.caller ?? (row.source === "subagent" ? "subagent" : "llm")}</Badge>
+      {row.status && <Badge tone={row.status === "completed" ? "green" : "red"}>{row.status}</Badge>}
+      {row.call_index !== null && <span className="text-muted-foreground font-mono">call {row.call_index}</span>}
+      {row.latency_ms !== null && <span className="text-muted-foreground font-mono">{Math.round(row.latency_ms / 100) / 10}s</span>}
+      <span className="text-muted-foreground font-mono ml-auto">
+        {formatTokenCount(row.input_tokens)} in / {formatTokenCount(row.output_tokens)} out
+        {showCost ? <> · {formatCost(row.cost, currency) ?? "—"}</> : null}
+      </span>
     </div>
   );
 }

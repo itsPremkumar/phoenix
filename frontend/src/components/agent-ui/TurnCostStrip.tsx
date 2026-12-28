@@ -4,11 +4,10 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ChevronDown,
   Coins,
-  Cpu,
   FileOutput,
   Wrench,
 } from "lucide-react";
-import { type RunUsage, fetchRunUsage, formatCost, formatTokenCount } from "@/lib/runs";
+import { type RunUsage, fetchRunUsage } from "@/lib/runs";
 import { keyedList } from "@/lib/stable-keys";
 import {
   Badge,
@@ -16,7 +15,7 @@ import {
   MeasuredNumber,
   UnavailableNotice,
 } from "@/components/ui";
-import { UsageModelRow } from "./shared";
+import { UsageCallRow, UsageModelRow, UsageStatTiles } from "./shared";
 
 /** Rows of the per-call table rendered before it is capped. */
 const MAX_CALL_ROWS = 50;
@@ -191,34 +190,16 @@ export function TurnCostStrip(props: {
             )
           ) : usage ? (
             <>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div className="rounded-xl bg-muted/40 p-2.5 text-center">
-                  <div className="text-sm font-bold">{formatTokenCount(usage.total_tokens)}</div>
-                  <div className="text-[11px] text-muted-foreground">total tokens</div>
-                </div>
-                <div className="rounded-xl bg-muted/40 p-2.5 text-center">
-                  <div className="text-sm font-bold">
-                    {formatTokenCount(usage.total_input_tokens)}
-                    <span className="text-[11px] font-normal text-muted-foreground"> in</span>
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    {formatTokenCount(usage.total_output_tokens)} out
-                  </div>
-                </div>
-                <div className="rounded-xl bg-muted/40 p-2.5 text-center">
-                  <div className="text-sm font-bold">{formatTokenCount(usage.llm_call_count)}</div>
-                  <div className="text-[11px] text-muted-foreground">LLM calls</div>
-                </div>
-                <div className="rounded-xl bg-muted/40 p-2.5 text-center">
-                  <div className="flex items-center justify-center gap-1 text-sm font-bold">
-                    <Cpu className="size-3.5 text-primary" aria-hidden="true" />
-                    {formatCost(usage.total_cost, usage.currency) ?? "—"}
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    {usage.pricing_configured ? "estimated cost" : "cost unavailable"}
-                  </div>
-                </div>
-              </div>
+              <UsageStatTiles
+                totalTokens={usage.total_tokens}
+                totalInputTokens={usage.total_input_tokens}
+                totalOutputTokens={usage.total_output_tokens}
+                llmCallCount={usage.llm_call_count}
+                totalCost={usage.total_cost}
+                currency={usage.currency}
+                pricingConfigured={usage.pricing_configured}
+                costIcon="cpu"
+              />
 
               <div className="flex items-center gap-1.5 flex-wrap">
                 <MeasuredNumber value={usage.lead_agent_tokens} noun="lead tokens" />
@@ -273,33 +254,7 @@ export function TurnCostStrip(props: {
                       {keyedList(usage.calls.slice(0, MAX_CALL_ROWS), (row) =>
                         `${row.seq ?? "?"}:${row.source}:${row.caller ?? ""}:${row.model ?? ""}`,
                       ).map(({ item: row, key }) => (
-                        <div
-                          key={key}
-                          className="rounded-lg bg-muted/30 px-2 py-1.5 text-[11px] flex items-center gap-2 flex-wrap"
-                        >
-                          <span className="font-mono text-[11px] text-muted-foreground w-8 shrink-0">
-                            {row.seq ?? "—"}
-                          </span>
-                          <span className="font-mono font-semibold">{row.model ?? "model unknown"}</span>
-                          <Badge tone={row.source === "subagent" ? "purple" : "blue"}>
-                            {row.caller ?? (row.source === "subagent" ? "subagent" : "llm")}
-                          </Badge>
-                          {row.status && (
-                            <Badge tone={row.status === "completed" ? "green" : "red"}>{row.status}</Badge>
-                          )}
-                          {row.call_index !== null && (
-                            <span className="text-muted-foreground font-mono">call {row.call_index}</span>
-                          )}
-                          {row.latency_ms !== null && (
-                            <span className="text-muted-foreground font-mono">
-                              {Math.round(row.latency_ms / 100) / 10}s
-                            </span>
-                          )}
-                          <span className="text-muted-foreground font-mono ml-auto">
-                            {formatTokenCount(row.input_tokens)} in /{" "}
-                            {formatTokenCount(row.output_tokens)} out
-                          </span>
-                        </div>
+                        <UsageCallRow key={key} row={row} currency={usage.currency} showCost={false} />
                       ))}
                     </div>
                     {usage.calls.length > MAX_CALL_ROWS && (

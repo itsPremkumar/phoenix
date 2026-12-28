@@ -12,7 +12,7 @@
  * like a silent no-op.
  */
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import {
   FileCode2,
   FilePlus2,
@@ -23,7 +23,7 @@ import {
 import type { ToolCall } from "@/types/chat";
 import { extractFilePath, parseDiff } from "@/lib/agent-ui";
 import { toolStatusView } from "@/components/ToolPill";
-import { CopyButton, DisclosureChevron } from "./shared";
+import { CopyButton, DisclosureChevron, renderLucideIcon } from "./shared";
 import { DiffView } from "./DiffView";
 
 interface FileWriteBlockProps {
@@ -52,16 +52,6 @@ function fileIconFor(path: string): LucideIcon {
   if (["ts", "tsx", "js", "jsx", "mjs", "cjs"].includes(ext)) return FileCode2;
   if (ext === "md" || ext === "txt") return FileText;
   return FileText;
-}
-
-/**
- * Renders the file icon. A plain function, not a component chosen during
- * render: the icon is a lookup result, and wrapping the element keeps its
- * identity stable for the compiler.
- */
-function renderFileIcon(path: string, className: string): ReactNode {
-  const Icon = fileIconFor(path);
-  return <Icon className={className} aria-hidden="true" />;
 }
 
 export function FileWriteBlock({
@@ -107,7 +97,7 @@ export function FileWriteBlock({
         <span className="text-[11px] font-semibold text-foreground/90">
           {status.isSuccess ? Meta.completedLabel : Meta.label}
         </span>
-        {renderFileIcon(path, "size-3.5 shrink-0 text-muted-foreground")}
+        {renderLucideIcon(fileIconFor(path), "size-3.5 shrink-0 text-muted-foreground")}
         <code
           className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground/80"
           title={path || "No path reported"}

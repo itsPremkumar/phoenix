@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { type RunInfo, type RunUsage, fetchRunUsage, formatCost, formatTokenCount } from "@/lib/runs";
 import { Badge, Btn, ErrorBox, SkeletonList } from "@/components/ui";
-import { UsageModelRow } from "@/components/agent-ui/shared";
+import { UsageCallRow, UsageModelRow, UsageStatTiles } from "@/components/agent-ui/shared";
 import { errMsg } from "@/lib/http";
-import { Coins, Cpu } from "lucide-react";
+import { Cpu } from "lucide-react";
 
 /** Rows of the per-call table rendered before it is capped. */
 const MAX_CALL_ROWS = 200;
@@ -76,31 +76,16 @@ export function RunUsagePanel(props: { threadId: string; runId: string; run: Run
         </Btn>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        <div className="rounded-xl bg-muted/40 p-2.5 text-center">
-          <div className="text-sm font-bold">{formatTokenCount(totalTokens)}</div>
-          <div className="text-[11px] text-muted-foreground">total tokens</div>
-        </div>
-        <div className="rounded-xl bg-muted/40 p-2.5 text-center">
-          <div className="text-sm font-bold">
-            {formatTokenCount(usage ? usage.total_input_tokens : run.total_input_tokens)}
-            <span className="text-[11px] font-normal text-muted-foreground"> in</span>
-          </div>
-          <div className="text-[11px] text-muted-foreground">
-            {formatTokenCount(usage ? usage.total_output_tokens : run.total_output_tokens)} out
-          </div>
-        </div>
-        <div className="rounded-xl bg-muted/40 p-2.5 text-center">
-          <div className="text-sm font-bold">{formatTokenCount(callCount)}</div>
-          <div className="text-[11px] text-muted-foreground">LLM calls</div>
-        </div>
-        <div className="rounded-xl bg-muted/40 p-2.5 text-center">
-          <div className="text-sm font-bold flex items-center justify-center gap-1">
-            <Coins className="size-3.5 text-primary" /> {formatCost(totalCost, usage?.currency ?? null) ?? "—"}
-          </div>
-          <div className="text-[11px] text-muted-foreground">{usage?.pricing_configured ? "estimated cost" : "cost unavailable"}</div>
-        </div>
-      </div>
+      <UsageStatTiles
+        totalTokens={totalTokens}
+        totalInputTokens={usage ? usage.total_input_tokens : run.total_input_tokens}
+        totalOutputTokens={usage ? usage.total_output_tokens : run.total_output_tokens}
+        llmCallCount={callCount}
+        totalCost={totalCost}
+        currency={usage?.currency ?? null}
+        pricingConfigured={Boolean(usage?.pricing_configured)}
+        costIcon="coins"
+      />
 
       <p className="text-[11px] text-muted-foreground">
         {error ? `Cost/tokens unreadable: ${error}.` : costSource}
@@ -156,18 +141,12 @@ export function RunUsagePanel(props: { threadId: string; runId: string; run: Run
             ) : (
               <div className="space-y-1 max-h-72 overflow-y-auto">
                 {usage.calls.slice(0, MAX_CALL_ROWS).map((row) => (
-                  <div key={`${row.seq ?? "?"}-${row.source}-${row.call_index ?? ""}`} className="rounded-lg bg-muted/30 px-2 py-1.5 text-[11px] flex items-center gap-2 flex-wrap">
-                    <span className="font-mono text-[11px] text-muted-foreground w-8 shrink-0">{row.seq ?? "—"}</span>
-                    <span className="font-mono font-semibold">{row.model ?? "model unknown"}</span>
-                    <Badge tone={row.source === "subagent" ? "purple" : "blue"}>{row.caller ?? (row.source === "subagent" ? "subagent" : "llm")}</Badge>
-                    {row.status && <Badge tone={row.status === "completed" ? "green" : "red"}>{row.status}</Badge>}
-                    {row.call_index !== null && <span className="text-muted-foreground font-mono">call {row.call_index}</span>}
-                    {row.latency_ms !== null && <span className="text-muted-foreground font-mono">{Math.round(row.latency_ms / 100) / 10}s</span>}
-                    <span className="text-muted-foreground font-mono ml-auto">
-                      {formatTokenCount(row.input_tokens)} in / {formatTokenCount(row.output_tokens)} out ·{" "}
-                      {formatCost(row.cost, usage.currency) ?? "—"}
-                    </span>
-                  </div>
+                  <UsageCallRow
+                    key={`${row.seq ?? "?"}-${row.source}-${row.call_index ?? ""}`}
+                    row={row}
+                    currency={usage.currency}
+                    showCost
+                  />
                 ))}
                 {usage.calls.length > MAX_CALL_ROWS && (
                   <p className="text-[11px] text-muted-foreground">

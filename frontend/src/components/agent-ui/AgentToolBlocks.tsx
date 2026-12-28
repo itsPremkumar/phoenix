@@ -123,41 +123,27 @@ export function AgentToolBlocks({
   const durationOf = (call: ToolCall) =>
     call.id ? formatDuration(timings[call.id], now) : "";
 
-  const terminalCalls = toolCalls.filter((c) => isTerminalTool(c.name));
-  const fileCalls = toolCalls.filter(
-    (c) => isFileWriteTool(c.name) && !isTerminalTool(c.name),
-  );
-  const searchCalls = toolCalls.filter(
-    (c) =>
-      !isTerminalTool(c.name) &&
-      !isFileWriteTool(c.name) &&
-      isSearchTool(c.name),
-  );
-  const browserCalls = toolCalls.filter(
-    (c) =>
-      !isTerminalTool(c.name) &&
-      !isFileWriteTool(c.name) &&
-      !isSearchTool(c.name) &&
-      isBrowserTool(c.name),
-  );
-  const readCalls = toolCalls.filter((c) => {
-    if (
-      isTerminalTool(c.name) ||
-      isFileWriteTool(c.name) ||
-      isSearchTool(c.name) ||
-      isBrowserTool(c.name)
-    )
-      return false;
-    return classifyTool(c.name) === "read";
-  });
-  const otherCalls = toolCalls.filter(
-    (c) =>
-      !isTerminalTool(c.name) &&
-      !isFileWriteTool(c.name) &&
-      !isSearchTool(c.name) &&
-      !isBrowserTool(c.name) &&
-      classifyTool(c.name) !== "read",
-  );
+  const terminalCalls: ToolCall[] = [];
+  const fileCalls: ToolCall[] = [];
+  const searchCalls: ToolCall[] = [];
+  const browserCalls: ToolCall[] = [];
+  const readCalls: ToolCall[] = [];
+  const otherCalls: ToolCall[] = [];
+  for (const call of toolCalls) {
+    if (isTerminalTool(call.name)) {
+      terminalCalls.push(call);
+    } else if (isFileWriteTool(call.name)) {
+      fileCalls.push(call);
+    } else if (isSearchTool(call.name)) {
+      searchCalls.push(call);
+    } else if (isBrowserTool(call.name)) {
+      browserCalls.push(call);
+    } else if (classifyTool(call.name) === "read") {
+      readCalls.push(call);
+    } else {
+      otherCalls.push(call);
+    }
+  }
 
   return (
     <div className="my-2 space-y-1" data-agent-tool-blocks>
