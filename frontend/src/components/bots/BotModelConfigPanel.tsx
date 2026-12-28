@@ -56,7 +56,7 @@ import {
   toggleDisclosure,
 } from "./settings/settings-disclosure";
 import type { Phase } from "./settings/settings-panel-shared";
-import { SettingsPanelError, SettingsPanelLoading } from "./settings/settings-panel-shared";
+import { renderSettingsPanelLoadState } from "./settings/settings-panel-shared";
 
 /** Local edit state: the draft plus everything the server last confirmed. */
 interface EditorState {
@@ -345,21 +345,14 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
       await reload();
     });
 
-  if (phase.kind === "loading") {
-    return <SettingsPanelLoading title="Model configuration" message="Loading the model configuration…" headingClassName="mb-3" />;
-  }
-
-  if (phase.kind === "error") {
-    return (
-      <SettingsPanelError
-        title="Model configuration"
-        errorTitle="Could not load the model configuration."
-        reason={phase.reason}
-        onRetry={() => void reload()}
-        headingClassName="mb-3"
-      />
-    );
-  }
+  const loadState = renderSettingsPanelLoadState(phase, {
+    title: "Model configuration",
+    loadingMessage: "Loading the model configuration…",
+    errorTitle: "Could not load the model configuration.",
+    onRetry: () => void reload(),
+    headingClassName: "mb-3",
+  });
+  if (loadState) return loadState;
 
   if (!state) return null;
 

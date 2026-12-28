@@ -16,7 +16,7 @@ import { AlertTriangle, Check, RefreshCw } from "lucide-react";
 import { Btn, Field, inputCls } from "@/components/ui";
 import type { AsyncRead } from "@/lib/use-async-read";
 import type { BotSettingSection } from "@/lib/bot-settings";
-import type { SectionEditor } from "./section-editor";
+import { useBotSettingSection, type SectionEditor } from "./section-editor";
 
 /** The section card: title, hint, and the loading/error/ok gate. */
 export function SettingsCard<T>(props: {
@@ -235,5 +235,27 @@ export function EditorSaveBar<S extends BotSettingSection>({ editor }: { editor:
       error={editor.saveError}
       onSave={() => void editor.save()}
     />
+  );
+}
+
+/** Standard section panel: load/read gate + card + save bar. */
+export function SectionSettingsPanel<S extends BotSettingSection>(props: {
+  name: string;
+  section: S;
+  title: string;
+  hint?: string;
+  children: (editor: SectionEditor<S>) => ReactNode;
+}) {
+  const { read, reload, editor } = useBotSettingSection(props.name, props.section);
+  return (
+    <SettingsCard
+      title={props.title}
+      {...(props.hint !== undefined ? { hint: props.hint } : {})}
+      read={read}
+      onRetry={reload}
+    >
+      {props.children(editor)}
+      <EditorSaveBar editor={editor} />
+    </SettingsCard>
   );
 }

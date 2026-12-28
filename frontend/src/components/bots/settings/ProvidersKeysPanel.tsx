@@ -39,7 +39,7 @@ import {
 } from "@/lib/bot-access-settings";
 import { workspaceViewUrl } from "@/lib/workspace-view";
 
-import { SettingsActionFooter, SettingsLoadError, SettingsLoading, useBotSettingsDraft } from "./settings-panel-shared";
+import { renderSettingsLoadState, SettingsActionFooter, useBotSettingsDraft } from "./settings-panel-shared";
 
 /** One ordered row: label, move up/down, remove. */
 function OrderedRows<T>({
@@ -232,20 +232,13 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
     isUnconfirmed: (next) => !providerSettingsReported(next),
   });
 
-  if (phase.kind === "loading") {
-    return <SettingsLoading label="Loading providers…" />;
-  }
-
-  if (phase.kind === "error") {
-    return (
-      <SettingsLoadError
-        title="Could not load this bot's providers."
-        reason={phase.reason}
-        onRetry={() => void reload()}
-      />
-    );
-  }
-
+  const loadState = renderSettingsLoadState(
+    phase,
+    "Loading providers…",
+    "Could not load this bot's providers.",
+    () => void reload(),
+  );
+  if (loadState) return loadState;
   if (!settings || !draft) return null;
 
   const accounts = providerAccounts(settings);

@@ -42,12 +42,11 @@ import {
   matchesSearchQuery,
   NameList,
   normalizeSearchQuery,
+  renderSettingsPanelLoadState,
   runSelectionSave,
   SelectionSaveBar,
   SettingsActionMessages,
-  SettingsPanelError,
   SettingsPanelHeader,
-  SettingsPanelLoading,
   SettingsPanelVersionMeta,
   SettingsSearchInput,
   useSettingsPanelResource,
@@ -102,22 +101,15 @@ export function ToolsSkillsPanel({
   const hubQuery = normalizeSearchQuery(hubSearch);
   const hubSkills = availableSkills.filter((skill) => matchesSearchQuery(hubQuery, skill));
 
-  if (phase.kind === "loading") {
-    return <SettingsPanelLoading title="Tools & skills" message="Loading the tools and skills settings…" panel="tools-skills" />;
-  }
-
-  if (phase.kind === "error") {
-    return (
-      <SettingsPanelError
-        title="Tools & skills"
-        errorTitle="Could not load the tools and skills settings."
-        reason={phase.reason}
-        panel="tools-skills"
-        onRetry={() => void reload()}
-      />
-    );
-  }
-
+  const loadState = renderSettingsPanelLoadState(phase, {
+    title: "Tools & skills",
+    loadingMessage: "Loading the tools and skills settings…",
+    errorTitle: "Could not load the tools and skills settings.",
+    panel: "tools-skills",
+    onRetry: () => void reload(),
+  });
+  if (loadState) return loadState;
+  if (phase.kind !== "ready") return null;
   const settings = phase.settings;
   const baseline = settings.value;
   const selectedToolsets = draftToolsets ?? baseline.enabled_toolsets;

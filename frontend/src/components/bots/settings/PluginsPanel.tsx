@@ -35,12 +35,11 @@ import {
   FilteredSelectionList,
   matchesSearchQuery,
   normalizeSearchQuery,
+  renderSettingsPanelLoadState,
   runSelectionSave,
   SelectionSaveBar,
   SettingsActionMessages,
-  SettingsPanelError,
   SettingsPanelHeader,
-  SettingsPanelLoading,
   SettingsPanelVersionMeta,
   SettingsSearchInput,
   useSettingsPanelResource,
@@ -78,21 +77,15 @@ export function PluginsPanel({
 
   const query = normalizeSearchQuery(search);
 
-  if (phase.kind === "loading") {
-    return <SettingsPanelLoading title="Plugins" message="Loading the plugin settings…" panel="plugins" />;
-  }
-
-  if (phase.kind === "error") {
-    return (
-      <SettingsPanelError
-        title="Plugins"
-        errorTitle="Could not load the plugin settings."
-        reason={phase.reason}
-        panel="plugins"
-        onRetry={() => void reload()}
-      />
-    );
-  }
+  const loadState = renderSettingsPanelLoadState(phase, {
+    title: "Plugins",
+    loadingMessage: "Loading the plugin settings…",
+    errorTitle: "Could not load the plugin settings.",
+    panel: "plugins",
+    onRetry: () => void reload(),
+  });
+  if (loadState) return loadState;
+  if (phase.kind !== "ready") return null;
   const settings = phase.settings;
   const baseline = settings.value.enabled;
   const selected = draft ?? baseline;

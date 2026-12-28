@@ -37,7 +37,7 @@ import {
   type GuardrailEntry,
 } from "@/lib/bot-access-settings";
 
-import { SettingsActionFooter, SettingsLoadError, SettingsLoading, useBotSettingsDraft } from "./settings-panel-shared";
+import { renderSettingsLoadState, SettingsActionFooter, useBotSettingsDraft } from "./settings-panel-shared";
 
 function duplicateKeys(entries: readonly GuardrailEntry[]): string[] {
   const seen = new Set<string>();
@@ -73,20 +73,13 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
     isUnconfirmed: (next) => next.approval_mode === null && next.guardrails === null,
   });
 
-  if (phase.kind === "loading") {
-    return <SettingsLoading label="Loading safety settings…" />;
-  }
-
-  if (phase.kind === "error") {
-    return (
-      <SettingsLoadError
-        title="Could not load this bot's safety settings."
-        reason={phase.reason}
-        onRetry={() => void reload()}
-      />
-    );
-  }
-
+  const loadState = renderSettingsLoadState(
+    phase,
+    "Loading safety settings…",
+    "Could not load this bot's safety settings.",
+    () => void reload(),
+  );
+  if (loadState) return loadState;
   if (!settings || !draft) return null;
 
   const guardrails = draft.guardrails;

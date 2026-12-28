@@ -12,11 +12,9 @@ import { getCapabilities, type CapabilitiesReport } from "@/lib/multimodal";
 import { speechOptions } from "@/lib/speech-settings";
 import { useAsyncRead } from "@/lib/use-async-read";
 
-import { useBotSettingSection } from "./section-editor";
-import { EditorSaveBar, SettingsCard, TextField, TriToggle } from "./section-ui";
+import { SectionSettingsPanel, TextField, TriToggle } from "./section-ui";
 
 export function VoiceSettingsPanel({ name }: { name: string }) {
-  const { read, reload, editor } = useBotSettingSection(name, "voice");
   const capabilities = useAsyncRead<CapabilitiesReport>({ load: getCapabilities, deps: [] });
   const speech = speechOptions(capabilities.read.state === "ok" ? capabilities.read.value : null);
 
@@ -34,43 +32,45 @@ export function VoiceSettingsPanel({ name }: { name: string }) {
   })();
 
   return (
-    <SettingsCard
+    <SectionSettingsPanel
+      name={name}
+      section="voice"
       title="Voice"
       hint="Stored voice configuration. A field the Gateway did not report says not reported; no voice is assumed."
-      read={read}
-      onRetry={reload}
     >
-      <div
-        className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 p-2.5 text-xs text-agent-status-attention"
-        role="status"
-      >
-        {runtimeStatus}
-        {speech.sttModels.length > 0 ? <> STT model: {speech.sttModels.join(", ")}.</> : null}
-        {speech.ttsVoices.length > 0 ? <> TTS voice: {speech.ttsVoices.join(", ")}.</> : null}
-      </div>
+      {(editor) => (
+        <>
+          <div
+            className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 p-2.5 text-xs text-agent-status-attention"
+            role="status"
+          >
+            {runtimeStatus}
+            {speech.sttModels.length > 0 ? <> STT model: {speech.sttModels.join(", ")}.</> : null}
+            {speech.ttsVoices.length > 0 ? <> TTS voice: {speech.ttsVoices.join(", ")}.</> : null}
+          </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <TriToggle
-          label="Enabled"
-          hint="Whether voice is enabled for this bot."
-          value={editor.draft.enabled}
-          onChange={(value) => editor.setField("enabled", value)}
-        />
-        <TextField
-          label="TTS provider"
-          hint="The text-to-speech provider name."
-          value={editor.draft.tts_provider}
-          onChange={(value) => editor.setField("tts_provider", value)}
-        />
-        <TextField
-          label="Wake word"
-          hint="The phrase that would wake the bot once the runtime exists."
-          value={editor.draft.wake_word}
-          onChange={(value) => editor.setField("wake_word", value)}
-        />
-      </div>
-
-      <EditorSaveBar editor={editor} />
-    </SettingsCard>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <TriToggle
+              label="Enabled"
+              hint="Whether voice is enabled for this bot."
+              value={editor.draft.enabled}
+              onChange={(value) => editor.setField("enabled", value)}
+            />
+            <TextField
+              label="TTS provider"
+              hint="The text-to-speech provider name."
+              value={editor.draft.tts_provider}
+              onChange={(value) => editor.setField("tts_provider", value)}
+            />
+            <TextField
+              label="Wake word"
+              hint="The phrase that would wake the bot once the runtime exists."
+              value={editor.draft.wake_word}
+              onChange={(value) => editor.setField("wake_word", value)}
+            />
+          </div>
+        </>
+      )}
+    </SectionSettingsPanel>
   );
 }

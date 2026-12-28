@@ -111,6 +111,55 @@ export async function runSettingsAction({
   }
 }
 
+/** Render the loading/error state for a draft-based settings panel, or null when ready. */
+export function renderSettingsLoadState(
+  phase: Phase,
+  loadingLabel: string,
+  errorTitle: string,
+  onRetry: () => void,
+): React.ReactNode | null {
+  if (phase.kind === "loading") return <SettingsLoading label={loadingLabel} />;
+  if (phase.kind === "error") return <SettingsLoadError title={errorTitle} reason={phase.reason} onRetry={onRetry} />;
+  return null;
+}
+
+/** Render loading/error for settings panels that use the shared panel chrome. */
+export function renderSettingsPanelLoadState(
+  phase: { kind: string; reason?: string },
+  props: {
+    title: string;
+    loadingMessage: string;
+    errorTitle: string;
+    panel?: string;
+    onRetry: () => void;
+    headingClassName?: string;
+  },
+): React.ReactNode | null {
+  if (phase.kind === "loading") {
+    return (
+      <SettingsPanelLoading
+        title={props.title}
+        message={props.loadingMessage}
+        {...(props.panel !== undefined ? { panel: props.panel } : {})}
+        {...(props.headingClassName !== undefined ? { headingClassName: props.headingClassName } : {})}
+      />
+    );
+  }
+  if (phase.kind === "error") {
+    return (
+      <SettingsPanelError
+        title={props.title}
+        errorTitle={props.errorTitle}
+        reason={phase.reason ?? ""}
+        {...(props.panel !== undefined ? { panel: props.panel } : {})}
+        onRetry={props.onRetry}
+        {...(props.headingClassName !== undefined ? { headingClassName: props.headingClassName } : {})}
+      />
+    );
+  }
+  return null;
+}
+
 /** Save only when the draft differs, using the shared action envelope. */
 export async function runSaveAction({
   dirty,
@@ -262,25 +311,24 @@ export function useBotSettingsDraft<TSettings, TDraft, TPayload>({
   };
 
   const commit = async () => {
-    if (!draft || !dirty || saving) return;
-    setSaving(true);
-    setActionError(null);
-    setNotice(null);
-    try {
-      let next = await opts.current.save(name, opts.current.buildPayload(draft));
-      // A response that is not a confirmation says nothing about what was stored;
-      // re-read rather than painting the draft as if the server confirmed it.
-      if (opts.current.isUnconfirmed(next)) next = await opts.current.load(name);
-      setSettings(next);
-      const base = opts.current.toDraft(next);
-      setSaved(base);
-      setDraft(base);
-      setNotice("Saved. The Gateway's answer is shown above.");
-    } catch (err) {
-      setActionError(errMsg(err));
-    } finally {
-      setSaving(false);
-    }
+    if (!draft || !dirty) return;
+    await runSettingsAction({
+      busy: saving,
+      setBusy: setSaving,
+      setActionError,
+      setNotice,
+      run: async () => {
+        let next = await opts.current.save(name, opts.current.buildPayload(draft));
+        // A response that is not a confirmation says nothing about what was stored;
+        // re-read rather than painting the draft as if the server confirmed it.
+        if (opts.current.isUnconfirmed(next)) next = await opts.current.load(name);
+        setSettings(next);
+        const base = opts.current.toDraft(next);
+        setSaved(base);
+        setDraft(base);
+        setNotice("Saved. The Gateway's answer is shown above.");
+      },
+    });
   };
 
   return {
