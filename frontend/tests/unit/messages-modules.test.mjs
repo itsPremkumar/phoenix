@@ -17,6 +17,7 @@ import {
   forbiddenFindings,
   moduleSource,
 } from "./messages-test-helpers.mjs";
+import { assertForbiddenScanDetectsAll } from "./forbidden-constructs.mjs";
 
 const SECTION = MESSAGES_SECTION;
 const MODULES = MESSAGES_MODULES;
@@ -145,20 +146,5 @@ test("the split adds no suppressed or unsafe construct", () => {
 });
 
 test("the forbidden-construct scan detects each construct it forbids", () => {
-  // Proves the scan bites instead of matching nothing.
-  const probes = {
-    "raw palette class": '<div className="bg-rose-500" />',
-    "10px type": '<span className="text-[10px]" />',
-    "window.confirm": 'window.confirm("go?")',
-    "suppressed check": "// @ts-ignore\nconst value = 1;",
-    "any cast": "const value = payload as any;",
-    "non-null assertion": "const name = bot!.name; const run = value!();",
-  };
-  for (const [label, probe] of Object.entries(probes)) {
-    assert.ok(
-      forbiddenFindings(probe).includes(label),
-      `the scan must detect ${label}`,
-    );
-  }
-  assert.deepEqual(forbiddenFindings("const value = 1;"), []);
+  assertForbiddenScanDetectsAll();
 });
