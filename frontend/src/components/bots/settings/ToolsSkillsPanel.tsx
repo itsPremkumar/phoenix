@@ -40,12 +40,17 @@ import {
 } from "@/lib/bot-tools-settings";
 import { installSkill as defaultInstallSkill } from "@/lib/skills";
 import {
-  SelectionRows,
+  clearSettingsActionState,
+  FilteredSelectionList,
+  matchesSearchQuery,
+  normalizeSearchQuery,
+  runSettingsAction,
   SelectionSaveBar,
   SettingsActionMessages,
   SettingsPanelError,
   SettingsPanelHeader,
   SettingsPanelLoading,
+  SettingsPanelVersionMeta,
   SettingsSearchInput,
   useSettingsPanelResource,
 } from "./settings-panel-shared";
@@ -94,10 +99,10 @@ export function ToolsSkillsPanel({
   const installer = onInstallSkill === undefined ? defaultInstallSkill : onInstallSkill;
   const install = installAvailability(installer);
 
-  const query = search.trim().toLowerCase();
-  const matches = (value: string) => !query || value.toLowerCase().includes(query);
-  const hubQuery = hubSearch.trim().toLowerCase();
-  const hubSkills = availableSkills.filter((skill) => !hubQuery || skill.toLowerCase().includes(hubQuery));
+  const query = normalizeSearchQuery(search);
+  const matches = (value: string) => matchesSearchQuery(query, value);
+  const hubQuery = normalizeSearchQuery(hubSearch);
+  const hubSkills = availableSkills.filter((skill) => matchesSearchQuery(hubQuery, skill));
 
   if (phase.kind === "loading") {
     return <SettingsPanelLoading title="Tools & skills" message="Loading the tools and skills settings…" panel="tools-skills" />;
@@ -126,37 +131,35 @@ export function ToolsSkillsPanel({
   const edit = (update: () => void) => {
     // Editing starts a new intent: the last action's message no longer
     // describes this draft.
-    setNotice(null);
-    setActionError(null);
+    clearSettingsActionState(setActionError, setNotice);
     update();
   };
 
   const save = async () => {
-    if (saving || !dirty) return;
-    setSaving(true);
-    setActionError(null);
-    setNotice(null);
-    try {
-      const saved = await saveToolsSettings(
-        name,
-        { enabled_toolsets: selectedToolsets, enabled_tools: selectedSkills },
-        settings.version,
-      );
-      setDraftToolsets(null);
-      setDraftSkills(null);
-      // A PUT answer that omitted a list we just wrote is not evidence the
-      // list is gone: re-read rather than render "not reported" over a save.
-      const lostLists =
-        (selectedToolsets !== null && saved.value.enabled_toolsets === null) ||
-        (selectedSkills !== null && saved.value.enabled_tools === null);
-      const next = lostLists ? await fetchToolsSettings(name) : saved;
-      setPhase({ kind: "ready", settings: next });
-      setNotice("Saved. The Gateway's stored answer is shown above.");
-    } catch (err) {
-      setActionError(errMsg(err));
-    } finally {
-      setSaving(false);
-    }
+    if (!dirty) return;
+    await runSettingsAction({
+      busy: saving,
+      setBusy: setSaving,
+      setActionError,
+      setNotice,
+      run: async () => {
+        const saved = await saveToolsSettings(
+          name,
+          { enabled_toolsets: selectedToolsets, enabled_tools: selectedSkills },
+          settings.version,
+        );
+        setDraftToolsets(null);
+        setDraftSkills(null);
+        // A PUT answer that omitted a list we just wrote is not evidence the
+        // list is gone: re-read rather than render "not reported" over a save.
+        const lostLists =
+          (selectedToolsets !== null && saved.value.enabled_toolsets === null) ||
+          (selectedSkills !== null && saved.value.enabled_tools === null);
+        const next = lostLists ? await fetchToolsSettings(name) : saved;
+        setPhase({ kind: "ready", settings: next });
+        setNotice("Saved. The Gateway's stored answer is shown above.");
+      },
+    });
   };
 
   const runInstall = async (skill: string) => {
@@ -224,9 +227,7 @@ export function ToolsSkillsPanel({
 
           <SelectionSaveBar dirty={dirty} saving={saving} onSave={() => void save()} />
 
-          <p className="text-xs text-muted-foreground">
-            Version {settings.version ?? "not reported"} Â· updated {settings.updated_at ?? "not reported"}
-          </p>
+          <SettingsPanelVersionMeta version={settings.version} updatedAt={settings.updated_at} />
         </div>
       ) : (
         <div className="space-y-2" data-subview="skills-hub">
@@ -328,21 +329,19 @@ function NameList({
         </p>
       )}
 
-      {names.length === 0 ? (
-        <p className="mt-1 text-xs italic text-muted-foreground">No {noun} were offered for this bot.</p>
-      ) : filtered.length === 0 ? (
-        <p className="mt-1 text-xs italic text-muted-foreground">Nothing matches the search.</p>
-      ) : (
-        <SelectionRows
-          items={filtered}
-          reported={reported}
-          selected={selected}
-          disabled={disabled}
-          ariaLabel={(item, checked) => `${checked ? "Disable" : "Enable"} ${item}`}
-          onToggle={onToggle}
-          className="mt-1.5 space-y-1"
-        />
-      )}
+      <FilteredSelectionList
+        names={names}
+        filtered={filtered}
+        reported={reported}
+        selected={selected}
+        disabled={disabled}
+        ariaLabel={(item, checked) => `${checked ? "Disable" : "Enable"} ${item}`}
+        onToggle={onToggle}
+        emptyMessage={`No ${noun} were offered for this bot.`}
+        noMatchMessage="Nothing matches the search."
+        listClassName="mt-1.5 space-y-1"
+        messageClassName="mt-1"
+      />
     </div>
   );
 }

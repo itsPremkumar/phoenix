@@ -63,6 +63,50 @@ export function useSettingsPanelResource<T>({
   return { phase, setPhase, actionError, setActionError, notice, setNotice, reload };
 }
 
+export function normalizeSearchQuery(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+export function matchesSearchQuery(query: string, value: string): boolean {
+  return !query || value.toLowerCase().includes(query);
+}
+
+/** Clear the previous action outcome before a new edit or action starts. */
+export function clearSettingsActionState(
+  setActionError: (value: string | null) => void,
+  setNotice: (value: string | null) => void,
+) {
+  setNotice(null);
+  setActionError(null);
+}
+
+/** Run a settings action with the shared busy/error/notice envelope. */
+export async function runSettingsAction({
+  busy,
+  setBusy,
+  setActionError,
+  setNotice,
+  run,
+}: {
+  busy: boolean;
+  setBusy: (value: boolean) => void;
+  setActionError: (value: string | null) => void;
+  setNotice: (value: string | null) => void;
+  run: () => Promise<void>;
+}): Promise<void> {
+  if (busy) return;
+  setBusy(true);
+  setActionError(null);
+  setNotice(null);
+  try {
+    await run();
+  } catch (err) {
+    setActionError(errMsg(err));
+  } finally {
+    setBusy(false);
+  }
+}
+
 type BotSettingsDraftOptions<TSettings, TDraft, TPayload> = {
   name: string;
   load: (name: string) => Promise<TSettings>;
@@ -454,6 +498,20 @@ export function SelectionSaveBar({
   );
 }
 
+export function SettingsPanelVersionMeta({
+  version,
+  updatedAt,
+}: {
+  version: string | number | null | undefined;
+  updatedAt: string | null | undefined;
+}) {
+  return (
+    <p className="text-xs text-muted-foreground">
+      Version {version ?? "not reported"} · updated {updatedAt ?? "not reported"}
+    </p>
+  );
+}
+
 export function SelectionRows({
   items,
   reported,
@@ -488,5 +546,50 @@ export function SelectionRows({
         );
       })}
     </ul>
+  );
+}
+
+export function FilteredSelectionList({
+  names,
+  filtered,
+  reported,
+  selected,
+  disabled,
+  ariaLabel,
+  onToggle,
+  emptyMessage,
+  noMatchMessage,
+  listClassName,
+  messageClassName,
+}: {
+  names: string[];
+  filtered: string[];
+  reported: readonly string[] | null;
+  selected: string[] | null;
+  disabled: boolean;
+  ariaLabel: (item: string, checked: boolean) => string;
+  onToggle: (item: string, enabled: boolean) => void;
+  emptyMessage: React.ReactNode;
+  noMatchMessage: React.ReactNode;
+  listClassName?: string;
+  messageClassName?: string;
+}) {
+  const messageCls = `text-xs italic text-muted-foreground${messageClassName ? ` ${messageClassName}` : ""}`;
+  if (names.length === 0) {
+    return <p className={messageCls}>{emptyMessage}</p>;
+  }
+  if (filtered.length === 0) {
+    return <p className={messageCls}>{noMatchMessage}</p>;
+  }
+  return (
+    <SelectionRows
+      items={filtered}
+      reported={reported}
+      selected={selected}
+      disabled={disabled}
+      ariaLabel={ariaLabel}
+      onToggle={onToggle}
+      {...(listClassName !== undefined ? { className: listClassName } : {})}
+    />
   );
 }

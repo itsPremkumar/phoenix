@@ -23,7 +23,6 @@
 import { useState } from "react";
 
 import { pluginCatalogueFailure } from "@/lib/bot-hub-reads";
-import { errMsg } from "@/lib/http";
 import {
   fetchPluginsSettings,
   mergeNames,
@@ -33,12 +32,17 @@ import {
   type PluginsSettings,
 } from "@/lib/bot-tools-settings";
 import {
-  SelectionRows,
+  clearSettingsActionState,
+  FilteredSelectionList,
+  matchesSearchQuery,
+  normalizeSearchQuery,
+  runSettingsAction,
   SelectionSaveBar,
   SettingsActionMessages,
   SettingsPanelError,
   SettingsPanelHeader,
   SettingsPanelLoading,
+  SettingsPanelVersionMeta,
   SettingsSearchInput,
   useSettingsPanelResource,
 } from "./settings-panel-shared";
@@ -73,7 +77,7 @@ export function PluginsPanel({
       resetDrafts: () => setDraft(null),
     });
 
-  const query = search.trim().toLowerCase();
+  const query = normalizeSearchQuery(search);
 
   if (phase.kind === "loading") {
     return <SettingsPanelLoading title="Plugins" message="Loading the plugin settings…" panel="plugins" />;
@@ -95,26 +99,25 @@ export function PluginsPanel({
   const selected = draft ?? baseline;
   const dirty = selectionDiff(baseline, selected).changed;
   const names = mergeNames(availablePlugins, baseline);
-  const filtered = names.filter((plugin) => !query || plugin.toLowerCase().includes(query));
+  const filtered = names.filter((plugin) => matchesSearchQuery(query, plugin));
 
   const save = async () => {
-    if (saving || !dirty) return;
-    setSaving(true);
-    setActionError(null);
-    setNotice(null);
-    try {
-      const saved = await savePluginsSettings(name, { enabled: selected }, settings.version);
-      setDraft(null);
-      // A PUT answer that omitted the list we just wrote is not evidence the
-      // list is gone: re-read rather than render "not reported" over a save.
-      const next = selected !== null && saved.value.enabled === null ? await fetchPluginsSettings(name) : saved;
-      setPhase({ kind: "ready", settings: next });
-      setNotice("Saved. The Gateway's stored answer is shown above.");
-    } catch (err) {
-      setActionError(errMsg(err));
-    } finally {
-      setSaving(false);
-    }
+    if (!dirty) return;
+    await runSettingsAction({
+      busy: saving,
+      setBusy: setSaving,
+      setActionError,
+      setNotice,
+      run: async () => {
+        const saved = await savePluginsSettings(name, { enabled: selected }, settings.version);
+        setDraft(null);
+        // A PUT answer that omitted the list we just wrote is not evidence the
+        // list is gone: re-read rather than render "not reported" over a save.
+        const next = selected !== null && saved.value.enabled === null ? await fetchPluginsSettings(name) : saved;
+        setPhase({ kind: "ready", settings: next });
+        setNotice("Saved. The Gateway's stored answer is shown above.");
+      },
+    });
   };
 
   return (
@@ -153,36 +156,30 @@ export function PluginsPanel({
         ariaLabel="Search plugins"
       />
 
-      {names.length === 0 ? (
-        <p className="text-xs italic text-muted-foreground">
-          {catalogueLoading
+      <FilteredSelectionList
+        names={names}
+        filtered={filtered}
+        reported={baseline}
+        selected={selected}
+        disabled={saving}
+        ariaLabel={(plugin, checked) => `${checked ? "Disable" : "Enable"} plugin ${plugin}`}
+        onToggle={(plugin, enabled) => {
+          clearSettingsActionState(setActionError, setNotice);
+          setDraft(toggleSelection(selected, plugin, enabled));
+        }}
+        emptyMessage={
+          catalogueLoading
             ? "The catalogue has not answered yet, so no plugin is offered."
             : catalogueError !== null
               ? "No plugin name is available: the catalogue read failed above."
-              : "The installation's plugin catalogue offers no plugins."}
-        </p>
-      ) : filtered.length === 0 ? (
-        <p className="text-xs italic text-muted-foreground">Nothing matches â€œ{search.trim()}â€.</p>
-      ) : (
-        <SelectionRows
-          items={filtered}
-          reported={baseline}
-          selected={selected}
-          disabled={saving}
-          ariaLabel={(plugin, checked) => `${checked ? "Disable" : "Enable"} plugin ${plugin}`}
-          onToggle={(plugin, enabled) => {
-            setNotice(null);
-            setActionError(null);
-            setDraft(toggleSelection(selected, plugin, enabled));
-          }}
-        />
-      )}
+              : "The installation's plugin catalogue offers no plugins."
+        }
+        noMatchMessage={`Nothing matches “${search.trim()}”.`}
+      />
 
       <SelectionSaveBar dirty={dirty} saving={saving} onSave={() => void save()} />
 
-      <p className="text-xs text-muted-foreground">
-        Version {settings.version ?? "not reported"} Â· updated {settings.updated_at ?? "not reported"}
-      </p>
+      <SettingsPanelVersionMeta version={settings.version} updatedAt={settings.updated_at} />
 
       <SettingsActionMessages actionError={actionError} notice={notice} />
     </section>
