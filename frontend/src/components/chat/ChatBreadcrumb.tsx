@@ -1,0 +1,112 @@
+"use client";
+
+import { ChevronRight, FolderOpen, MessageSquare } from "lucide-react";
+import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
+import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
+import type { Project } from "@/lib/projects";
+import { botPresence, conversationTitle, projectStatusText } from "@/lib/chat-shell";
+import { BotGlyph, LeadGlyph, PresenceLine } from "@/components/chat-shell/Honest";
+import type { Thread } from "@/types/chat";
+
+type ChatBreadcrumbVariant = "chat" | "project-context";
+
+export interface ChatBreadcrumbProps {
+  bot: BotProfile | null;
+  project: Project | null;
+  /** True when a project is selected but its name could not be resolved. */
+  projectKnown: boolean;
+  thread: Thread | null;
+  variant: ChatBreadcrumbVariant;
+}
+
+/**
+ * The breadcrumb row: agent -> project -> conversation.
+ *
+ * Shared by `ChatHeader` and `ProjectContextHeader` so the identity/project/thread
+ * breadcrumb logic stays in one place. The `variant` preserves the
+ * layout/typography differences each header owns (the chat header is denser and
+ * responsive; the project-context header uses the original compact styling).
+ */
+export function ChatBreadcrumb(props: ChatBreadcrumbProps) {
+  const { bot, project, projectKnown, thread, variant } = props;
+
+  const presence = bot
+    ? botPresence(bot)
+    : { state: "unrecorded" as const, label: `${DEFAULT_AGENT_NAME} auto-routes`, raw: null };
+  const title = conversationTitle(thread);
+
+  const isChat = variant === "chat";
+  const textSize = isChat ? "text-xs" : "text-[11px]";
+
+  return (
+    <div
+      className={
+        isChat
+          ? "mx-auto flex w-full min-w-0 max-w-4xl flex-nowrap items-center gap-1 overflow-hidden px-3 pb-2 text-xs text-muted-foreground sm:gap-1.5"
+          : "px-4 pb-1 text-[11px] text-muted-foreground flex items-center gap-1.5 overflow-hidden"
+      }
+    >
+      {bot ? (
+        <span className="flex items-center gap-1.5 min-w-0">
+          <BotGlyph initials={botInitials(bot)} avatar={bot.avatar} presence={presence} />
+          <span className={`${textSize} font-semibold truncate max-w-32`}>{botDisplayName(bot)}</span>
+          {isChat ? (
+            <span className="hidden sm:inline-flex">
+              <PresenceLine view={presence} />
+            </span>
+          ) : (
+            <PresenceLine view={presence} />
+          )}
+        </span>
+      ) : (
+        <span className="flex items-center gap-1.5 min-w-0">
+          <LeadGlyph />
+          <span className={`${textSize} font-semibold shrink-0`}>{DEFAULT_AGENT_NAME}</span>
+          <span
+            className={
+              isChat
+                ? "hidden min-w-0 truncate text-xs text-muted-foreground sm:inline"
+                : "text-[11px] text-muted-foreground truncate min-w-0"
+            }
+          >
+            auto-routes, sees every conversation
+          </span>
+        </span>
+      )}
+
+      <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+
+      <span className="flex items-center gap-1 min-w-0">
+        <FolderOpen className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+        {project ? (
+          <span
+            className={`${textSize} font-medium truncate max-w-40`}
+            title={`${project.name} — status: ${projectStatusText(project.status)}`}
+          >
+            {project.name}
+          </span>
+        ) : projectKnown ? (
+          <span className={`${textSize} text-muted-foreground italic`}>No project</span>
+        ) : (
+          <span className={`${textSize} text-destructive italic`}>project not in the loaded list</span>
+        )}
+      </span>
+
+      <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+
+      <span className="flex items-center gap-1 min-w-0">
+        <MessageSquare className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+        {title ? (
+          <span
+            className={isChat ? "min-w-0 truncate text-xs sm:max-w-56" : "text-[11px] truncate max-w-56"}
+            title={title}
+          >
+            {title}
+          </span>
+        ) : (
+          <span className={`${textSize} text-muted-foreground italic`}>New conversation</span>
+        )}
+      </span>
+    </div>
+  );
+}

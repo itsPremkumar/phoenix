@@ -84,7 +84,7 @@ export function ChatHeader(props: ChatHeaderProps) {
       data-shell="project-context"
       data-lion-pet-keepout=""
     >
-      {/* ── Top row: agent identity and conversation actions ──────────── */}
+      {/* ΓöÇΓöÇ Top row: agent identity and conversation actions ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ */}
       <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 px-3 pb-2 pt-3 sm:gap-4">
         <BotDropdownMenu
           bots={bots}
@@ -177,7 +177,7 @@ export function ChatHeader(props: ChatHeaderProps) {
         </div>
       </div>
 
-      {/* ── Breadcrumb: agent → project → conversation ─────────────────── */}
+      {/* ΓöÇΓöÇ Breadcrumb: agent ΓåÆ project ΓåÆ conversation ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ */}
       <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-nowrap items-center gap-1 overflow-hidden px-3 pb-2 text-xs text-muted-foreground sm:gap-1.5">
         {bot ? (
           <span className="flex items-center gap-1.5 min-w-0">
@@ -204,7 +204,7 @@ export function ChatHeader(props: ChatHeaderProps) {
           {project ? (
             <span
               className="text-xs font-medium truncate max-w-40"
-              title={`${project.name} — status: ${projectStatusText(project.status)}`}
+              title={`${project.name} ΓÇö status: ${projectStatusText(project.status)}`}
             >
               {project.name}
             </span>
