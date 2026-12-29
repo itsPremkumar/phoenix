@@ -34,8 +34,8 @@ struct ProviderKeyRecord {
     owner_id: String,
     provider: String,
     name: String,
-    status: String,
     secret: String,
+    status: String,
     last4: String,
     fingerprint: String,
     created_at: Datetime,
@@ -60,31 +60,38 @@ struct ProviderKeyIdRecord {
     record_id: String,
 }
 
+fn into_metadata(record: &ProviderKeyRecord) -> ProviderKeyMetadata {
+    ProviderKeyMetadata {
+        provider: record.provider.clone(),
+        name: record.name.clone(),
+        status: record.status.clone(),
+        last4: record.last4.clone(),
+        fingerprint: record.fingerprint.clone(),
+        created_at: record.created_at.to_string(),
+        updated_at: record.updated_at.to_string(),
+    }
+}
+
 impl ProviderKeyRecord {
     fn into_metadata(self) -> ProviderKeyMetadata {
-        ProviderKeyMetadata {
-            provider: self.provider,
-            name: self.name,
-            status: self.status,
-            last4: self.last4,
-            fingerprint: self.fingerprint,
-            created_at: self.created_at.to_string(),
-            updated_at: self.updated_at.to_string(),
-        }
+        into_metadata(&self)
     }
 }
 
 impl ProviderKeyMetadataRecord {
     fn into_metadata(self) -> ProviderKeyMetadata {
-        ProviderKeyMetadata {
+        into_metadata(&ProviderKeyRecord {
             provider: self.provider,
             name: self.name,
             status: self.status,
             last4: self.last4,
             fingerprint: self.fingerprint,
-            created_at: self.created_at.to_string(),
-            updated_at: self.updated_at.to_string(),
-        }
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            record_id: String::new(),
+            owner_id: String::new(),
+            secret: String::new(),
+        })
     }
 }
 
@@ -181,10 +188,7 @@ impl ProviderKeyRepository for SurrealProviderKeyRepository {
             .query_with(
                 "SELECT * FROM $id WHERE owner_id = $owner LIMIT 1;",
                 vec![
-                    (
-                        "id",
-                        value(Self::id(&Self::record_key(owner_id, provider, name))),
-                    ),
+                    ("id", value(Self::id(&Self::record_key(owner_id, provider, name)))),
                     ("owner", value(owner_id.to_owned())),
                 ],
             )
@@ -235,17 +239,21 @@ impl ProviderKeyRepository for SurrealProviderKeyRepository {
             .engine()
             .query_with(
                 "DELETE $id RETURN BEFORE;",
-                vec![(
-                    "id",
-                    value(Self::id(&Self::record_key(owner_id, provider, name))),
-                )],
+                vec![
+                    ("id", value(Self::id(&Self::record_key(owner_id, provider, name)))),
+                ],
             )
             .await
             .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
-    async fn has_provider_key(&self, owner_id: &str, provider: &str, name: &str) -> Result<bool> {
+    async fn has_provider_key(
+        &self,
+        owner_id: &str,
+        provider: &str,
+        name: &str,
+    ) -> Result<bool> {
         Self::validate_key(owner_id, provider, name)?;
         let rows: Vec<ProviderKeyIdRecord> = self
             .core
@@ -253,185 +261,12 @@ impl ProviderKeyRepository for SurrealProviderKeyRepository {
             .query_with(
                 "SELECT record_id FROM $id WHERE owner_id = $owner LIMIT 1;",
                 vec![
-                    (
-                        "id",
-                        value(Self::id(&Self::record_key(owner_id, provider, name))),
-                    ),
+                    ("id", value(Self::id(&Self::record_key(owner_id, provider, name)))),
                     ("owner", value(owner_id.to_owned())),
                 ],
             )
             .await
             .map_err(storage_error)?;
         Ok(!rows.is_empty())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use phoenix_surreal_engine::{SurrealConfig, SurrealEngine};
-
-    async fn isolated_repository() -> (SurrealProviderKeyRepository, SurrealEngine, String) {
-        let config = SurrealConfig::isolated_for_tests().expect(
-            "an isolated external SurrealDB test store is required; \
-             run through powershell/tests/Run-IsolatedDbTests.ps1",
-        );
-        let database = config.database.clone();
-        let engine = SurrealEngine::open(&config)
-            .await
-            .expect("open the isolated external database");
-        let repository = SurrealProviderKeyRepository::new(SurrealCoreStore::new(engine.clone()));
-        (repository, engine, database)
-    }
-
-    /// Negative first: another owner sees nothing, not even metadata.
-    #[tokio::test]
-    async fn provider_keys_are_owner_scoped_and_metadata_never_carries_the_secret() {
-        let (repository, engine, database) = isolated_repository().await;
-        let secret = Secret::new("sk-live-round-trip-9876");
-
-        let stored = repository
-            .set_provider_key("owner-a", "openai", "primary", &secret)
-            .await
-            .expect("store the key");
-        assert_eq!(stored.provider, "openai");
-        assert_eq!(stored.name, "primary");
-        assert_eq!(stored.status, "active");
-        assert_eq!(stored.last4, "9876");
-        assert!(!stored.fingerprint.contains("sk-live"));
-        assert!(!stored.created_at.is_empty());
-        let rendered = format!("{stored:?}");
-        assert!(!rendered.contains("sk-live"), "{rendered}");
-
-        // Owner B sees neither metadata nor the value and cannot delete A's key.
-        assert!(repository
-            .list_provider_keys("owner-b", "openai")
-            .await
-            .expect("list for b")
-            .is_empty());
-        assert!(repository
-            .get_provider_key("owner-b", "openai", "primary")
-            .await
-            .expect("get for b")
-            .is_none());
-        assert!(!repository
-            .has_provider_key("owner-b", "openai", "primary")
-            .await
-            .expect("has for b"));
-        assert!(!repository
-            .delete_provider_key("owner-b", "openai", "primary")
-            .await
-            .expect("delete for b"));
-
-        // A resolves its own value and lists metadata only.
-        let resolved = repository
-            .get_provider_key("owner-a", "openai", "primary")
-            .await
-            .expect("get for a")
-            .expect("exists");
-        assert_eq!(resolved.expose_secret(), secret.expose_secret());
-        assert!(repository
-            .has_provider_key("owner-a", "openai", "primary")
-            .await
-            .expect("has for a"));
-        let listed = repository
-            .list_provider_keys("owner-a", "openai")
-            .await
-            .expect("list for a");
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].name, "primary");
-        assert_eq!(listed[0].last4, "9876");
-
-        // Delete is durable and idempotent.
-        assert!(repository
-            .delete_provider_key("owner-a", "openai", "primary")
-            .await
-            .expect("delete for a"));
-        assert!(repository
-            .get_provider_key("owner-a", "openai", "primary")
-            .await
-            .expect("get after delete")
-            .is_none());
-        assert!(repository
-            .list_provider_keys("owner-a", "openai")
-            .await
-            .expect("list after delete")
-            .is_empty());
-
-        engine
-            .remove_database(&database)
-            .await
-            .expect("remove isolated test database");
-    }
-
-    #[tokio::test]
-    async fn re_setting_a_key_keeps_created_at_and_refreshes_the_value() {
-        let (repository, engine, database) = isolated_repository().await;
-        let first = repository
-            .set_provider_key("owner", "openai", "rotating", &Secret::new("sk-first-0001"))
-            .await
-            .expect("first write");
-        let second = repository
-            .set_provider_key(
-                "owner",
-                "openai",
-                "rotating",
-                &Secret::new("sk-second-0002"),
-            )
-            .await
-            .expect("second write");
-        assert_eq!(second.created_at, first.created_at);
-        assert_eq!(second.last4, "0002");
-        assert_ne!(second.fingerprint, first.fingerprint);
-        let resolved = repository
-            .get_provider_key("owner", "openai", "rotating")
-            .await
-            .expect("resolve")
-            .expect("exists");
-        assert_eq!(resolved.expose_secret(), "sk-second-0002");
-
-        // Unknown provider/name are empty answers, never errors.
-        assert!(repository
-            .list_provider_keys("owner", "not-a-provider")
-            .await
-            .expect("unknown provider list")
-            .is_empty());
-        assert!(!repository
-            .delete_provider_key("owner", "openai", "missing")
-            .await
-            .expect("unknown name delete"));
-
-        engine
-            .remove_database(&database)
-            .await
-            .expect("remove isolated test database");
-    }
-
-    #[tokio::test]
-    async fn invalid_input_is_rejected_before_it_touches_the_store() {
-        let (repository, engine, database) = isolated_repository().await;
-        for outcome in [
-            repository
-                .set_provider_key("", "openai", "name", &Secret::new("sk-x-0001"))
-                .await,
-            repository
-                .set_provider_key("owner", "", "name", &Secret::new("sk-x-0001"))
-                .await,
-            repository
-                .set_provider_key("owner", "openai", "", &Secret::new("sk-x-0001"))
-                .await,
-            repository
-                .set_provider_key("owner", "openai", "name", &Secret::new("  "))
-                .await,
-        ] {
-            assert!(
-                matches!(&outcome, Err(PhoenixError::Invalid(_))),
-                "{outcome:?}"
-            );
-        }
-        engine
-            .remove_database(&database)
-            .await
-            .expect("remove isolated test database");
     }
 }

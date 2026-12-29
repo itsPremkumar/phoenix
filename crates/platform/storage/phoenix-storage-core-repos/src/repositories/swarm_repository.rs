@@ -1014,19 +1014,22 @@ impl SwarmRepository for SurrealSwarmRepository {
             Box::pin(async move {
                 let mut swarms = transaction.query("SELECT * FROM $swarm WHERE owner_id = $owner AND state IN ['running','paused'] LIMIT 1;")
                     .bind(("swarm", value(swarm.clone()))).bind(("owner", value(owner.clone()))).await
-                    .map_err(|error| SurrealError::Query(error.to_string()))?.check()
+                    .map_err(|error| SurrealError::Query(error.to_string()))?
+                    .check()
                     .map_err(|error| SurrealError::Query(error.to_string()))?;
                 let swarm_rows: Vec<SwarmRecord> = swarms.take(0).map_err(|error| SurrealError::Query(error.to_string()))?;
                 if swarm_rows.is_empty() { return Err(SurrealError::Record("swarm is missing or not running/paused".into())); }
                 let mut memberships = transaction.query("SELECT in.record_id AS swarm_id, out.record_id AS bot_id, role, state, joined_at FROM swarm_member WHERE in = $swarm AND out = $bot AND in.owner_id = $owner LIMIT 1;")
                     .bind(("swarm", value(swarm.clone()))).bind(("bot", value(bot.clone()))).bind(("owner", value(owner.clone()))).await
-                    .map_err(|error| SurrealError::Query(error.to_string()))?.check()
+                    .map_err(|error| SurrealError::Query(error.to_string()))?
+                    .check()
                     .map_err(|error| SurrealError::Query(error.to_string()))?;
                 let members: Vec<MemberRecord> = memberships.take(0).map_err(|error| SurrealError::Query(error.to_string()))?;
                 if members.first().is_none_or(|member| member.state != "active") { return Err(SurrealError::Record("target bot is not an active member of this swarm".into())); }
                 let mut bots = transaction.query("SELECT state, paused_at FROM bot WHERE id = $bot AND owner_id = $owner LIMIT 1;")
                     .bind(("bot", value(bot.clone()))).bind(("owner", value(owner.clone()))).await
-                    .map_err(|error| SurrealError::Query(error.to_string()))?.check()
+                    .map_err(|error| SurrealError::Query(error.to_string()))?
+                    .check()
                     .map_err(|error| SurrealError::Query(error.to_string()))?;
                 let available: Vec<HandoffBotRecord> = bots.take(0).map_err(|error| SurrealError::Query(error.to_string()))?;
                 if available.first().is_none_or(|row| !matches!(row.state.as_str(), "active" | "sleeping") || row.paused_at.is_some()) {
