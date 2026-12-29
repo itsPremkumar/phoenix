@@ -381,6 +381,18 @@ function TranscriptBlock(props: { entries: Transcript["entries"]; empty: string 
   );
 }
 
+function transcriptReadState(transcript: Transcript | null, error: string | null): React.ReactNode {
+  if (error) {
+    return (
+      <p className="text-[11px] text-destructive">The run's messages could not be read: {error}</p>
+    );
+  }
+  if (transcript === null) {
+    return <p className="text-[11px] text-muted-foreground">Reading the run&rsquo;s messages…</p>;
+  }
+  return null;
+}
+
 /** The submitted prompt(s) and the final answer, in the order they happened. */
 function ConversationPanel(props: { record: RunRecord; transcript: Transcript | null; error: string | null }) {
   const prompts = props.transcript ? transcriptPrompts(props.transcript) : [];
@@ -421,10 +433,8 @@ function ConversationPanel(props: { record: RunRecord; transcript: Transcript | 
           <p className="text-[11px] font-semibold">
             The user&rsquo;s {prompts.length === 1 ? "prompt" : `prompts (${prompts.length})`} as the run recorded them
           </p>
-          {props.error ? (
-            <p className="text-[11px] text-destructive">The run's messages could not be read: {props.error}</p>
-          ) : props.transcript === null ? (
-            <p className="text-[11px] text-muted-foreground">Reading the run&rsquo;s messages…</p>
+          {props.error || props.transcript === null ? (
+            transcriptReadState(props.transcript, props.error)
           ) : (
             <TranscriptBlock entries={prompts} empty="The Gateway recorded no human input event for this run." />
           )}
@@ -432,10 +442,8 @@ function ConversationPanel(props: { record: RunRecord; transcript: Transcript | 
 
         <div className="space-y-1.5">
           <p className="text-[11px] font-semibold">The final answer</p>
-          {props.error ? (
-            <p className="text-[11px] text-destructive">The run's messages could not be read: {props.error}</p>
-          ) : props.transcript === null ? (
-            <p className="text-[11px] text-muted-foreground">Reading the run&rsquo;s messages…</p>
+          {props.error || props.transcript === null ? (
+            transcriptReadState(props.transcript, props.error)
           ) : answer === null ? (
             <p className="text-[11px] text-muted-foreground">
               {props.transcript.entries.length === 0

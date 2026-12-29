@@ -91,6 +91,28 @@ export function InboxPanel(props: { threadId: string | null; onError: (m: string
     return () => { live = false; };
   }, [who, threadId, onError]);
 
+  const registerAgent = () => {
+    const name = regName.trim();
+    if (!name || !threadId) return;
+    void registerRosterAgent(threadId, name)
+      .then(() => {
+        setRegName("");
+        setShowRegister(false);
+        void loadRoster();
+      })
+      .catch((error) => onError(errMsg(error)));
+  };
+  const sendMessage = () => {
+    const content = sendText.trim();
+    if (!content || !threadId) return;
+    void sendAgentMessage(threadId, who, sendTo || "all", content)
+      .then(() => {
+        setSendText("");
+        void loadInbox(who);
+      })
+      .catch((error) => onError(errMsg(error)));
+  };
+
   if (!props.threadId) {
     return <EmptyState title="Pick a chat first" hint="The agent inbox lives inside a conversation." />;
   }
@@ -112,8 +134,17 @@ export function InboxPanel(props: { threadId: string | null; onError: (m: string
         </div>
         {showRegister && (
           <div className="flex gap-2 mb-2">
-            <input value={regName} onChange={(e) => setRegName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && regName.trim() && props.threadId) void registerRosterAgent(props.threadId, regName.trim()).then(() => { setRegName(""); setShowRegister(false); void loadRoster(); }).catch((e) => props.onError(errMsg(e))); }} placeholder="Agent name, e.g. researcher…" className={inputCls} aria-label="Agent name" />
-            <Btn onClick={() => { if (regName.trim() && props.threadId) void registerRosterAgent(props.threadId, regName.trim()).then(() => { setRegName(""); setShowRegister(false); void loadRoster(); }).catch((e) => props.onError(errMsg(e))); }}>Add</Btn>
+            <input
+              value={regName}
+              onChange={(e) => setRegName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") registerAgent();
+              }}
+              placeholder="Agent name, e.g. researcher…"
+              className={inputCls}
+              aria-label="Agent name"
+            />
+            <Btn onClick={registerAgent}>Add</Btn>
           </div>
         )}
         <StateBoundary
@@ -160,8 +191,17 @@ export function InboxPanel(props: { threadId: string | null; onError: (m: string
                 <option key={a.name} value={a.name}>{a.name}</option>
               ))}
             </select>
-            <input value={sendText} onChange={(e) => setSendText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && sendText.trim() && props.threadId) void sendAgentMessage(props.threadId, who, sendTo || "all", sendText.trim()).then(() => { setSendText(""); void loadInbox(who); }).catch((er) => props.onError(errMsg(er))); }} placeholder={`Message as ${who}…`} className={inputCls} aria-label="Agent message" />
-            <Btn onClick={() => { if (sendText.trim() && props.threadId) void sendAgentMessage(props.threadId, who, sendTo || "all", sendText.trim()).then(() => { setSendText(""); void loadInbox(who); }).catch((er) => props.onError(errMsg(er))); }}>
+            <input
+              value={sendText}
+              onChange={(e) => setSendText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") sendMessage();
+              }}
+              placeholder={`Message as ${who}…`}
+              className={inputCls}
+              aria-label="Agent message"
+            />
+            <Btn onClick={sendMessage}>
               <Send className="size-3.5" /> Send
             </Btn>
           </div>

@@ -1,45 +1,13 @@
 // Actual file-operation cards and their transcript/workspace projections.
 // No UI stubs: transpile the local module graph and render the real components.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { lucideReactUrl } from "../support/lucide-entry.mjs";
-import { existsSync, readFileSync } from "node:fs";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { lucideReactUrl } from "../support/lucide-entry.mjs";
+import { createTsxModuleLoader } from "./chat-test-helpers.mjs";
 
-const require = createRequire(import.meta.url);
-const packageUrl = (name) => name === "lucide-react"
-  ? lucideReactUrl
-  : pathToFileURL(require.resolve(name)).href;
-const root = new URL("../../src/", import.meta.url);
-const modules = new Map();
-function moduleUrl(file) {
-  if (!/\.(ts|tsx)$/.test(file.pathname)) {
-    file = [".ts", ".tsx"].map((extension) => new URL(`${file.href}${extension}`))
-      .find((candidate) => existsSync(fileURLToPath(candidate)));
-    assert.ok(file, "Every local value import must resolve to real source");
-  }
-  if (modules.has(file.href)) return modules.get(file.href);
-  let code = ts.transpileModule(readFileSync(file, "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX },
-  }).outputText;
-  const compiled = ts.createSourceFile("test-module.js", code, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
-  const imports = compiled.statements.filter((statement) => ts.isImportDeclaration(statement)
-    || ts.isExportDeclaration(statement) && statement.moduleSpecifier);
-  const rewrites = imports.map((statement) => {
-    const name = statement.moduleSpecifier.text;
-    const target = name.startsWith("@/") ? moduleUrl(new URL(name.slice(2), root))
-      : name.startsWith(".") ? moduleUrl(new URL(name, file)) : packageUrl(name);
-    return { start: statement.moduleSpecifier.getStart(compiled), end: statement.moduleSpecifier.getEnd(), target };
-  });
-  for (const { start, end, target } of rewrites.reverse()) {
-    code = `${code.slice(0, start)}${JSON.stringify(target)}${code.slice(end)}`;
-  }
-  const url = `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
-  modules.set(file.href, url);
-  return url;
-}
+const { moduleUrl, packageUrl } = createTsxModuleLoader({
+  packageUrls: { "lucide-react": lucideReactUrl },
+});
 
 const { createElement } = await import(packageUrl("react"));
 const { renderToStaticMarkup } = await import(packageUrl("react-dom/server"));

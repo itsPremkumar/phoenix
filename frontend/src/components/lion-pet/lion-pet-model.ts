@@ -152,6 +152,13 @@ export function lionPetOverlaps(a: LionPetRect, b: LionPetRect, gap = LION_PET_K
  * requested offset is returned unchanged: this narrows where the pet may roam, it
  * never hides it, and never invents a position the caller did not ask for.
  */
+function normalizeKeepOutRects(
+  keepOut: LionPetRect | readonly LionPetRect[] | null,
+): readonly LionPetRect[] {
+  if (keepOut == null) return [];
+  return Array.isArray(keepOut) ? (keepOut as readonly LionPetRect[]) : [keepOut as LionPetRect];
+}
+
 /**
  * The placement that keeps the companion clear of every keep-out region.
  *
@@ -182,8 +189,7 @@ export function resolveLionPetPlacement(args: {
   gap?: number;
 }): { right: number; bottom: number } | null {
   const { desiredRight, desiredBottom, petWidth, petHeight, viewportWidth, viewportHeight, keepOut, gap } = args;
-  const keepOuts =
-    keepOut == null ? [] : Array.isArray(keepOut) ? (keepOut as readonly LionPetRect[]) : [keepOut as LionPetRect];
+  const keepOuts = normalizeKeepOutRects(keepOut);
   if (keepOuts.length === 0 || viewportWidth <= 0 || viewportHeight <= 0) {
     return { right: Math.max(0, desiredRight), bottom: Math.max(0, desiredBottom) };
   }
@@ -274,7 +280,7 @@ export function resolveLionPetSafeRight(args: {
   gap?: number;
 }): number {
   const { desiredRight, petWidth, petHeight, viewportWidth, viewportHeight, petBottom, keepOut, gap } = args;
-  const keepOuts = keepOut == null ? [] : Array.isArray(keepOut) ? (keepOut as readonly LionPetRect[]) : [keepOut as LionPetRect];
+  const keepOuts = normalizeKeepOutRects(keepOut);
   if (keepOuts.length === 0 || viewportWidth <= 0) return desiredRight;
 
   const maxRight = Math.max(0, viewportWidth - petWidth);

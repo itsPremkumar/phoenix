@@ -23,14 +23,11 @@ export function chatInspectorBlock(chat) {
 
 /**
  * Transpile a TSX module graph to data: URLs so tests can render real components
- * without a bundler. Lucide icons resolve to a null stub (decorative only).
+ * without a bundler. Package URLs can be overridden for focused test fixtures.
  */
-export function createChatTsxLoader({ lucideNames }) {
+export function createTsxModuleLoader({ packageUrls = {} } = {}) {
   const require = createRequire(import.meta.url);
-  const source = `const Icon = () => null;\n${lucideNames.map((name) => `export const ${name} = Icon;`).join("\n")}\n`;
-  const lucideStub = `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
-  const packageUrl = (name) =>
-    name === "lucide-react" ? lucideStub : pathToFileURL(require.resolve(name)).href;
+  const packageUrl = (name) => packageUrls[name] ?? pathToFileURL(require.resolve(name)).href;
   const srcRoot = new URL("../../src/", import.meta.url);
   const moduleUrls = new Map();
 
@@ -84,4 +81,13 @@ export function createChatTsxLoader({ lucideNames }) {
   }
 
   return { moduleUrl, packageUrl };
+}
+
+/**
+ * Transpile a TSX module graph to data: URLs with decorative Lucide icons stubbed.
+ */
+export function createChatTsxLoader({ lucideNames }) {
+  const source = `const Icon = () => null;\n${lucideNames.map((name) => `export const ${name} = Icon;`).join("\n")}\n`;
+  const lucideStub = `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
+  return createTsxModuleLoader({ packageUrls: { "lucide-react": lucideStub } });
 }

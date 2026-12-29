@@ -110,6 +110,16 @@ function scalarText(value: unknown): string {
   return scalarValueText(value) ?? JSON.stringify(value) ?? "not reported";
 }
 
+function ScalarDetailRows(props: { values: Record<string, unknown> }) {
+  return Object.entries(props.values).map(([key, value]) => (
+    <DetailRow
+      key={key}
+      label={key}
+      value={<span className="font-mono">{scalarText(value)}</span>}
+    />
+  ));
+}
+
 /** A byte size, with its absence named. */
 function sizeText(size: number | null): string {
   return size === null ? "size not reported" : `${size} B`;
@@ -1134,9 +1144,7 @@ export function HarnessLabSection() {
                       <details>
                         <summary className="cursor-pointer text-xs font-medium">Promotion policy</summary>
                         <div className="mt-1">
-                          {Object.entries(status.promotion_policy).map(([key, value]) => (
-                            <DetailRow key={key} label={key} value={<span className="font-mono">{scalarText(value)}</span>} />
-                          ))}
+                          <ScalarDetailRows values={status.promotion_policy} />
                         </div>
                       </details>
                     )}

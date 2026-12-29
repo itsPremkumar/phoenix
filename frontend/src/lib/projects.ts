@@ -282,6 +282,31 @@ export function conversationMessageCountLabel(
   return `${count} message${count === 1 ? "" : "s"}`;
 }
 
+type ProjectMemberActivity = Pick<
+  ProjectMember,
+  "role_in_project" | "status" | "current_task_id" | "blocked_reason" | "last_activity"
+>;
+
+function projectMemberActivity(
+  record: Record<string, unknown>,
+  statusKeys: string[],
+  activityKeys: string[],
+): ProjectMemberActivity {
+  return {
+    role_in_project: String(pick(record, ["role_in_project", "role"], "worker")),
+    status: String(pick(record, statusKeys, "unknown")),
+    current_task_id:
+      typeof record["current_task_id"] === "string" && record["current_task_id"]
+        ? record["current_task_id"]
+        : null,
+    blocked_reason:
+      typeof record["blocked_reason"] === "string" && record["blocked_reason"]
+        ? record["blocked_reason"]
+        : null,
+    last_activity: String(pick(record, activityKeys, "")),
+  };
+}
+
 /**
  * Validate one presence row. A row without a bot name is unusable for
  * membership management, so it is rejected instead of rendered as an
@@ -296,16 +321,14 @@ function toProjectMember(row: unknown, projectId: string): ProjectMember {
   if (typeof botName !== "string" || !botName.trim()) {
     throw new Error("The server returned a project team row without a bot name.");
   }
+  const activity = projectMemberActivity(record, ["status"], ["last_activity"]);
+  const { last_activity, ...memberDetails } = activity;
   return {
     project_id: typeof record["project_id"] === "string" && record["project_id"] ? record["project_id"] : projectId,
     bot_name: botName,
-    role_in_project: String(pick(record, ["role_in_project", "role"], "worker")),
-    // Render the server's own enum string; an unknown status stays unknown.
-    status: String(pick(record, ["status"], "unknown")),
-    current_task_id: typeof record["current_task_id"] === "string" && record["current_task_id"] ? record["current_task_id"] : null,
-    blocked_reason: typeof record["blocked_reason"] === "string" && record["blocked_reason"] ? record["blocked_reason"] : null,
+    ...memberDetails,
     joined_at: String(pick(record, ["joined_at"], "")),
-    last_activity: String(pick(record, ["last_activity"], "")),
+    last_activity,
   };
 }
 
@@ -579,11 +602,11 @@ function toCrewMember(row: unknown): CrewMember {
   }
   return {
     bot_name: botName,
-    role_in_project: String(pick(record, ["role_in_project", "role"], "worker")),
-    status: String(pick(record, ["status", "presence", "state"], "unknown")),
-    current_task_id: typeof record["current_task_id"] === "string" && record["current_task_id"] ? record["current_task_id"] : null,
-    blocked_reason: typeof record["blocked_reason"] === "string" && record["blocked_reason"] ? record["blocked_reason"] : null,
-    last_activity: String(pick(record, ["last_activity", "joined_at"], "")),
+    ...projectMemberActivity(
+      record,
+      ["status", "presence", "state"],
+      ["last_activity", "joined_at"],
+    ),
   };
 }
 
