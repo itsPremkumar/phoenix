@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActivityStatus } from "@/components/ActivityStatus";
 import { NetworkWaitBubbles } from "@/components/NetworkWaitBubbles";
 import { subscribeRoomEvents } from "@/lib/comm";
+import { createFakeEventSource } from "./fake-event-source";
 
 const THREAD_ID = "strict-mode-thread";
 const WAITS_PATH = `/threads/${THREAD_ID}/network-waits`;
@@ -50,9 +51,7 @@ interface FetchHookHost {
  * This is the same seam `main.tsx` uses for the real relay, so the component,
  * `http.ts` and the payload mapper all stay real; only the socket is replaced.
  */
-function installFetchHook(
-  hook: (path: string, init?: RequestInit) => Promise<Response>,
-): void {
+function installFetchHook(hook: (path: string, init?: RequestInit) => Promise<Response>): void {
   const host = globalThis as FetchHookHost;
   host.__phoenixFetch__ = hook;
 }
@@ -67,59 +66,9 @@ interface ListenerCall {
   handler: EventListenerOrEventListenerObject | null;
 }
 
-/**
- * A room stream whose constructor, listener registry and close() all enforce
- * the lifecycle contract. `live` is the resource count the test asserts on.
- */
-class FakeEventSource {
-  static created: FakeEventSource[] = [];
-  static live: FakeEventSource[] = [];
-
-  readonly url: string;
-  readonly listeners = new Map<string, Set<EventListener>>();
-  closed = false;
-  onopen: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-
-  constructor(url: string) {
-    if (url !== ROOM_STREAM_URL) {
-      throw new Error(`unexpected SSE url: ${url}`);
-    }
-    this.url = url;
-    FakeEventSource.created.push(this);
-    FakeEventSource.live.push(this);
-  }
-
-  addEventListener(type: string, listener: EventListener): void {
-    if (this.closed) {
-      throw new Error(`listener for "${type}" added to a closed SSE stream`);
-    }
-    const listeners = this.listeners.get(type) ?? new Set<EventListener>();
-    if (listeners.has(listener)) {
-      throw new Error(`duplicate "${type}" listener on one SSE stream`);
-    }
-    listeners.add(listener);
-    this.listeners.set(type, listeners);
-  }
-
-  removeEventListener(type: string, listener: EventListener): void {
-    this.listeners.get(type)?.delete(listener);
-  }
-
-  emit(type: string, data: unknown): void {
-    const event = new MessageEvent(type, { data: JSON.stringify(data) });
-    for (const listener of this.listeners.get(type) ?? []) listener(event);
-  }
-
-  close(): void {
-    if (this.closed) throw new Error("SSE stream closed twice");
-    const index = FakeEventSource.live.indexOf(this);
-    if (index === -1) throw new Error("closing an SSE stream that was not live");
-    this.closed = true;
-    this.listeners.clear();
-    FakeEventSource.live.splice(index, 1);
-  }
-}
+const FakeEventSource = createFakeEventSource(ROOM_STREAM_URL, {
+  rejectDuplicateListeners: true,
+});
 
 /** The smallest real owner of the room stream: one effect, one subscription. */
 function RoomStreamHarness({
@@ -161,22 +110,16 @@ describe("StrictMode subscription lifecycle", () => {
 
     const intervals = new Map<number, IntervalRecord>();
     let nextIntervalId = 1;
-    const setIntervalSpy = vi
-      .spyOn(window, "setInterval")
-      .mockImplementation((handler, delay) => {
-        const id = nextIntervalId++;
-        intervals.set(id, { handler, delay });
-        return id;
-      });
-    const clearIntervalSpy = vi
-      .spyOn(window, "clearInterval")
-      .mockImplementation((id) => {
-        if (id === undefined || !intervals.delete(id)) {
-          throw new Error(
-            `clearInterval(${String(id)}) does not match a live interval`,
-          );
-        }
-      });
+    const setIntervalSpy = vi.spyOn(window, "setInterval").mockImplementation((handler, delay) => {
+      const id = nextIntervalId++;
+      intervals.set(id, { handler, delay });
+      return id;
+    });
+    const clearIntervalSpy = vi.spyOn(window, "clearInterval").mockImplementation((id) => {
+      if (id === undefined || !intervals.delete(id)) {
+        throw new Error(`clearInterval(${String(id)}) does not match a live interval`);
+      }
+    });
 
     const view = render(
       <StrictMode>
@@ -224,10 +167,7 @@ describe("StrictMode subscription lifecycle", () => {
       </StrictMode>,
     );
 
-    const callsFor = (
-      spy: typeof add,
-      type: "online" | "offline",
-    ): ListenerCall[] =>
+    const callsFor = (spy: typeof add, type: "online" | "offline"): ListenerCall[] =>
       spy.mock.calls.flatMap(([event, handler]) =>
         event === type ? [{ type: event, handler }] : [],
       );
@@ -240,9 +180,7 @@ describe("StrictMode subscription lifecycle", () => {
       const removed = callsFor(remove, type).map((call) => call.handler);
       for (const handler of removed) {
         if (!added.includes(handler)) {
-          throw new Error(
-            `removeEventListener("${type}") released a handler that was never added`,
-          );
+          throw new Error(`removeEventListener("${type}") released a handler that was never added`);
         }
       }
       return added.filter((handler) => !removed.includes(handler));

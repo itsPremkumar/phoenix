@@ -19,61 +19,12 @@
 import { act, render, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useMessagesWorkspace } from "@/components/messages/useMessagesWorkspace";
+import { createFakeEventSource } from "./fake-event-source";
 
 const ROOM = "ops";
 const ROOM_STREAM_URL = `/api/groups/${ROOM}/stream`;
 
-/**
- * The room stream, enforcing its lifecycle: the one expected URL, no listener
- * on a closed stream, and no double close. `live` is the resource the test
- * asserts on.
- */
-class FakeEventSource {
-  static created: FakeEventSource[] = [];
-  static live: FakeEventSource[] = [];
-
-  readonly url: string;
-  readonly listeners = new Map<string, Set<EventListener>>();
-  closed = false;
-  onopen: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-
-  constructor(url: string) {
-    if (url !== ROOM_STREAM_URL) throw new Error(`unexpected SSE url: ${url}`);
-    this.url = url;
-    FakeEventSource.created.push(this);
-    FakeEventSource.live.push(this);
-  }
-
-  addEventListener(type: string, listener: EventListener): void {
-    if (this.closed) throw new Error(`listener for "${type}" added to a closed SSE stream`);
-    const listeners = this.listeners.get(type) ?? new Set<EventListener>();
-    listeners.add(listener);
-    this.listeners.set(type, listeners);
-  }
-
-  removeEventListener(type: string, listener: EventListener): void {
-    this.listeners.get(type)?.delete(listener);
-  }
-
-  emit(type: string, data: unknown): void {
-    const event = new MessageEvent(type, { data: JSON.stringify(data) });
-    for (const listener of this.listeners.get(type) ?? []) listener(event);
-  }
-
-  open(): void {
-    this.onopen?.();
-  }
-
-  close(): void {
-    if (this.closed) throw new Error("SSE stream closed twice");
-    const index = FakeEventSource.live.indexOf(this);
-    if (index === -1) throw new Error("closing an SSE stream that was not live");
-    this.closed = true;
-    this.listeners.clear();
-    FakeEventSource.live.splice(index, 1);
-  }
-}
+const FakeEventSource = createFakeEventSource(ROOM_STREAM_URL);
 
 /** Every read the workspace issued, in order, through the app's fetch seam. */
 const READS: string[] = [];
@@ -132,8 +83,7 @@ const roomReads = (): number => READS.filter((read) => read === `GET /groups/${R
 describe("the open room's SSE subscription", () => {
   it("room_sse_does_not_resubscribe_after_a_message", async () => {
     vi.stubGlobal("EventSource", FakeEventSource);
-    FakeEventSource.created = [];
-    FakeEventSource.live = [];
+    FakeEventSource.reset();
     READS.length = 0;
     installFetchHook();
 
