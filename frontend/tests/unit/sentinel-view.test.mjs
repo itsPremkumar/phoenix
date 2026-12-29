@@ -17,17 +17,15 @@
 //
 // Pure Node test (node --test): no server, no browser, no DOM shim.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
-import { parseWorkspaceViewRegistry } from "../support/workspace-view-test-support.mjs";
+import {
+  loadWorkspaceViewTestSources,
+  parseWorkspaceViewRegistry,
+} from "../support/workspace-view-test-support.mjs";
 import { createHttpHandlerHarness } from "../support/http-answer-harness.mjs";
 
-const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
-
-const viewIds = read("../../src/lib/workspace-view.ts");
-const sectionLoaders = read("../../src/lib/workspace-registry.ts");
-const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
+const { chatView, read, sectionLoaders, viewIds } = loadWorkspaceViewTestSources(import.meta.url);
 const section = read("../../src/components/sections/SentinelSection.tsx");
 const sectionShell = read("../../src/components/sections/sentinelFormat.tsx");
 const sectionTabs = read("../../src/components/sections/section-tabs.tsx");

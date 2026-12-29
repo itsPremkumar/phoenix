@@ -15,25 +15,20 @@
 // menu rendering code, which is enough because the dropdown's membership
 // is a pure function of them.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
+import { loadWorkspaceViewTestSources } from "../support/workspace-view-test-support.mjs";
 
-const SRC = readFileSync(new URL("../../src/components/NavTabs.tsx", import.meta.url), "utf8");
-const VIEW_SRC = readFileSync(new URL("../../src/lib/workspace-view.ts", import.meta.url), "utf8");
-const LOADERS_SRC = readFileSync(new URL("../../src/lib/workspace-registry.ts", import.meta.url), "utf8");
-const CHAT_SRC = readFileSync(new URL("../../src/components/chat/WorkspaceSections.tsx", import.meta.url), "utf8");
+const {
+  navTabs: SRC,
+  viewIds: VIEW_SRC,
+  sectionLoaders: LOADERS_SRC,
+  chatView: CHAT_SRC,
+  read,
+} = loadWorkspaceViewTestSources(import.meta.url);
 
 /** Runtime-load lib/workspace-view.ts the way workspace-url.test.mjs does. */
-function loadViewModule() {
-  const source = ts.transpileModule(VIEW_SRC, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-  const exports = {};
-  new Function("exports", "module", "require", source)(exports, { exports }, () => ({}));
-  return exports;
-}
-const viewModule = loadViewModule();
+const viewModule = instantiateCommonJsSource(VIEW_SRC, () => ({}));
 
 /** The slice of source between `start` (inclusive) and `end` (exclusive). */
 function slice(start, end) {
@@ -57,7 +52,9 @@ function registryEntries() {
   const to = VIEW_SRC.indexOf("] as const", from);
   assert.notEqual(to, -1, "expected `] as const` after VIEW_REGISTRY");
   const block = VIEW_SRC.slice(from, to);
-  return [...block.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g)].map((m) => ({
+  return [
+    ...block.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g),
+  ].map((m) => ({
     id: m[1],
     chunk: m[2],
   }));
@@ -126,7 +123,11 @@ test("the routable view list agrees with the WorkspaceView union", () => {
   );
 
   const notRenderable = routable.filter((id) => !union.includes(id));
-  assert.deepEqual(notRenderable, [], "WORKSPACE_VIEW_IDS names views with no WorkspaceView union member");
+  assert.deepEqual(
+    notRenderable,
+    [],
+    "WORKSPACE_VIEW_IDS names views with no WorkspaceView union member",
+  );
 });
 
 test("the routable view list is the same set the tabs declare", () => {
@@ -197,9 +198,21 @@ test("the More Views panel can be filtered by what a view does, not only its nam
   // "what the agent remembers" types `memory`; the label happens to match, but
   // "where do I see what this cost" does not, and that row lives in the Usage
   // blurb. Searching only labels would make that row unfindable by intent.
-  assert.match(SRC, /t\.label\.toLowerCase\(\)\.includes\(needle\)/, "the filter must read the label");
-  assert.match(SRC, /t\.blurb\.toLowerCase\(\)\.includes\(needle\)/, "the filter must read the blurb");
-  assert.match(SRC, /t\.id\.toLowerCase\(\)\.includes\(needle\)/, "the filter must read the view id too");
+  assert.match(
+    SRC,
+    /t\.label\.toLowerCase\(\)\.includes\(needle\)/,
+    "the filter must read the label",
+  );
+  assert.match(
+    SRC,
+    /t\.blurb\.toLowerCase\(\)\.includes\(needle\)/,
+    "the filter must read the blurb",
+  );
+  assert.match(
+    SRC,
+    /t\.id\.toLowerCase\(\)\.includes\(needle\)/,
+    "the filter must read the view id too",
+  );
 });
 
 test("a filtered list says how many of the views matched", () => {
@@ -247,8 +260,12 @@ test("Escape clears the query before it closes the panel", () => {
   // (the stale-closure trap the old inline handler needed `query` in deps
   // for). The panel also re-measures as the query narrows the list.
   assert.match(SRC, /onEscape: \(\) => \{/, "the query-clear is the hook's Escape interceptor");
-  assert.match(SRC, /remeasureDeps: \[query\]/, "the panel re-measures as the filtered list changes height");
-  const hook = readFileSync(new URL("../../src/lib/use-floating-menu.ts", import.meta.url), "utf8");
+  assert.match(
+    SRC,
+    /remeasureDeps: \[query\]/,
+    "the panel re-measures as the filtered list changes height",
+  );
+  const hook = read("../../src/lib/use-floating-menu.ts");
   assert.match(hook, /decideFloatingMenuEscape\(event\.key/, "the hook owns Escape dismissal");
 });
 
@@ -279,12 +296,17 @@ test("closing the panel clears the query", () => {
   // the views, which reads as a navigation that lost views. The panel half
   // of the old `setPanel(null); setQuery("")` pair is the hook's close; the
   // query half is still this menu's own, run right after it.
-  assert.match(SRC, /closeFloatingPanel\(\);\s*setQuery\(""\)/, "close resets both the panel and the query");
-  const hook = readFileSync(new URL("../../src/lib/use-floating-menu.ts", import.meta.url), "utf8");
+  assert.match(
+    SRC,
+    /closeFloatingPanel\(\);\s*setQuery\(""\)/,
+    "close resets both the panel and the query",
+  );
+  const hook = read("../../src/lib/use-floating-menu.ts");
   assert.match(hook, /setPanel\(null\)/, "the hook's close clears the placed panel");
 });
 
-test("the finder's derivation runs after the list it reads", () => {  // THE REGRESSION THIS PINS. The match block was written above
+test("the finder's derivation runs after the list it reads", () => {
+  // THE REGRESSION THIS PINS. The match block was written above
   // `const secondaryTabs = ...`, and `matchedGroups` reads it. `const` is not
   // hoisted, so every server render threw
   //   ReferenceError: Cannot access 'secondaryTabs' before initialization
@@ -299,7 +321,9 @@ test("the finder's derivation runs after the list it reads", () => {  // THE REG
   // bindings.
   const line = (needle, fromEnd = false) => {
     const text = SRC.split("\n");
-    const index = fromEnd ? text.length - 1 - [...text].reverse().findIndex((t) => t.includes(needle)) : text.findIndex((t) => t.includes(needle));
+    const index = fromEnd
+      ? text.length - 1 - [...text].reverse().findIndex((t) => t.includes(needle))
+      : text.findIndex((t) => t.includes(needle));
     assert.notEqual(index, -1, `expected to find \`${needle}\` in NavTabs.tsx`);
     return index;
   };
@@ -336,16 +360,28 @@ test("the Vitals detail view is wired through the single registry", () => {
   );
   assert.match(SRC, /VIEW_REGISTRY/, "NavTabs must derive its tabs from the registry");
   assert.match(CHAT_SRC, /VIEW_REGISTRY/, "ChatView must build sections from the registry");
-  assert.match(CHAT_SRC, /SECTION_COMPONENTS\[view\]/, "ChatView must render generic views via the map");
-  assert.match(CHAT_SRC, /<RegistrySection id=\{view\} \/>/, "the generic branch must render the mapped section");
+  assert.match(
+    CHAT_SRC,
+    /SECTION_COMPONENTS\[view\]/,
+    "ChatView must render generic views via the map",
+  );
+  assert.match(
+    CHAT_SRC,
+    /<RegistrySection id=\{view\} \/>/,
+    "the generic branch must render the mapped section",
+  );
 });
 
 test("the vitals strip opens the detail page rather than dead-ending", () => {
   // A strip that only summarises is a dead end: the operator's next question
   // is always "show me". The clusters are the target, not a chevron beside
   // them, so there is one obvious thing to click.
-  const vitals = readFileSync(new URL("../../src/components/WorkspaceVitals.tsx", import.meta.url), "utf8");
+  const vitals = read("../../src/components/WorkspaceVitals.tsx");
   assert.match(vitals, /onOpenVitals/, "the strip must accept an open handler");
   assert.match(vitals, /onOpen=\{onOpenVitals\}/, "every cluster must pass it to Cluster");
-  assert.match(vitals, /<button[\s\S]{0,400}onClick=\{onOpen\}/, "Cluster must render a real button that navigates");
+  assert.match(
+    vitals,
+    /<button[\s\S]{0,400}onClick=\{onOpen\}/,
+    "Cluster must render a real button that navigates",
+  );
 });

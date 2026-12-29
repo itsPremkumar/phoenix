@@ -1,28 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import ts from "@typescript/typescript6";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
+import { createRecordingHttpClientStub } from "../support/http-answer-harness.mjs";
+import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
-const read = (path) => readFileSync(new URL(`../../src/${path}`, import.meta.url), "utf8");
-
-const compile = (path) =>
-  ts.transpileModule(read(path), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-
-function instantiate(source, { exports = {}, requireMap = {} } = {}) {
-  new Function("exports", "require", source)(exports, (dependency) => {
-    assert.ok(Object.hasOwn(requireMap, dependency), `Unexpected dependency: ${dependency}`);
-    return requireMap[dependency];
-  });
-  return exports;
-}
-
-const envelope = instantiate(compile("lib/api-envelope.ts"));
+const { read: readSource } = createInlineTestModuleTools(import.meta.url);
+const read = (relative) => readSource(`../../src/${relative}`);
+const envelope = instantiateCommonJsFile("../../src/lib/api-envelope.ts", import.meta.url);
 
 const ROSTER_BODY = {
   agents: [
-    { name: "ada", section_id: "s1", hidden: false, pinned: true, sort_order: 1, is_default: true, unread_count: 3 },
+    {
+      name: "ada",
+      section_id: "s1",
+      hidden: false,
+      pinned: true,
+      sort_order: 1,
+      is_default: true,
+      unread_count: 3,
+    },
     { name: "grey", unread_count: null },
     { name: "quiet", unread_count: 0 },
   ],
@@ -34,26 +30,24 @@ const ROSTER_BODY = {
 function defaultRespond(path) {
   if (path === "/bots/roster") return ROSTER_BODY;
   if (path.startsWith("/bots/")) {
-    return { name: "ada", section_id: null, hidden: true, pinned: false, sort_order: 0, is_default: false };
+    return {
+      name: "ada",
+      section_id: null,
+      hidden: true,
+      pinned: false,
+      sort_order: 0,
+      is_default: false,
+    };
   }
   return { id: "s1", name: "Team", sort_order: 0 };
 }
 
 /** The real client with `./http` replaced by a recording stub. */
 function fixture(respond = defaultRespond) {
-  const calls = [];
-  const http = {
-    get: async (path) => {
-      calls.push({ method: "GET", path });
-      return respond(path);
-    },
-    send: async (path, method, payload) => {
-      calls.push({ method, path, payload });
-      return respond(path, payload);
-    },
-  };
-  const module = instantiate(compile("lib/agent-roster.ts"), {
-    requireMap: { "./http": http, "./api-envelope": envelope },
+  const { calls, http } = createRecordingHttpClientStub(respond);
+  const module = instantiateCommonJsFile("../../src/lib/agent-roster.ts", import.meta.url, {
+    "./http": http,
+    "./api-envelope": envelope,
   });
   return { calls, module };
 }
@@ -129,7 +123,15 @@ test("a readable roster keeps unread counts honest and accepts the data envelope
   const snapshot = module.parseAgentRoster({
     data: {
       agents: [
-        { name: "ada", section_id: "s1", hidden: false, pinned: true, sort_order: 2, is_default: true, unread_count: 3 },
+        {
+          name: "ada",
+          section_id: "s1",
+          hidden: false,
+          pinned: true,
+          sort_order: 2,
+          is_default: true,
+          unread_count: 3,
+        },
         { name: "grey", unread_count: null },
         { name: "quiet", unread_count: 0 },
         { name: "absent" },
@@ -139,7 +141,10 @@ test("a readable roster keeps unread counts honest and accepts the data envelope
       read_at: "2026-12-10T09:00:00Z",
     },
   });
-  assert.deepEqual(snapshot.agents.map((agent) => agent.unreadCount), [3, null, 0, null]);
+  assert.deepEqual(
+    snapshot.agents.map((agent) => agent.unreadCount),
+    [3, null, 0, null],
+  );
   assert.equal(snapshot.agents[0].sectionId, "s1");
   assert.equal(snapshot.agents[1].statusReported, false);
   assert.equal(snapshot.sections[0].sortOrder, 1);

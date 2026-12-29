@@ -14,16 +14,16 @@
 //
 // node --test src/lib/*.test.mjs — no server, no browser, no DOM shim.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { parseWorkspaceViewRegistry } from "../support/workspace-view-test-support.mjs";
+import {
+  assertWorkspaceSectionPagePatterns,
+  loadWorkspaceViewTestSources,
+  parseWorkspaceViewRegistry,
+} from "../support/workspace-view-test-support.mjs";
 
-const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
-
-const navTabs = read("../../src/components/NavTabs.tsx");
-const viewIds = read("../../src/lib/workspace-view.ts");
-const sectionLoaders = read("../../src/lib/workspace-registry.ts");
-const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
+const { chatView, navTabs, read, sectionLoaders, viewIds } = loadWorkspaceViewTestSources(
+  import.meta.url,
+);
 
 const { entryChunk, registryBlock, registryIds } = parseWorkspaceViewRegistry(viewIds);
 const section = read("../../src/components/sections/ReliabilitySection.tsx");
@@ -71,10 +71,7 @@ test("the section is lazy-imported and rendered for its view id", () => {
 test("the page opens with PageHeader and groups its domains in PageTabs", () => {
   // The shared skeleton every migrated page uses: one h1 from PageHeader, the
   // domain strip from PageTabs, and one labelled tabpanel per domain.
-  assert.match(section, /import\s*\{[^}]*PageHeader[^}]*\}\s*from\s*"@\/components\/patterns"/);
-  assert.match(section, /import\s*\{[^}]*PageTabs[^}]*\}\s*from\s*"@\/components\/patterns"/);
-  assert.match(section, /<PageHeader\b[\s\S]*?title="Validation"/);
-  assert.match(section, /<PageTabs\b[\s\S]*?aria-label="Validation domains"/);
+  assertWorkspaceSectionPagePatterns(section, "Validation");
   // PageTabs emits no DOM ids, so a panel is named by the same label source the
   // tab strip reads, and an inactive panel is hidden rather than unmounted.
   assert.match(section, /<SectionTabPanel label="Overview"/);

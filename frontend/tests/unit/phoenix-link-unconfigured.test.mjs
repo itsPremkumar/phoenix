@@ -12,12 +12,11 @@
 //   * concurrent reads of one endpoint share one request, and a later read is
 //     a fresh read (the dedupe is in-flight only, never a stale cache).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
+import { instantiateCommonJsFile, stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+const { read } = createInlineTestModuleTools(import.meta.url);
 
 class ApiError extends Error {
   constructor(status, message) {
@@ -37,9 +36,6 @@ const asList = (body, keys) => {
 /** Load the real client with a stubbed transport; returns the module + GET log. */
 function load(getImpl) {
   const calls = [];
-  const source = ts.transpileModule(read("../../src/lib/phoenix-link.ts"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
   const http = {
     ApiError,
     get: (path) => {
@@ -51,24 +47,16 @@ function load(getImpl) {
     },
     asList,
   };
-  const exports = {};
-  new Function("exports", "module", "require", source)(
-    exports,
-    { exports },
-    (id) => {
-      if (id === "./http") return http;
-      if (id === "./api-client") {
-        return {
-          apiFetch: async () => {
-            throw new Error("apiFetch must not be used by a read");
-          },
-        };
-      }
-      if (id === "./api-envelope") return stubModuleExports("./api-envelope");
-      throw new Error(`unexpected require ${id}`);
+  const mod = instantiateCommonJsFile("../../src/lib/phoenix-link.ts", import.meta.url, {
+    "./http": http,
+    "./api-client": {
+      apiFetch: async () => {
+        throw new Error("apiFetch must not be used by a read");
+      },
     },
-  );
-  return { mod: exports, calls };
+    "./api-envelope": stubModuleExports("./api-envelope"),
+  });
+  return { mod, calls };
 }
 
 const empty503 = () => new ApiError(503, "Request failed (HTTP 503).");
@@ -130,11 +118,13 @@ test("a 500 is never downgraded to the quiet state", async () => {
 
 test("a configured link reads normally and reports its inbox", async () => {
   const { mod, calls } = load(async (path) => {
-    if (path === "/phoenix-link/identity") return { handle: "alice", enabled: true, relays: ["wss://r"] };
+    if (path === "/phoenix-link/identity")
+      return { handle: "alice", enabled: true, relays: ["wss://r"] };
     if (path.startsWith("/phoenix-link/messages")) {
       return { messages: [{ id: "m1", from: "bob", text: "hi", at: 1, read: false }] };
     }
-    if (path.startsWith("/phoenix-link/contacts")) return { contacts: [{ key: "bob", messages: 1 }] };
+    if (path.startsWith("/phoenix-link/contacts"))
+      return { contacts: [{ key: "bob", messages: 1 }] };
     throw new Error(`unexpected GET ${path}`);
   });
   const [identity, contacts, inbox] = await Promise.all([

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
+import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 /**
@@ -11,18 +11,12 @@ import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
  * "No proposals yet" over a read that did not answer.
  */
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+const { read } = createInlineTestModuleTools(import.meta.url);
 
 function instantiate(relative) {
-  const source = ts.transpileModule(read(relative), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-  const exports = {};
-  new Function("exports", "require", source)(exports, (dependency) => {
-    if (dependency === "@/lib/api-envelope") return stubModuleExports("./api-envelope");
-    throw new Error(`Unexpected dependency: ${dependency}`);
+  return instantiateCommonJsFile(relative, import.meta.url, {
+    "@/lib/api-envelope": stubModuleExports("./api-envelope"),
   });
-  return exports;
 }
 
 const { ledgerRead, ledgerRows, ledgerIsEmpty } = instantiate(
@@ -63,7 +57,11 @@ test("the ledger is empty only when both reads answered with nothing", () => {
 test("a failed read is never counted as empty, even beside an empty one", () => {
   const empty = { rows: [], error: null };
   const failed = ledgerRead(rejected(new Error("HTTP 503")));
-  assert.equal(ledgerIsEmpty(failed, empty), false, "the empty sentence would close a question nobody answered");
+  assert.equal(
+    ledgerIsEmpty(failed, empty),
+    false,
+    "the empty sentence would close a question nobody answered",
+  );
   assert.equal(ledgerIsEmpty(empty, failed), false);
   assert.equal(ledgerIsEmpty(failed, failed), false);
 });

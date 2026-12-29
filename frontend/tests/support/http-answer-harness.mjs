@@ -28,3 +28,56 @@ export function createHttpHandlerHarness(setHttpHandler) {
 
   return { calls, respond };
 }
+
+/** Build a direct client HTTP stub that records route, verb, and payload. */
+export function createRecordingHttpClientStub(responder, extraExports = {}) {
+  const calls = [];
+  const http = {
+    get: async (path) => {
+      calls.push({ method: "GET", path });
+      return responder(path);
+    },
+    send: async (path, method, payload) => {
+      calls.push({ method, path, payload });
+      return responder(path, payload);
+    },
+    ...extraExports,
+  };
+
+  return { calls, http };
+}
+
+/** Build the shared get/req/send transport used by frontend client tests. */
+export function createRecordingApiClientStub(overrides = {}) {
+  const calls = [];
+  const http = {
+    async get(path) {
+      calls.push({ path, method: "GET" });
+      if (overrides.get) return overrides.get(path, calls.length);
+      return {};
+    },
+    async req(path, init) {
+      calls.push({ path, method: init?.method ?? "GET", signal: init?.signal });
+      if (overrides.req) return overrides.req(path, init, calls.length);
+      return {};
+    },
+    async send(path, method, payload) {
+      calls.push({ path, method, payload });
+      if (overrides.send) return overrides.send(path, method, payload, calls.length);
+      return {};
+    },
+    asList(body, keys) {
+      if (Array.isArray(body)) return body;
+      for (const key of keys) if (Array.isArray(body?.[key])) return body[key];
+      return [];
+    },
+    pick(body, keys, fallback) {
+      for (const key of keys) {
+        if (body?.[key] !== undefined && body?.[key] !== null) return body[key];
+      }
+      return fallback;
+    },
+  };
+
+  return { calls, http };
+}

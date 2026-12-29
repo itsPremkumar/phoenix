@@ -5,10 +5,7 @@ import ts from "@typescript/typescript6";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 const { ApiError, errMsg } = await import(moduleUrl("http"));
-const source = readFileSync(
-  new URL("../../src/components/ChatView.tsx", import.meta.url),
-  "utf8",
-);
+const source = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
 const panelSource = readFileSync(
   new URL("../../src/components/ConversationGoalPanel.tsx", import.meta.url),
   "utf8",
@@ -31,8 +28,14 @@ function visit(node) {
   ts.forEachChild(node, visit);
 }
 visit(ast);
-assert.ok(handlerSources.has("handleSaveGoal"), "ChatView must define its conversation-goal save handler");
-assert.ok(handlerSources.has("handleClearGoal"), "ChatView must define its conversation-goal clear handler");
+assert.ok(
+  handlerSources.has("handleSaveGoal"),
+  "ChatView must define its conversation-goal save handler",
+);
+assert.ok(
+  handlerSources.has("handleClearGoal"),
+  "ChatView must define its conversation-goal clear handler",
+);
 
 const compile = (text) =>
   ts.transpileModule(text, {
@@ -41,38 +44,54 @@ const compile = (text) =>
       module: ts.ModuleKind.ESNext,
     },
   }).outputText;
-
-test("goal save discloses the Gateway reason when a run is in flight", async () => {
-  const state = { goalText: null, editing: true, saveError: null, messages: [] };
-  const dependencies = {
-    activeThreadId: "thread-1",
-    activeThreadIdRef: { current: "thread-1" },
-    goalDraft: "Finish the verified production-readiness task",
-    setGoal: async (threadId, objective) => {
-      assert.equal(threadId, "thread-1");
-      assert.equal(objective, "Finish the verified production-readiness task");
-      throw new ApiError(
-        409,
-        "Thread has a run in flight. Set the goal after the run finishes.",
-      );
-    },
-    setGoalText: (value) => {
-      state.goalText = value;
-    },
-    setGoalSaveError: (value) => { state.saveError = value; },
-    setGoalEditing: (value) => {
-      state.editing = value;
-    },
-    localThreadMetaRef: { current: {} },
-    persistLocalHistory: async (operation) => operation(),
-    setThreadMeta: () => {},
-    flash: (message) => state.messages.push(message),
-    errMsg,
-  };
-  const handleSaveGoal = new Function(
+const createGoalSaveDependencies = (state, overrides = {}) => ({
+  activeThreadId: "thread-1",
+  activeThreadIdRef: { current: "thread-1" },
+  goalDraft: "Finish the verified production-readiness task",
+  setGoal: async () => {
+    throw new Error("goal-save test must configure setGoal");
+  },
+  setGoalText: (value) => {
+    state.goalText = value;
+  },
+  setGoalDetails: (value) => {
+    state.goalDetails = value;
+  },
+  setGoalReadError: (value) => {
+    state.readError = value;
+  },
+  setGoalSaveError: (value) => {
+    state.saveError = value;
+  },
+  setGoalEditing: (value) => {
+    state.editing = value;
+  },
+  setGoalDetailsOpen: (value) => {
+    state.detailsOpen = value;
+  },
+  localThreadMetaRef: { current: {} },
+  persistLocalHistory: async (operation) => operation(),
+  setThreadMeta: () => {},
+  flash: (message) => state.messages.push(message),
+  errMsg,
+  ...overrides,
+});
+const createGoalSaveHandler = (dependencies) =>
+  new Function(
     ...Object.keys(dependencies),
     `${compile(`const handleSaveGoal = ${handlerSources.get("handleSaveGoal")};`)}; return handleSaveGoal;`,
   )(...Object.values(dependencies));
+
+test("goal save discloses the Gateway reason when a run is in flight", async () => {
+  const state = { goalText: null, editing: true, saveError: null, messages: [] };
+  const dependencies = createGoalSaveDependencies(state, {
+    setGoal: async (threadId, objective) => {
+      assert.equal(threadId, "thread-1");
+      assert.equal(objective, "Finish the verified production-readiness task");
+      throw new ApiError(409, "Thread has a run in flight. Set the goal after the run finishes.");
+    },
+  });
+  const handleSaveGoal = createGoalSaveHandler(dependencies);
 
   await handleSaveGoal();
 
@@ -114,8 +133,12 @@ test("thread goal hydration starts before potentially slow history and archive r
 test("draft-only thread IDs hydrate locally without goal, history, or usage requests", async () => {
   let effect;
   function findEffect(node) {
-    if (ts.isCallExpression(node) && node.expression.getText(ast) === "useEffect"
-        && node.arguments[0]?.getText(ast).includes("async function loadMessages()")) effect = node.arguments[0].getText(ast);
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.getText(ast) === "useEffect" &&
+      node.arguments[0]?.getText(ast).includes("async function loadMessages()")
+    )
+      effect = node.arguments[0].getText(ast);
     ts.forEachChild(node, findEffect);
   }
   findEffect(ast);
@@ -124,16 +147,43 @@ test("draft-only thread IDs hydrate locally without goal, history, or usage requ
     let requests = 0;
     let messages;
     const dependencies = {
-      activeThreadId, isLoading: false, historyLoadGenerationRef: { current: 0 },
-      clearThreadViewState: () => { messages = []; },
-      setMessages: (value) => { messages = value; },
-      setGoalText: () => {}, setGoalDetails: () => {}, setGoalReadError: () => {}, setGoalSaveError: () => {},
-      setGoalLoading: () => {}, setGoalEditing: () => {}, setGoalDetailsOpen: () => {}, setUsage: () => {}, setSuggestions: () => {},
-      loadStore: async () => ({ messages: { [activeThreadId]: [{ role: "user", content: "saved draft" }] } }),
-      fetchGoal: async () => { requests++; }, fetchThreadHistoryResult: async () => { requests++; }, fetchTokenUsage: async () => { requests++; },
-      flash: () => {}, errMsg: String,
+      activeThreadId,
+      isLoading: false,
+      historyLoadGenerationRef: { current: 0 },
+      clearThreadViewState: () => {
+        messages = [];
+      },
+      setMessages: (value) => {
+        messages = value;
+      },
+      setGoalText: () => {},
+      setGoalDetails: () => {},
+      setGoalReadError: () => {},
+      setGoalSaveError: () => {},
+      setGoalLoading: () => {},
+      setGoalEditing: () => {},
+      setGoalDetailsOpen: () => {},
+      setUsage: () => {},
+      setSuggestions: () => {},
+      loadStore: async () => ({
+        messages: { [activeThreadId]: [{ role: "user", content: "saved draft" }] },
+      }),
+      fetchGoal: async () => {
+        requests++;
+      },
+      fetchThreadHistoryResult: async () => {
+        requests++;
+      },
+      fetchTokenUsage: async () => {
+        requests++;
+      },
+      flash: () => {},
+      errMsg: String,
     };
-    const hydrate = new Function(...Object.keys(dependencies), `${compile(`const hydrate = ${effect};`)}; return hydrate;`)(...Object.values(dependencies));
+    const hydrate = new Function(
+      ...Object.keys(dependencies),
+      `${compile(`const hydrate = ${effect};`)}; return hydrate;`,
+    )(...Object.values(dependencies));
     hydrate();
     await Promise.resolve();
     await Promise.resolve();
@@ -161,11 +211,16 @@ test("a thread switch renders a checking strip, never a premature no-goal claim"
 
   // The run-end refresh keeps prior measured data visible and reports through
   // goalReadError; it must not pretend the initial read is in flight again.
-  const runEndEffect = source
-    .split("goalRunWasLoadingRef = useRef(false);")[1]
-    ?.split("// Restore this conversation's specialist bot")[0] ?? "";
+  const runEndEffect =
+    source
+      .split("goalRunWasLoadingRef = useRef(false);")[1]
+      ?.split("// Restore this conversation's specialist bot")[0] ?? "";
   assert.ok(runEndEffect, "the run-end goal refresh effect must be locatable");
-  assert.doesNotMatch(runEndEffect, /setGoalLoading/, "run-end refresh must not flip the panel into Checking…");
+  assert.doesNotMatch(
+    runEndEffect,
+    /setGoalLoading/,
+    "run-end refresh must not flip the panel into Checking…",
+  );
 });
 
 test("budget pairs go through the measured-half projection, never a fabricated pair", () => {
@@ -203,15 +258,15 @@ test("the persistent goal strip opens full details and labels evaluator output h
   assert.match(panelSource, /Goal satisfaction has not been measured/);
   assert.match(panelSource, /last_evaluation\.evaluated_at/);
   assert.match(panelSource, /last_evaluation\.run_id/);
-  assert.match(panelSource, /does not mean Phoenix is continuously working or guaranteed to run for years/);
+  assert.match(
+    panelSource,
+    /does not mean Phoenix is continuously working or guaranteed to run for years/,
+  );
 });
 
 test("goal save does not promote a successful empty Gateway response into an active goal", async () => {
   const state = { goalText: null, goalDetails: null, editing: true, messages: [] };
-  const dependencies = {
-    activeThreadId: "thread-1",
-    activeThreadIdRef: { current: "thread-1" },
-    goalDraft: "Finish the verified production-readiness task",
+  const dependencies = createGoalSaveDependencies(state, {
     setGoal: async () => ({
       goal: null,
       status: null,
@@ -222,22 +277,8 @@ test("goal save does not promote a successful empty Gateway response into an act
       max_no_progress_continuations: null,
       last_evaluation: null,
     }),
-    setGoalText: (value) => { state.goalText = value; },
-    setGoalDetails: (value) => { state.goalDetails = value; },
-    setGoalReadError: () => {},
-    setGoalSaveError: () => {},
-    setGoalEditing: (value) => { state.editing = value; },
-    setGoalDetailsOpen: () => {},
-    localThreadMetaRef: { current: {} },
-    persistLocalHistory: async (operation) => operation(),
-    setThreadMeta: () => {},
-    flash: (message) => state.messages.push(message),
-    errMsg,
-  };
-  const handleSaveGoal = new Function(
-    ...Object.keys(dependencies),
-    `${compile(`const handleSaveGoal = ${handlerSources.get("handleSaveGoal")};`)}; return handleSaveGoal;`,
-  )(...Object.values(dependencies));
+  });
+  const handleSaveGoal = createGoalSaveHandler(dependencies);
 
   await handleSaveGoal();
 
@@ -252,14 +293,15 @@ test("a deferred goal save archives its owner without repainting the newly activ
   let resolveSave;
   const writes = [];
   const visibleUpdates = [];
-  const dependencies = {
-    activeThreadId: "thread-1",
-    activeThreadIdRef: { current: "thread-1" },
+  const state = { messages: [] };
+  const dependencies = createGoalSaveDependencies(state, {
     goalDraft: "Goal for thread one",
     setGoal: (threadId, objective) => {
       assert.equal(threadId, "thread-1");
       assert.equal(objective, "Goal for thread one");
-      return new Promise((resolve) => { resolveSave = resolve; });
+      return new Promise((resolve) => {
+        resolveSave = resolve;
+      });
     },
     setGoalText: (value) => visibleUpdates.push(["text", value]),
     setGoalDetails: (value) => visibleUpdates.push(["details", value]),
@@ -268,15 +310,10 @@ test("a deferred goal save archives its owner without repainting the newly activ
     setGoalEditing: (value) => visibleUpdates.push(["editing", value]),
     setGoalDetailsOpen: (value) => visibleUpdates.push(["detailsOpen", value]),
     localThreadMetaRef: { current: { "thread-1": { botName: null, goal: null } } },
-    persistLocalHistory: async (operation) => operation(),
     setThreadMeta: (threadId, meta) => writes.push([threadId, meta]),
     flash: () => {},
-    errMsg,
-  };
-  const handleSaveGoal = new Function(
-    ...Object.keys(dependencies),
-    `${compile(`const handleSaveGoal = ${handlerSources.get("handleSaveGoal")};`)}; return handleSaveGoal;`,
-  )(...Object.values(dependencies));
+  });
+  const handleSaveGoal = createGoalSaveHandler(dependencies);
 
   const pending = handleSaveGoal();
   dependencies.activeThreadIdRef.current = "thread-2";
@@ -285,7 +322,11 @@ test("a deferred goal save archives its owner without repainting the newly activ
 
   assert.equal(dependencies.localThreadMetaRef.current["thread-1"].goal, "Goal for thread one");
   assert.deepEqual(writes, [["thread-1", { goal: "Goal for thread one" }]]);
-  assert.deepEqual(visibleUpdates, [], "thread one’s late response must not change thread two’s visible controls");
+  assert.deepEqual(
+    visibleUpdates,
+    [],
+    "thread one’s late response must not change thread two’s visible controls",
+  );
 });
 
 test("a deferred goal clear archives its owner without clearing the newly active thread", async () => {
@@ -297,7 +338,9 @@ test("a deferred goal clear archives its owner without clearing the newly active
     activeThreadIdRef: { current: "thread-1" },
     clearGoal: (threadId) => {
       assert.equal(threadId, "thread-1");
-      return new Promise((resolve) => { resolveClear = resolve; });
+      return new Promise((resolve) => {
+        resolveClear = resolve;
+      });
     },
     setGoalText: (value) => visibleUpdates.push(["text", value]),
     setGoalDetails: (value) => visibleUpdates.push(["details", value]),
@@ -321,5 +364,9 @@ test("a deferred goal clear archives its owner without clearing the newly active
 
   assert.equal(dependencies.localThreadMetaRef.current["thread-1"].goal, null);
   assert.deepEqual(writes, [["thread-1", { goal: null }]]);
-  assert.deepEqual(visibleUpdates, [], "thread one’s late response must not clear thread two’s visible controls");
+  assert.deepEqual(
+    visibleUpdates,
+    [],
+    "thread one’s late response must not clear thread two’s visible controls",
+  );
 });

@@ -11,31 +11,28 @@
 //
 // node --test tests/unit/app-shell-rail.test.mjs
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
+import { assertShellSourcePolicy } from "../support/source-policy.mjs";
+import { loadShellSourceFiles } from "../support/shell-test-support.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-
-const VIEW_SRC = read("../../src/lib/workspace-view.ts");
-const APP_RAIL_SRC = read("../../src/components/shell/AppRail.tsx");
-const COMMAND_PALETTE_SRC = read("../../src/components/shell/CommandPalette.tsx");
-const COMMAND_PALETTE_HOST_SRC = read("../../src/components/shell/CommandPaletteHost.tsx");
-const A11Y_SRC = read("../../src/lib/a11y.ts");
-const SHELL_INDEX_SRC = read("../../src/components/shell/index.ts");
+const { files, read } = loadShellSourceFiles(import.meta.url, {
+  "lib/workspace-view.ts": "../../src/lib/workspace-view.ts",
+  "lib/a11y.ts": "../../src/lib/a11y.ts",
+  "shell/index.ts": "../../src/components/shell/index.ts",
+});
+const VIEW_SRC = files["lib/workspace-view.ts"];
+const APP_RAIL_SRC = files["shell/AppRail.tsx"];
+const COMMAND_PALETTE_SRC = files["shell/CommandPalette.tsx"];
+const COMMAND_PALETTE_HOST_SRC = files["shell/CommandPaletteHost.tsx"];
+const A11Y_SRC = files["lib/a11y.ts"];
+const SHELL_INDEX_SRC = files["shell/index.ts"];
 const CHAT_SRC = [
   read("../../src/components/ChatView.tsx"),
   read("../../src/components/chat/WorkspaceNavHeader.tsx"),
 ].join("\n");
 
-function loadWorkspaceView() {
-  const source = ts.transpileModule(VIEW_SRC, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-  const exports = {};
-  new Function("exports", "module", "require", source)(exports, { exports }, () => ({}));
-  return exports;
-}
+const loadWorkspaceView = () => instantiateCommonJsSource(VIEW_SRC, () => ({}));
 
 // The authoritative grouping from the design plan's "Locked grouping" table.
 // Embedded on purpose: if the registry and the plan disagree, this fails even
@@ -44,16 +41,37 @@ const LOCKED_GROUPS = {
   home: ["overview"],
   agents: ["chat", "bots", "agents", "subagents", "workforce"],
   work: [
-    "projects", "kanban", "workflows", "runs", "run-inspector", "files",
-    "scheduled", "warroom", "deliberation",
+    "projects",
+    "kanban",
+    "workflows",
+    "runs",
+    "run-inspector",
+    "files",
+    "scheduled",
+    "warroom",
+    "deliberation",
   ],
   collaborate: ["messages", "team", "peers", "external-alpha", "channels"],
   knowledge: ["memory", "skills", "forge"],
   company: ["company", "apex"],
   platform: [
-    "dashboard", "vitals", "system", "integration", "supervisor", "protocols",
-    "intelligence", "execution-modes", "harness-lab", "proactive", "utilities",
-    "runtime-config", "completion", "mods", "sentinel", "effects", "reliability",
+    "dashboard",
+    "vitals",
+    "system",
+    "integration",
+    "supervisor",
+    "protocols",
+    "intelligence",
+    "execution-modes",
+    "harness-lab",
+    "proactive",
+    "utilities",
+    "runtime-config",
+    "completion",
+    "mods",
+    "sentinel",
+    "effects",
+    "reliability",
   ],
   settings: ["settings"],
 };
@@ -68,28 +86,6 @@ const RAIL_GROUP_LABELS = [
   { id: "platform", label: "Platform" },
   { id: "settings", label: "Settings" },
 ];
-
-/**
- * Blank out comments before class-name and banned-construct scanning.
- *
- * A comment explaining a rule legitimately names the thing it forbids, and a
- * sweep that read comments would fail on its own documentation.
- */
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
-}
-
-// The full Tailwind default palette, plus white/black, under every utility that
-// paints a colour. Agent tokens are not in this set (`agent` is not a family),
-// so any hit is a class that bypasses the semantic layer.
-const RAW_PALETTE =
-  /\b(?:bg|text|border|ring|ring-offset|divide|outline|fill|stroke|from|via|to|placeholder|accent|caret|decoration|shadow)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d{2,3})?\b|\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\b/;
-
-/**
- * A postfix non-null assertion: `bot!`, `rows![0]`, `value!;`.
- * The prefix logical NOT (`!bot`) and inequality (`!==`) do not match.
- */
-const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)\s[])/;
 
 test("every registry entry carries a valid rail group and a unique seat inside it", () => {
   const view = loadWorkspaceView();
@@ -116,9 +112,7 @@ test("every registry entry carries a valid rail group and a unique seat inside i
 
 test("the locked grouping matches the design table id-for-id", () => {
   const view = loadWorkspaceView();
-  const actual = Object.fromEntries(
-    view.railGroups().map((group) => [group.id, [...group.views]]),
-  );
+  const actual = Object.fromEntries(view.railGroups().map((group) => [group.id, [...group.views]]));
   assert.deepEqual(actual, LOCKED_GROUPS);
   const flat = Object.values(actual).flat();
   assert.equal(flat.length, 43, "all 43 views must be assigned");
@@ -200,7 +194,11 @@ test("ChatView defaults the grouped shell on and keeps the classic fallback", ()
   assert.match(CHAT_SRC, /readServerPreference<\{ collapsed\?: boolean \}>\("ui\.app_rail"\)/);
   assert.match(CHAT_SRC, /writeServerPreference\("ui\.app_rail", \{ collapsed: next \}\)/);
   assert.match(CHAT_SRC, /collapsed=\{railCollapsed\}/);
-  assert.match(CHAT_SRC, /if \(railMode\) return null;/, "rail mode renders no header row at all — no Free/Settings at the page top");
+  assert.match(
+    CHAT_SRC,
+    /if \(railMode\) return null;/,
+    "rail mode renders no header row at all — no Free/Settings at the page top",
+  );
   assert.match(CHAT_SRC, /<WorkspaceVitals compact/, "compact vitals ride in the rail footer");
 });
 
@@ -211,38 +209,21 @@ test("the shell barrel exports the rail and the palette", () => {
 });
 
 test("the new shell files use semantic tokens and no suppressed checks", () => {
-  const files = [
+  assertShellSourcePolicy([
     ["shell/AppRail.tsx", APP_RAIL_SRC],
     ["shell/CommandPalette.tsx", COMMAND_PALETTE_SRC],
     ["shell/CommandPaletteHost.tsx", COMMAND_PALETTE_HOST_SRC],
     ["shell/index.ts", SHELL_INDEX_SRC],
     ["lib/workspace-view.ts", VIEW_SRC],
-  ];
-  for (const [file, source] of files) {
-    const body = stripComments(source);
-    assert.doesNotMatch(body, RAW_PALETTE, `${file}: no raw palette class`);
-    assert.doesNotMatch(body, /text-\[10px\]/, `${file}: no 10px type`);
-    assert.doesNotMatch(body, /window\.confirm/, `${file}: no window.confirm`);
-    assert.doesNotMatch(body, /@ts-ignore|@ts-expect-error|eslint-disable/, `${file}: no suppressed check`);
-    assert.doesNotMatch(body, /\bas\s+any\b|\bas\s+unknown\s+as\b/, `${file}: no any cast`);
-    assert.doesNotMatch(body, NON_NULL_ASSERTION, `${file}: no non-null assertion`);
-  }
+  ]);
 });
 
 test("the ChatView gate lines add no forbidden construct", () => {
-  // ChatView's classic body carries pre-existing debt that predates this batch
-  // and is explicitly out of scope (the brief allows a gate-only edit), so the
-  // sweep is scoped to the lines this batch adds.
+  // ChatView's classic body carries pre-existing debt predating this batch,
+  // so this policy check stays scoped to lines added for the shell gate.
   const gateLines = CHAT_SRC.split("\n").filter((line) =>
     /shellV2|ui\.shell_v2|AppRail|CommandPaletteHost/.test(line),
   );
   assert.ok(gateLines.length >= 3, "expected the gate's state, import and render lines");
-  for (const line of gateLines) {
-    assert.doesNotMatch(line, RAW_PALETTE, `gate line uses raw palette: ${line.trim()}`);
-    assert.doesNotMatch(line, /text-\[10px\]/, `gate line uses 10px type: ${line.trim()}`);
-    assert.doesNotMatch(line, /window\.confirm/, `gate line uses window.confirm: ${line.trim()}`);
-    assert.doesNotMatch(line, /@ts-ignore|@ts-expect-error|eslint-disable/, `gate line suppresses a check: ${line.trim()}`);
-    assert.doesNotMatch(line, /\bas\s+any\b|\bas\s+unknown\s+as\b/, `gate line casts to any: ${line.trim()}`);
-    assert.doesNotMatch(line, NON_NULL_ASSERTION, `gate line uses a non-null assertion: ${line.trim()}`);
-  }
+  assertShellSourcePolicy(gateLines.map((line) => [line.trim(), line]));
 });

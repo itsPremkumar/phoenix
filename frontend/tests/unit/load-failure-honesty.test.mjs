@@ -85,9 +85,18 @@ let apiCode = transpile(read("../../src/lib/api.ts"));
 apiCode = apiCode.replace(/from\s+"\.\/api-client"/, `from "${apiClientStubUrl}"`);
 apiCode = apiCode.replace(/from\s+"\.\/sse-reducer"/, `from "${moduleUrl("sse-reducer")}"`);
 apiCode = apiCode.replace(/from\s+"@\/types\/chat"/, `from "${typesStubUrl}"`);
-apiCode = apiCode.replace(/from\s+"\.\/reasoning-effort"/, `from "${moduleUrl("reasoning-effort")}"`);
+apiCode = apiCode.replace(
+  /from\s+"\.\/reasoning-effort"/,
+  `from "${moduleUrl("reasoning-effort")}"`,
+);
 apiCode = apiCode.replace(/from\s+"\.\/api-envelope"/, `from "${moduleUrl("api-envelope")}"`);
-const { fetchThreads, fetchThreadsResult, fetchThreadHistory, fetchThreadHistoryResult, fetchProvidersCatalog } = await import(toDataUrl(apiCode));
+const {
+  fetchThreads,
+  fetchThreadsResult,
+  fetchThreadHistory,
+  fetchThreadHistoryResult,
+  fetchProvidersCatalog,
+} = await import(toDataUrl(apiCode));
 const { ApiClientError, getCallCount, setResponse, setResponses } = await import(apiClientStubUrl);
 
 /* ── Stub 2: http for comm.ts / inbox.ts / teamops.ts ──────────────────── */
@@ -133,7 +142,9 @@ const groupActivityUrl = toDataUrl(
 );
 commCode = commCode.replace(/from\s+"\.\/group-activity"/, `from "${groupActivityUrl}"`);
 commCode = commCode.replace(/from\s+"\.\/group-rooms"/, `from "${groupRoomsUrl}"`);
-const prefsStubUrl = toDataUrl(`export async function listReadCursors() { return {}; } export async function saveReadCursor() {}`);
+const prefsStubUrl = toDataUrl(
+  `export async function listReadCursors() { return {}; } export async function saveReadCursor() {}`,
+);
 commCode = commCode.replace(/from\s+"\.\/preferences"/, `from "${prefsStubUrl}"`);
 const sseChannelStubUrl = toDataUrl("export function subscribeSseChannel() { return () => {}; }");
 commCode = commCode.replace(/from\s+"\.\/sse-channel"/, `from "${sseChannelStubUrl}"`);
@@ -150,11 +161,36 @@ const { orgEvents } = await import(toDataUrl(teamopsCode));
 const { fetchRoster } = await import(inboxUrl);
 const { setHttpFail } = await import(httpStubUrl);
 
+const duplicateMessageId = "lc_run--01a0de70-8a80-7413-841d-d2df20963265";
+const duplicateResponseRow = (seq) => ({
+  seq,
+  run_id: duplicateMessageId,
+  event_type: "llm.ai.response",
+  content: { type: "ai", id: duplicateMessageId, content: "answer" },
+  created_at: "2026-01-01T00:00:00Z",
+});
+const historyPageResponse = (data, { hasMore = false, nextBeforeSeq = null } = {}) => ({
+  ok: true,
+  status: 200,
+  json: async () => ({ data, has_more: hasMore, next_before_seq: nextBeforeSeq }),
+});
+const newestHumanHistoryRow = () => ({
+  seq: 20,
+  run_id: "r2",
+  event_type: "human_message",
+  content: { type: "human", content: "newest" },
+  created_at: "2026-01-02T00:00:00Z",
+});
+
 /* ── api.ts: failure is distinguishable from empty ─────────────────────── */
 
 test("fetchThreadsResult reports gateway failure as ok:false, never as an empty list", async () => {
   setResponse({
-    error: new ApiClientError("network", 0, "The request could not be completed. Check your connection."),
+    error: new ApiClientError(
+      "network",
+      0,
+      "The request could not be completed. Check your connection.",
+    ),
   });
   const result = await fetchThreadsResult();
   assert.equal(result.ok, false);
@@ -240,7 +276,13 @@ test("thread history success maps run-event rows to messages", async () => {
     ok: true,
     status: 200,
     json: async () => [
-      { seq: 0, run_id: "r1", event_type: "human_message", content: { type: "human", content: "hello" }, created_at: "2026-01-01T00:00:00Z" },
+      {
+        seq: 0,
+        run_id: "r1",
+        event_type: "human_message",
+        content: { type: "human", content: "hello" },
+        created_at: "2026-01-01T00:00:00Z",
+      },
     ],
   });
   const result = await fetchThreadHistoryResult("thread-1");
@@ -255,95 +297,55 @@ test("thread history collapses rows that share one message id so the render list
   // "Encountered two children with the same key, 'lc_run--…'" in
   // ChatView's messages.map(msg => <MessageItem key={msg.id} …>). The render
   // list keys by msg.id, so the second row must not survive as a duplicate.
-  const sharedId = "lc_run--01a0de70-8a80-7413-841d-d2df20963265";
-  const row = (seq) => ({
-    seq,
-    run_id: sharedId,
-    event_type: "llm.ai.response",
-    content: { type: "ai", id: sharedId, content: "answer" },
-    created_at: "2026-01-01T00:00:00Z",
-  });
-  setResponse({
-    ok: true,
-    status: 200,
-    json: async () => ({ data: [row(1), row(2)], has_more: false, next_before_seq: null }),
-  });
+  setResponse(historyPageResponse([duplicateResponseRow(1), duplicateResponseRow(2)]));
   const result = await fetchThreadHistoryResult("thread-1");
   assert.equal(result.ok, true);
   const ids = result.value.map((message) => message.id);
   assert.equal(new Set(ids).size, ids.length, "message ids must be unique");
-  assert.deepEqual(ids, [sharedId]);
+  assert.deepEqual(ids, [duplicateMessageId]);
 });
 
 test("a truncated history page collapses duplicate ids the same way", async () => {
-  const sharedId = "lc_run--01a0de70-8a80-7413-841d-d2df20963265";
-  const row = (seq) => ({
-    seq,
-    run_id: sharedId,
-    event_type: "llm.ai.response",
-    content: { type: "ai", id: sharedId, content: "answer" },
-    created_at: "2026-01-01T00:00:00Z",
-  });
   setResponses([
-    {
-      ok: true,
-      status: 200,
-      json: async () => ({ data: [row(1), row(2)], has_more: true, next_before_seq: 1 }),
-    },
+    historyPageResponse([duplicateResponseRow(1), duplicateResponseRow(2)], {
+      hasMore: true,
+      nextBeforeSeq: 1,
+    }),
     { ok: false, status: 503, json: async () => ({}) },
   ]);
   const result = await fetchThreadHistoryResult("thread-1");
   assert.equal(result.ok, true);
   const ids = result.value.map((message) => message.id);
   assert.equal(new Set(ids).size, ids.length, "message ids must be unique");
-  assert.deepEqual(ids, [sharedId]);
+  assert.deepEqual(ids, [duplicateMessageId]);
   // The truncation is still disclosed — dedup must not hide the gap.
   assert.match(result.incomplete, /503/);
 });
 
 test("thread history follows every backward page and restores chronological order", async () => {
   setResponses([
-    {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        data: [
-          { seq: 20, run_id: "r2", event_type: "human_message", content: { type: "human", content: "newest" }, created_at: "2026-01-02T00:00:00Z" },
-        ],
-        has_more: true,
-        next_before_seq: 20,
-      }),
-    },
-    {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        data: [
-          { seq: 10, run_id: "r1", event_type: "llm.ai.response", content: { type: "ai", content: "oldest answer" }, created_at: "2026-01-01T00:00:00Z" },
-        ],
-        has_more: false,
-        next_before_seq: null,
-      }),
-    },
+    historyPageResponse([newestHumanHistoryRow()], { hasMore: true, nextBeforeSeq: 20 }),
+    historyPageResponse([
+      {
+        seq: 10,
+        run_id: "r1",
+        event_type: "llm.ai.response",
+        content: { type: "ai", content: "oldest answer" },
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    ]),
   ]);
   const result = await fetchThreadHistoryResult("thread-1");
   assert.equal(result.ok, true);
-  assert.deepEqual(result.value.map((message) => message.content), ["oldest answer", "newest"]);
+  assert.deepEqual(
+    result.value.map((message) => message.content),
+    ["oldest answer", "newest"],
+  );
 });
 
 test("a truncated thread page is partial history, flagged as such, not a complete answer", async () => {
   setResponses([
-    {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        data: [
-          { seq: 20, run_id: "r2", event_type: "human_message", content: { type: "human", content: "newest" }, created_at: "2026-01-02T00:00:00Z" },
-        ],
-        has_more: true,
-        next_before_seq: 20,
-      }),
-    },
+    historyPageResponse([newestHumanHistoryRow()], { hasMore: true, nextBeforeSeq: 20 }),
     { ok: false, status: 503, json: async () => ({}) },
   ]);
   const result = await fetchThreadHistoryResult("thread-1");
@@ -361,16 +363,31 @@ test("a truncated history resumes from the oldest accepted page, not the newest"
     ok: true,
     status: 200,
     json: async () => ({
-      data: [{ seq, run_id: `r${seq}`, event_type: "human_message", content: { type: "human", content: `m${seq}` } }],
+      data: [
+        {
+          seq,
+          run_id: `r${seq}`,
+          event_type: "human_message",
+          content: { type: "human", content: `m${seq}` },
+        },
+      ],
       has_more: hasMore,
       next_before_seq: next,
     }),
   });
   // Newest page 90 -> 80 -> 70 accepted, then the walk fails.
-  setResponses([page(90, 80, true), page(80, 70, true), page(70, 60, true), { ok: false, status: 503, json: async () => ({}) }]);
+  setResponses([
+    page(90, 80, true),
+    page(80, 70, true),
+    page(70, 60, true),
+    { ok: false, status: 503, json: async () => ({}) },
+  ]);
   const result = await fetchThreadHistoryResult("thread-1");
   assert.equal(result.ok, true);
-  assert.deepEqual(result.value.map((m) => m.content), ["m70", "m80", "m90"]);
+  assert.deepEqual(
+    result.value.map((m) => m.content),
+    ["m70", "m80", "m90"],
+  );
   // 60 is the cursor the server handed back WITH page 70, i.e. exactly where
   // the next (older) page starts. The newest page's cursor (80) would re-fetch
   // page 70's range, and the rejected page's own cursor (70) would skip it.
@@ -383,7 +400,14 @@ test("a non-decreasing history cursor is reported instead of looping forever", a
     ok: true,
     status: 200,
     json: async () => ({
-      data: [{ seq: 20, run_id: "r1", event_type: "human_message", content: { type: "human", content: "x" } }],
+      data: [
+        {
+          seq: 20,
+          run_id: "r1",
+          event_type: "human_message",
+          content: { type: "human", content: "x" },
+        },
+      ],
       has_more: true,
       next_before_seq: 999,
     }),
@@ -485,7 +509,15 @@ test("MemorySection flags failed loads instead of substituting empty data", () =
   const src = read("../../src/components/sections/MemorySection.tsx");
   assert.doesNotMatch(src, /catch\(\(\) => \(\{ facts: \[\]/);
   assert.doesNotMatch(src, /\.catch\(\(\) => \{\}\)/);
-  for (const flag of ["factsError", "overviewError", "workingError", "beliefsError", "skillsError", "prospectiveError", "statusError"]) {
+  for (const flag of [
+    "factsError",
+    "overviewError",
+    "workingError",
+    "beliefsError",
+    "skillsError",
+    "prospectiveError",
+    "statusError",
+  ]) {
     assert.match(src, new RegExp(flag));
   }
 });
@@ -546,8 +578,18 @@ test("MessagesSection tracks every list fetch failure with a flag", () => {
   assert.doesNotMatch(src, /orgEvents\(15\)\.catch\(\(\) => \[\]\)/);
   assert.doesNotMatch(src, /listDmThreads\(props\.threadId\)\.catch\(\(\) => \[\]/);
   assert.doesNotMatch(src, /fetchRoster\(props\.threadId\)\.catch\(\(\) => \[\]\)/);
-  assert.doesNotMatch(src, /listRoomRuns\(props\.sel\.name\)\.then\(setRuns\)\.catch\(\(\) => setRuns\(\[\]\)\)/);
-  for (const flag of ["roomsError", "dmsError", "rosterError", "presenceError", "eventsError", "runsError"]) {
+  assert.doesNotMatch(
+    src,
+    /listRoomRuns\(props\.sel\.name\)\.then\(setRuns\)\.catch\(\(\) => setRuns\(\[\]\)\)/,
+  );
+  for (const flag of [
+    "roomsError",
+    "dmsError",
+    "rosterError",
+    "presenceError",
+    "eventsError",
+    "runsError",
+  ]) {
     assert.match(src, new RegExp(flag));
   }
 });
@@ -569,9 +611,10 @@ test("api.ts documents the [] wrappers as legacy-only compatibility", () => {
     assert.ok(idx > 0, `missing ${fn}`);
     const doc = src.slice(Math.max(0, idx - 1000), idx);
     assert.match(doc, /LEGACY-COMPAT/);
-    assert.match(doc, fn.startsWith("fetchThreads")
-      ? /fetchThreadsResult\(\)/
-      : /fetchThreadHistoryResult\(\)/);
+    assert.match(
+      doc,
+      fn.startsWith("fetchThreads") ? /fetchThreadsResult\(\)/ : /fetchThreadHistoryResult\(\)/,
+    );
   }
   assert.match(src, /export async function fetchThreadsResult/);
   assert.match(src, /export async function fetchThreadHistoryResult/);
@@ -627,5 +670,8 @@ test("SettingsSection's honest unavailable state is still wired, not deleted", (
     /if \(pCat\.status === "fulfilled"\) \{\s*setProvidersCatalog\(pCat\.value\);\s*setProvidersCatalogUnavailable\(false\);\s*\} else \{\s*setProvidersCatalog\(\[\]\);\s*setProvidersCatalogUnavailable\(true\);\s*\}/,
   );
   assert.doesNotMatch(src, /\.catch\(\(\) => setProvidersCatalog\(\[\]\)\)/);
-  assert.doesNotMatch(src, /fetchProvidersCatalog\(\)\s*\n?\s*\.then\(\(list\) => \(\{ ok: true as const/);
+  assert.doesNotMatch(
+    src,
+    /fetchProvidersCatalog\(\)\s*\n?\s*\.then\(\(list\) => \(\{ ok: true as const/,
+  );
 });

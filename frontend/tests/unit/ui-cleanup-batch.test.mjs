@@ -11,35 +11,21 @@
 //
 // node --test tests/unit/ui-cleanup-batch.test.mjs
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
+import { assertShellSourcePolicy } from "../support/source-policy.mjs";
+import { loadShellSourceFiles } from "../support/shell-test-support.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-
-const FILES = {
-  "shell/AppRail.tsx": read("../../src/components/shell/AppRail.tsx"),
-  "shell/CommandPalette.tsx": read("../../src/components/shell/CommandPalette.tsx"),
-  "shell/CommandPaletteHost.tsx": read("../../src/components/shell/CommandPaletteHost.tsx"),
-  "patterns/MasterDetail.tsx": read("../../src/components/patterns/MasterDetail.tsx"),
-  "sections/ExecutionModesSection.tsx": read("../../src/components/sections/ExecutionModesSection.tsx"),
-  "sections/UtilitiesSection.tsx": read("../../src/components/sections/UtilitiesSection.tsx"),
-};
+const { files: FILES } = loadShellSourceFiles(import.meta.url, {
+  "patterns/MasterDetail.tsx": "../../src/components/patterns/MasterDetail.tsx",
+  "sections/ExecutionModesSection.tsx": "../../src/components/sections/ExecutionModesSection.tsx",
+  "sections/UtilitiesSection.tsx": "../../src/components/sections/UtilitiesSection.tsx",
+});
 
 const APP_RAIL_SRC = FILES["shell/AppRail.tsx"];
 const COMMAND_PALETTE_SRC = FILES["shell/CommandPalette.tsx"];
 const MASTER_DETAIL_SRC = FILES["patterns/MasterDetail.tsx"];
 const EXECUTION_MODES_SRC = FILES["sections/ExecutionModesSection.tsx"];
 const UTILITIES_SRC = FILES["sections/UtilitiesSection.tsx"];
-
-/**
- * Blank out comments before class-name and banned-construct scanning.
- *
- * A comment explaining a rule legitimately names the thing it forbids, and a
- * sweep that read comments would fail on its own documentation.
- */
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
-}
 
 test("AppRail reflows to the icon-only rail below md and keeps every group", () => {
   assert.match(
@@ -67,7 +53,11 @@ test("AppRail reflows to the icon-only rail below md and keeps every group", () 
     /iconOnly \? null : <span className="truncate">/,
     "the visible label must only render when the rail has room for it",
   );
-  assert.match(APP_RAIL_SRC, /\{iconOnly && \(/, "the described tooltip must render when icon-only");
+  assert.match(
+    APP_RAIL_SRC,
+    /\{iconOnly && \(/,
+    "the described tooltip must render when icon-only",
+  );
   assert.match(APP_RAIL_SRC, /groups\.map\(\(group\) => \(/, "every group must still render");
 });
 
@@ -154,26 +144,6 @@ test("the sections pass accessible names through Btn's ariaLabel prop", () => {
   );
 });
 
-// The full Tailwind default palette, plus white/black, under every utility that
-// paints a colour. Agent tokens are not in this set (`agent` is not a family),
-// so any hit is a class that bypasses the semantic layer.
-const RAW_PALETTE =
-  /\b(?:bg|text|border|ring|ring-offset|divide|outline|fill|stroke|from|via|to|placeholder|accent|caret|decoration|shadow)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d{2,3})?\b|\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\b/;
-
-/**
- * A postfix non-null assertion: `bot!`, `rows![0]`, `value!;`.
- * The prefix logical NOT (`!bot`) and inequality (`!==`) do not match.
- */
-const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)\s[])/;
-
 test("the batch's files keep the house rules", () => {
-  for (const [file, source] of Object.entries(FILES)) {
-    const body = stripComments(source);
-    assert.doesNotMatch(body, RAW_PALETTE, `${file}: no raw palette class`);
-    assert.doesNotMatch(body, /text-\[10px\]/, `${file}: no 10px type`);
-    assert.doesNotMatch(body, /window\.confirm/, `${file}: no window.confirm`);
-    assert.doesNotMatch(body, /@ts-ignore|@ts-expect-error|eslint-disable/, `${file}: no suppressed check`);
-    assert.doesNotMatch(body, /\bas\s+any\b|\bas\s+unknown\s+as\b/, `${file}: no any cast`);
-    assert.doesNotMatch(body, NON_NULL_ASSERTION, `${file}: no non-null assertion`);
-  }
+  assertShellSourcePolicy(Object.entries(FILES));
 });

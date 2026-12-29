@@ -13,43 +13,16 @@
 //     decision" sends — were answered with a 422.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { FakeApiError, httpStub } from "./message-client-test-support.mjs";
+import {
+  createMessageClientTestContext,
+  FakeApiError,
+  httpStub,
+} from "./message-client-test-support.mjs";
 
-const compiled = new Map(
-  [
-    "comm",
-    "http",
-    "api-client",
-    "inbox",
-    "group-activity",
-    "group-rooms",
-    "api-envelope",
-    "stable-hash",
-  ].map((name) => [
-    name,
-    ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText,
-  ]),
+const { createCommClient, createGroupRoomsClient } = createMessageClientTestContext(
+  import.meta.url,
 );
-
-/** `group-activity` is pure, so it loads its real implementation. */
-const envelope = {};
-new Function("exports", "require", compiled.get("api-envelope"))(envelope, (dependency) => {
-  throw new Error(`Unexpected dependency: ${dependency}`);
-});
-const groupActivity = {};
-new Function("exports", "require", compiled.get("group-activity"))(groupActivity, (dependency) => {
-  if (dependency === "./api-envelope") return envelope;
-  throw new Error(`Unexpected dependency: ${dependency}`);
-});
-const stableHash = {};
-new Function("exports", "require", compiled.get("stable-hash"))(stableHash, (dependency) => {
-  throw new Error(`Unexpected stable-hash dependency: ${dependency}`);
-});
 /**
  * `comm` over a stubbed `http`. The stub records `METHOD path` per call and
  * answers from `responder`, so a test asserts the wire shape rather than only
@@ -59,45 +32,11 @@ function client(responder) {
   const calls = [];
   const bodies = [];
   const http = httpStub(calls, bodies, responder);
-  const groupRooms = {};
-  new Function("exports", "require", compiled.get("group-rooms"))(groupRooms, (dependency) => {
-    if (dependency === "./http") return http;
-    throw new Error(`Unexpected group-room dependency: ${dependency}`);
+  const { comm } = createCommClient({
+    http,
+    groupRooms: createGroupRoomsClient(http),
   });
-
-  const exports = {};
-  new Function("exports", "require", "process", "console", compiled.get("comm"))(
-    exports,
-    (dependency) => {
-      if (dependency === "./http") return http;
-      if (dependency === "./group-rooms") return groupRooms;
-      if (dependency === "./inbox") {
-        return {
-          fetchRoster: async () => [],
-          fetchInbox: async () => [],
-          registerRosterAgent: async () => {},
-        };
-      }
-      // `./group-activity` is a pure derivation module with no transport of its
-      // own, so the real implementation is safe to load here. Stubbing it would
-      // defeat the point of this harness: `roomActivity` is supposed to map the
-      // server envelope through those exact coercions, and a stub returning
-      // `undefined` would make the envelope tests pass for the wrong reason.
-      if (dependency === "./group-activity") {
-        return groupActivity;
-      }
-      if (dependency === "./preferences") {
-        return { listReadCursors: async () => ({}), saveReadCursor: async () => {} };
-      }
-      if (dependency === "./sse-channel") return { subscribeSseChannel: () => () => {} };
-      if (dependency === "./api-envelope") return envelope;
-      if (dependency === "./stable-hash") return stableHash;
-      throw new Error(`Unexpected dependency: ${dependency}`);
-    },
-    { env: {} },
-    { error: () => {} },
-  );
-  return { comm: exports, calls, bodies };
+  return { comm, calls, bodies };
 }
 
 function rejectsWith(promise, fragment) {

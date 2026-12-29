@@ -27,10 +27,9 @@ import {
   createMessagesTestContext,
 } from "./messages-test-support.mjs";
 
-const { ts, read, modules: MODULES, moduleSource } = createMessagesTestContext(import.meta.url);
+const { ts, read, moduleSource } = createMessagesTestContext(import.meta.url);
 
 const SECTION = read("../../src/components/sections/MessagesSection.tsx");
-const _WORKSPACE = [SECTION, ...MODULES.map(([, source]) => source)].join("\n");
 
 const KEYMAP = moduleSource("keymap.ts");
 const LAYOUT = moduleSource("layout.ts");

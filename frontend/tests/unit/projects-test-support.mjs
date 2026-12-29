@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "@typescript/typescript6";
 import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
+import { createRecordingApiClientStub } from "../support/http-answer-harness.mjs";
 
 const compileOptions = {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -22,35 +23,8 @@ new Function("exports", "require", generatedCompiled)(generatedExports, (depende
 });
 
 export function loadProjects(overrides = {}) {
-  const calls = [];
+  const { calls, http } = createRecordingApiClientStub(overrides);
   const exports = {};
-  const http = {
-    async get(path) {
-      calls.push({ path, method: "GET" });
-      if (overrides.get) return overrides.get(path, calls.length);
-      return {};
-    },
-    async req(path, init) {
-      calls.push({ path, method: init?.method ?? "GET", signal: init?.signal });
-      if (overrides.req) return overrides.req(path, init, calls.length);
-      return {};
-    },
-    async send(path, method, payload) {
-      calls.push({ path, method, payload });
-      if (overrides.send) return overrides.send(path, method, payload, calls.length);
-      return {};
-    },
-    asList(body, keys) {
-      if (Array.isArray(body)) return body;
-      for (const key of keys) if (Array.isArray(body?.[key])) return body[key];
-      return [];
-    },
-    pick(body, keys, fallback) {
-      for (const key of keys)
-        if (body?.[key] !== undefined && body?.[key] !== null) return body[key];
-      return fallback;
-    },
-  };
   const hub = {
     async projectRooms(projectId) {
       calls.push({ path: `hub:projectRooms:${projectId}`, method: "HUB" });

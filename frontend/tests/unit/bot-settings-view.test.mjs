@@ -12,43 +12,22 @@
 //      the shared editor, and renders "not reported" for absent values.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
+import { createRecordingHttpClientStub } from "../support/http-answer-harness.mjs";
+import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-
-const compile = (relative) =>
-  ts.transpileModule(read(relative), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-
-function instantiate(source, { exports = {}, requireMap = {} } = {}) {
-  new Function("exports", "require", source)(exports, (dependency) => {
-    assert.ok(Object.hasOwn(requireMap, dependency), `Unexpected dependency: ${dependency}`);
-    return requireMap[dependency];
-  });
-  return exports;
-}
-
-const envelope = instantiate(compile("../../src/lib/api-envelope.ts"));
+const { read } = createInlineTestModuleTools(import.meta.url);
+const envelope = instantiateCommonJsFile("../../src/lib/api-envelope.ts", import.meta.url);
 
 /** The real bot-settings module with `./http` replaced by a recording stub. */
 function fixture(respond = () => ({})) {
-  const calls = [];
-  const http = {
-    get: async (path) => {
-      calls.push({ method: "GET", path });
-      return respond(path);
-    },
-    send: async (path, method, payload) => {
-      calls.push({ method, path, payload });
-      return respond(path, payload);
-    },
-    errMsg: (err) => (err instanceof Error ? err.message : "Something went wrong."),
-  };
-  const module = instantiate(compile("../../src/lib/bot-settings.ts"), {
-    requireMap: { "./http": http, "./api-envelope": envelope },
+  const { calls, http } = createRecordingHttpClientStub(respond, {
+    errMsg: (error) => (error instanceof Error ? error.message : "Something went wrong."),
+  });
+  const module = instantiateCommonJsFile("../../src/lib/bot-settings.ts", import.meta.url, {
+    "./http": http,
+    "./api-envelope": envelope,
   });
   return { calls, module };
 }
@@ -69,7 +48,12 @@ test("the GET-all parser reads all nine sections and lists the ones reported", (
         avatar: "🤖",
       },
       instructions: { soul: "steady", instructions: "# Rules", personality: "calm" },
-      chat: { reasoning_effort: "high", streaming: false, tool_call_display: "collapsed", temperature: 0 },
+      chat: {
+        reasoning_effort: "high",
+        streaming: false,
+        tool_call_display: "collapsed",
+        temperature: 0,
+      },
       memory: { enabled: true, provider: "letta", context_files: ["a.md", "b.md"] },
       voice: { enabled: false, tts_provider: "piper", wake_word: "hey phoenix" },
       tools: { enabled: ["shell"] },
@@ -99,7 +83,11 @@ test("the GET-all parser reads all nine sections and lists the ones reported", (
     succession_fallback: "backup",
     avatar: "🤖",
   });
-  assert.deepEqual(parsed.sections.instructions, { soul: "steady", instructions: "# Rules", personality: "calm" });
+  assert.deepEqual(parsed.sections.instructions, {
+    soul: "steady",
+    instructions: "# Rules",
+    personality: "calm",
+  });
   // false and 0 are real answers, not absences.
   assert.deepEqual(parsed.sections.chat, {
     reasoning_effort: "high",
@@ -107,8 +95,16 @@ test("the GET-all parser reads all nine sections and lists the ones reported", (
     tool_call_display: "collapsed",
     temperature: 0,
   });
-  assert.deepEqual(parsed.sections.memory, { enabled: true, provider: "letta", context_files: ["a.md", "b.md"] });
-  assert.deepEqual(parsed.sections.voice, { enabled: false, tts_provider: "piper", wake_word: "hey phoenix" });
+  assert.deepEqual(parsed.sections.memory, {
+    enabled: true,
+    provider: "letta",
+    context_files: ["a.md", "b.md"],
+  });
+  assert.deepEqual(parsed.sections.voice, {
+    enabled: false,
+    tts_provider: "piper",
+    wake_word: "hey phoenix",
+  });
   // Sections with no dedicated form yet keep the server's object verbatim.
   assert.deepEqual(parsed.sections.tools, { enabled: ["shell"] });
   assert.deepEqual(parsed.sections.plugins, { enabled: ["git"] });
@@ -144,7 +140,10 @@ test("malformed payloads never throw and never invent a section", () => {
     assert.ok(Array.isArray(parsed.reportedSections));
     for (const section of parsed.reportedSections) {
       const value = parsed.sections[section];
-      assert.ok(value && typeof value === "object" && !Array.isArray(value), `${section} must parse to an object`);
+      assert.ok(
+        value && typeof value === "object" && !Array.isArray(value),
+        `${section} must parse to an object`,
+      );
     }
   }
 
@@ -160,7 +159,14 @@ test("a field the server did not send stays absent, never defaulted", () => {
   const { module } = fixture();
   const general = module.parseGeneralSettings({ display_name: "Ada" });
   assert.deepEqual(general, { display_name: "Ada" });
-  for (const key of ["role", "department", "reports_to", "heartbeat", "succession_fallback", "avatar"]) {
+  for (const key of [
+    "role",
+    "department",
+    "reports_to",
+    "heartbeat",
+    "succession_fallback",
+    "avatar",
+  ]) {
     assert.equal(key in general, false, `${key} must stay absent`);
   }
 
@@ -175,9 +181,16 @@ test("a field the server did not send stays absent, never defaulted", () => {
 
 test("unreadable field types are dropped rather than coerced", () => {
   const { module } = fixture();
-  assert.deepEqual(module.parseGeneralSettings({ display_name: 42, role: "ok", avatar: ["x"] }), { role: "ok" });
-  assert.deepEqual(module.parseChatSettings({ streaming: "yes", temperature: "0.5", reasoning_effort: 3 }), {});
-  assert.deepEqual(module.parseMemorySettings({ context_files: ["a", 2, null, "b"] }), { context_files: ["a", "b"] });
+  assert.deepEqual(module.parseGeneralSettings({ display_name: 42, role: "ok", avatar: ["x"] }), {
+    role: "ok",
+  });
+  assert.deepEqual(
+    module.parseChatSettings({ streaming: "yes", temperature: "0.5", reasoning_effort: 3 }),
+    {},
+  );
+  assert.deepEqual(module.parseMemorySettings({ context_files: ["a", 2, null, "b"] }), {
+    context_files: ["a", "b"],
+  });
   assert.deepEqual(module.parseMemorySettings({ context_files: "a,b" }), {});
   assert.deepEqual(module.parseVoiceSettings({ enabled: "true" }), {});
 });
@@ -218,7 +231,11 @@ test("the single-section read maps the envelope and keeps unreported metadata nu
 });
 
 test("save PUTs only the value, and expected_version only when one was read", async () => {
-  const { calls, module } = fixture(() => ({ section: "memory", value: { enabled: true }, version: 5 }));
+  const { calls, module } = fixture(() => ({
+    section: "memory",
+    value: { enabled: true },
+    version: 5,
+  }));
   const saved = await module.saveBotSetting("reviewer", "memory", { enabled: true });
   assert.deepEqual(calls[0], {
     method: "PUT",
@@ -293,15 +310,24 @@ test("the settings catalogues come from the loaded profile, never an invented ca
   // offers no names but is handed to the panel as the failure it is - never
   // rendered as an empty catalogue.
   assert.match(detail, /fetchPluginInventory/);
-  assert.match(detail, /const availablePlugins = pluginCatalogue\.state === "ok" \? pluginCatalogue\.value : \[\]/);
-  assert.match(detail, /catalogueError=\{pluginCatalogue\.state === "error" \? pluginCatalogue\.reason : null\}/);
+  assert.match(
+    detail,
+    /const availablePlugins = pluginCatalogue\.state === "ok" \? pluginCatalogue\.value : \[\]/,
+  );
+  assert.match(
+    detail,
+    /catalogueError=\{pluginCatalogue\.state === "error" \? pluginCatalogue\.reason : null\}/,
+  );
 
   // And the panels receive those derived values, never a literal catalogue.
   assert.match(
     detail,
     /<ToolsSkillsPanel[\s\S]*?availableToolsets=\{availableToolsets\}[\s\S]*?availableSkills=\{availableSkills\}/,
   );
-  assert.match(detail, /<PluginsPanel[\s\S]*?availablePlugins=\{availablePlugins\}[\s\S]*?catalogueError=/);
+  assert.match(
+    detail,
+    /<PluginsPanel[\s\S]*?availablePlugins=\{availablePlugins\}[\s\S]*?catalogueError=/,
+  );
 });
 
 test("the shell groups the five core sections and only shows registered slots", () => {
@@ -318,14 +344,28 @@ test("the shell groups the five core sections and only shows registered slots", 
     "Providers & Keys",
     "Safety & Approvals",
   ]) {
-    assert.match(shell, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), `missing nav label ${label}`);
+    assert.match(
+      shell,
+      new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+      `missing nav label ${label}`,
+    );
   }
   // A slot with no registered component is absent from the nav entirely.
   assert.match(shell, /registered\?\.\[slot\.id\] !== undefined/);
   // And a plain child is accepted as one more registered block.
   assert.match(shell, /children/);
-  for (const form of ["GeneralSettingsForm", "InstructionsEditor", "ChatSettingsForm", "MemoryContextPanel", "VoiceSettingsPanel"]) {
-    assert.match(shell, new RegExp(`<${form}\\s+name=\\{name\\}`), `${form} must be rendered by the shell`);
+  for (const form of [
+    "GeneralSettingsForm",
+    "InstructionsEditor",
+    "ChatSettingsForm",
+    "MemoryContextPanel",
+    "VoiceSettingsPanel",
+  ]) {
+    assert.match(
+      shell,
+      new RegExp(`<${form}\\s+name=\\{name\\}`),
+      `${form} must be rendered by the shell`,
+    );
   }
 });
 
@@ -365,7 +405,11 @@ test("general form edits exactly the profile fields it owns", () => {
 
 test("instructions editor exposes soul, markdown instructions, personality and a preview", () => {
   for (const key of ["soul", "instructions", "personality"]) {
-    assert.match(forms.instructions, new RegExp(`"${key}"`), `instructions editor must edit ${key}`);
+    assert.match(
+      forms.instructions,
+      new RegExp(`"${key}"`),
+      `instructions editor must edit ${key}`,
+    );
   }
   assert.match(forms.instructions, /Preview/);
   // The preview renders markdown through the shared lazy boundary

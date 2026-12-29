@@ -21,16 +21,15 @@
 //
 // node --test src/lib/*.test.mjs — no server, no browser, no DOM shim.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { parseWorkspaceViewRegistry } from "../support/workspace-view-test-support.mjs";
+import {
+  loadWorkspaceViewTestSources,
+  parseWorkspaceViewRegistry,
+} from "../support/workspace-view-test-support.mjs";
 
-const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
-
-const navTabs = read("../../src/components/NavTabs.tsx");
-const viewIds = read("../../src/lib/workspace-view.ts");
-const sectionLoaders = read("../../src/lib/workspace-registry.ts");
-const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
+const { chatView, navTabs, read, sectionLoaders, viewIds } = loadWorkspaceViewTestSources(
+  import.meta.url,
+);
 const section = read("../../src/components/sections/HarnessLabSection.tsx");
 const client = read("../../src/lib/harness-lab.ts");
 

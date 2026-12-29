@@ -15,16 +15,20 @@
 //
 // node --test src/lib/*.test.mjs — no server, no browser, no DOM shim.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { parseWorkspaceViewRegistry } from "../support/workspace-view-test-support.mjs";
+import {
+  assertWorkspaceSectionPagePatterns,
+  loadWorkspaceViewTestSources,
+  parseWorkspaceViewRegistry,
+} from "../support/workspace-view-test-support.mjs";
 
-const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
-
-const _navTabs = read("../../src/components/NavTabs.tsx");
-const viewIds = read("../../src/lib/workspace-view.ts");
-const sectionLoaders = read("../../src/lib/workspace-registry.ts");
-const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
+const {
+  chatView,
+  navTabs: _navTabs,
+  read,
+  sectionLoaders,
+  viewIds,
+} = loadWorkspaceViewTestSources(import.meta.url);
 const section = read("../../src/components/sections/EffectsSection.tsx");
 const reconciliationDraft = read("../../src/components/hooks/use-reconciliation-draft.ts");
 const tabPanel = read("../../src/components/sections/SectionTabPanel.tsx");
@@ -104,10 +108,7 @@ test("a failed summary does not blank a list that answered", () => {
 test("the page opens with PageHeader and groups its domains in PageTabs", () => {
   // The shared skeleton every migrated page uses: one h1 from PageHeader, the
   // domain strip from PageTabs, and one labelled tabpanel per domain.
-  assert.match(section, /import\s*\{[^}]*PageHeader[^}]*\}\s*from\s*"@\/components\/patterns"/);
-  assert.match(section, /import\s*\{[^}]*PageTabs[^}]*\}\s*from\s*"@\/components\/patterns"/);
-  assert.match(section, /<PageHeader\b[\s\S]*?title="Effects"/);
-  assert.match(section, /<PageTabs\b[\s\S]*?aria-label="Effects domains"/);
+  assertWorkspaceSectionPagePatterns(section, "Effects");
   assert.match(section, /<SectionTabPanel\b/);
   assert.match(tabPanel, /role="tabpanel"/);
   // Panels stay mounted: an inactive domain is hidden, never unmounted, so a

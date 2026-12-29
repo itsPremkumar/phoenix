@@ -18,85 +18,13 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
-import { httpStub } from "./message-client-test-support.mjs";
+import { createMessageClientTestContext } from "./message-client-test-support.mjs";
 
-const compiled = new Map(
-  ["inbox", "comm", "group-activity", "api-envelope", "stable-hash"].map((name) => [
-    name,
-    ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText,
-  ]),
+const { createInboxClient: inboxClient, createCommClient } = createMessageClientTestContext(
+  import.meta.url,
 );
-
-const stableHash = {};
-new Function("exports", "require", compiled.get("stable-hash"))(stableHash, (dependency) => {
-  throw new Error(`Unexpected stable-hash dependency: ${dependency}`);
-});
-
-/** `inbox` over a stubbed `./http`. */
-function inboxClient(responder) {
-  const calls = [];
-  const bodies = [];
-  const exports = {};
-  new Function("exports", "require", "process", "console", compiled.get("inbox"))(
-    exports,
-    (dependency) => {
-      if (dependency === "./http") return httpStub(calls, bodies, responder);
-      if (dependency === "./api-envelope") return stubModuleExports("./api-envelope");
-      throw new Error(`Unexpected dependency: ${dependency}`);
-    },
-    { env: {} },
-    { error: () => {} },
-  );
-  return { inbox: exports, calls, bodies };
-}
-
-/**
- * `comm` over a stubbed `./inbox`. The mailbox answers with the rows a
- * per-receiver `fetchInbox` would see; `listDmThreads` dedupes them itself.
- */
-function commClient({ roster, inboxRows }) {
-  const exports = {};
-  const envelope = {};
-  new Function("exports", "require", compiled.get("api-envelope"))(envelope, (dependency) => {
-    throw new Error(`Unexpected dependency: ${dependency}`);
-  });
-  const groupActivity = {};
-  new Function("exports", "require", compiled.get("group-activity"))(
-    groupActivity,
-    (dependency) => {
-      if (dependency === "./api-envelope") return envelope;
-      throw new Error(`Unexpected dependency: ${dependency}`);
-    },
-  );
-  const inbox = {
-    __esModule: true,
-    fetchRoster: async () => roster,
-    fetchInbox: async () => inboxRows,
-    registerRosterAgent: async () => {},
-  };
-  new Function("exports", "require", "process", "console", compiled.get("comm"))(
-    exports,
-    (dependency) => {
-      if (dependency === "./inbox") return inbox;
-      if (dependency === "./group-activity") return groupActivity;
-      if (dependency === "./http") return httpStub([], [], () => ({}));
-      if (dependency === "./group-rooms") return { listGroupRooms: async () => [] };
-      if (dependency === "./preferences")
-        return { listReadCursors: async () => ({}), saveReadCursor: async () => {} };
-      if (dependency === "./sse-channel") return { subscribeSseChannel: () => () => {} };
-      if (dependency === "./api-envelope") return envelope;
-      if (dependency === "./stable-hash") return stableHash;
-      throw new Error(`Unexpected dependency: ${dependency}`);
-    },
-    { env: {} },
-    { error: () => {} },
-  );
-  return { comm: exports };
-}
+const commClient = ({ roster, inboxRows }) =>
+  createCommClient({ roster, mailbox: async () => inboxRows });
 
 /* ---------------- The wire: inbox mapping ---------------- */
 
