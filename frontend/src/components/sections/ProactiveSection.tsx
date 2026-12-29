@@ -179,6 +179,30 @@ function ProactiveTabPanel({ id, children }: { id: ProactiveTab; children: React
   );
 }
 
+async function toggleRecordRows<Row>(
+  id: string,
+  rowsById: Record<string, Row[]>,
+  setRowsById: React.Dispatch<React.SetStateAction<Record<string, Row[]>>>,
+  fetchRows: (id: string) => Promise<Row[]>,
+  setError: React.Dispatch<React.SetStateAction<string | null>>,
+): Promise<void> {
+  if (rowsById[id]) {
+    setRowsById((previous) => {
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+    return;
+  }
+
+  try {
+    const rows = await fetchRows(id);
+    setRowsById((previous) => ({ ...previous, [id]: rows }));
+  } catch (failure) {
+    setError(errMsg(failure));
+  }
+}
+
 export function ProactiveSection() {
   const [tab, setTab] = useState<ProactiveTab>("agenda");
   const [items, setItems] = useState<ProactiveCandidate[]>([]);
@@ -292,78 +316,30 @@ export function ProactiveSection() {
     [act],
   );
 
-  const toggleEvents = useCallback(async (item: ProactiveCandidate) => {
-    if (events[item.id]) {
-      setEvents((previous) => {
-        const next = { ...previous };
-        delete next[item.id];
-        return next;
-      });
-      return;
-    }
-    try {
-      const rows = await fetchCandidateEvents(item.id);
-      setEvents((previous) => ({ ...previous, [item.id]: rows }));
-    } catch (failure) {
-      setError(errMsg(failure));
-    }
-  }, [events]);
+  const toggleEvents = useCallback(
+    (item: ProactiveCandidate) =>
+      toggleRecordRows(item.id, events, setEvents, fetchCandidateEvents, setError),
+    [events],
+  );
 
-  const toggleOutcomes = useCallback(async (item: ProactiveCandidate) => {
-    if (outcomes[item.id]) {
-      setOutcomes((previous) => {
-        const next = { ...previous };
-        delete next[item.id];
-        return next;
-      });
-      return;
-    }
-    try {
-      const rows = await fetchCandidateOutcomes(item.id);
-      setOutcomes((previous) => ({ ...previous, [item.id]: rows }));
-    } catch (failure) {
-      setError(errMsg(failure));
-    }
-  }, [outcomes]);
+  const toggleOutcomes = useCallback(
+    (item: ProactiveCandidate) =>
+      toggleRecordRows(item.id, outcomes, setOutcomes, fetchCandidateOutcomes, setError),
+    [outcomes],
+  );
 
   const toggleGoalEvents = useCallback(
     async (item: ProactiveCandidate) => {
       const goalId = item.promoted_goal_id;
       if (!goalId) return;
-      if (goalEvents[goalId]) {
-        setGoalEvents((previous) => {
-          const next = { ...previous };
-          delete next[goalId];
-          return next;
-        });
-        return;
-      }
-      try {
-        const rows = await fetchGoalEvents(goalId);
-        setGoalEvents((previous) => ({ ...previous, [goalId]: rows }));
-      } catch (failure) {
-        setError(errMsg(failure));
-      }
+      await toggleRecordRows(goalId, goalEvents, setGoalEvents, fetchGoalEvents, setError);
     },
     [goalEvents],
   );
 
   const toggleSignalEvents = useCallback(
     async (signal: ProactiveSignalReceipt) => {
-      if (signalEvents[signal.id]) {
-        setSignalEvents((previous) => {
-          const next = { ...previous };
-          delete next[signal.id];
-          return next;
-        });
-        return;
-      }
-      try {
-        const rows = await fetchSignalEvents(signal.id);
-        setSignalEvents((previous) => ({ ...previous, [signal.id]: rows }));
-      } catch (failure) {
-        setError(errMsg(failure));
-      }
+      await toggleRecordRows(signal.id, signalEvents, setSignalEvents, fetchSignalEvents, setError);
     },
     [signalEvents],
   );

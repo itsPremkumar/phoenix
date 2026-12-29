@@ -1,5 +1,6 @@
 "use client";
 
+import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { scalarValueText } from "@/lib/scalar-value";
 import {
@@ -757,6 +758,23 @@ function isLabTab(value: string): value is LabTab {
 
 /* ── The view ───────────────────────────────────────────────────────────── */
 
+async function runHarnessRead<Value>(
+  load: () => Promise<Value>,
+  setValue: (value: Value) => void,
+  setLoading: Dispatch<SetStateAction<boolean>>,
+  setError: Dispatch<SetStateAction<string | null>>,
+): Promise<void> {
+  setLoading(true);
+  setError(null);
+  try {
+    setValue(await load());
+  } catch (failure) {
+    setError(failureText(failure));
+  } finally {
+    setLoading(false);
+  }
+}
+
 export function HarnessLabSection() {
   /* Six independent reads — six independent loading/error/empty states. */
   const [status, setStatus] = useState<HarnessStatus | null>(null);
@@ -812,112 +830,66 @@ export function HarnessLabSection() {
      decide what is shown, so switching never hides a live answer. */
   const [tab, setTab] = useState<LabTab>("posture");
 
-  const loadStatus = useCallback(async () => {
-    setStatusLoading(true);
-    setStatusError(null);
-    try {
-      setStatus(await fetchHarnessStatus());
-    } catch (err) {
-      setStatusError(failureText(err));
-    } finally {
-      setStatusLoading(false);
-    }
-  }, []);
+  const loadStatus = useCallback(
+    () => runHarnessRead(fetchHarnessStatus, setStatus, setStatusLoading, setStatusError),
+    [],
+  );
 
-  const loadRuns = useCallback(async () => {
-    setRunsLoading(true);
-    setRunsError(null);
-    try {
-      setRuns(await fetchHarnessRuns());
-    } catch (err) {
-      setRunsError(failureText(err));
-    } finally {
-      setRunsLoading(false);
-    }
-  }, []);
+  const loadRuns = useCallback(
+    () => runHarnessRead(fetchHarnessRuns, setRuns, setRunsLoading, setRunsError),
+    [],
+  );
 
-  const loadBundles = useCallback(async () => {
-    setBundlesLoading(true);
-    setBundlesError(null);
-    try {
-      setBundles(await fetchHarnessBundles());
-    } catch (err) {
-      setBundlesError(failureText(err));
-    } finally {
-      setBundlesLoading(false);
-    }
-  }, []);
+  const loadBundles = useCallback(
+    () => runHarnessRead(fetchHarnessBundles, setBundles, setBundlesLoading, setBundlesError),
+    [],
+  );
 
-  const loadPromotions = useCallback(async () => {
-    setPromotionsLoading(true);
-    setPromotionsError(null);
-    try {
-      setPromotions(await fetchHarnessPromotions());
-    } catch (err) {
-      setPromotionsError(failureText(err));
-    } finally {
-      setPromotionsLoading(false);
-    }
-  }, []);
+  const loadPromotions = useCallback(
+    () => runHarnessRead(fetchHarnessPromotions, setPromotions, setPromotionsLoading, setPromotionsError),
+    [],
+  );
 
-  const loadExperiences = useCallback(async () => {
-    setExperiencesLoading(true);
-    setExperiencesError(null);
-    try {
-      setExperiences(await fetchHarnessExperiences());
-    } catch (err) {
-      setExperiencesError(failureText(err));
-    } finally {
-      setExperiencesLoading(false);
-    }
-  }, []);
+  const loadExperiences = useCallback(
+    () => runHarnessRead(fetchHarnessExperiences, setExperiences, setExperiencesLoading, setExperiencesError),
+    [],
+  );
 
-  const loadBudgets = useCallback(async () => {
-    setBudgetsLoading(true);
-    setBudgetsError(null);
-    try {
-      setBudgets(await fetchHarnessBudgets());
-    } catch (err) {
-      setBudgetsError(failureText(err));
-    } finally {
-      setBudgetsLoading(false);
-    }
-  }, []);
+  const loadBudgets = useCallback(
+    () => runHarnessRead(fetchHarnessBudgets, setBudgets, setBudgetsLoading, setBudgetsError),
+    [],
+  );
 
-  const loadRunDetail = useCallback(async (runId: string) => {
-    setRunDetailLoading(true);
-    setRunDetailError(null);
-    try {
-      setRunDetail(await fetchHarnessRun(runId));
-    } catch (err) {
-      setRunDetailError(failureText(err));
-    } finally {
-      setRunDetailLoading(false);
-    }
-  }, []);
+  const loadRunDetail = useCallback(
+    (runId: string) =>
+      runHarnessRead(
+        () => fetchHarnessRun(runId),
+        setRunDetail,
+        setRunDetailLoading,
+        setRunDetailError,
+      ),
+    [],
+  );
 
-  const loadBundleDetail = useCallback(async (bundleId: string) => {
-    setBundleDetailLoading(true);
-    setBundleDetailError(null);
-    try {
-      setBundleDetail(await fetchHarnessBundle(bundleId));
-    } catch (err) {
-      setBundleDetailError(failureText(err));
-    } finally {
-      setBundleDetailLoading(false);
-    }
-    setDiffLoading(true);
-    setDiffError(null);
-    try {
+  const loadBundleDetail = useCallback(
+    async (bundleId: string) => {
+      await runHarnessRead(
+        () => fetchHarnessBundle(bundleId),
+        setBundleDetail,
+        setBundleDetailLoading,
+        setBundleDetailError,
+      );
       // Bodies are skipped on purpose: what an operator decides on is the
       // shape of the change, and the bundle read above already carries bodies.
-      setDiff(await fetchHarnessBundleDiff(bundleId, { includeContents: false }));
-    } catch (err) {
-      setDiffError(failureText(err));
-    } finally {
-      setDiffLoading(false);
-    }
-  }, []);
+      await runHarnessRead(
+        () => fetchHarnessBundleDiff(bundleId, { includeContents: false }),
+        setDiff,
+        setDiffLoading,
+        setDiffError,
+      );
+    },
+    [],
+  );
 
   const reloadAll = useCallback(async () => {
     await Promise.allSettled([loadStatus(), loadRuns(), loadBundles(), loadPromotions(), loadExperiences(), loadBudgets()]);
