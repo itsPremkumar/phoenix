@@ -9,7 +9,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { moduleUrl, stubUrl } from "../support/test-modules.mjs";
+import {
+  moduleUrl,
+  preferenceWriteFailureStubSource,
+  stubUrl,
+} from "../support/test-modules.mjs";
 
 let instance = 0;
 
@@ -47,13 +51,7 @@ export async function readServerPreference(namespace) {
 export async function writeServerPreference(namespace, payload) {
   writes.push([namespace, payload]);
 }
-export function dispatchPreferenceEvent(eventName, detail) {
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(eventName, { detail }));
-}
-export function preferenceWriteFailureReason(error) {
-  if (error instanceof Error && error.message) return error.message;
-  return String(error) || "the Gateway refused the write";
-}
+${preferenceWriteFailureStubSource()}
 // instance ${instance}: one fresh module instance per test
 `;
   const stub = stubUrl(stubSource);

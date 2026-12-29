@@ -19,6 +19,19 @@ export function stubUrl(source) {
   return toDataUrl(transpile(source));
 }
 
+/** Shared browser-event behavior for server-backed preference adapter stubs. */
+export function preferenceWriteFailureStubSource() {
+  return `
+export function reportPreferenceWriteFailure(eventName, error, details) {
+  if (typeof window === "undefined") return;
+  const reason = error instanceof Error && error.message
+    ? error.message
+    : String(error) || "the Gateway refused the write";
+  window.dispatchEvent(new CustomEvent(eventName, { detail: { ...details, reason } }));
+}
+`;
+}
+
 /**
  * Stub for the initial-load hook in server-rendered component tests.
  * `useEffect` never runs during server rendering, so these suites need only a

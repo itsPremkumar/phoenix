@@ -1,6 +1,6 @@
 import { get } from "./http";
 import { asRecord, first, text } from "./api-envelope";
-import { projectConversationPageBoundary } from "./project-thread-pagination";
+import { readProjectConversationPages } from "./project-thread-pagination";
 import type { CrewMember, CrewRoom, Project, ProjectMemory, ProjectThread, TranscriptDigest, TranscriptMessage } from "./projects";
 
 /**
@@ -367,9 +367,6 @@ async function fetchCrew(projectId: string): Promise<CrewView> {
 // both clients agree an absent title is a real state, never a fabricated id.
 export type ProjectConversation = ProjectThread;
 
-/** Server `limit` ceiling for `GET /projects/{id}/threads`. */
-const THREAD_PAGE_SIZE = 500;
-
 /**
  * Every conversation the project holds, following all offset pages.
  *
@@ -378,18 +375,17 @@ const THREAD_PAGE_SIZE = 500;
  * the offset is not being honoured; that is reported, not looped on.
  */
 async function fetchConversations(projectId: string): Promise<ProjectConversation[]> {
-  const all: ProjectConversation[] = [];
-  const seen = new Set<string>();
-  let offset = 0;
-  let previousBoundary = "";
-  for (;;) {
-    const query = new URLSearchParams({ limit: String(THREAD_PAGE_SIZE), offset: String(offset) });
-    const body = await get<unknown>(`/projects/${enc(projectId)}/threads?${query.toString()}`);
-    // The Rust route answers {"data":[...]}; the pre-port gateway answered a
-    // bare array. Accept both, exactly like the canonical projects client.
-    const list = Array.isArray(body) ? body : first<unknown>(body, ["threads", "data"]);
-    if (!Array.isArray(list)) throw new Error("The server returned an unreadable project conversation list.");
-    const mapped = list.map((entry, index) => {
+  return readProjectConversationPages(
+    async (offset, limit) => {
+      const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+      const body = await get<unknown>(`/projects/${enc(projectId)}/threads?${query.toString()}`);
+      // The Rust route answers {"data":[...]}; the pre-port gateway answered a
+      // bare array. Accept both, exactly like the canonical projects client.
+      const list = Array.isArray(body) ? body : first<unknown>(body, ["threads", "data"]);
+      if (!Array.isArray(list)) throw new Error("The server returned an unreadable project conversation list.");
+      return list;
+    },
+    (entry, index) => {
       const record = asRecord(entry);
       if (!record) throw new Error(`The server returned an unreadable conversation at position ${index + 1}.`);
       const threadId = str(record, "thread_id") ?? str(record, "id");
@@ -401,17 +397,8 @@ async function fetchConversations(projectId: string): Promise<ProjectConversatio
         updated_at: str(record, "updated_at") ?? "",
         metadata: asRecord(record["metadata"]),
       };
-    });
-    previousBoundary = projectConversationPageBoundary(mapped, THREAD_PAGE_SIZE, previousBoundary);
-    for (const conversation of mapped) {
-      if (seen.has(conversation.thread_id)) continue;
-      seen.add(conversation.thread_id);
-      all.push(conversation);
-    }
-    if (mapped.length < THREAD_PAGE_SIZE) break;
-    offset += mapped.length;
-  }
-  return all;
+    },
+  );
 }
 
 // ---------------------------------------------------------------------------

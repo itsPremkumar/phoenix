@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { moduleUrl } from "../support/test-modules.mjs";
+import {
+  moduleUrl,
+  preferenceWriteFailureStubSource,
+} from "../support/test-modules.mjs";
 
 const pref = await import(moduleUrl("delegation-preference"));
 
@@ -172,13 +175,7 @@ export async function writeServerPreference(namespace, payload, rollback) {
   if (rollback) rollback();
   throw new Error("the Gateway refused the write");
 }
-export function dispatchPreferenceEvent(eventName, detail) {
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(eventName, { detail }));
-}
-export function preferenceWriteFailureReason(error) {
-  if (error instanceof Error && error.message) return error.message;
-  return String(error) || "the Gateway refused the write";
-}
+${preferenceWriteFailureStubSource()}
 `;
 
 test("a refused write rolls the stored mode back and publishes the reason", async () => {

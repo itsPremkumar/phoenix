@@ -1,6 +1,6 @@
 import { roomMessageCount } from "./comm";
 import { asRecord } from "./api-envelope";
-import { projectConversationPageBoundary } from "./project-thread-pagination";
+import { readProjectConversationPages } from "./project-thread-pagination";
 import { SEED_BLANK_TEMPLATE, SEED_PROJECT_TEMPLATES } from "./generated/project-templates";
 import { get, pick, req, send } from "./http";
 import { projectRooms } from "./project-hub";
@@ -210,9 +210,6 @@ export interface ProjectThread {
   metadata: Record<string, unknown> | null;
 }
 
-/** Server `limit` ceiling for GET /projects/{id}/threads. */
-const PROJECT_THREAD_PAGE_SIZE = 500;
-
 /**
  * Every conversation the project holds, following all offset pages.
  *
@@ -221,25 +218,21 @@ const PROJECT_THREAD_PAGE_SIZE = 500;
  * the offset is not being honored; that is reported rather than looped on.
  */
 export async function projectThreads(id: string): Promise<ProjectThread[]> {
-  const all: ProjectThread[] = [];
-  const seen = new Set<string>();
-  let offset = 0;
-  let previousBoundary = "";
-  while (true) {
-    const query = new URLSearchParams({
-      limit: String(PROJECT_THREAD_PAGE_SIZE),
-      offset: String(offset),
-    });
-    const data = await get<unknown>(`/projects/${encodeURIComponent(id)}/threads?${query.toString()}`);
-    const list = Array.isArray(data)
-      ? data
-      : data && typeof data === "object"
-        ? (["threads", "data"] as const)
-            .map((key) => (data as Record<string, unknown>)[key])
-            .find(Array.isArray)
-        : undefined;
-    if (!Array.isArray(list)) throw new Error("The server returned an unreadable project conversation list.");
-    const mapped = list.map((thread) => {
+  return readProjectConversationPages(
+    async (offset, limit) => {
+      const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+      const data = await get<unknown>(`/projects/${encodeURIComponent(id)}/threads?${query.toString()}`);
+      const list = Array.isArray(data)
+        ? data
+        : data && typeof data === "object"
+          ? (["threads", "data"] as const)
+              .map((key) => (data as Record<string, unknown>)[key])
+              .find(Array.isArray)
+          : undefined;
+      if (!Array.isArray(list)) throw new Error("The server returned an unreadable project conversation list.");
+      return list;
+    },
+    (thread) => {
       const record = thread as Record<string, unknown>;
       const threadId = String(pick(record, ["thread_id", "id"], ""));
       if (!threadId) throw new Error("The server returned a project conversation without an id.");
@@ -261,17 +254,8 @@ export async function projectThreads(id: string): Promise<ProjectThread[]> {
             : null,
         metadata: asRecord(record["metadata"]),
       };
-    });
-    previousBoundary = projectConversationPageBoundary(mapped, PROJECT_THREAD_PAGE_SIZE, previousBoundary);
-    for (const thread of mapped) {
-      if (seen.has(thread.thread_id)) continue;
-      seen.add(thread.thread_id);
-      all.push(thread);
-    }
-    if (mapped.length < PROJECT_THREAD_PAGE_SIZE) break;
-    offset += mapped.length;
-  }
-  return all;
+    },
+  );
 }
 
 /**

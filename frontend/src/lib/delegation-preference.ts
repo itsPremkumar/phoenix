@@ -30,8 +30,7 @@ const ALWAYS_VALID = new Set(["off", "auto"]);
 const PREFIXES = ["type:", "category:"] as const;
 
 import {
-  dispatchPreferenceEvent,
-  preferenceWriteFailureReason,
+  reportPreferenceWriteFailure,
   readServerPreference,
   writeServerPreference,
   type StorageLike,
@@ -94,11 +93,10 @@ const serverBackedStorage: StorageLike = {
     }).catch((error: unknown) => {
       // The store is rolled back by the callback above; publish the same
       // rollback, with its reason, so the UI can drop its optimistic mode.
-      dispatchPreferenceEvent(DELEGATION_PREFERENCE_WRITE_FAILED_EVENT, {
-        reason: preferenceWriteFailureReason(error),
+      reportPreferenceWriteFailure(DELEGATION_PREFERENCE_WRITE_FAILED_EVENT, error, {
         attempted: value,
         previous,
-      } satisfies DelegationWriteFailure);
+      } satisfies Omit<DelegationWriteFailure, "reason">);
     });
   },
   removeItem(key: string): void {
@@ -109,11 +107,10 @@ const serverBackedStorage: StorageLike = {
     void writeServerPreference(DELEGATION_PREF_NS, { mode: null }, () => {
       cachedDelegationMode = previous;
     }).catch((error: unknown) => {
-      dispatchPreferenceEvent(DELEGATION_PREFERENCE_WRITE_FAILED_EVENT, {
-        reason: preferenceWriteFailureReason(error),
+      reportPreferenceWriteFailure(DELEGATION_PREFERENCE_WRITE_FAILED_EVENT, error, {
         attempted: DEFAULT_DELEGATION_MODE,
         previous,
-      } satisfies DelegationWriteFailure);
+      } satisfies Omit<DelegationWriteFailure, "reason">);
     });
   },
 };

@@ -83,7 +83,8 @@ test("thread and message APIs walk every server page", () => {
   // …and the same rule for the project conversation list.
   const projects = read("../../src/lib/projects.ts");
   const pagination = read("../../src/lib/project-thread-pagination.ts");
-  assert.match(projects, /projectConversationPageBoundary\(/);
+  assert.match(projects, /readProjectConversationPages\(/);
+  assert.match(pagination, /export async function readProjectConversationPages/);
   assert.match(pagination, /pagination did not advance/);
 });
 

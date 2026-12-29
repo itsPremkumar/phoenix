@@ -22,8 +22,7 @@ export type SwarmModePreference = {
 };
 
 import {
-  dispatchPreferenceEvent,
-  preferenceWriteFailureReason,
+  reportPreferenceWriteFailure,
   readServerPreference,
   writeServerPreference,
   type StorageLike,
@@ -111,11 +110,10 @@ const serverBackedSwarmStorage: StorageLike = {
       }).catch((error: unknown) => {
         // The store is rolled back by the callback above; publish the same
         // rollback, with its reason, so the UI can drop its optimistic choice.
-        dispatchPreferenceEvent(SWARM_PREFERENCE_WRITE_FAILED_EVENT, {
-          reason: preferenceWriteFailureReason(error),
+        reportPreferenceWriteFailure(SWARM_PREFERENCE_WRITE_FAILED_EVENT, error, {
           attempted: attempted ?? { enabled: false, mode: "auto", concurrency: 4 },
           previous: parseSwarmPreference(previous),
-        } satisfies SwarmWriteFailure);
+        } satisfies Omit<SwarmWriteFailure, "reason">);
       });
     } catch {
       cachedSwarmRaw = previous;
@@ -129,11 +127,10 @@ const serverBackedSwarmStorage: StorageLike = {
     void writeServerPreference(SWARM_PREF_NS, { enabled: false, mode: "auto", concurrency: 4 }, () => {
       cachedSwarmRaw = previous;
     }).catch((error: unknown) => {
-      dispatchPreferenceEvent(SWARM_PREFERENCE_WRITE_FAILED_EVENT, {
-        reason: preferenceWriteFailureReason(error),
+      reportPreferenceWriteFailure(SWARM_PREFERENCE_WRITE_FAILED_EVENT, error, {
         attempted: { enabled: false, mode: "auto", concurrency: 4 },
         previous: parseSwarmPreference(previous),
-      } satisfies SwarmWriteFailure);
+      } satisfies Omit<SwarmWriteFailure, "reason">);
     });
   },
 };

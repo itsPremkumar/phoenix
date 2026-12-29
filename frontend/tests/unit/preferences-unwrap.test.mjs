@@ -80,3 +80,30 @@ test("a failed read is ok:false with the backend reason", async () => {
   assert.equal(result.ok, false);
   assert.equal(result.reason, "backend 500");
 });
+
+test("write failure reporting preserves rollback details and adds the shared reason", () => {
+  const events = [];
+  const previous = globalThis.window;
+  globalThis.window = {
+    dispatchEvent(event) {
+      events.push(event);
+      return true;
+    },
+  };
+  try {
+    prefs.reportPreferenceWriteFailure("phoenix:test-write-failed", new Error("write refused"), {
+      attempted: "auto",
+      previous: "off",
+    });
+    assert.equal(events.length, 1);
+    assert.equal(events[0].type, "phoenix:test-write-failed");
+    assert.deepEqual(events[0].detail, {
+      attempted: "auto",
+      previous: "off",
+      reason: "write refused",
+    });
+  } finally {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
+});
