@@ -1,4 +1,5 @@
 import type { TodoItem, TodoProgress, ToolCall, ToolCallStatus, ToolCallVerdict } from "../types/chat";
+import { drainSseLines } from "./sse-lines";
 
 export type SseFrame = { event: string; data: unknown; id?: string | undefined };
 export type ReplayGapEvent = { type: "replay-gap"; runId?: string | undefined; lastEventId?: string | undefined; eventId?: string | undefined };
@@ -902,13 +903,10 @@ export function createSseDecoder(consume: (frame: SseFrame) => void, onRetry?: (
     if (field === "retry" && /^\d+$/.test(content)) onRetry?.(Math.min(Number(content), 30000));
   };
   const drain = (final: boolean) => {
-    for (;;) {
-      const index = buffer.search(/[\r\n]/);
-      if (index < 0 || (!final && buffer[index] === "\r" && index === buffer.length - 1)) break;
-      const length = buffer[index] === "\r" && buffer[index + 1] === "\n" ? 2 : 1;
-      line(buffer.slice(0, index), length);
-      buffer = buffer.slice(index + length);
-    }
+    buffer = drainSseLines(buffer, final, (value, delimiterBytes) => {
+      line(value, delimiterBytes);
+      return undefined;
+    }).buffer;
     if (byteLengthEncoder.encode(buffer).byteLength + frameBytes > MAX_SSE_FRAME_BYTES) {
       throw new Error("SSE frame exceeds the limit.");
     }

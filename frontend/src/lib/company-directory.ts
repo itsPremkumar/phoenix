@@ -18,6 +18,15 @@ export interface CompanyDirectoryEntry {
   status: string;
 }
 
+function directoryEntry(
+  id: string,
+  name: string,
+  archetype: string,
+  status: string,
+): CompanyDirectoryEntry {
+  return { id, name, archetype, status };
+}
+
 /** Adapt a core Company OS summary (`company_id` / `state`). */
 export function companyOsEntry(company: {
   company_id: string;
@@ -25,12 +34,7 @@ export function companyOsEntry(company: {
   archetype: string;
   state: string;
 }): CompanyDirectoryEntry {
-  return {
-    id: company.company_id,
-    name: company.name,
-    archetype: company.archetype,
-    status: company.state,
-  };
+  return directoryEntry(company.company_id, company.name, company.archetype, company.state);
 }
 
 /** Adapt a workspace-plugin company summary (`id` / `status`). */
@@ -40,12 +44,7 @@ export function workspaceCompanyEntry(company: {
   archetype: string;
   status: string;
 }): CompanyDirectoryEntry {
-  return {
-    id: company.id,
-    name: company.name,
-    archetype: company.archetype,
-    status: company.status,
-  };
+  return directoryEntry(company.id, company.name, company.archetype, company.status);
 }
 
 /**

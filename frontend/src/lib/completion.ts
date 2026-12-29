@@ -547,15 +547,24 @@ export function mapHealth(raw: unknown): CompletionHealth {
 
 /** Map the ceilings block. Pure; exported for tests. */
 function mapLimits(raw: unknown): CompletionLimits {
-  const l = rec(raw);
+  const limits = rec(raw);
   return {
-    max_tasks: optNum(l["max_tasks"]),
-    max_depth: optNum(l["max_depth"]),
-    max_concurrency: optNum(l["max_concurrency"]),
-    max_gate_runs: optNum(l["max_gate_runs"]),
-    wall_clock_seconds: optNum(l["wall_clock_seconds"]),
-    no_progress_limit: optNum(l["no_progress_limit"]),
-    max_scopes: optNum(l["max_scopes"]),
+    ...mapCommonLimits(limits),
+    no_progress_limit: optNum(limits["no_progress_limit"]),
+    max_scopes: optNum(limits["max_scopes"]),
+  };
+}
+
+function mapCommonLimits(limits: Record<string, unknown>): Pick<
+  CompletionLimits,
+  "max_tasks" | "max_depth" | "max_concurrency" | "max_gate_runs" | "wall_clock_seconds"
+> {
+  return {
+    max_tasks: optNum(limits["max_tasks"]),
+    max_depth: optNum(limits["max_depth"]),
+    max_concurrency: optNum(limits["max_concurrency"]),
+    max_gate_runs: optNum(limits["max_gate_runs"]),
+    wall_clock_seconds: optNum(limits["wall_clock_seconds"]),
   };
 }
 
@@ -779,11 +788,7 @@ export function mapOwnership(raw: unknown): OwnershipView {
 function mapBudget(raw: unknown): BudgetView {
   const b = rec(raw);
   return {
-    max_tasks: optNum(b["max_tasks"]),
-    max_depth: optNum(b["max_depth"]),
-    max_concurrency: optNum(b["max_concurrency"]),
-    max_gate_runs: optNum(b["max_gate_runs"]),
-    wall_clock_seconds: optNum(b["wall_clock_seconds"]),
+    ...mapCommonLimits(b),
     gate_runs_used: optNum(b["gate_runs_used"]),
     exhausted: optBool(b["exhausted"]),
     exhaustion_reason: optStr(b["exhaustion_reason"]),
@@ -1140,16 +1145,21 @@ export async function fetchApprovalBrief(
  * because a rejected plan is a record the caller can repair.
  */
 
-/** `POST /completion/scopes/{id}/start` — or resume a parked scope with its reason. */
-export async function startScope(
+async function postScopeAction(
   scopeId: string,
+  action: "start" | "schedule",
 ): Promise<Record<string, unknown>> {
   return rec(
     await send<unknown>(
-      `/completion/scopes/${encodeURIComponent(scopeId)}/start`,
+      `/completion/scopes/${encodeURIComponent(scopeId)}/${action}`,
       "POST",
     ),
   );
+}
+
+/** `POST /completion/scopes/{id}/start` — or resume a parked scope with its reason. */
+export function startScope(scopeId: string): Promise<Record<string, unknown>> {
+  return postScopeAction(scopeId, "start");
 }
 
 /** `POST /completion/scopes/{id}/cancel` — with a recorded reason. */
@@ -1202,15 +1212,8 @@ export async function addTasks(
 }
 
 /** `POST /completion/scopes/{id}/schedule` — recompute readiness, report what may start. */
-export async function scheduleScope(
-  scopeId: string,
-): Promise<Record<string, unknown>> {
-  return rec(
-    await send<unknown>(
-      `/completion/scopes/${encodeURIComponent(scopeId)}/schedule`,
-      "POST",
-    ),
-  );
+export function scheduleScope(scopeId: string): Promise<Record<string, unknown>> {
+  return postScopeAction(scopeId, "schedule");
 }
 
 /** `POST /completion/scopes/{id}/dispatch` — request one task's launch. */
@@ -1228,34 +1231,37 @@ export async function dispatchTask(
   );
 }
 
-/** `POST .../dispatches/{did}/confirm` — the handle is what makes a task in-flight. */
-export async function confirmLaunch(
+async function postDispatchAction(
   scopeId: string,
   dispatchId: string,
-  handle: string,
+  action: "confirm" | "launch-failed",
+  body: Record<string, string>,
 ): Promise<DispatchView> {
   return mapDispatch(
     await send<unknown>(
-      `/completion/scopes/${encodeURIComponent(scopeId)}/dispatches/${encodeURIComponent(dispatchId)}/confirm`,
+      `/completion/scopes/${encodeURIComponent(scopeId)}/dispatches/${encodeURIComponent(dispatchId)}/${action}`,
       "POST",
-      { handle },
+      body,
     ),
   );
 }
 
+/** `POST .../dispatches/{did}/confirm` — the handle is what makes a task in-flight. */
+export function confirmLaunch(
+  scopeId: string,
+  dispatchId: string,
+  handle: string,
+): Promise<DispatchView> {
+  return postDispatchAction(scopeId, dispatchId, "confirm", { handle });
+}
+
 /** `POST .../dispatches/{did}/launch-failed` — recorded, never retried into a loop. */
-export async function launchFailed(
+export function launchFailed(
   scopeId: string,
   dispatchId: string,
   error: string,
 ): Promise<DispatchView> {
-  return mapDispatch(
-    await send<unknown>(
-      `/completion/scopes/${encodeURIComponent(scopeId)}/dispatches/${encodeURIComponent(dispatchId)}/launch-failed`,
-      "POST",
-      { error },
-    ),
-  );
+  return postDispatchAction(scopeId, dispatchId, "launch-failed", { error });
 }
 
 /**

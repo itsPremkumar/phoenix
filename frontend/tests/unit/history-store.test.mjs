@@ -40,12 +40,12 @@ test("opening New Chat is ephemeral and only the first real action creates a thr
   assert.doesNotMatch(newChat, /createThread\(/);
   assert.doesNotMatch(newChat, /upsertLocalThread\(/);
 
-  const send = source.slice(
-    source.indexOf("const sendMessage"),
-    source.indexOf("const handleVoiceTranscript"),
-  );
-  assert.match(send, /if \(!threadId\)/);
-  assert.match(send, /createThread\(content\.slice/);
+  const send = read("../../src/components/chat/use-send-message.ts");
+  const admission = read("../../src/components/chat/send-thread-admission.ts");
+  assert.match(send, /admitDraftThread\(/);
+  assert.match(admission, /if \(!threadId \|\| threadId\.startsWith\("local-"\)\)/);
+  assert.match(admission, /const title = draftTitle \?\? content\.slice\(0, 30\)/);
+  assert.match(admission, /createThread\(title, \{/);
 
   const attach = source.slice(
     source.indexOf("const handleAttach"),

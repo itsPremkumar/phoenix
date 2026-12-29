@@ -79,14 +79,13 @@ import {
   buildMentionRows,
   countMentionTokens,
   departmentRoleIndex,
-  filterMentionRows,
   findMentionAtCaret,
   parseMentions,
   rosterHandles,
   type MentionAgent,
   type MentionRow,
 } from "@/lib/agent-mentions";
-import { mentionSections } from "@/lib/mention-palette";
+import { useMentionPalette } from "@/components/chat/use-mention-palette";
 import { previewMentions, type MentionPreviewResponse } from "@/lib/groups-profile";
 import { hasSlashArguments } from "@/components/chat/composer/slash-submit";
 import type { QueuedSend } from "@/components/chat/composer/queued-send";
@@ -989,27 +988,18 @@ export function Composer({
     [mentionAgents, activeAgentHandle, onMentionSwitchAgent],
   );
 
-  /** The `@` token the caret is in, or null. */
-  const mentionTrigger = useMemo(() => {
-    if (mentionDismissed) return null;
-    return findMentionAtCaret(input, caret);
-  }, [input, caret, mentionDismissed]);
-
-  const mentionFilter = useMemo(() => {
-    if (!mentionTrigger) return null;
-    return filterMentionRows(rosterRows, mentionTrigger);
-  }, [rosterRows, mentionTrigger]);
-
-  const mentionRows: MentionRow[] = useMemo(
-    () => (mentionFilter ? mentionFilter.visible : []),
-    [mentionFilter],
-  );
-
-  /** Rows grouped under their section heading, for the palette body. */
-  const sections = useMemo(
-    () => mentionSections(mentionRows, mentionAgentsState),
-    [mentionRows, mentionAgentsState],
-  );
+  const {
+    trigger: mentionTrigger,
+    filter: mentionFilter,
+    rows: mentionRows,
+    sections,
+  } = useMentionPalette({
+    text: input,
+    caret,
+    dismissed: mentionDismissed,
+    rosterRows,
+    rosterState: mentionAgentsState,
+  });
 
   /**
    * The option the textarea is announcing, if a palette is open.

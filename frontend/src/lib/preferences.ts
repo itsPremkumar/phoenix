@@ -48,10 +48,21 @@ export type PreferenceRead<T> =
 const PREFERENCE_READ_FAILED_EVENT = "phoenix:preference-read-failed";
 const PREFERENCE_WRITE_FAILED_EVENT = "phoenix:preference-write-failed";
 
+/** Publish one preference event when the browser surface is available. */
+export function dispatchPreferenceEvent<T>(eventName: string, detail: T): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(eventName, { detail }));
+}
+
+/** Keep failed preference writes honest when an error has no message. */
+export function preferenceWriteFailureReason(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return String(error) || "the Gateway refused the write";
+}
+
 function reportFailure(kind: typeof PREFERENCE_READ_FAILED_EVENT | typeof PREFERENCE_WRITE_FAILED_EVENT,
   namespace: string, reason: string): void {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(kind, { detail: { namespace, reason } }));
+  dispatchPreferenceEvent(kind, { namespace, reason });
 }
 
 async function readRecord<T>(path: string, namespace: string, event: string): Promise<PreferenceRead<T>> {

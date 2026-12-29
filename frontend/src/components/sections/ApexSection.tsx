@@ -59,7 +59,31 @@ import {
   setApexMode,
   steerApexSession,
 } from "@/lib/apex";
-import { fetchRun, type RunInfo } from "@/lib/runs";
+import { fetchRun } from "@/lib/runs";
+
+interface RunDiagnosticDetails {
+  detail: string | null;
+  error: string | null;
+}
+
+interface RunDiagnostic extends RunDiagnosticDetails {
+  runId: string;
+}
+
+async function fetchRunDiagnostic(threadId: string, runId: string): Promise<RunDiagnosticDetails> {
+  try {
+    const run = await fetchRun(threadId, runId);
+    const detail = [run.error, run.stop_reason]
+      .filter((value): value is string => Boolean(value?.trim()))
+      .join(" · ");
+    return { detail: detail || null, error: null };
+  } catch (error) {
+    return {
+      detail: null,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
 
 /**
  * The APEX control panel.
@@ -572,11 +596,7 @@ function SessionControlCard({
     Record<string, { verdict: "" | "met" | "not_met"; evidence: string }>
   >({});
   const [notice, setNotice] = useState<string | null>(null);
-  const [runDiagnostic, setRunDiagnostic] = useState<{
-    runId: string;
-    detail: string | null;
-    error: string | null;
-  } | null>(null);
+  const [runDiagnostic, setRunDiagnostic] = useState<RunDiagnostic | null>(null);
   const mountedRef = useRef(true);
   const latestReadRef = useRef(0);
 
@@ -829,23 +849,9 @@ function SessionControlCard({
       };
     }
 
-    void fetchRun(threadId, runId).then(
-      (run: RunInfo) => {
-        if (!current) return;
-        const detail = [run.error, run.stop_reason]
-          .filter((value): value is string => Boolean(value?.trim()))
-          .join(" · ");
-        setRunDiagnostic({ runId, detail: detail || null, error: null });
-      },
-      (error: unknown) => {
-        if (!current) return;
-        setRunDiagnostic({
-          runId,
-          detail: null,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      },
-    );
+    void fetchRunDiagnostic(threadId, runId).then((diagnostic) => {
+      if (current) setRunDiagnostic({ runId, ...diagnostic });
+    });
     return () => {
       current = false;
     };
@@ -1238,31 +1244,15 @@ function SessionRunDiagnostic({
   threadId: string;
   runId: string;
 }) {
-  const [state, setState] = useState<{
+  const [state, setState] = useState<RunDiagnosticDetails & {
     loading: boolean;
-    detail: string | null;
-    error: string | null;
   }>({ loading: true, detail: null, error: null });
 
   useEffect(() => {
     let current = true;
-    void fetchRun(threadId, runId).then(
-      (run) => {
-        if (!current) return;
-        const detail = [run.error, run.stop_reason]
-          .filter((value): value is string => Boolean(value?.trim()))
-          .join(" · ");
-        setState({ loading: false, detail: detail || null, error: null });
-      },
-      (exc: unknown) => {
-        if (!current) return;
-        setState({
-          loading: false,
-          detail: null,
-          error: exc instanceof Error ? exc.message : String(exc),
-        });
-      },
-    );
+    void fetchRunDiagnostic(threadId, runId).then((diagnostic) => {
+      if (current) setState({ loading: false, ...diagnostic });
+    });
     return () => {
       current = false;
     };

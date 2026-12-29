@@ -50,8 +50,6 @@ import { fetchBots } from "@/lib/bots";
 import {
   type MentionAgent,
   type MentionRow,
-  findMentionAtCaret,
-  filterMentionRows,
   countMentionTokens,
   parseMentions,
   rosterHandles,
@@ -59,7 +57,7 @@ import {
   applyMention,
   buildMentionRows,
 } from "@/lib/agent-mentions";
-import { mentionSections } from "@/lib/mention-palette";
+import { useMentionPalette } from "@/components/chat/use-mention-palette";
 import { previewMentions, type MentionPreviewResponse } from "@/lib/groups-profile";
 import { useAsyncRead } from "@/lib/use-async-read";
 import { runCouncil, type CouncilStrategy } from "@/lib/deliberation";
@@ -1216,24 +1214,17 @@ interface InboxRow extends InboxItem {
     [mentionAgents],
   );
 
-  /** The @ token the caret is in, or null. */
-  const mentionTrigger = useMemo(() => {
-    if (mentionDismissed) return null;
-    return findMentionAtCaret(draft, caret);
-  }, [draft, caret, mentionDismissed]);
-
-  const mentionFilter = useMemo(() => {
-    if (!mentionTrigger) return null;
-    return filterMentionRows(rosterRows, mentionTrigger);
-  }, [rosterRows, mentionTrigger]);
-
-  const mentionRows: MentionRow[] = useMemo(
-    () => (mentionFilter ? mentionFilter.visible : []),
-    [mentionFilter],
-  );
-
-  /** Rows grouped under their section heading, for the palette body. */
-  const sections = useMemo(() => mentionSections(mentionRows), [mentionRows]);
+  const {
+    trigger: mentionTrigger,
+    filter: mentionFilter,
+    rows: mentionRows,
+    sections,
+  } = useMentionPalette({
+    text: draft,
+    caret,
+    dismissed: mentionDismissed,
+    rosterRows,
+  });
 
   /**
    * The persistent strip under the input, and why it is not optional.

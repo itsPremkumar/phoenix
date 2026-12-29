@@ -37,6 +37,7 @@
 
 import { apiFetch } from "./api-client";
 import { errMsg } from "./http";
+import { drainSseLines } from "./sse-lines";
 
 /**
  * One labelled hole in a swarm's event stream (`event: gap`).
@@ -221,12 +222,7 @@ export function subscribeSwarmEvents(swarmId: string, handlers: SwarmEventStream
       return true;
     };
     const drain = (final: boolean): boolean => {
-      for (;;) {
-        const index = buffer.search(/[\r\n]/);
-        if (index < 0 || (!final && buffer[index] === "\r" && index === buffer.length - 1)) break;
-        const delimiterBytes = buffer[index] === "\r" && buffer[index + 1] === "\n" ? 2 : 1;
-        const line = buffer.slice(0, index);
-        buffer = buffer.slice(index + delimiterBytes);
+      const result = drainSseLines(buffer, final, (line, delimiterBytes) => {
         frameBytes += byteLengthEncoder.encode(line).byteLength + delimiterBytes;
         if (frameBytes > MAX_SWARM_EVENT_FRAME_BYTES) {
           throw new Error("swarm event frame exceeds the 1 MiB limit");
@@ -235,11 +231,14 @@ export function subscribeSwarmEvents(swarmId: string, handlers: SwarmEventStream
           const keepReading = consumeFrame(parseFrame(frameLines.join("\n")));
           frameLines = [];
           frameBytes = 0;
-          if (!keepReading) return false;
+          return keepReading;
         } else {
           frameLines.push(line);
         }
-      }
+        return true;
+      });
+      buffer = result.buffer;
+      if (!result.continueReading) return false;
       if (byteLengthEncoder.encode(buffer).byteLength + frameBytes > MAX_SWARM_EVENT_FRAME_BYTES) {
         throw new Error("swarm event frame exceeds the 1 MiB limit");
       }

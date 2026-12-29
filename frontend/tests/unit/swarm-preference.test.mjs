@@ -149,6 +149,13 @@ export async function writeServerPreference(namespace, payload, rollback) {
   if (rollback) rollback();
   throw new Error("the Gateway refused the write");
 }
+export function dispatchPreferenceEvent(eventName, detail) {
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(eventName, { detail }));
+}
+export function preferenceWriteFailureReason(error) {
+  if (error instanceof Error && error.message) return error.message;
+  return String(error) || "the Gateway refused the write";
+}
 `;
 
 test("a refused write rolls the swarm preference back and publishes the reason", async () => {

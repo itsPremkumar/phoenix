@@ -9,30 +9,19 @@
 //
 // Later duplicate batches moved the error-body capture to `lib/api-client.ts`,
 // uptime/tone-class to `lib/vitals-format.ts`, the browser timezone to
-// `lib/time.ts`, and the mention-palette grouping to `lib/mention-palette.tsx`.
+// `lib/time.ts`, and both mention palettes' derivation to
+// `components/chat/use-mention-palette.ts`.
 // Each test below pins the canonical owner plus the import at every former copy
 // site, so a local re-definition fails here.
 //
 // Divergent same-name locals are deliberately NOT pinned away: see the last
 // test and the register entry for why each keeps its own contract.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const source = (name) => read(`../../src/${name}`);
-// The Messages workspace is a shell plus its panel modules; a pin on it reads
-// the whole workspace, never a weaker subset.
-const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
-const messagesWorkspace = () =>
-  [
-    source("components/sections/MessagesSection.tsx"),
-    ...readdirSync(MESSAGES_DIR)
-      .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
-      .sort()
-      .map((file) => readFileSync(new URL(file, MESSAGES_DIR), "utf8")),
-  ].join("\n");
-
 test("components/ui.tsx is the one owner of SubTabs and Panel", () => {
   const ui = source("components/ui.tsx");
   assert.match(ui, /export function SubTabs\(/, "ui.tsx exports SubTabs");
@@ -167,7 +156,7 @@ test("lib/time.ts owns the browser timezone for schedules and routines", () => {
   );
 });
 
-test("lib/mention-palette.tsx owns the mention section grouping for both palettes", () => {
+test("one shared hook derives the mention palette for both chat surfaces", () => {
   const palette = source("lib/mention-palette.tsx");
   assert.match(palette, /export function mentionSections\(/);
   assert.match(
@@ -175,19 +164,22 @@ test("lib/mention-palette.tsx owns the mention section grouping for both palette
     /row\.mode === "switch" \? 1 : row\.mode === "mention" \? 0 : 2/,
     "the canonical grouping keeps the switch/tag/broad bucket order",
   );
+  const hook = source("components/chat/use-mention-palette.ts");
+  assert.match(hook, /export function useMentionPalette\(/);
+  assert.match(hook, /mentionSections\(rows, rosterState\)/);
   for (const [file, src] of [
     ["components/Composer.tsx", source("components/Composer.tsx")],
-    ["components/messages (the Messages workspace)", messagesWorkspace()],
+    ["components/messages/use-room-list.ts", source("components/messages/use-room-list.ts")],
   ]) {
-    const importLine = src.match(/import\s*\{([^}]*)\}\s*from\s*"@\/lib\/mention-palette"/);
-    assert.ok(importLine, `${file} imports from @/lib/mention-palette`);
-    assert.match(importLine[1], /\bmentionSections\b/, `${file} imports the shared grouping`);
+    const importLine = src.match(/import\s*\{([^}]*)\}\s*from\s*"@\/components\/chat\/use-mention-palette"/);
+    assert.ok(importLine, `${file} imports from @/components/chat/use-mention-palette`);
+    assert.match(importLine[1], /\buseMentionPalette\b/, `${file} imports the shared derivation`);
+    assert.match(src, /useMentionPalette\(/, `${file} uses the shared derivation`);
     assert.equal(
-      /\bconst\s+mentionSections\s*=/.test(src),
+      /\bconst\s+mentionRows\s*=/.test(src),
       false,
-      `${file} no longer defines mentionSections`,
+      `${file} no longer derives its mention rows locally`,
     );
-    assert.match(src, /\{sections\.map\(/, `${file} renders the shared grouping`);
   }
 });
 

@@ -27,10 +27,14 @@ export interface ThreadAdmissionInput {
   activeBot: BotProfile | null;
   /** The trimmed prompt text. */
   content: string;
+  /** The title to persist and send when this draft represents a non-prompt action. */
+  draftTitle?: string;
   draftProjectScope: DraftProjectScope;
   localThreadMetaRef: { current: Record<string, ThreadMeta> };
   persistLocalHistory: PersistLocalHistory;
   flash: (message: string) => void;
+  /** Preserve caller-specific wording when the local id cannot be remapped. */
+  onRemapFailure?: (error: unknown) => void;
   setThreads: Dispatch<SetStateAction<Thread[]>>;
   setActiveThreadId: Dispatch<SetStateAction<string | null>>;
   setPendingProjectId: Dispatch<SetStateAction<string | null>>;
@@ -39,6 +43,8 @@ export interface ThreadAdmissionInput {
 export interface ThreadAdmission {
   /** The server id the run targets; a local id only when admission failed. */
   threadId: string;
+  /** Local id created or re-admitted for cleanup by callers that own a follow-up action. */
+  localThreadId: string | null;
   /** The Gateway's refusal, when the draft could not be admitted server-side. */
   admissionError: unknown;
 }
@@ -49,26 +55,31 @@ export async function admitDraftThread({
   pendingProjectId,
   activeBot,
   content,
+  draftTitle,
   draftProjectScope,
   localThreadMetaRef,
   persistLocalHistory,
   flash,
+  onRemapFailure,
   setThreads,
   setActiveThreadId,
   setPendingProjectId,
 }: ThreadAdmissionInput): Promise<ThreadAdmission> {
   let threadId = activeThreadId;
+  let localThreadId: string | null = null;
   let threadAdmissionError: unknown = null;
   if (!threadId || threadId.startsWith("local-")) {
     // The first real prompt commits the draft to both the complete local
     // archive and the Gateway. A local-only thread is also re-admitted here
     // on Retry; it is never a valid server run target.
     const localId = threadId || `local-${Date.now()}`;
+    localThreadId = localId;
     const existingDraft = threads.find((thread) => thread.thread_id === localId);
     const scope = draftProjectScope(pendingProjectId);
+    const title = draftTitle ?? content.slice(0, 30);
     const draft: Thread = existingDraft ?? {
       thread_id: localId,
-      title: content.slice(0, 30),
+      title,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
       botName: activeBot?.name ?? null,
@@ -85,7 +96,7 @@ export async function admitDraftThread({
     threadId = localId;
     let serverId: string | null = null;
     try {
-      serverId = await createThread(content.slice(0, 30), {
+      serverId = await createThread(title, {
         botName: activeBot?.name ?? null,
         projectId: scope.projectId,
         workspace: scope.workspace,
@@ -99,9 +110,12 @@ export async function admitDraftThread({
         const savedMeta = await remapThreadId(localId, serverThread);
         if (savedMeta) localThreadMetaRef.current[serverId] = savedMeta;
       } catch (error) {
-        flash(
-          `The server chat was created, but its local id could not be remapped. ${errMsg(error)}`,
-        );
+        if (onRemapFailure) onRemapFailure(error);
+        else {
+          flash(
+            `The server chat was created, but its local id could not be remapped. ${errMsg(error)}`,
+          );
+        }
       }
       setThreads((previous) =>
         previous.map((thread) =>
@@ -113,5 +127,5 @@ export async function admitDraftThread({
       threadId = serverId;
     }
   }
-  return { threadId, admissionError: threadAdmissionError };
+  return { threadId, localThreadId, admissionError: threadAdmissionError };
 }

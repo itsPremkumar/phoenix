@@ -47,6 +47,13 @@ export async function readServerPreference(namespace) {
 export async function writeServerPreference(namespace, payload) {
   writes.push([namespace, payload]);
 }
+export function dispatchPreferenceEvent(eventName, detail) {
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(eventName, { detail }));
+}
+export function preferenceWriteFailureReason(error) {
+  if (error instanceof Error && error.message) return error.message;
+  return String(error) || "the Gateway refused the write";
+}
 // instance ${instance}: one fresh module instance per test
 `;
   const stub = stubUrl(stubSource);

@@ -63,7 +63,8 @@ const icon = (markup, name) => new RegExp(`lucide-${name}\\b`).test(markup);
 
 /* ── reduceSse, fed real LangGraph frames ─────────────────────────────────── */
 
-const reducerCode = transpile(read("../../src/lib/sse-reducer.ts"));
+const reducerCode = transpile(read("../../src/lib/sse-reducer.ts"))
+  .replace(/from\s+"\.\/sse-lines"/, `from "${moduleUrl("sse-lines")}"`);
 const { createSseState, reduceSse, streamMessages, honestToolStatus, sseErrorDetail, SSE_CHANNEL_EVENTS }
   = await load(reducerCode);
 

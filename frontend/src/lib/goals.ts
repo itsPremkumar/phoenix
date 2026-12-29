@@ -10,6 +10,24 @@
 // fabricated records.
 import { get, send, asList, pick } from "./http";
 
+interface OwnedRecordFields {
+  id: string;
+  owner_id: string;
+  created_at: number;
+  updated_at: number;
+}
+
+function ownedRecordFields(record: Record<string, unknown>): OwnedRecordFields {
+  const created = Number(pick(record, ["created_at"], 0));
+  const updated = Number(pick(record, ["updated_at"], 0));
+  return {
+    id: String(pick(record, ["id"], "")),
+    owner_id: String(pick(record, ["owner_id"], "")),
+    created_at: Number.isFinite(created) ? created : 0,
+    updated_at: Number.isFinite(updated) ? updated : 0,
+  };
+}
+
 /* ── Goal contracts (goal_contracts.py) ──────────────────────────────── */
 
 type GoalContractStatus = "active" | "achieved" | "abandoned";
@@ -24,13 +42,8 @@ export interface GoalContract {
 }
 
 function toContract(c: Record<string, unknown>): GoalContract {
-  const created = Number(pick(c, ["created_at"], 0));
-  const updated = Number(pick(c, ["updated_at"], 0));
   return {
-    id: String(pick(c, ["id"], "")),
-    owner_id: String(pick(c, ["owner_id"], "")),
-    created_at: Number.isFinite(created) ? created : 0,
-    updated_at: Number.isFinite(updated) ? updated : 0,
+    ...ownedRecordFields(c),
     objective: String(pick(c, ["objective"], "")),
     status: String(pick(c, ["status"], "unknown")),
   };
@@ -64,14 +77,9 @@ export interface PlanVersion {
 }
 
 function toPlan(p: Record<string, unknown>): PlanVersion {
-  const created = Number(pick(p, ["created_at"], 0));
-  const updated = Number(pick(p, ["updated_at"], 0));
   const version = Number(pick(p, ["version"], 0));
   return {
-    id: String(pick(p, ["id"], "")),
-    owner_id: String(pick(p, ["owner_id"], "")),
-    created_at: Number.isFinite(created) ? created : 0,
-    updated_at: Number.isFinite(updated) ? updated : 0,
+    ...ownedRecordFields(p),
     contract_id: String(pick(p, ["contract_id"], "")),
     version: Number.isFinite(version) ? version : 0,
     content: p["content"] && typeof p["content"] === "object" ? (p["content"] as Record<string, unknown>) : {},
@@ -120,13 +128,8 @@ export interface TaskAttempt {
 }
 
 function toAttempt(a: Record<string, unknown>): TaskAttempt {
-  const created = Number(pick(a, ["created_at"], 0));
-  const updated = Number(pick(a, ["updated_at"], 0));
   return {
-    id: String(pick(a, ["id"], "")),
-    owner_id: String(pick(a, ["owner_id"], "")),
-    created_at: Number.isFinite(created) ? created : 0,
-    updated_at: Number.isFinite(updated) ? updated : 0,
+    ...ownedRecordFields(a),
     plan_id: String(pick(a, ["plan_id"], "")),
     intent: String(pick(a, ["intent"], "")),
     status: String(pick(a, ["status"], "unknown")),

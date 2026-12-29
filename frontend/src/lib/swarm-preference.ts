@@ -21,7 +21,13 @@ export type SwarmModePreference = {
   concurrency: number;
 };
 
-import { readServerPreference, writeServerPreference, type StorageLike } from "./preferences";
+import {
+  dispatchPreferenceEvent,
+  preferenceWriteFailureReason,
+  readServerPreference,
+  writeServerPreference,
+  type StorageLike,
+} from "./preferences";
 
 export type { StorageLike };
 
@@ -73,16 +79,6 @@ export interface SwarmWriteFailure {
   previous: SwarmModePreference | null;
 }
 
-function failureReason(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message;
-  return String(error) || "the Gateway refused the write";
-}
-
-function reportWriteFailure(detail: SwarmWriteFailure): void {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(SWARM_PREFERENCE_WRITE_FAILED_EVENT, { detail }));
-}
-
 async function hydrateSwarmPreference(): Promise<string | null> {
   swarmHydrated = true;
   const result = await readServerPreference<SwarmModePreference>(SWARM_PREF_NS);
@@ -115,11 +111,11 @@ const serverBackedSwarmStorage: StorageLike = {
       }).catch((error: unknown) => {
         // The store is rolled back by the callback above; publish the same
         // rollback, with its reason, so the UI can drop its optimistic choice.
-        reportWriteFailure({
-          reason: failureReason(error),
+        dispatchPreferenceEvent(SWARM_PREFERENCE_WRITE_FAILED_EVENT, {
+          reason: preferenceWriteFailureReason(error),
           attempted: attempted ?? { enabled: false, mode: "auto", concurrency: 4 },
           previous: parseSwarmPreference(previous),
-        });
+        } satisfies SwarmWriteFailure);
       });
     } catch {
       cachedSwarmRaw = previous;
@@ -133,11 +129,11 @@ const serverBackedSwarmStorage: StorageLike = {
     void writeServerPreference(SWARM_PREF_NS, { enabled: false, mode: "auto", concurrency: 4 }, () => {
       cachedSwarmRaw = previous;
     }).catch((error: unknown) => {
-      reportWriteFailure({
-        reason: failureReason(error),
+      dispatchPreferenceEvent(SWARM_PREFERENCE_WRITE_FAILED_EVENT, {
+        reason: preferenceWriteFailureReason(error),
         attempted: { enabled: false, mode: "auto", concurrency: 4 },
         previous: parseSwarmPreference(previous),
-      });
+      } satisfies SwarmWriteFailure);
     });
   },
 };

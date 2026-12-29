@@ -52,7 +52,6 @@ import type { ToolCall } from "@/types/chat";
 import type { BotProfile } from "@/types/bots";
 import {
   fetchThreadsResult,
-  createThread,
   fetchThreadHistoryResult,
   fetchAvailableModels,
   fetchModelCatalog,
@@ -100,7 +99,6 @@ import {
 import {
   loadStore,
   upsertLocalThread,
-  remapThreadId,
   appendLocalMessages,
   setLocalMessages,
   updateLocalMessage,
@@ -133,6 +131,7 @@ import { ChatHeader } from "@/components/chat/ChatHeader";
 import { ChatInspectorColumn } from "@/components/chat/ChatInspectorColumn";
 import { registryBotOptions } from "@/components/chat/registry-bots";
 import { ComposerFooter } from "@/components/chat/ComposerFooter";
+import { admitDraftThread } from "@/components/chat/send-thread-admission";
 import {
   RegistrySection,
   SectionFallback,
@@ -909,6 +908,25 @@ export default function ChatView({
    * green through `0/10 healthy` and through a failed read.
    */
   const [freeTone, setFreeTone] = useState<FreeCatalogTone>("unknown");
+  const applyFreeCatalog = useCallback(
+    (catalog: Awaited<ReturnType<typeof fetchFreeCatalog>>) => {
+      const { providers, updatedAt } = catalog;
+      setFreeProviders(providers);
+      setFreeSelectionMethod(catalog.selectionMethod ?? null);
+      setFreeDisclaimer(catalog.disclaimer ?? null);
+      setFreeReadError(null);
+      setFreeNote(freeCatalogHeadline(providers, updatedAt));
+      setFreeTone(freeCatalogTone(providers));
+    },
+    [
+      setFreeDisclaimer,
+      setFreeNote,
+      setFreeProviders,
+      setFreeReadError,
+      setFreeSelectionMethod,
+      setFreeTone,
+    ],
+  );
   const {
     state: lionState,
     message: lionMessage,
@@ -1036,13 +1054,7 @@ export default function ChatView({
         const catalog = await fetchFreeCatalog();
         if (disposed || generation !== freeCatalogReadGenerationRef.current)
           return;
-        const { providers, updatedAt } = catalog;
-        setFreeProviders(providers);
-        setFreeSelectionMethod(catalog.selectionMethod ?? null);
-        setFreeDisclaimer(catalog.disclaimer ?? null);
-        setFreeReadError(null);
-        setFreeNote(freeCatalogHeadline(providers, updatedAt));
-        setFreeTone(freeCatalogTone(providers));
+        applyFreeCatalog(catalog);
       } catch (error) {
         if (disposed || generation !== freeCatalogReadGenerationRef.current)
           return;
@@ -1059,7 +1071,7 @@ export default function ChatView({
       disposed = true;
       stopRefreshing();
     };
-  }, []);
+  }, [applyFreeCatalog]);
 
   // Stable identity: effects list it as a dependency, and a new function per
   // render would re-run them (and their reads) on every keystroke.
@@ -1138,16 +1150,10 @@ export default function ChatView({
         fetchAvailableModels(),
       ]);
       if (generation !== freeCatalogReadGenerationRef.current) return;
-      const { providers, updatedAt } = catalog;
       setModels(mList);
-      setFreeProviders(providers);
-      setFreeSelectionMethod(catalog.selectionMethod ?? null);
-      setFreeDisclaimer(catalog.disclaimer ?? null);
-      setFreeReadError(null);
+      applyFreeCatalog(catalog);
+      const { providers } = catalog;
       const healthy = providers.filter((p) => p.healthy === true).length;
-      setFreeNote(freeCatalogHeadline(providers, updatedAt));
-      // Same rule as the mount read: the dot follows the server's count.
-      setFreeTone(freeCatalogTone(providers));
       flash(
         providers.length === 0
           ? "Free catalog refreshed: no providers."
@@ -1468,33 +1474,11 @@ export default function ChatView({
       // solid green dot — an optimistic success for something nobody confirmed.
       // `null` health (the server did not measure a provider) is its own state
       // and gets the muted dot, because "unmeasured" is neither healthy nor sick.
-      const renderFree = (catalog: {
-        providers: {
-          name: string;
-          healthy: boolean | null;
-          eligible: boolean;
-        }[];
-        updatedAt?: string | null;
-        selectionMethod?: string | null;
-        disclaimer?: string | null;
-      }) => {
-        const { providers, updatedAt } = catalog;
-        // Retain the rows so the dropdown can show *which* providers produced
-        // these counts, not just how many there were.
-        setFreeProviders(providers as FreeProviderHealth[]);
-        setFreeSelectionMethod(catalog.selectionMethod ?? null);
-        setFreeDisclaimer(catalog.disclaimer ?? null);
-        setFreeReadError(null);
-        setFreeNote(freeCatalogHeadline(providers, updatedAt));
-        // No measured provider means the server has not answered for any of
-        // them: that is unknown, so the dot stays neutral rather than green.
-        setFreeTone(freeCatalogTone(providers));
-      };
       const freeCatalogGeneration = ++freeCatalogReadGenerationRef.current;
       fetchFreeCatalog()
         .then((catalog) => {
           if (freeCatalogGeneration === freeCatalogReadGenerationRef.current)
-            renderFree(catalog);
+            applyFreeCatalog(catalog);
         })
         .catch((error) => {
           if (freeCatalogGeneration !== freeCatalogReadGenerationRef.current)
@@ -2272,66 +2256,39 @@ export default function ChatView({
     }
     activeRunRef.current = true;
     cancelSpeech();
-    let currentThreadId = activeThreadId;
-    if (!currentThreadId || currentThreadId.startsWith("local-")) {
-      const localId = currentThreadId || `local-${Date.now()}`;
-      const existingDraft = threads.find((thread) => thread.thread_id === localId);
-      const scope = draftProjectScope(pendingProjectId);
-      const draft: Thread = existingDraft ?? {
-        thread_id: localId,
-        title: command.slice(0, 30),
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        botName: activeBot?.name ?? null,
-        projectId: scope.projectId,
-      };
-      await persistLocalHistory(
-        () => upsertLocalThread(draft),
-        "The shortcut chat could not be saved on this computer.",
-      );
-      if (!currentThreadId) {
-        setThreads((prev) => [draft, ...prev]);
-        setActiveThreadId(localId);
-      }
-      currentThreadId = localId;
-      let serverId: string | null = null;
-      try {
-        serverId = await createThread(command.slice(0, 30), {
-          botName: activeBot?.name ?? null,
-          projectId: scope.projectId,
-          workspace: scope.workspace,
-        });
-      } catch (error) {
-        flash(`Could not create a server chat, so the shortcut was not run. ${errMsg(error)}`);
-        setInput(command);
-        setIsLoading(false);
-        activeRunRef.current = false;
-        return;
-      }
-      if (serverId) {
-        const serverThread: Thread = { ...draft, thread_id: serverId };
-        try {
-          const savedMeta = await remapThreadId(localId, serverThread);
-          if (savedMeta) localThreadMetaRef.current[serverId] = savedMeta;
-        } catch (error) {
-          flash(
-            `The shortcut chat exists on the server, but its local id could not be remapped. ${errMsg(error)}`,
-          );
-        }
-        setThreads((prev) =>
-          prev.map((t) => (t.thread_id === localId ? serverThread : t)),
+    const admission = await admitDraftThread({
+      activeThreadId,
+      threads,
+      pendingProjectId,
+      activeBot,
+      content: command,
+      draftProjectScope,
+      localThreadMetaRef,
+      persistLocalHistory,
+      flash,
+      onRemapFailure: (error) => {
+        flash(
+          `The shortcut chat exists on the server, but its local id could not be remapped. ${errMsg(error)}`,
         );
-        setActiveThreadId(serverId);
-        setPendingProjectId(null);
-        currentThreadId = serverId;
-      }
-      if (!serverId) {
-        flash("Could not create a server chat, so the shortcut was not run. The command is still in the composer.");
-        setInput(command);
-        setIsLoading(false);
-        activeRunRef.current = false;
-        return;
-      }
+      },
+      setThreads,
+      setActiveThreadId,
+      setPendingProjectId,
+    });
+    const currentThreadId = admission.threadId;
+    if (admission.admissionError) {
+      flash(`Could not create a server chat, so the shortcut was not run. ${errMsg(admission.admissionError)}`);
+      setInput(command);
+      setIsLoading(false);
+      activeRunRef.current = false;
+      return;
+    }
+    if (currentThreadId.startsWith("local-")) {
+      flash("Could not create a server chat, so the shortcut was not run. The command is still in the composer.");
+      setInput(command);
+      setIsLoading(false);
+      activeRunRef.current = false;
+      return;
     }
     const tid = currentThreadId;
     const userMsg: ChatMessage = {
@@ -2550,59 +2507,36 @@ export default function ChatView({
     let draftLocalId: string | null = null;
     let draftServerId: string | null = null;
     if (!threadId || threadId.startsWith("local-")) {
-      const localId = threadId || `local-${Date.now()}`;
-      const existingDraft = threadId
-        ? threads.find((thread) => thread.thread_id === threadId)
-        : undefined;
-      draftLocalId = localId;
-      const draft: Thread = existingDraft ?? {
-        thread_id: localId,
-        title: `Files: ${files[0]?.name || "uploads"}`,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        botName: activeBot?.name ?? null,
-        projectId: draftScope.projectId,
-      };
-      await persistLocalHistory(
-        () => upsertLocalThread(draft),
-        "The upload chat could not be saved on this computer.",
-      );
-      if (!threadId) {
-        setThreads((prev) => [draft, ...prev]);
-        setActiveThreadId(localId);
-      }
-      threadId = localId;
-      let serverId: string | null = null;
-      try {
-        serverId = await createThread(draft.title, {
-          botName: activeBot?.name ?? null,
-          projectId: draftScope.projectId,
-          workspace: draftScope.workspace,
-        });
-      } catch (error) {
-        flash(`Could not create a server chat, so the files were not uploaded. ${errMsg(error)}`);
-        setUploading(false);
-        return;
-      }
-      if (serverId) {
-        draftServerId = serverId;
-        const serverThread: Thread = { ...draft, thread_id: serverId };
-        try {
-          const savedMeta = await remapThreadId(localId, serverThread);
-          if (savedMeta) localThreadMetaRef.current[serverId] = savedMeta;
-        } catch (error) {
+      const title = `Files: ${files[0]?.name || "uploads"}`;
+      const admission = await admitDraftThread({
+        activeThreadId: threadId,
+        threads,
+        pendingProjectId,
+        activeBot,
+        content: title,
+        draftTitle: title,
+        draftProjectScope,
+        localThreadMetaRef,
+        persistLocalHistory,
+        flash,
+        onRemapFailure: (error) => {
           flash(
             `The upload chat exists on the server, but its local id could not be remapped. ${errMsg(error)}`,
           );
-        }
-        setThreads((prev) =>
-          prev.map((t) => (t.thread_id === localId ? serverThread : t)),
-        );
-        setActiveThreadId(serverId);
-        setPendingProjectId(null);
-        threadId = serverId;
+        },
+        setThreads,
+        setActiveThreadId,
+        setPendingProjectId,
+      });
+      threadId = admission.threadId;
+      draftLocalId = admission.localThreadId;
+      if (draftLocalId && threadId !== draftLocalId) draftServerId = threadId;
+      if (admission.admissionError) {
+        flash(`Could not create a server chat, so the files were not uploaded. ${errMsg(admission.admissionError)}`);
+        setUploading(false);
+        return;
       }
-      if (!serverId) {
+      if (threadId.startsWith("local-")) {
         flash("Could not create a server chat, so the files were not uploaded.");
         setUploading(false);
         return;

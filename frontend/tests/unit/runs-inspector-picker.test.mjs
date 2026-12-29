@@ -74,7 +74,11 @@ const httpRef = emit("http", httpStub);
 
 /* ── the real modules, above the stub ──────────────────────────────────────── */
 
-const sseRef = emit("sse-reducer", compile("../../src/lib/sse-reducer.ts"));
+const sseLinesRef = emit("sse-lines", compile("../../src/lib/sse-lines.ts"));
+const sseRef = emit(
+  "sse-reducer",
+  compile("../../src/lib/sse-reducer.ts", { specifiers: { "./sse-lines": sseLinesRef } }),
+);
 const runUsageRef = emit("run-usage", compile("../../src/lib/run-usage.ts"));
 const runsRef = emit("runs", compile("../../src/lib/runs.ts", { specifiers: { "./http": httpRef, "./run-usage": runUsageRef } }));
 const inspectorRef = emit(

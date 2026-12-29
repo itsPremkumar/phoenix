@@ -1530,8 +1530,10 @@ test("the hardcoded green dot is no longer in the header markup", () => {
     /size-1\.5 rounded-full bg-emerald-500/,
     "the free-models dot is still unconditionally green",
   );
-  // Both read paths must set the tone, including the failure path.
-  assert.match(chatViewSource, /setFreeTone\(freeCatalogTone\(providers\)\)/);
+  // Every successful read uses one shared state mapping, including the mount,
+  // periodic refresh, and explicit probe paths.
+  assert.equal((chatViewSource.match(/setFreeTone\(freeCatalogTone\(providers\)\)/g) ?? []).length, 1);
+  assert.equal((chatViewSource.match(/applyFreeCatalog\(catalog\)/g) ?? []).length, 3);
   assert.match(chatViewSource, /setFreeTone\("unknown"\)/);
 });
 

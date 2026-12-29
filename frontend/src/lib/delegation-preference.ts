@@ -29,7 +29,13 @@ const ALWAYS_VALID = new Set(["off", "auto"]);
 /** The prefixes that name something the catalog must actually carry. */
 const PREFIXES = ["type:", "category:"] as const;
 
-import { readServerPreference, writeServerPreference, type StorageLike } from "./preferences";
+import {
+  dispatchPreferenceEvent,
+  preferenceWriteFailureReason,
+  readServerPreference,
+  writeServerPreference,
+  type StorageLike,
+} from "./preferences";
 
 export type { StorageLike };
 
@@ -57,16 +63,6 @@ export interface DelegationWriteFailure {
   attempted: string;
   /** The mode the store still holds; the optimistic value was rolled back to it. */
   previous: string | null;
-}
-
-function failureReason(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message;
-  return String(error) || "the Gateway refused the write";
-}
-
-function reportWriteFailure(detail: DelegationWriteFailure): void {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(DELEGATION_PREFERENCE_WRITE_FAILED_EVENT, { detail }));
 }
 
 export async function hydrateDelegationMode(): Promise<string | null> {
@@ -98,7 +94,11 @@ const serverBackedStorage: StorageLike = {
     }).catch((error: unknown) => {
       // The store is rolled back by the callback above; publish the same
       // rollback, with its reason, so the UI can drop its optimistic mode.
-      reportWriteFailure({ reason: failureReason(error), attempted: value, previous });
+      dispatchPreferenceEvent(DELEGATION_PREFERENCE_WRITE_FAILED_EVENT, {
+        reason: preferenceWriteFailureReason(error),
+        attempted: value,
+        previous,
+      } satisfies DelegationWriteFailure);
     });
   },
   removeItem(key: string): void {
@@ -109,11 +109,11 @@ const serverBackedStorage: StorageLike = {
     void writeServerPreference(DELEGATION_PREF_NS, { mode: null }, () => {
       cachedDelegationMode = previous;
     }).catch((error: unknown) => {
-      reportWriteFailure({
-        reason: failureReason(error),
+      dispatchPreferenceEvent(DELEGATION_PREFERENCE_WRITE_FAILED_EVENT, {
+        reason: preferenceWriteFailureReason(error),
         attempted: DEFAULT_DELEGATION_MODE,
         previous,
-      });
+      } satisfies DelegationWriteFailure);
     });
   },
 };

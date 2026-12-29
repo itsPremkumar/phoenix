@@ -1501,6 +1501,15 @@ test("APEX renders recent history separately from active-session controls", () =
   assert.match(source, /setApexControl\(verb\)/);
 });
 
+test("APEX shares run diagnostic mapping across active and historical sessions", () => {
+  const source = read("../../src/components/sections/ApexSection.tsx");
+  assert.match(source, /async function fetchRunDiagnostic\(threadId: string, runId: string\)/);
+  assert.equal((source.match(/fetchRun\(threadId, runId\)/g) ?? []).length, 1);
+  assert.equal((source.match(/fetchRunDiagnostic\(threadId, runId\)/g) ?? []).length, 2);
+  assert.match(source, /\.filter\(\(value\): value is string => Boolean\(value\?\.trim\(\)\)\)/);
+  assert.match(source, /detail: detail \|\| null, error: null/);
+});
+
 /* ── The approval gate over HTTP ─────────────────────────────────────────── */
 
 const PENDING_APPROVAL = {
