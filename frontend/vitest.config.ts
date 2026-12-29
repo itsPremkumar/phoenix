@@ -20,6 +20,9 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // Limit concurrent jsdom renders so interaction tests stay within their
+    // existing per-test timeout during the full suite.
+    maxWorkers: 2,
     // Explicit `import { expect } from "vitest"` in every test; no injected
     // globals keeps the test modules ordinary ESM.
     globals: false,
