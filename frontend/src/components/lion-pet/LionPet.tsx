@@ -122,6 +122,13 @@ function desktopBridge(): DesktopBridge | null {
 import { readServerPreference, writeServerPreference } from "@/lib/preferences";
 
 const lionPetMemory = new Map<string, string>();
+function persistLionPetMemory(previous: Map<string, string>): void {
+  void writeServerPreference("ui.lionpet", Object.fromEntries(lionPetMemory), () => {
+    lionPetMemory.clear();
+    for (const [key, value] of previous) lionPetMemory.set(key, value);
+  }).catch(() => undefined);
+}
+
 const lionPetStorageAdapter = {
   get length() { return lionPetMemory.size; },
   clear() { lionPetMemory.clear(); },
@@ -130,18 +137,12 @@ const lionPetStorageAdapter = {
   setItem(key: string, value: string) {
     const previous = new Map(lionPetMemory);
     lionPetMemory.set(key, value);
-    void writeServerPreference("ui.lionpet", Object.fromEntries(lionPetMemory), () => {
-      lionPetMemory.clear();
-      for (const [k, v] of previous) lionPetMemory.set(k, v);
-    }).catch(() => undefined);
+    persistLionPetMemory(previous);
   },
   removeItem(key: string) {
     const previous = new Map(lionPetMemory);
     lionPetMemory.delete(key);
-    void writeServerPreference("ui.lionpet", Object.fromEntries(lionPetMemory), () => {
-      lionPetMemory.clear();
-      for (const [k, v] of previous) lionPetMemory.set(k, v);
-    }).catch(() => undefined);
+    persistLionPetMemory(previous);
   },
 } satisfies Storage;
 

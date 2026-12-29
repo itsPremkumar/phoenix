@@ -44,6 +44,7 @@ const KEYMAP = moduleSource("keymap.ts");
 const LAYOUT = moduleSource("layout.ts");
 const PALETTE = moduleSource("palette.ts");
 const SWITCHER = moduleSource("RoomSwitcher.tsx");
+const PALETTE_SHELL = read("../../src/components/shell/palette-shared.tsx");
 const HELP = moduleSource("ShortcutHelp.tsx");
 const LIST = moduleSource("ConversationList.tsx");
 const FILTER_BAR = moduleSource("MessagesFilterBar.tsx");
@@ -286,9 +287,10 @@ test("the palette opens the selected conversation and closes", () => {
   assert.match(SWITCHER, /event\.key === "Enter"/);
   assert.match(SWITCHER, /openConversation\(/);
   assert.match(SWITCHER, /setSwitcherOpen\(false\)/);
-  // Focus is trapped and returned by the shared hook, not re-implemented.
-  assert.match(SWITCHER, /useFocusTrap\(/);
-  assert.match(SWITCHER, /useScrollLock\(/);
+  // Focus containment and scroll locking are owned by the shared palette shell.
+  assert.match(SWITCHER, /usePaletteShell\(/);
+  assert.match(PALETTE_SHELL, /useFocusTrap\(panelRef, open, onClose, false\)/);
+  assert.match(PALETTE_SHELL, /useScrollLock\(open\)/);
 });
 
 test("one openConversation routes a room and a thread", () => {
@@ -520,8 +522,8 @@ test("Alt+Arrow does not also move roving focus (Important 3)", () => {
 });
 
 test("the active palette option is scrolled into view (Important 4)", () => {
-  assert.match(SWITCHER, /getElementById\(optionId\(active\)\)/);
-  assert.match(SWITCHER, /scrollIntoView\(\{ block: "nearest" \}\)/);
+  assert.match(SWITCHER, /useActivePaletteOption\(/);
+  assert.match(PALETTE_SHELL, /document\.getElementById\(activeId\)\?\.scrollIntoView\(\{ block: "nearest" \}\)/);
 });
 
 /* -- 7. house rules ------------------------------------------------------- */

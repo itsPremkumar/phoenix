@@ -27,6 +27,7 @@ const SIDEBAR = read("../../src/components/ThreadSidebar.tsx");
 const LIST = read("../../src/components/messages/ConversationList.tsx");
 const TRANSCRIPT = read("../../src/components/messages/RoomTranscript.tsx");
 const SUBAGENTS = read("../../src/components/SubagentList.tsx");
+const SCROLL_PARENT = read("../../src/components/hooks/use-scroll-parent.ts");
 
 const FILES = [
   ["ThreadSidebar.tsx", SIDEBAR],
@@ -107,9 +108,12 @@ test("no component opens a second scroll region", () => {
   // The two lists mounted inside someone else's scroller find it by walking
   // up, rather than assuming it is their immediate parent.
   for (const source of [SIDEBAR, SUBAGENTS]) {
-    assert.match(source, /window\.getComputedStyle\(node\)\.overflowY/);
-    assert.match(source, /overflowY === "auto"/);
+    assert.match(source, /import \{ useScrollParent \} from "@\/components\/hooks\/use-scroll-parent"/);
+    assert.match(source, /useScrollParent\(/);
   }
+  assert.match(SCROLL_PARENT, /window\.getComputedStyle\(node\)\.overflowY/);
+  assert.match(SCROLL_PARENT, /overflowY === "auto"/);
+  assert.match(SCROLL_PARENT, /overflowY === "scroll"/);
 });
 
 test("the transcript measures variable-height rows and keeps every row hook", () => {

@@ -1,7 +1,9 @@
 "use client";
 
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { formatScaledBytes } from "@/lib/byte-size";
+import { useCallback, useState } from "react";
 import {
   Activity,
   Database,
@@ -70,14 +72,7 @@ function formatMB(mb: number | null): string {
 function formatBytes(n: number | null): string {
   if (n === null || !Number.isFinite(n) || n < 0) return "—";
   if (n === 0) return "0 B";
-  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
-  let v = n;
-  let u = 0;
-  while (v >= 1024 && u < units.length - 1) {
-    v /= 1024;
-    u += 1;
-  }
-  return `${v.toFixed(1)} ${units[u]}`;
+  return formatScaledBytes(n, ["B", "KiB", "MiB", "GiB", "TiB", "PiB"]);
 }
 
 function formatMbps(n: number): string {
@@ -339,12 +334,7 @@ export function VitalsSection() {
     setLoading(false);
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const onRecheck = useCallback(async () => {
     if (rechecking) return;

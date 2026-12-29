@@ -115,6 +115,7 @@ function commClient({ roster, inboxRows }) {
       if (dependency === "./inbox") return inbox;
       if (dependency === "./group-activity") return groupActivity;
       if (dependency === "./http") return httpStub([], [], () => ({}));
+      if (dependency === "./group-rooms") return { listGroupRooms: async () => [] };
       if (dependency === "./preferences") return { listReadCursors: async () => ({}), saveReadCursor: async () => {} };
       if (dependency === "./sse-channel") return { subscribeSseChannel: () => () => {} };
       if (dependency === "./api-envelope") return envelope;

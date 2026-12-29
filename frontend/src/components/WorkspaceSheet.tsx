@@ -26,7 +26,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import type { WorkspaceContent } from "@/lib/workspace-sheet";
+import type { WorkspaceCall, WorkspaceContent } from "@/lib/workspace-sheet";
 import { FileWriteBlock } from "./agent-ui/FileWriteBlock";
 import { TerminalBlock } from "./agent-ui/TerminalBlock";
 import { BrowserBlock } from "./agent-ui/BrowserBlock";
@@ -174,27 +174,25 @@ export function WorkspaceSheet({
         )}
 
         {tab === "terminal" && (
-          <EntryList empty={content.terminal.length === 0} emptyText={EMPTY_SENTENCES.terminal}>
-            {content.terminal.map((entry) => (
-              <TerminalBlock
-                key={`${entry.messageId}:${entry.call.id}`}
-                toolCall={entry.call}
-                inFlight={live && entry.call.status === undefined}
-              />
-            ))}
-          </EntryList>
+          <WorkspaceCallList
+            entries={content.terminal}
+            emptyText={EMPTY_SENTENCES.terminal}
+            live={live}
+            render={(entry, inFlight, key) => (
+              <TerminalBlock key={key} toolCall={entry.call} inFlight={inFlight} />
+            )}
+          />
         )}
 
         {tab === "browser" && (
-          <EntryList empty={content.browser.length === 0} emptyText={EMPTY_SENTENCES.browser}>
-            {content.browser.map((entry) => (
-              <BrowserBlock
-                key={`${entry.messageId}:${entry.call.id}`}
-                toolCall={entry.call}
-                inFlight={live && entry.call.status === undefined}
-              />
-            ))}
-          </EntryList>
+          <WorkspaceCallList
+            entries={content.browser}
+            emptyText={EMPTY_SENTENCES.browser}
+            live={live}
+            render={(entry, inFlight, key) => (
+              <BrowserBlock key={key} toolCall={entry.call} inFlight={inFlight} />
+            )}
+          />
         )}
 
         {tab === "artifacts" &&
@@ -213,6 +211,25 @@ export function WorkspaceSheet({
 function EntryList(props: { empty: boolean; emptyText: string; children: ReactNode }) {
   if (props.empty) return <EmptyNote text={props.emptyText} />;
   return <div className="space-y-1">{props.children}</div>;
+}
+
+function WorkspaceCallList(props: {
+  entries: WorkspaceCall[];
+  emptyText: string;
+  live: boolean;
+  render: (entry: WorkspaceCall, inFlight: boolean, key: string) => ReactNode;
+}) {
+  return (
+    <EntryList empty={props.entries.length === 0} emptyText={props.emptyText}>
+      {props.entries.map((entry) =>
+        props.render(
+          entry,
+          props.live && entry.call.status === undefined,
+          `${entry.messageId}:${entry.call.id}`,
+        ),
+      )}
+    </EntryList>
+  );
 }
 
 function EmptyNote({ text }: { text: string }) {

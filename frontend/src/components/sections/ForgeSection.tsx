@@ -1,8 +1,10 @@
 "use client";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { useNoticeTimer } from "@/lib/use-notice";
-import { stampOr } from "@/lib/time";
+import { epochSecondsStamp, rawTimestamp } from "@/lib/time";
+import { parseJsonInput } from "@/lib/json-input";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import {
   listWorkshopProposals, distillSkillDraft, publishSkillDraft, proposeSkillEvolution,
   evaluateSkillEvolution, promoteSkillEvolution, rollbackSkillEvolution,
@@ -22,7 +24,7 @@ import { listBenchmarkSuites, listBenchmarkResults, runBenchmarkSuite } from "@/
 import type { BenchmarkSuite, BenchmarkCaseResult, BenchmarkRunReport } from "@/lib/benchmarks";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, SubTabs, subTabIds, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
-import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { PendingActionDialog, type PendingAction } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
 import { RefreshCw, Play, Plus, Trash2, Check, X, RotateCcw, ShieldCheck, Hammer } from "lucide-react";
 
@@ -43,18 +45,11 @@ function statusTone(status: string): Tone {
   return STATUS_TONES[status] ?? "gray";
 }
 
-function fmtEpoch(sec: number | null | undefined): string {
-  if (!sec || !Number.isFinite(sec) || sec <= 0) return "—";
-  return stampOr(sec * 1000) ?? "—";
-}
-
-/** Parse user-entered JSON honestly; throws with the real parse error. */
-function parseJson(text: string, what: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch (e) {
-    throw new Error(`${what} must be valid JSON — ${e instanceof Error ? e.message : String(e)}`);
-  }
+function useForgeActionState() {
+  const [formError, setFormError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState<PendingAction | null>(null);
+  return { formError, setFormError, busy, setBusy, confirming, setConfirming };
 }
 
 /** Compact, verbatim-ish rendering of an API answer for a flash notice. */
@@ -66,6 +61,29 @@ function summarize(value: unknown): string {
     text = String(value);
   }
   return text.length > 300 ? `${text.slice(0, 300)}…` : text;
+}
+
+async function runForgeForm(options: {
+  label: string;
+  run: () => Promise<unknown>;
+  setError: (message: string | null) => void;
+  setBusy: (busy: boolean) => void;
+  onNotice: (message: string) => void;
+  reload?: (() => Promise<void>) | undefined;
+}): Promise<unknown> {
+  options.setError(null);
+  options.setBusy(true);
+  try {
+    const result = await options.run();
+    options.onNotice(`${options.label}: ${summarize(result)}`);
+    await options.reload?.();
+    return result;
+  } catch (cause) {
+    options.setError(`${options.label} failed — ${errMsg(cause)}`);
+    return null;
+  } finally {
+    options.setBusy(false);
+  }
 }
 
 function strField(record: unknown, key: string): string | null {
@@ -184,9 +202,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
   const [propTitle, setPropTitle] = useState("");
   const [propCandidate, setPropCandidate] = useState("");
   const [propEvidence, setPropEvidence] = useState("");
-  const [formError, setFormError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState<{ title: string; description?: string; confirmLabel: string; destructive?: boolean; run: () => Promise<void> } | null>(null);
+  const { formError, setFormError, busy, setBusy, confirming, setConfirming } = useForgeActionState();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -202,12 +218,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
     }
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const runAction = async (id: string, label: string, fn: () => Promise<unknown>) => {
     setBusyId(id);
@@ -555,18 +566,9 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
         )}
       </div>
 
-      <ConfirmDialog
-        open={confirming !== null}
-        title={confirming?.title ?? "Confirm action"}
-        {...(confirming?.description ? { description: confirming.description } : {})}
-        confirmLabel={confirming?.confirmLabel ?? "Confirm"}
-        destructive={confirming?.destructive ?? false}
-        onCancel={() => setConfirming(null)}
-        onConfirm={async () => {
-          if (!confirming) return;
-          await confirming.run();
-          setConfirming(null);
-        }}
+      <PendingActionDialog
+        pending={confirming}
+        onClose={() => setConfirming(null)}
       />
     </div>
   );
@@ -594,9 +596,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
   const [autonomous, setAutonomous] = useState(false);
   const [rollbackReason, setRollbackReason] = useState("");
   const [gateOutcome, setGateOutcome] = useState<{ promoted: boolean; reason: string } | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState<{ title: string; description?: string; confirmLabel: string; run: () => Promise<void> } | null>(null);
+  const { formError, setFormError, busy, setBusy, confirming, setConfirming } = useForgeActionState();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -632,12 +632,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
     setLoading(false);
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const onCheck = async () => {
     setChecking(true);
@@ -653,25 +648,13 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
     }
   };
 
-  const withForm = async (label: string, fn: () => Promise<unknown>) => {
-    setFormError(null);
-    setBusy(true);
-    try {
-      const out = await fn();
-      props.onNotice(`${label}: ${summarize(out)}`);
-      return out;
-    } catch (e) {
-      setFormError(`${label} failed — ${errMsg(e)}`);
-      return null;
-    } finally {
-      setBusy(false);
-    }
-  };
+  const withForm = (label: string, fn: () => Promise<unknown>) =>
+    runForgeForm({ label, run: fn, setError: setFormError, setBusy, onNotice: props.onNotice });
 
   const onPropose = () =>
     withForm("Propose candidate", async () => {
       if (!surface.trim() || !target.trim()) throw new Error("Surface and target are required.");
-      const parsed = parseJson(payload, "Payload") as Record<string, unknown>;
+      const parsed = parseJsonInput(payload, "Payload") as Record<string, unknown>;
       const out = await proposeEvolutionCandidate({ surface: surface.trim(), target: target.trim(), payload: parsed });
       const cid = strField(out, "candidate_id");
       if (cid) setCandidateId(cid);
@@ -681,7 +664,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
   const onRecordBenchmark = () =>
     withForm("Record benchmark", async () => {
       if (!candidateId.trim()) throw new Error("Candidate ID is required.");
-      const parsed = parseJson(benchmarkJson, "Benchmark") as Record<string, unknown>;
+      const parsed = parseJsonInput(benchmarkJson, "Benchmark") as Record<string, unknown>;
       return recordEvolutionBenchmark(candidateId.trim(), parsed);
     });
 
@@ -689,7 +672,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
     setGateOutcome(null);
     const out = await withForm("Gate", async () => {
       if (!candidateId.trim()) throw new Error("Candidate ID is required.");
-      const parsed = parseJson(baseline, "Baseline") as Record<string, unknown>;
+      const parsed = parseJsonInput(baseline, "Baseline") as Record<string, unknown>;
       return gateEvolutionCandidate(candidateId.trim(), {
         baseline: parsed,
         human_approved: humanApproved,
@@ -805,7 +788,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
                   <div key={`${ev.event}-${ev.candidate_id ?? ""}-${ev.at ?? ""}`} className="rounded-lg bg-muted/40 px-2 py-1.5 text-xs flex items-start gap-2 flex-wrap">
                     <Badge tone={statusTone(ev.event)}>{ev.event}</Badge>
                     {ev.candidate_id && <span className="font-mono text-muted-foreground">{ev.candidate_id}</span>}
-                    <span className="text-muted-foreground ml-auto">{fmtEpoch(ev.at)}</span>
+                    <span className="text-muted-foreground ml-auto">{epochSecondsStamp(ev.at)}</span>
                     {strField(ev, "reason") && <span className="w-full text-muted-foreground">{strField(ev, "reason")}</span>}
                     <BasisChips record={ev} />
                   </div>
@@ -875,18 +858,10 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
         </div>
       </SettingsCard>
 
-      <ConfirmDialog
-        open={confirming !== null}
-        title={confirming?.title ?? "Confirm action"}
-        {...(confirming?.description ? { description: confirming.description } : {})}
-        confirmLabel={confirming?.confirmLabel ?? "Confirm"}
-        destructive
-        onCancel={() => setConfirming(null)}
-        onConfirm={async () => {
-          if (!confirming) return;
-          await confirming.run();
-          setConfirming(null);
-        }}
+      <PendingActionDialog
+        pending={confirming}
+        onClose={() => setConfirming(null)}
+        forceDestructive
       />
     </div>
   );
@@ -896,7 +871,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
 function fmtEpochSafe(iso: string | null): string {
   if (!iso) return "never";
   // `raw`: an unreadable server stamp is shown verbatim, never as "now".
-  return stampOr(iso, "raw") ?? iso;
+  return rawTimestamp(iso, "never");
 }
 
 /**
@@ -907,7 +882,7 @@ function fmtEpochSafe(iso: string | null): string {
  */
 function fmtCreatedAt(iso: string | null | undefined): string {
   if (!iso) return "time not reported";
-  return stampOr(iso, "raw") ?? String(iso);
+  return rawTimestamp(iso, "time not reported");
 }
 
 /* ───────────────────────────────── Policy ───────────────────────────────── */
@@ -930,9 +905,7 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
   const [note, setNote] = useState("");
   const [newAction, setNewAction] = useState("");
   const [newReason, setNewReason] = useState("");
-  const [formError, setFormError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState<{ title: string; description?: string; confirmLabel: string; run: () => Promise<void> } | null>(null);
+  const { formError, setFormError, busy, setBusy, confirming, setConfirming } = useForgeActionState();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -950,12 +923,7 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
     }
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const onEvaluate = async () => {
     setEvalBusy(true);
@@ -971,21 +939,8 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
     }
   };
 
-  const withForm = async (label: string, fn: () => Promise<unknown>) => {
-    setFormError(null);
-    setBusy(true);
-    try {
-      const out = await fn();
-      props.onNotice(`${label}: ${summarize(out)}`);
-      await load();
-      return out;
-    } catch (e) {
-      setFormError(`${label} failed — ${errMsg(e)}`);
-      return null;
-    } finally {
-      setBusy(false);
-    }
-  };
+  const withForm = (label: string, fn: () => Promise<unknown>) =>
+    runForgeForm({ label, run: fn, setError: setFormError, setBusy, onNotice: props.onNotice, reload: load });
 
   const onAdd = () =>
     withForm("Add policy", async () => {
@@ -1170,18 +1125,10 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
         )}
       </SettingsCard>
 
-      <ConfirmDialog
-        open={confirming !== null}
-        title={confirming?.title ?? "Confirm action"}
-        {...(confirming?.description ? { description: confirming.description } : {})}
-        confirmLabel={confirming?.confirmLabel ?? "Confirm"}
-        destructive
-        onCancel={() => setConfirming(null)}
-        onConfirm={async () => {
-          if (!confirming) return;
-          await confirming.run();
-          setConfirming(null);
-        }}
+      <PendingActionDialog
+        pending={confirming}
+        onClose={() => setConfirming(null)}
+        forceDestructive
       />
     </div>
   );
@@ -1224,12 +1171,7 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
     setLoading(false);
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const onRun = async (name: string) => {
     setRunning(name);
@@ -1349,7 +1291,7 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
                       <BasisChips record={r} />
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      score {r.score} • {r.duration_sec}s • {fmtEpoch(r.created_at)}
+                      score {r.score} • {r.duration_sec}s • {epochSecondsStamp(r.created_at)}
                     </div>
                     {r.detail && <p className="text-xs text-muted-foreground">{r.detail}</p>}
                   </div>

@@ -95,6 +95,15 @@ function tabLabel(id: RuntimeTab): string {
   return RUNTIME_TABS.find((tab) => tab.id === id)?.label ?? id;
 }
 
+function useRuntimeSaveFeedback(entry: RuntimeConfigEntry | null) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [applied, setApplied] = useState<boolean | null>(entry?.applied ?? null);
+  const [serverNote, setServerNote] = useState<string | null>(entry?.note ?? null);
+  return { saving, setSaving, error, setError, notice, setNotice, applied, setApplied, serverNote, setServerNote };
+}
+
 /**
  * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
  *
@@ -332,13 +341,10 @@ function SectionEditor({
   const [text, setText] = useState(() => (entry?.hasValue ? configEditorText(entry.value) : ""));
   const [baseline, setBaseline] = useState<unknown>(entry?.hasValue ? entry.value : undefined);
   const [version, setVersion] = useState<number | null>(entry?.version ?? null);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const { saving, setSaving, error, setError, notice, setNotice, applied, setApplied, serverNote, setServerNote } =
+    useRuntimeSaveFeedback(entry);
   // The Gateway's verdict on the last write: `false` means stored but not
   // live, and the note is its own explanation, rendered verbatim.
-  const [applied, setApplied] = useState<boolean | null>(entry?.applied ?? null);
-  const [serverNote, setServerNote] = useState<string | null>(entry?.note ?? null);
 
   const parsed = useMemo(() => parseConfigEditorText(text), [text]);
   const dirty = parsed.ok && entry?.hasValue === true && !configValuesEqual(parsed.value, baseline);
@@ -534,11 +540,8 @@ function UiDefaultsCard({
   const [backoffMaxMs, setBackoffMaxMs] = useState(
     defaults.refresh.pollBackoffMaxMs === null ? "" : String(defaults.refresh.pollBackoffMaxMs),
   );
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [applied, setApplied] = useState<boolean | null>(entry?.applied ?? null);
-  const [serverNote, setServerNote] = useState<string | null>(entry?.note ?? null);
+  const { saving, setSaving, error, setError, notice, setNotice, applied, setApplied, serverNote, setServerNote } =
+    useRuntimeSaveFeedback(entry);
 
   useEffect(() => {
     let alive = true;

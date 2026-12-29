@@ -1,28 +1,14 @@
 import { get, send, asList, pick } from "./http";
 import { optNum, optStr } from "./api-envelope";
+import { listGroupRooms, type GroupRoom } from "./group-rooms";
 
 /* ---------- Group rooms ---------- */
 
-export interface GroupRoom {
-  name: string;
-  members: string[];
-  status: string;
-  /** Room orchestration mode, verbatim. Absent on an older Gateway — undefined, never a guessed default. */
-  mode?: string | undefined;
-  /** The room's moderator, when it has one. */
-  moderator?: string | undefined;
-}
+export type { GroupRoom } from "./group-rooms";
 
 export async function listGroups(): Promise<GroupRoom[]> {
   try {
-    const d = await get<unknown>("/groups");
-    return asList(d, ["rooms", "groups", "data"]).map((g) => ({
-      name: String(pick(g, ["name"], "")),
-      members: Array.isArray(g["members"]) ? (g["members"] as string[]) : [],
-      status: String(pick(g, ["status"], "")),
-      mode: typeof g["mode"] === "string" ? g["mode"] : undefined,
-      moderator: typeof g["moderator"] === "string" ? g["moderator"] : undefined,
-    }));
+    return await listGroupRooms();
   } catch (err) {
     // Owner-visible read: reject with the server's reason, exactly as
     // listSwarms does. Resolving [] here made TeamOpsSection's `Promise.all`

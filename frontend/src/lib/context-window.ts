@@ -82,6 +82,9 @@ function row(raw: Record<string, unknown>): ContextWindowRow {
 
 export function toContextWindows(payload: unknown): ContextWindows {
   const p = (payload ?? {}) as Record<string, unknown>;
+  const notes = Array.isArray(p["notes"])
+    ? p["notes"].filter((note): note is string => typeof note === "string")
+    : [];
   // The Rust host answers GET /ops/context-windows with
   // `{data: [{id, provider, context_window, max_output_tokens}]}`. Those rows
   // carry no reserve, no usable window and no escalation policy, so every
@@ -93,7 +96,7 @@ export function toContextWindows(payload: unknown): ContextWindows {
       reason: "not_reported",
       models: opsRows.map((m) => row((m ?? {}) as Record<string, unknown>)),
       escalationEnabled: bool(p["escalation_enabled"]),
-      notes: Array.isArray(p["notes"]) ? p["notes"].filter((n): n is string => typeof n === "string") : [],
+      notes,
     };
   }
   const rawModels = p["models"];
@@ -103,7 +106,7 @@ export function toContextWindows(payload: unknown): ContextWindows {
     // `null` is "the Gateway sent no list", which is distinct from `[]`.
     models: Array.isArray(rawModels) ? rawModels.map((m) => row((m ?? {}) as Record<string, unknown>)) : null,
     escalationEnabled: bool(p["escalation_enabled"]),
-    notes: Array.isArray(p["notes"]) ? p["notes"].filter((n): n is string => typeof n === "string") : [],
+    notes,
   };
 }
 

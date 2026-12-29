@@ -226,14 +226,19 @@ test("the panel is portalled and repositioned, not clipped by an ancestor", () =
   // `<main class="overflow-hidden">`: 4 visible pixels of a 1060px menu. This one
   // renders into `document.body` and is placed against the real viewport by the
   // shared pure geometry helper.
-  assert.match(menuSource, /createPortal\(/);
-  assert.match(menuSource, /position: "fixed"/);
+  assert.match(menuSource, /<FloatingPortalPanel[\s\S]*?open=\{open\}/);
   // Placement, re-placement and dismissal now live in the shared hook (the
   // behaviour was copied identically into eight menus); this component
   // delegates with its pinned width, and the hook source is where the
   // listeners are pinned — `use-floating-menu.test.mjs` drives the helpers.
-  assert.match(menuSource, /useFloatingMenu\(triggerRef, panelRef, \{/);
-  assert.match(menuSource, /panelWidth: PANEL_WIDTH/);
+  assert.match(menuSource, /useFloatingMenuShell\(PANEL_WIDTH\)/);
+  const portalSource = read("../../src/components/FloatingPortalPanel.tsx");
+  const menuShell = read("../../src/components/floatingMenuShared.ts");
+  assert.match(portalSource, /createPortal\(/);
+  assert.match(portalSource, /position: "fixed"/);
+  assert.match(portalSource, /document\.body/);
+  assert.match(menuShell, /useFloatingMenu\(triggerRef, panelRef, \{/);
+  assert.match(menuShell, /panelWidth,/);
   const hookSource = read("../../src/lib/use-floating-menu.ts");
   assert.match(hookSource, /placeFloatingPanel\(/);
   // Repositioned on the events that move a fixed element out from under it.
@@ -252,9 +257,13 @@ test("opening the list must not re-probe, and the probe is disabled in flight", 
   // Clicking to read the numbers used to re-probe every gateway: slow, and it
   // mutated the very health state it was reporting. The trigger now only opens,
   // and the probe moved inside where it can disable itself.
-  assert.match(menuSource, /onClick=\{\(\) => \(open \? close\(\) : setOpen\(true\)\)\}/);
-  assert.match(menuSource, /onClick=\{onRefresh\}\s*\n\s*disabled=\{refreshing\}/);
-  assert.match(menuSource, /refreshing \? "Re-probing providers…" : "Re-probe live"/);
+  assert.match(menuSource, /menuTriggerA11yProps\(\{ open, menuId: MENU_ID, toggle \}\)/);
+  const menuShared = read("../../src/components/floatingMenuShared.ts");
+  assert.match(menuShared, /onClick: opts\.toggle/);
+  assert.match(menuSource, /busy=\{refreshing\}[\s\S]*?busyLabel=\{"Re-probing providers…"\}[\s\S]*?label=\{"Re-probe live"\}[\s\S]*?onClick=\{onRefresh\}/);
+  const actionButton = read("../../src/components/MenuActionButton.tsx");
+  assert.match(actionButton, /disabled=\{disabled \?\? busy\}/);
+  assert.match(actionButton, /\{busy \? busyLabel : label\}/);
   // The trigger never calls the refresh itself.
   const trigger = menuSource.match(/<button[\s\S]{0,700}?Free keyless models[\s\S]{0,900}?<\/button>/);
   assert.ok(trigger, "expected the free-models trigger button");

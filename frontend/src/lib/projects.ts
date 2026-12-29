@@ -1,4 +1,6 @@
 import { roomMessageCount } from "./comm";
+import { asRecord } from "./api-envelope";
+import { projectConversationPageBoundary } from "./project-thread-pagination";
 import { SEED_BLANK_TEMPLATE, SEED_PROJECT_TEMPLATES } from "./generated/project-templates";
 import { get, pick, req, send } from "./http";
 import { projectRooms } from "./project-hub";
@@ -257,20 +259,10 @@ export async function projectThreads(id: string): Promise<ProjectThread[]> {
           typeof record["message_count"] === "number" && Number.isFinite(record["message_count"])
             ? record["message_count"]
             : null,
-        metadata:
-          record["metadata"] && typeof record["metadata"] === "object" && !Array.isArray(record["metadata"])
-            ? (record["metadata"] as Record<string, unknown>)
-            : null,
+        metadata: asRecord(record["metadata"]),
       };
     });
-    const boundaryFirst = mapped[0];
-    const boundaryLast = mapped[mapped.length - 1];
-    const boundary =
-      boundaryFirst && boundaryLast ? `${boundaryFirst.thread_id}:${boundaryLast.thread_id}` : "";
-    if (mapped.length === PROJECT_THREAD_PAGE_SIZE && boundary && boundary === previousBoundary) {
-      throw new Error("Project conversation pagination did not advance; stopped to avoid an endless loop.");
-    }
-    previousBoundary = boundary;
+    previousBoundary = projectConversationPageBoundary(mapped, PROJECT_THREAD_PAGE_SIZE, previousBoundary);
     for (const thread of mapped) {
       if (seen.has(thread.thread_id)) continue;
       seen.add(thread.thread_id);

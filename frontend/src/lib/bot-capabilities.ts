@@ -1,4 +1,4 @@
-import { ApiClientError, apiUrl, createApiClient, createErrorBodyCapture, GATEWAY_BASE } from "./api-client";
+import { ApiClientError, apiUrl, createCapturedApiClient } from "./api-client";
 import { asRecord, optNum } from "./api-envelope";
 
 /**
@@ -247,15 +247,7 @@ export function createCapabilityClient(options: CapabilityClientOptions = {}): C
   // The shared client consumes its own copy of an error body before throwing,
   // so the capture is the only place the raw `{message, violations}` payload
   // survives.
-  const capture = createErrorBodyCapture(options.fetch);
-
-  const request = createApiClient({
-    fetch: capture.fetch,
-    ...(options.getCookie ? { getCookie: options.getCookie } : {}),
-    ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
-  });
-
-  const base = options.baseUrl ?? GATEWAY_BASE;
+  const { capture, request, base } = createCapturedApiClient(options);
   const path = (name: string) => `/bots/${encodeURIComponent(name)}/capabilities`;
 
   /** Run one call, converting a captured refusal into a typed error. */

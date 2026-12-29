@@ -84,6 +84,14 @@ export function clearSettingsActionState(
   setActionError(null);
 }
 
+interface SettingsActionOptions {
+  busy: boolean;
+  setBusy: (value: boolean) => void;
+  setActionError: (value: string | null) => void;
+  setNotice: (value: string | null) => void;
+  run: () => Promise<void>;
+}
+
 /** Run a settings action with the shared busy/error/notice envelope. */
 export async function runSettingsAction({
   busy,
@@ -91,13 +99,7 @@ export async function runSettingsAction({
   setActionError,
   setNotice,
   run,
-}: {
-  busy: boolean;
-  setBusy: (value: boolean) => void;
-  setActionError: (value: string | null) => void;
-  setNotice: (value: string | null) => void;
-  run: () => Promise<void>;
-}): Promise<void> {
+}: SettingsActionOptions): Promise<void> {
   if (busy) return;
   setBusy(true);
   setActionError(null);
@@ -164,14 +166,7 @@ export function renderSettingsPanelLoadState(
 export async function runSaveAction({
   dirty,
   ...action
-}: {
-  dirty: boolean;
-  busy: boolean;
-  setBusy: (value: boolean) => void;
-  setActionError: (value: string | null) => void;
-  setNotice: (value: string | null) => void;
-  run: () => Promise<void>;
-}): Promise<void> {
+}: { dirty: boolean } & SettingsActionOptions): Promise<void> {
   if (!dirty) return;
   await runSettingsAction(action);
 }
@@ -634,6 +629,16 @@ export function SettingsPanelVersionMeta({
   );
 }
 
+interface SelectionRowsProps {
+  items: string[];
+  reported: readonly string[] | null;
+  selected: string[] | null;
+  disabled: boolean;
+  ariaLabel: (item: string, checked: boolean) => string;
+  onToggle: (item: string, enabled: boolean) => void;
+  className?: string;
+}
+
 export function SelectionRows({
   items,
   reported,
@@ -642,15 +647,7 @@ export function SelectionRows({
   ariaLabel,
   onToggle,
   className,
-}: {
-  items: string[];
-  reported: readonly string[] | null;
-  selected: string[] | null;
-  disabled: boolean;
-  ariaLabel: (item: string, checked: boolean) => string;
-  onToggle: (item: string, enabled: boolean) => void;
-  className?: string;
-}) {
+}: SelectionRowsProps) {
   return (
     <ul className={className ?? "space-y-1"}>
       {items.map((item) => {
@@ -683,14 +680,9 @@ export function FilteredSelectionList({
   noMatchMessage,
   listClassName,
   messageClassName,
-}: {
+}: Omit<SelectionRowsProps, "items" | "className"> & {
   names: string[];
   filtered: string[];
-  reported: readonly string[] | null;
-  selected: string[] | null;
-  disabled: boolean;
-  ariaLabel: (item: string, checked: boolean) => string;
-  onToggle: (item: string, enabled: boolean) => void;
   emptyMessage: React.ReactNode;
   noMatchMessage: React.ReactNode;
   listClassName?: string;

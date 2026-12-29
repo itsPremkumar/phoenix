@@ -1,5 +1,6 @@
 import { assertReason as sharedAssertReason, clampLimit, failureText, get, REASON_MAX_LENGTH, REASON_MIN_LENGTH, send } from "./http";
 import { optStr, optNum, optBool } from "./api-envelope";
+import { assertAllowedFilter, setNonEmptyQueryParam } from "./query-params";
 
 export { failureText, REASON_MAX_LENGTH, REASON_MIN_LENGTH };
 
@@ -969,18 +970,6 @@ export function clampEventLimit(limit: number | null | undefined): number {
  * An empty string is *omitted* instead: the server reads `status=` as a value,
  * not as "no filter".
  */
-function assertFilter(
-  name: string,
-  value: string | undefined,
-  allowed: readonly string[],
-): void {
-  if (value === undefined || value === "") return;
-  if (!allowed.includes(value))
-    throw new Error(
-      `unknown ${name} ${JSON.stringify(value)}; expected one of ${JSON.stringify([...allowed])}`,
-    );
-}
-
 /** Refuse a reason the server would 422, naming the bound. */
 export function assertReason(reason: string): void {
   sharedAssertReason(reason, { minLength: REASON_MIN_LENGTH, maxLength: REASON_MAX_LENGTH });
@@ -988,14 +977,11 @@ export function assertReason(reason: string): void {
 
 /** Build `GET /completion/scopes?…`, omitting empty filters and clamping `limit`. */
 export function buildScopeListPath(query: ScopeListQuery = {}): string {
-  assertFilter("status", query.status, SCOPE_STATUSES);
+  assertAllowedFilter("status", query.status, SCOPE_STATUSES);
   const params = new URLSearchParams();
-  const put = (key: string, value: string | undefined): void => {
-    if (value !== undefined && value !== "") params.set(key, value);
-  };
-  put("thread_id", query.thread_id);
-  put("status", query.status);
-  put("owner_id", query.owner_id);
+  setNonEmptyQueryParam(params, "thread_id", query.thread_id);
+  setNonEmptyQueryParam(params, "status", query.status);
+  setNonEmptyQueryParam(params, "owner_id", query.owner_id);
   if (query.include_terminal !== undefined)
     params.set("include_terminal", String(query.include_terminal));
   params.set("limit", String(clampScopeLimit(query.limit)));
@@ -1007,7 +993,7 @@ function buildEventPath(
   scopeId: string,
   query: EventQuery = {},
 ): string {
-  assertFilter("kind", query.kind, EVENT_KINDS);
+  assertAllowedFilter("kind", query.kind, EVENT_KINDS);
   const params = new URLSearchParams();
   params.set("limit", String(clampEventLimit(query.limit)));
   if (query.kind) params.set("kind", query.kind);

@@ -35,7 +35,7 @@ import {
 } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { Play, ShieldAlert, Radar } from "lucide-react";
-import { SectionTabPanelById } from "./SectionTabPanel";
+import { SectionTabPanels } from "./section-tabs";
 import { PassHistoryTableHead, PassStateBadge, SectionShell, useAsyncResource, useManualAsyncResource, useSectionTabs } from "./sentinelFormat";
 
 /** A count the server did not report is unknown, never zero. */
@@ -104,18 +104,16 @@ export function SupervisorSection() {
       onRefresh={bumpRefresh}
       notice={notice}
     >
-      <SectionTabPanelById id="loops" active={tab === "loops"} baseId={tabsBaseId}>
-        <StatusPanel refreshKey={refreshKey} />
-      </SectionTabPanelById>
-      <SectionTabPanelById id="sentinel" active={tab === "sentinel"} baseId={tabsBaseId}>
-        <RunPanel onNotice={flash} onRan={bumpRefresh} />
-      </SectionTabPanelById>
-      <SectionTabPanelById id="history" active={tab === "history"} baseId={tabsBaseId}>
-        <HistoryPanel refreshKey={refreshKey} />
-      </SectionTabPanelById>
-      <SectionTabPanelById id="signals" active={tab === "signals"} baseId={tabsBaseId}>
-        <SignalsPanel />
-      </SectionTabPanelById>
+      <SectionTabPanels<SupervisorTab>
+        baseId={tabsBaseId}
+        activeId={tab}
+        items={[
+          { id: "loops", children: <StatusPanel refreshKey={refreshKey} /> },
+          { id: "sentinel", children: <RunPanel onNotice={flash} onRan={bumpRefresh} /> },
+          { id: "history", children: <HistoryPanel refreshKey={refreshKey} /> },
+          { id: "signals", children: <SignalsPanel /> },
+        ]}
+      />
     </SectionShell>
   );
 }

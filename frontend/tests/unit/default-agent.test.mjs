@@ -120,7 +120,7 @@ test("every no-bot branch renders that face, not a generic glyph", () => {
   // than at the grep for the name.
   const sites = {
     "../../src/components/chat-shell/Honest.tsx": "LeadGlyph, shared by the header, the rail and the breadcrumb",
-    "../../src/components/chat-shell/ProjectContextHeader.tsx": "the large agent tile and the breadcrumb glyph",
+    "../../src/components/chat/ChatBreadcrumb.tsx": "the shared BotIdentityAvatar and its default face",
     "../../src/components/chat-shell/ChatShellLanding.tsx": "the empty-state hero",
     "../../src/components/chat-shell/BotDropdownMenu.tsx": "the dropdown trigger, its summary header and its default-agent row",
     "../../src/components/chat-shell/BotWorkspaceRail.tsx": "the rail's current-agent tile",
@@ -139,6 +139,8 @@ test("every no-bot branch renders that face, not a generic glyph", () => {
     /<Bot className="size-3\.5 text-primary"/,
     "the generic robot glyph must not come back as the default agent's face",
   );
+  const header = readFileSync(new URL("../../src/components/chat/ChatHeader.tsx", import.meta.url), "utf8");
+  assert.match(header, /<BotIdentityAvatar/, "the chat header delegates its identity tile to the shared avatar");
 });
 
 test("no surface in the render layer writes the old internal name inline", () => {

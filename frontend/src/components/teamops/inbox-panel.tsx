@@ -1,5 +1,6 @@
 "use client";
 
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { useCallback, useEffect, useState } from "react";
 import { fetchRoster, registerRosterAgent, sendAgentMessage, fetchInbox, type RosterAgent, type InboxMessage } from "@/lib/inbox";
 import { EmptyState, Btn, inputCls } from "@/components/ui";
@@ -70,12 +71,7 @@ export function InboxPanel(props: { threadId: string | null; onError: (m: string
     setWho("");
   }
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await loadRoster();
-    })();
-  }, [loadRoster]);
+  useInitialLoad(loadRoster);
 
   useEffect(() => {
     if (!who || !threadId) return;

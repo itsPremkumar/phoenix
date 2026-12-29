@@ -19,38 +19,18 @@
  * the surface for ordinary delegation.
  */
 import {
-  CheckCircle2,
-  CircleDashed,
-  CircleSlash,
-  Clock,
   GitBranch,
-  XCircle,
-  type LucideIcon,
 } from "lucide-react";
 import { buildDelegationGraph, type DelegationNode } from "@/lib/delegation-graph";
-import type { SubagentTask, SubagentTaskStatus } from "@/lib/sse-reducer";
-
-interface DelegationGraphProps {
-  tasks: SubagentTask[];
-}
-
-const STATUS_VIEW: Record<
-  SubagentTaskStatus,
-  { label: string; className: string; Icon: LucideIcon }
-> = {
-  running: { label: "running", className: "text-sky-500", Icon: CircleDashed },
-  completed: { label: "done", className: "text-emerald-500", Icon: CheckCircle2 },
-  failed: { label: "failed", className: "text-red-500", Icon: XCircle },
-  cancelled: { label: "cancelled", className: "text-muted-foreground", Icon: CircleSlash },
-  timed_out: { label: "timed out", className: "text-amber-500", Icon: Clock },
-};
+import type { SubagentTask } from "@/lib/sse-reducer";
+import { subagentStatusView, type SubagentTaskListProps } from "./subagent-status";
 
 function nodeLabel(task: SubagentTask): string {
   return task.description ?? task.subagentType ?? task.agentName ?? task.id;
 }
 
 function TreeNode({ node }: { node: DelegationNode }) {
-  const view = STATUS_VIEW[node.task.status];
+  const view = subagentStatusView(node.task.status, "done");
   return (
     <div>
       <div
@@ -76,7 +56,7 @@ function TreeNode({ node }: { node: DelegationNode }) {
   );
 }
 
-export function DelegationGraph({ tasks }: DelegationGraphProps) {
+export function DelegationGraph({ tasks }: SubagentTaskListProps) {
   const graph = buildDelegationGraph(tasks);
   if (!graph.roots.some((node) => node.children.length > 0)) return null;
 

@@ -135,6 +135,7 @@ test("the workshop rollback confirm is destructive, the promote confirm is not",
   assert.doesNotMatch(promote, /destructive/);
 
   // One dialog serves both actions, so the flag has to come from the action.
-  const dialog = source.slice(source.indexOf("<ConfirmDialog"), source.indexOf("onCancel"));
-  assert.match(dialog, /destructive=\{confirming\?\.destructive \?\? false\}/);
+  assert.match(source, /<PendingActionDialog/);
+  const dialog = readFileSync(new URL("../../src/components/primitives/overlays/ConfirmDialog.tsx", import.meta.url), "utf8");
+  assert.match(dialog, /destructive=\{props\.forceDestructive === true \|\| pending\?\.destructive === true\}/);
 });

@@ -43,6 +43,26 @@ import type { MessagesModel } from "./useMessagesWorkspace";
  */
 const MEMBER_ACCENTS = ["#35cd71", "#00a0f4", "#e542a3", "#ff8c00"] as const;
 
+function MembershipPresenceRow(props: {
+  name: string;
+  avatars: Record<string, string> | undefined;
+  state: MemberPresence["state"];
+  detail: string;
+  title: string;
+}) {
+  return (
+    <MemberRow
+      name={props.name}
+      avatars={props.avatars}
+      state={props.state}
+      dotClass={presenceDotClass(props.state)}
+      detail={props.detail}
+      title={props.title}
+      muted
+    />
+  );
+}
+
 export function MembersPanel(props: {
   model: MessagesModel;
   /** Profile pictures, keyed by agent name; absent one renders initials. */
@@ -285,19 +305,15 @@ export function MembersPanel(props: {
             INHERITED ({activeBuckets.inherited.length})
           </p>
           {activeBuckets.inherited.map((b) => (
-            <MemberRow
+            <MembershipPresenceRow
               key={`inh-${b.name}`}
               name={b.name}
               avatars={props.avatars}
               state={
                 activePresence.find((p) => p.name === b.name)?.state ?? null
               }
-              dotClass={dot(
-                activePresence.find((p) => p.name === b.name)?.state ?? null,
-              )}
               detail={`via ${b.via}`}
               title={`${b.name} is in this group because ${b.via} includes them — not added here.`}
-              muted
             />
           ))}
         </div>
@@ -313,16 +329,13 @@ export function MembersPanel(props: {
           {activeBuckets.ruleMatched.map((b) => {
             const rule = activeRoster?.rules?.find((r) => r.id === b.rule);
             return (
-              <MemberRow
+              <MembershipPresenceRow
                 key={`rule-${b.name}`}
                 name={b.name}
                 avatars={props.avatars}
                 state={
                   activePresence.find((p) => p.name === b.name)?.state ?? null
                 }
-                dotClass={dot(
-                  activePresence.find((p) => p.name === b.name)?.state ?? null,
-                )}
                 detail={
                   rule
                     ? rule.label || `${rule.field} ${rule.op} ${rule.value}`
@@ -333,7 +346,6 @@ export function MembersPanel(props: {
                     ? `${b.name} matches ${rule.field} ${rule.op} "${rule.value}" — remove the rule to change this.`
                     : `${b.name} is present by a membership rule.`
                 }
-                muted
               />
             );
           })}

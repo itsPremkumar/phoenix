@@ -1,5 +1,6 @@
 "use client";
 
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   agreeingMembers,
@@ -159,12 +160,7 @@ export function WarRoomRunsSection() {
     }
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await loadIndex();
-    })();
-  }, [loadIndex]);
+  useInitialLoad(loadIndex);
 
   const loadAnalytics = useCallback(async () => {
     setAnalyticsError(null);

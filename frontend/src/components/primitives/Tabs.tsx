@@ -39,6 +39,68 @@ export function TabCount({ count }: { count: number }): React.ReactElement {
   );
 }
 
+/** One accessible tab trigger shared by the tab-strip variants. */
+export function TabTrigger(props: {
+  item: TabItem;
+  id: string;
+  panelId?: string | undefined;
+  selected: boolean;
+  tabIndex: number;
+  className: string;
+  setRef: (node: HTMLButtonElement | null) => void;
+  onChange: (id: string) => void;
+}): React.ReactElement {
+  return (
+    <button
+      ref={props.setRef}
+      type="button"
+      role="tab"
+      id={props.id}
+      aria-controls={props.panelId}
+      aria-selected={props.selected}
+      disabled={props.item.disabled}
+      tabIndex={props.tabIndex}
+      title={props.item.title}
+      onClick={() => props.onChange(props.item.id)}
+      className={props.className}
+    >
+      {props.item.label}
+      {typeof props.item.count === "number" ? <TabCount count={props.item.count} /> : null}
+    </button>
+  );
+}
+
+/** Render one tab strip's items through the common trigger contract. */
+export function TabTriggerList(props: {
+  items: readonly TabItem[];
+  value: string;
+  onChange: (id: string) => void;
+  rovingIndex: number;
+  tabRefs: React.MutableRefObject<Array<HTMLButtonElement | null>>;
+  idFor: (item: TabItem, index: number) => string;
+  panelIdFor?: ((id: string) => string) | undefined;
+  classNameFor: (item: TabItem, selected: boolean) => string;
+}): React.ReactElement[] {
+  return props.items.map((item, index) => {
+    const selected = item.id === props.value;
+    return (
+      <TabTrigger
+        key={item.id}
+        item={item}
+        id={props.idFor(item, index)}
+        panelId={props.panelIdFor?.(item.id)}
+        selected={selected}
+        tabIndex={index === props.rovingIndex ? 0 : -1}
+        setRef={(node) => {
+          props.tabRefs.current[index] = node;
+        }}
+        onChange={props.onChange}
+        className={props.classNameFor(item, selected)}
+      />
+    );
+  });
+}
+
 /** The visible focus ring shared by every tab control. */
 export const TAB_FOCUS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas";
@@ -184,37 +246,25 @@ export function Tabs({
         className,
       )}
     >
-      {items.map((item, index) => {
-        const selected = item.id === value;
-        return (
-          <button
-            key={item.id}
-            ref={(node) => {
-              tabRefs.current[index] = node;
-            }}
-            type="button"
-            role="tab"
-            id={`${baseId}-tab-${index}`}
-            aria-controls={getPanelId ? getPanelId(item.id) : undefined}
-            aria-selected={selected}
-            disabled={item.disabled}
-            tabIndex={index === rovingIndex ? 0 : -1}
-            title={item.title}
-            onClick={() => onChange(item.id)}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors dur-fast",
-              TAB_FOCUS,
-              TAB_DISABLED,
-              selected
-                ? "bg-agent-surface-card text-agent-ink-primary"
-                : "text-agent-ink-secondary hover:bg-agent-surface-overlay hover:text-agent-ink-primary",
-            )}
-          >
-            {item.label}
-            {typeof item.count === "number" && <TabCount count={item.count} />}
-          </button>
-        );
-      })}
+      <TabTriggerList
+        items={items}
+        value={value}
+        onChange={onChange}
+        rovingIndex={rovingIndex}
+        tabRefs={tabRefs}
+        idFor={(_item, index) => `${baseId}-tab-${index}`}
+        panelIdFor={getPanelId}
+        classNameFor={(_item, selected) =>
+          cn(
+            "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors dur-fast",
+            TAB_FOCUS,
+            TAB_DISABLED,
+            selected
+              ? "bg-agent-surface-card text-agent-ink-primary"
+              : "text-agent-ink-secondary hover:bg-agent-surface-overlay hover:text-agent-ink-primary",
+          )
+        }
+      />
     </div>
   );
 }

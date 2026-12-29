@@ -7,7 +7,11 @@ import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs"
 
 const stubUrl = controllableHttpStubUrl();
 const source = readFileSync(new URL("../../src/lib/teamops.ts", import.meta.url), "utf8");
-const teamops = await import(moduleUrl("teamops", { stubs: { "./http": stubUrl, "./api-envelope": moduleUrl("api-envelope") } }));
+const teamops = await import(moduleUrl("teamops", { stubs: {
+  "./http": stubUrl,
+  "./api-envelope": moduleUrl("api-envelope"),
+  "./group-rooms": moduleUrl("group-rooms", { stubs: { "./http": stubUrl } }),
+} }));
 const { setHttpHandler } = await import(stubUrl);
 
 test("only non-terminal, non-paused swarms need live refresh", () => {

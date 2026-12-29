@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { GroupTreeSidebar, NewSubgroupForm } from "@/components/groups/GroupTreeSidebar";
+import { CompanyOptionItems, ProjectOptionItems } from "@/components/common/EntityOptionItems";
 import { Btn, EmptyState, ErrorBox, Field, SkeletonList, inputCls } from "@/components/ui";
 import { createGroup as createCompanyGroup } from "@/lib/company";
 import { createRoom, createRoomFromTemplate, moveGroup } from "@/lib/comm";
@@ -299,11 +300,7 @@ export function ConversationList({
                 aria-label="Company for new group"
               >
                 <option value="">No company (unscoped)</option>
-                {groupCompanies.map((company) => (
-                  <option key={company.company_id} value={company.company_id}>
-                    {company.name || company.company_id} · {company.company_id}
-                  </option>
-                ))}
+                <CompanyOptionItems companies={groupCompanies} />
               </select>
             </Field>
             <Field
@@ -321,11 +318,7 @@ export function ConversationList({
                 aria-label="Project for new group"
               >
                 <option value="">No project (unscoped)</option>
-                {groupProjects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name} · {project.id}
-                  </option>
-                ))}
+                <ProjectOptionItems projects={groupProjects} />
               </select>
             </Field>
             <Field

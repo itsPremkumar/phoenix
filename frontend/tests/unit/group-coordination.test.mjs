@@ -581,7 +581,9 @@ test("the room-list failure is disclosed even when a room is already selected", 
   assert.match(panelSource, /Room list unreadable — \{roomsError\}/);
   // With the reason, and with the read offered again.
   assert.match(panelSource, /title=\{`The room list could not be read: \$\{roomsError\}`\}/);
-  assert.match(panelSource, /onClick=\{\(\) => setRoomDiscovery\(\(n\) => n \+ 1\)\}/);
+  assert.match(panelSource, /<RetryRoomsButton\s+busy=\{roomsDiscovering\}/);
+  assert.match(panelSource, /onRetry=\{\(\) => setRoomDiscovery\(\(nonce\) => nonce \+ 1\)\}/);
+  assert.match(panelSource, /onClick=\{props\.onRetry\}/);
 });
 
 test("discovery settles on both paths so the Retry control never sticks disabled", () => {
@@ -590,7 +592,8 @@ test("discovery settles on both paths so the Retry control never sticks disabled
   const settles = panelSource.match(/setRoomsDiscovering\(false\);/g) || [];
   assert.equal(settles.length, 2, `expected the flag cleared on both paths, found ${settles.length}`);
   // In flight, so a double click cannot open two competing ladders.
-  assert.match(panelSource, /disabled=\{roomsDiscovering\}/);
+  assert.match(panelSource, /<RetryRoomsButton\s+busy=\{roomsDiscovering\}/);
+  assert.match(panelSource, /disabled=\{props\.busy\}/);
   // A manual retry cancels the running ladder's pending timer instead of
   // stacking a second one beside it.
   assert.match(panelSource, /window\.clearTimeout\(timer\);/);

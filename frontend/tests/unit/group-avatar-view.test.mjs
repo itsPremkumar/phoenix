@@ -56,13 +56,14 @@ test("the details pane receives the picture map", () => {
 });
 
 test("every member list in the details pane passes it on", () => {
-  // DIRECT / INHERITED / RULE MATCHED are three separate lists; one of them
-  // rendering initials while the others render pictures is the exact defect.
+  // Direct presence rows and the shared membership-presence row cover the
+  // direct, inherited and rule-matched lists without three copied call sites.
   const rows = messages.match(/<MemberRow[\s\S]*?\/>/g) ?? [];
-  assert.equal(rows.length, 3, `expected three MemberRow call sites, found ${rows.length}`);
-  for (const row of rows) {
-    assert.match(row, /avatars=\{props\.avatars\}/);
-  }
+  assert.equal(rows.length, 2, `expected the direct row and shared membership row, found ${rows.length}`);
+  for (const row of rows) assert.match(row, /avatars=\{props\.avatars\}/);
+  const sharedRows = messages.match(/<MembershipPresenceRow[\s\S]*?\/>/g) ?? [];
+  assert.equal(sharedRows.length, 2, `inherited and rule-matched lists share the same row, found ${sharedRows.length}`);
+  for (const row of sharedRows) assert.match(row, /avatars=\{props\.avatars\}/);
 });
 
 test("the member row draws the member's own picture", () => {

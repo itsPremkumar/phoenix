@@ -1,7 +1,9 @@
 "use client";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { useNoticeTimer } from "@/lib/use-notice";
+import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   getCrew,
   getProjectMemory,
@@ -76,9 +78,7 @@ export function ProjectCrewPanel(props: {
 }) {
   const [crew, setCrew] = useState<CrewView | null>(null);
   const [memory, setMemory] = useState<ProjectMemory | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading, error, setError, notice, setNotice] = usePendingFeedback(true);
   const [saving, setSaving] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [draft, setDraft] = useState<CollaborationSettings | null>(null);
@@ -103,7 +103,7 @@ export function ProjectCrewPanel(props: {
     } finally {
       setLoading(false);
     }
-  }, [props.projectId]);
+  }, [props.projectId, setError, setLoading]);
 
   // Opening a different project resets the panel; adjust during render
   // (React's derived-state pattern) instead of in the read effect.
@@ -119,12 +119,7 @@ export function ProjectCrewPanel(props: {
     setNotice(null);
   }
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const openMemory = async () => {
     setMemoryError(null);

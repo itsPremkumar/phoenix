@@ -41,6 +41,7 @@ function loadInspector(handler) {
   new Function("exports", "require", compiled)(exports, (dependency) => {
     // `./api-envelope` is the pure canonical record reader, supplied as the real module.
     if (dependency === "./api-envelope") return stubModuleExports(dependency);
+    if (dependency === "./project-thread-pagination") return stubModuleExports(dependency);
     assert.equal(dependency, "./http", "the inspector must reach the network only through lib/http");
     return http;
   });

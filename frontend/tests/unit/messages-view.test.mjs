@@ -333,6 +333,7 @@ const section = [
     .sort()
     .map((file) => fs.readFileSync(path.join(MESSAGES_DIR, file), "utf8")),
 ].join("\n");
+const FILTER_BAR = fs.readFileSync(path.join(MESSAGES_DIR, "MessagesFilterBar.tsx"), "utf8");
 
 test("the chips and the list count with the same predicate", () => {
   // Two copies of the filter rule is how a chip ends up claiming 4 over a list
@@ -445,8 +446,10 @@ test("the top filter bar is one line fed by one chip registry", () => {
   const bar =
     section.match(/data-messages-filter-bar[\s\S]*?aria-hidden="true"[\s\S]*?<\/fieldset>/)?.[0] ?? "";
   assert.ok(bar, "expected the MessagesFilterBar component");
-  assert.match(bar, /SCOPE_CHIPS\.map/);
-  assert.match(bar, /FOCUS_CHIPS\.map/);
+  assert.match(bar, /chips=\{SCOPE_CHIPS\}/);
+  assert.match(bar, /chips=\{FOCUS_CHIPS\}/);
+  assert.match(bar, /countFor=\{\(id\) => filterBarCounts\.get\(id\) \?\? null\}/);
+  assert.match(FILTER_BAR, /function ChipGroup[\s\S]*?props\.chips\.map/);
   assert.match(section, /const SCOPE_CHIPS[^=]*= INBOX_CHIPS\.filter/);
   assert.match(section, /const FOCUS_CHIPS[^=]*= INBOX_CHIPS\.filter/);
   // The one All is shared by both facets and resets them.
@@ -456,7 +459,7 @@ test("the top filter bar is one line fed by one chip registry", () => {
   assert.doesNotMatch(section, /label="Where"/);
   assert.doesNotMatch(section, /label="Focus"/);
   assert.doesNotMatch(section, /ChipRow/, "the two-row layout is gone");
-  assert.match(bar, /filterBarCounts\.get\(chip\.id\)/);
+  assert.match(bar, /filterBarCounts\.get\(id\)/);
   assert.match(bar, /aria-hidden="true"/, "the facets are separated on the same line");
   // Mounted once, at the top, through the page header's tabs slot.
   assert.match(section, /tabs=\{<MessagesFilterBar model=\{model\} \/>\}/);

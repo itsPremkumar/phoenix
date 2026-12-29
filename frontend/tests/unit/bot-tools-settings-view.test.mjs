@@ -23,6 +23,7 @@ const panel = readFileSync(
   "utf8",
 );
 const client = readFileSync(new URL("../../src/lib/bot-tools-settings.ts", import.meta.url), "utf8");
+const shared = readFileSync(new URL("../../src/components/bots/settings/settings-panel-shared.tsx", import.meta.url), "utf8");
 
 // ── The parser ────────────────────────────────────────────────────────────
 
@@ -199,22 +200,28 @@ test("the panel reads and writes through the settings client", () => {
 });
 
 test("an unreported list renders as 'not reported', never as disabled or enabled", () => {
-  assert.match(panel, /reported === null \? "not reported"/);
-  assert.match(panel, /did not report the enabled/);
-  assert.match(panel, /Nothing is shown as enabled/);
-  assert.match(panel, /reportedState\(reported, item\)/);
+  assert.match(shared, /reported === null \? "not reported"/);
+  assert.match(shared, /did not report the enabled/);
+  assert.match(shared, /Nothing is shown as enabled/);
+  assert.match(shared, /reportedState\(reported, item\)/);
+  assert.match(panel, /<NameList[\s\S]*?reported=\{baseline\.enabled_toolsets\}/);
+  assert.match(panel, /<NameList[\s\S]*?reported=\{baseline\.enabled_tools\}/);
 });
 
 test("the search filter narrows both lists", () => {
   assert.match(panel, /placeholder="Search toolsets and skills…"/);
-  assert.match(panel, /names\.filter\(matches\)/);
+  assert.match(panel, /normalizeSearchQuery\(search\)/);
+  assert.match(panel, /matchesSearchQuery\(query, value\)/);
+  assert.match(shared, /const filtered = names\.filter\(matches\)/);
 });
 
 test("save is gated on a real diff", () => {
   assert.match(panel, /selectionDiff\(baseline\.enabled_toolsets, selectedToolsets\)\.changed/);
   assert.match(panel, /selectionDiff\(baseline\.enabled_tools, selectedSkills\)\.changed/);
-  assert.match(panel, /if \(saving \|\| !dirty\) return;/);
-  assert.match(panel, /disabled=\{!dirty \|\| saving\}/);
+  assert.match(panel, /<SelectionSaveBar dirty=\{dirty\} saving=\{saving\}/);
+  assert.match(shared, /if \(!dirty\) return;/);
+  assert.match(shared, /if \(busy\) return;/);
+  assert.match(shared, /disabled=\{!dirty \|\| saving\}/);
 });
 
 test("the skills hub installs through the repo's real route and never fakes success", () => {

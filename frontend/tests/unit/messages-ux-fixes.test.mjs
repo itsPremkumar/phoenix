@@ -37,6 +37,7 @@ const MEMBERS = moduleSource("MembersPanel.tsx");
 const HEADER = moduleSource("RoomHeader.tsx");
 const DETAILS = moduleSource("DetailsPane.tsx");
 const COMPOSER = moduleSource("MessageComposer.tsx");
+const FLOATING_MENU_SHARED = read("../../src/components/floatingMenuShared.ts");
 
 /* -- load the shipped pure modules ---------------------------------------- */
 
@@ -202,17 +203,18 @@ test("the close-view control is named honestly in the header and the rail", () =
 
 test("the header's more-actions menu closes on outside click and Escape", () => {
   assert.match(HEADER, /ref=\{menuRef\}/);
+  assert.match(HEADER, /useDismissMenu\(menuOpen, menuRef, \(\) => setMenuOpen\(false\)\)/);
   assert.match(
-    HEADER,
+    FLOATING_MENU_SHARED,
     /document\.addEventListener\("pointerdown", onPointerDown\)/,
   );
   assert.match(
-    HEADER,
+    FLOATING_MENU_SHARED,
     /document\.removeEventListener\("pointerdown", onPointerDown\)/,
   );
   assert.match(
-    HEADER,
-    /if \(event\.key !== "Escape"\) return;[\s\S]{0,300}?setMenuOpen\(false\)/,
+    FLOATING_MENU_SHARED,
+    /if \(event\.key !== "Escape"\) return;[\s\S]{0,250}?event\.stopPropagation\(\);[\s\S]{0,100}?close\(\)/,
   );
 });
 
@@ -220,17 +222,18 @@ test("the header's more-actions menu closes on outside click and Escape", () => 
 
 test("the composer menus close on outside click and Escape", () => {
   assert.match(COMPOSER, /ref=\{composerCardRef\}/);
+  assert.match(COMPOSER, /useDismissMenu\(menu !== null, composerCardRef, \(\) => setMenu\(null\)\)/);
   assert.match(
-    COMPOSER,
+    FLOATING_MENU_SHARED,
     /document\.addEventListener\("pointerdown", onPointerDown\)/,
   );
   assert.match(
-    COMPOSER,
+    FLOATING_MENU_SHARED,
     /document\.removeEventListener\("pointerdown", onPointerDown\)/,
   );
   assert.match(
-    COMPOSER,
-    /if \(event\.key !== "Escape"\) return;[\s\S]{0,300}?setMenu\(null\)/,
+    FLOATING_MENU_SHARED,
+    /if \(event\.key !== "Escape"\) return;[\s\S]{0,250}?event\.stopPropagation\(\);[\s\S]{0,100}?close\(\)/,
   );
 });
 

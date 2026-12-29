@@ -1,5 +1,7 @@
 "use client";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { useNoticeTimer } from "@/lib/use-notice";
+import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -21,7 +23,7 @@ import { OpsCard, type ReadErrorMap, type WorkbenchConfirm } from "@/components/
 import { ErrorBox, Notice, Btn } from "@/components/ui";
 import { PageHeader, PageTabs } from "@/components/patterns";
 import { followVisibility } from "@/lib/visibility";
-import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { PendingActionDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
 import { serverReason } from "@/lib/server-reasons";
 import { RefreshCw, Bot, Inbox } from "lucide-react";
@@ -47,9 +49,7 @@ export { swarmActions } from "@/components/teamops/shared";
  */
 export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailable: boolean | null }) {
   const [tab, setTab] = useState<SubTab>("groups");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading, error, setError, notice, setNotice] = usePendingFeedback(true);
   /** Bumped by the page-level Refresh so the operations console re-reads too. */
   const [opsRefresh, setOpsRefresh] = useState(0);
   /** Destructive-action confirmation rendered by the app's ConfirmDialog. */
@@ -132,7 +132,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
     } finally {
       setLoading(false);
     }
-  }, [markRead, props.threadId, props.mcpTasksAvailable]);
+  }, [markRead, props.threadId, props.mcpTasksAvailable, setError, setLoading]);
 
   const refreshSwarms = useCallback(async () => {
     if (refreshingSwarmsRef.current) return;
@@ -147,12 +147,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
     }
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   // A lifecycle action returns when dispatch is accepted, not when the swarm
   // finishes. Refresh only this list while any swarm is non-terminal so the
@@ -316,19 +311,9 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
         <CompanyPanel digest={digest} kpis={kpis} readErrors={readErrors} setError={setError} />
       ) : null}
 
-      <ConfirmDialog
-        open={confirm !== null}
-        onCancel={() => setConfirm(null)}
-        onConfirm={async () => {
-          const pending = confirm;
-          if (!pending) return;
-          await pending.run();
-          setConfirm(null);
-        }}
-        title={confirm?.title ?? ""}
-        {...(confirm?.description === undefined ? {} : { description: confirm.description })}
-        confirmLabel={confirm?.confirmLabel ?? "Confirm"}
-        destructive={confirm?.destructive ?? false}
+      <PendingActionDialog
+        pending={confirm}
+        onClose={() => setConfirm(null)}
       />
         </section>
       </div>

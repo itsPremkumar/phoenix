@@ -20,6 +20,8 @@
 // A real stored picture always wins: callers pass a server avatar in first, and
 // this is only the fallback.
 
+import { fnv1a32 } from "./stable-hash";
+
 /**
  * The palette, as distinct glyphs.
  *
@@ -49,17 +51,6 @@ export const GROUP_AVATAR_GLYPHS = [
  * between page loads, which rules out `Math.random` and anything seeded per
  * render.
  */
-function hash(value: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < value.length; i += 1) {
-    h ^= value.charCodeAt(i);
-    // The FNV prime 16777619 as shifts, so the multiply cannot overflow into a
-    // sign bit and flip the result negative.
-    h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0;
-  }
-  return h;
-}
-
 /**
  * The group picture for `name`.
  *
@@ -72,7 +63,7 @@ export function groupAvatarEmoji(
 ): string | null {
   const trimmed = (name ?? "").trim();
   if (!trimmed) return null;
-  return GROUP_AVATAR_GLYPHS[hash(trimmed) % GROUP_AVATAR_GLYPHS.length] ?? GROUP_AVATAR_GLYPHS[0];
+  return GROUP_AVATAR_GLYPHS[fnv1a32(trimmed) % GROUP_AVATAR_GLYPHS.length] ?? GROUP_AVATAR_GLYPHS[0];
 }
 
 /** The label that keeps a generated picture from reading as a stored one. */

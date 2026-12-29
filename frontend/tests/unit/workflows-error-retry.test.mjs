@@ -29,11 +29,23 @@ test("the workflow ErrorBoxes retry the failed action instead of clearing the me
 });
 
 test("the failure helpers store the action that can be retried", () => {
+  const retryHelper = section.slice(
+    section.indexOf("async function runRetryableAction"),
+    section.indexOf("const STATUS_TONES"),
+  );
   assert.match(section, /const failDetail = \(e: unknown, retry\?: \(\) => void\) => \{/);
   assert.match(section, /setDetailRetry\(retry \? \(\) => retry : null\)/);
-  // `runAct` retries the same thunk; the goals/ops `act` retries its own fn.
+  // Each panel's action uses the same retry contract, which stores the failed
+  // thunk and invokes that same thunk when the shared error boundary retries.
+  assert.match(retryHelper, /setError\(null\);\s*setRetry\(null\);/);
+  assert.match(retryHelper, /catch \(cause\) \{\s*setError\(errMsg\(cause\)\);/);
+  assert.match(retryHelper, /setRetry\(\(\) => \(\) => void runRetryableAction\(action, setError, setRetry\)\)/);
+  assert.equal(
+    (section.match(/runRetryableAction\(fn, setActionError, setActionRetry\)/g) ?? []).length,
+    2,
+    "goals and operations route their actions through the shared retry helper",
+  );
   assert.match(section, /failDetail\(e, \(\) => void runAct\(fn\)\)/);
-  assert.match(section, /setActionRetry\(\(\) => \(\) => void act\(fn\)\)/);
   // Direct actions carry their own retry, not a generic reload.
   assert.match(section, /failDetail\(e, \(\) => void onHydrate\(\)\)/);
   assert.match(section, /failDetail\(e, \(\) => void onRegister\(\)\)/);

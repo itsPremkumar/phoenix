@@ -32,7 +32,7 @@ import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs"
 
 const stubUrl = controllableHttpStubUrl();
 
-const runs = await import(moduleUrl("runs", { stubs: { "./http": stubUrl } }));
+const runs = await import(moduleUrl("runs", { stubs: { "./http": stubUrl, "./run-usage": moduleUrl("run-usage") } }));
 const { setHttpHandler, ApiError } = await import(stubUrl);
 
 test("prepareRegenerate posts the target assistant message to the exact route", async () => {

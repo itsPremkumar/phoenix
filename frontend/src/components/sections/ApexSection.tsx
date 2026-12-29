@@ -1,5 +1,6 @@
 "use client";
 
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import {
   useEffect,
   useState,
@@ -1301,12 +1302,7 @@ function RecentApexSessions({ reloadKey }: { reloadKey: number }) {
     }
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await refresh();
-    })();
-  }, [refresh]);
+  useInitialLoad(refresh);
 
   // A completed cycle bumps `reloadKey`; re-read the history with it.
   useEffect(() => {

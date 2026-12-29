@@ -131,6 +131,7 @@ import {
 } from "@/components/chat-shell/ChatShell";
 import { ChatHeader } from "@/components/chat/ChatHeader";
 import { ChatInspectorColumn } from "@/components/chat/ChatInspectorColumn";
+import { registryBotOptions } from "@/components/chat/registry-bots";
 import { ComposerFooter } from "@/components/chat/ComposerFooter";
 import {
   RegistrySection,
@@ -1075,6 +1076,21 @@ export default function ChatView({
     }
   }, [flash]);
 
+  const persistGoalMetadata = useCallback((
+    threadId: string,
+    goal: string | null,
+    failureMessage: string,
+  ) => {
+    localThreadMetaRef.current[threadId] = {
+      ...(localThreadMetaRef.current[threadId] || { botName: null, goal: null }),
+      goal,
+    };
+    void persistLocalHistory(
+      () => setThreadMeta(threadId, { goal }),
+      failureMessage,
+    );
+  }, [persistLocalHistory]);
+
   /**
    * The server's own reason for a failed run, read from the durable record.
    *
@@ -1580,34 +1596,29 @@ export default function ChatView({
   // dozen independent slices and their setters, and it would still have to
   // reset in-flight controls (goal editing/details) that no server read owns.
   // The effect that owns the read also owns its cache clear.
+  const clearThreadViewState = useCallback(() => {
+    setMessages([]);
+    setGoalText(null);
+    setGoalDetails(null);
+    setGoalReadError(null);
+    setGoalSaveError(null);
+    setGoalLoading(false);
+    setGoalEditing(false);
+    setGoalDetailsOpen(false);
+    setUsage(null);
+    setSuggestions([]);
+  }, []);
+
   useEffect(() => {
     if (!activeThreadId) {
       historyLoadGenerationRef.current += 1;
-      setMessages([]);
-      setGoalText(null);
-      setGoalDetails(null);
-      setGoalReadError(null);
-      setGoalSaveError(null);
-      setGoalLoading(false);
-      setGoalEditing(false);
-      setGoalDetailsOpen(false);
-      setUsage(null);
-      setSuggestions([]);
+      clearThreadViewState();
       return;
     }
     if (activeThreadId.startsWith("local-") || activeThreadId.startsWith("new-")) {
       const generation = ++historyLoadGenerationRef.current;
       const draftId = activeThreadId;
-      setMessages([]);
-      setGoalText(null);
-      setGoalDetails(null);
-      setGoalReadError(null);
-      setGoalSaveError(null);
-      setGoalLoading(false);
-      setGoalEditing(false);
-      setGoalDetailsOpen(false);
-      setUsage(null);
-      setSuggestions([]);
+      clearThreadViewState();
       // Admission-in-flight drafts have no server identity. Existing local-only
       // archives may hydrate locally, but must never query the runtime.
       if (!isLoading) void loadStore().then((store) => {
@@ -1698,27 +1709,18 @@ export default function ChatView({
             // block, when property narrowing on `threadGoal` no longer applies.
             const goalText = threadGoal.goal;
             setGoalText(goalText);
-            localThreadMetaRef.current[threadId] = {
-              ...(localThreadMetaRef.current[threadId] || {
-                botName: null,
-                goal: null,
-              }),
-              goal: goalText,
-            };
-            void persistLocalHistory(
-              () => setThreadMeta(threadId, { goal: goalText }),
+            persistGoalMetadata(
+              threadId,
+              goalText,
               "The goal loaded, but its local copy could not be updated.",
             );
           } else {
             // A successful empty response is authoritative: clear a stale local
             // copy instead of presenting it as the active server goal.
             setGoalText(null);
-            localThreadMetaRef.current[threadId] = {
-              ...(localThreadMetaRef.current[threadId] || { botName: null, goal: null }),
-              goal: null,
-            };
-            void persistLocalHistory(
-              () => setThreadMeta(threadId, { goal: null }),
+            persistGoalMetadata(
+              threadId,
+              null,
               "The server confirmed that this chat has no goal, but the local copy could not be cleared.",
             );
           }
@@ -1820,7 +1822,7 @@ export default function ChatView({
       if (historyLoadGenerationRef.current === generation) setSuggestions([]);
     }
     void loadMessages();
-  }, [activeThreadId, historyReloadToken, threadReads, persistLocalHistory, isLoading, flash]);
+  }, [activeThreadId, historyReloadToken, threadReads, persistLocalHistory, persistGoalMetadata, clearThreadViewState, isLoading, flash]);
 
   /**
    * A run admitted before this page loaded keeps executing on the server, but
@@ -1956,21 +1958,15 @@ export default function ChatView({
         // Captured in a const: the archive callback below runs after this
         // block, when property narrowing on `threadGoal` no longer applies.
         const goalText = threadGoal.goal;
-        localThreadMetaRef.current[threadId] = {
-          ...(localThreadMetaRef.current[threadId] || { botName: null, goal: null }),
-          goal: goalText,
-        };
-        void persistLocalHistory(
-          () => setThreadMeta(threadId, { goal: goalText }),
+        persistGoalMetadata(
+          threadId,
+          goalText,
           "The latest goal status loaded, but its local copy could not be updated.",
         );
       } else {
-        localThreadMetaRef.current[threadId] = {
-          ...(localThreadMetaRef.current[threadId] || { botName: null, goal: null }),
-          goal: null,
-        };
-        void persistLocalHistory(
-          () => setThreadMeta(threadId, { goal: null }),
+        persistGoalMetadata(
+          threadId,
+          null,
           "The server confirmed that this chat has no active goal, but the local copy could not be cleared.",
         );
       }
@@ -1978,7 +1974,7 @@ export default function ChatView({
       if (!cancelled) setGoalReadError(errMsg(error));
     });
     return () => { cancelled = true; };
-  }, [activeThreadId, isLoading, threadReads, persistLocalHistory]);
+  }, [activeThreadId, isLoading, threadReads, persistGoalMetadata]);
 
   // Thread ownership (server metadata, local cache fallback) and the bot
   // restore live in their own module; the restore effect stays at this
@@ -3230,11 +3226,7 @@ export default function ChatView({
                 ) : view !== "chat" && activeContextTab === "tasks" ? (
                   <Suspense fallback={<SectionFallback />}>
                     <RegistrySection id="kanban"
-                      bots={bots.map((b) => ({
-                        name: b.name,
-                        display_name: b.display_name || b.name,
-                        avatar: b.avatar,
-                      }))}
+                      bots={registryBotOptions(bots)}
                       onOpenProjectDetails={openProjectDetails}
                     />
                   </Suspense>

@@ -36,7 +36,7 @@ import {
 import type { AsyncRead } from "@/lib/use-async-read";
 import { settleRead } from "@/lib/use-async-read";
 
-import { ListState, Notice, Row, Section, VerbatimBadge } from "./detail-primitives";
+import { ListState, Notice, Row, Section, VerbatimBadge, sectionReadState } from "./detail-primitives";
 import { AgentHubCard, SECTION_TITLES } from "./hub";
 
 type ScopeState = DetailState<CapabilityScope> | { state: "loading" };
@@ -46,15 +46,6 @@ type IdleRead<T> =
   | { state: "loading" }
   | { state: "error"; reason: string }
   | { state: "ok"; value: T };
-
-/** Map an idle/loading/error/ok read to the `Section` state shape. */
-function asSection<T>(
-  read: IdleRead<T>,
-): DetailState<T> | { state: "loading" } {
-  if (read.state === "ok") return { state: "ok", value: read.value };
-  if (read.state === "error") return { state: "error", reason: read.reason };
-  return { state: "loading" };
-}
 
 function MissingBotIdNotice({
   title,
@@ -214,7 +205,7 @@ export function BotAccessTab({
       ) : (
         <Section
           title={SECTION_TITLES.providerKey}
-          state={asSection(providerKey)}
+          state={sectionReadState(providerKey)}
           action={
             <Btn
               variant="ghost"
@@ -354,7 +345,7 @@ export function BotAccessTab({
       ) : (
         <Section
           title={SECTION_TITLES.channels}
-          state={asSection(channels)}
+          state={sectionReadState(channels)}
           action={
             <Btn
               variant="ghost"

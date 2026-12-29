@@ -27,11 +27,16 @@ test("opening New Chat is ephemeral and only the first real action creates a thr
     read("../../src/components/ChatView.tsx"),
   ].join("\n");
   const draftScope = read("../../src/components/chat/use-draft-scope.ts");
+  const clearDraft = draftScope.slice(
+    draftScope.indexOf("export function clearDraftChatState"),
+    draftScope.indexOf("export function useDraftScope"),
+  );
   const newChat = draftScope.slice(
     draftScope.indexOf("const handleNewChat"),
     draftScope.indexOf("/** Owner of a thread"),
   );
-  assert.match(newChat, /setActiveThreadId\(null\)/);
+  assert.match(newChat, /clearDraftChatState\(/);
+  assert.match(clearDraft, /setActiveThreadId\(null\)/);
   assert.doesNotMatch(newChat, /createThread\(/);
   assert.doesNotMatch(newChat, /upsertLocalThread\(/);
 
@@ -77,7 +82,9 @@ test("thread and message APIs walk every server page", () => {
 
   // …and the same rule for the project conversation list.
   const projects = read("../../src/lib/projects.ts");
-  assert.match(projects, /did not advance/);
+  const pagination = read("../../src/lib/project-thread-pagination.ts");
+  assert.match(projects, /projectConversationPageBoundary\(/);
+  assert.match(pagination, /pagination did not advance/);
 });
 
 test("bot profiles expose project creation and Projects manages multi-bot membership", () => {

@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 
 const DIR = new URL("../../src/components/primitives/overlays/", import.meta.url);
 const A11Y = new URL("../../src/lib/a11y.ts", import.meta.url);
+const SHARED_MODAL = new URL("../../src/components/primitives/overlays/useBackdropDismiss.ts", import.meta.url);
 const FILES = ["Dialog.tsx", "ConfirmDialog.tsx", "Sheet.tsx"];
 
 function read(name) {
@@ -50,12 +51,12 @@ test("Dialog and Sheet are modal dialogs labelled by their title", () => {
     assert.match(source, /aria-modal="true"/, `${name} must promise modality`);
     assert.match(source, /aria-labelledby=\{titleId\}/, `${name} must be labelled by its title`);
     assert.match(source, /if \(!open\) return null/, `${name} must render nothing when closed`);
-    // The backdrop is the container itself, so "inside the panel" is expressed
-    // as the target differing from the element that owns the click handler.
-    assert.match(source, /e\.target === e\.currentTarget/, `${name} must close only on a backdrop click`);
+    assert.match(source, /useModalShell\(open, onClose\)/, `${name} must use the shared modal shell`);
     assert.match(source, /onClick=\{closeFromBackdrop\}/, `${name} must wire the backdrop click`);
     assert.match(source, /aria-label="Close/, `${name}'s icon-only close control needs a name`);
   }
+  const shared = readFileSync(fileURLToPath(SHARED_MODAL), "utf8");
+  assert.match(shared, /e\.target === e\.currentTarget/, "only a backdrop click can dismiss");
   const dialog = read("Dialog.tsx");
   assert.match(
     dialog,
@@ -77,29 +78,20 @@ test("overlays dismiss only when the press itself started on the backdrop", () =
   for (const name of ["Dialog.tsx", "Sheet.tsx"]) {
     const source = read(name);
     assert.match(source, /onPointerDown=\{trackPress\}/, `${name} must record where the press started`);
-    assert.match(
-      source,
-      /pressedOnBackdrop\.current = e\.target === e\.currentTarget/,
-      `${name} must remember whether the press began on the backdrop`,
-    );
-    assert.match(
-      source,
-      /e\.target === e\.currentTarget && pressedOnBackdrop\.current/,
-      `${name} must require both the press and the click to be on the backdrop`,
-    );
   }
+  const shared = readFileSync(fileURLToPath(SHARED_MODAL), "utf8");
+  assert.match(shared, /pressedOnBackdrop\.current = e\.target === e\.currentTarget/);
+  assert.match(shared, /e\.target === e\.currentTarget && pressedOnBackdrop\.current/);
 });
 
 test("Dialog and Sheet delegate Escape and focus return to the shared trap", () => {
   for (const name of ["Dialog.tsx", "Sheet.tsx"]) {
     const source = read(name);
-    assert.match(
-      source,
-      /useFocusTrap\(panelRef,\s*open,\s*onClose\)/,
-      `${name} must pass onClose as the trap's Escape handler`,
-    );
-    assert.match(source, /useScrollLock\(open\)/, `${name} must lock body scroll while open`);
+    assert.match(source, /useModalShell\(open, onClose\)/, `${name} must delegate lifecycle to the shared shell`);
   }
+  const shared = readFileSync(fileURLToPath(SHARED_MODAL), "utf8");
+  assert.match(shared, /useFocusTrap\(panelRef, open, onClose\)/);
+  assert.match(shared, /useScrollLock\(open\)/);
   const a11y = readFileSync(fileURLToPath(A11Y), "utf8");
   assert.match(a11y, /e\.key === "Escape"/, "useFocusTrap must handle Escape");
   assert.match(a11y, /previouslyFocused\.focus\(\)/, "useFocusTrap must return focus to the opener");

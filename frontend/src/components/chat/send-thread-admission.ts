@@ -8,6 +8,7 @@
  * Everything it mutates is owned by the shell and passed in.
  */
 import type { Dispatch, SetStateAction } from "react";
+import type { DraftProjectScope, PersistLocalHistory } from "./send-message-types";
 import type { BotProfile } from "@/types/bots";
 import type { Thread } from "@/types/chat";
 import { createThread } from "@/lib/api";
@@ -26,15 +27,9 @@ export interface ThreadAdmissionInput {
   activeBot: BotProfile | null;
   /** The trimmed prompt text. */
   content: string;
-  draftProjectScope: (projectId: string | null) => {
-    projectId: string | null;
-    workspace: string | null;
-  };
+  draftProjectScope: DraftProjectScope;
   localThreadMetaRef: { current: Record<string, ThreadMeta> };
-  persistLocalHistory: (
-    operation: () => Promise<void>,
-    failureMessage: string,
-  ) => Promise<boolean>;
+  persistLocalHistory: PersistLocalHistory;
   flash: (message: string) => void;
   setThreads: Dispatch<SetStateAction<Thread[]>>;
   setActiveThreadId: Dispatch<SetStateAction<string | null>>;

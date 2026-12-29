@@ -14,7 +14,7 @@ import { fetchLiveSubagentsStrict } from "@/lib/subagents";
  *
  * Every value rendered here comes from a live gateway endpoint
  * (`/api/plan-mode/mode`, `/api/supervision/fleet`, `/api/subagents/control`).
- * While a request is in flight â€” or if it fails â€” the surface says so
+ * While a request is in flight — or if it fails — the surface says so
  * explicitly ("unavailable", with the real error) instead of guessing a mode
  * or showing zeroes that look like data.
  */
@@ -73,7 +73,7 @@ function subagentTone(status: string): "green" | "blue" | "amber" | "red" | "gra
  * Unified execution mode from `GET /api/plan-mode/mode`.
  *
  * Honesty contract: before the response resolves (or after a failure) the
- * badge reads "unavailable" â€” the component never renders a default or
+ * badge reads "unavailable" — the component never renders a default or
  * remembered mode string, because it does not have one yet.
  */
 function ExecutionModeBlock() {
@@ -96,20 +96,20 @@ function ExecutionModeBlock() {
           <Badge tone="gray">unavailable</Badge>
         )}
         {state.phase === "loading" && (
-          <span className="text-[11px] text-muted-foreground">still checking with the gatewayâ€¦</span>
+          <span className="text-[11px] text-muted-foreground">still checking with the gateway…</span>
         )}
       </div>
 
       {state.phase === "ready" && (
         <p className="text-[11px] text-muted-foreground">
           {state.data.note || "The gateway reported no note for this mode."}
-          {state.data.updated_at ? ` Â· updated ${state.data.updated_at}` : ""}
-          {state.data.actor ? ` Â· by ${state.data.actor}` : ""}
+          {state.data.updated_at ? ` · updated ${state.data.updated_at}` : ""}
+          {state.data.actor ? ` · by ${state.data.actor}` : ""}
         </p>
       )}
 
       {state.phase === "error" && (
-        <ErrorBox message={`Execution mode unavailable â€” ${state.message}`} onRetry={() => void load()} />
+        <ErrorBox message={`Execution mode unavailable — ${state.message}`} onRetry={() => void load()} />
       )}
     </div>
   );
@@ -161,7 +161,7 @@ function WorkersBlock() {
       countLabel={(n) => `${n} reporting`}
       emptyTitle="No workers have reported in yet."
       emptyHint="The gateway lists a worker here as soon as it receives a heartbeat from one."
-      errorPrefix="Worker status unavailable A��,��??"
+      errorPrefix="Worker status unavailable"
       keyOf={(w) => w.worker_id}
       renderRow={(w) => (
         <div className="flex items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5 flex-wrap">
@@ -200,7 +200,7 @@ function SubagentsBlock() {
       countLabel={(n) => `${n} registered`}
       emptyTitle="No subagents registered right now."
       emptyHint="Spawned subagents appear here with their live status until they finish or are cancelled."
-      errorPrefix="Subagent status unavailable A��,��??"
+      errorPrefix="Subagent status unavailable"
       keyOf={(s) => s.id}
       renderRow={(s) => (
         <div className="flex items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5 flex-wrap">

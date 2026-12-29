@@ -21,6 +21,10 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
 const section = read("../../src/components/sections/SkillsSection.tsx");
 const sectionLoaders = read("../../src/lib/workspace-registry.ts");
+const sectionTabs = read("../../src/components/sections/section-tabs.tsx");
+const tabPanelFrame = read("../../src/components/sections/SectionTabPanel.tsx");
+const sectionHelpers = read("../../src/components/sections/section-helpers.ts");
+const sectionReadBoundary = read("../../src/components/sections/SectionReadBoundary.tsx");
 
 /** Comments quote the anti-patterns these pins ban, so strip them first. */
 function codeOnly(text) {
@@ -70,9 +74,13 @@ test("the page opens with PageHeader and groups its domains in PageTabs", () => 
 test("each domain is a labelled tabpanel that stays mounted when hidden", () => {
   // The strip and its panels share one id base, so the panel is named by the
   // tab that controls it. `hidden` (not unmount) keeps typed input and search.
-  assert.match(section, /role="tabpanel"/);
-  assert.match(section, /aria-labelledby=\{ids\.tab\}/);
-  assert.match(section, /hidden=\{!props\.active\}/);
+  assert.match(section, /<SectionTabPanel id="library"/);
+  assert.match(section, /<SectionTabPanel id="proposals"/);
+  assert.match(sectionTabs, /SectionTabPanelById/);
+  assert.match(tabPanelFrame, /role="tabpanel"/);
+  assert.match(tabPanelFrame, /aria-labelledby=\{props\.labelledBy\}/);
+  assert.match(tabPanelFrame, /hidden=\{!props\.active\}/);
+  assert.match(tabPanelFrame, /const ids = pageTabIds\(props\.baseId, props\.id\)/);
 });
 
 test("the two domains are the skill library and the proposals", () => {
@@ -82,8 +90,9 @@ test("the two domains are the skill library and the proposals", () => {
 });
 
 test("a tab selection is narrowed back to the section's own union", () => {
-  assert.match(section, /const next = SKILLS_TABS\.find\(\(item\) => item\.id === id\);/);
-  assert.match(section, /if \(next\) setTab\(next\.id\);/);
+  assert.match(section, /selectSectionTab\(SKILLS_TABS, id, setTab\)/);
+  assert.match(sectionHelpers, /const next = pickSectionTab\(items, id\);/);
+  assert.match(sectionHelpers, /if \(next\) setTab\(next\);/);
 });
 
 /* ── Retention: every pre-existing surface still exists ───────────────── */
@@ -138,7 +147,8 @@ test("the library still filters on name and description", () => {
 /* ── Reads and actions ────────────────────────────────────────────────── */
 
 test("the one read still loads skills and proposals together", () => {
-  assert.match(section, /await Promise\.all\(\[listSkills\(\), listProposals\(\)\]\)/);
+  assert.match(section, /runLoad\(setLoading, setError, \(\) => Promise\.all\(\[listSkills\(\), listProposals\(\)\]\)/);
+  assert.match(sectionHelpers, /onSuccess\(await work\(\)\)/);
   assert.match(section, /setSkills\(s\);/);
   assert.match(section, /setProposals\(p\);/);
 });
@@ -162,18 +172,18 @@ test("a skill the server marks missing renders as missing, not as an enabled swi
   assert.match(section, />\s*missing\s*</);
   // ...and a missing row does not inflate the enabled count.
   assert.match(section, /skills\.filter\(\(s\) => s\.enabled && !isMissing\(s\)\)\.length/);
-  assert.match(section, /missingCount > 0 \? ` · \$\{missingCount\} missing from disk`/);
+  assert.match(section, /missingCount > 0 \? `[\s\S]*?\$\{missingCount\} missing from disk`/);
 });
 
 /* ── Honest states ────────────────────────────────────────────────────── */
 
 test("each domain has its own loading, error and empty state", () => {
-  assert.match(section, /<StateBoundary/);
-  assert.match(section, /loading=\{loading && !opts\.hasData\}/);
-  assert.match(section, /error=\{!opts\.hasData \? error : null\}/);
-  assert.match(section, /empty=\{!loading && error === null && \(opts\.empty \?\? false\)\}/);
-  assert.match(section, /emptyState=\{opts\.emptyState\}/);
-  assert.match(section, /onRetry=\{retry\}/);
+  assert.match(section, /<SectionReadBoundary/);
+  assert.match(sectionReadBoundary, /loading=\{props\.loading && !props\.hasData\}/);
+  assert.match(sectionReadBoundary, /error=\{!props\.hasData \? props\.error : null\}/);
+  assert.match(sectionReadBoundary, /empty=\{!props\.loading && props\.error === null && \(props\.empty \?\? false\)\}/);
+  assert.match(sectionReadBoundary, /emptyState=\{props\.emptyState\}/);
+  assert.match(sectionReadBoundary, /onRetry=\{props\.onRetry\}/);
 });
 
 test("a failed read never renders as an empty list", () => {
@@ -191,8 +201,9 @@ test("a failed read never renders as an empty list", () => {
 
 test("tab counts appear only when the read actually answered", () => {
   assert.match(section, /const readAnswered = !loading && error === null;/);
-  assert.match(section, /count: readAnswered \? skills\.length : null/);
-  assert.match(section, /count: readAnswered \? proposals\.length : null/);
+  assert.match(section, /library: readAnswered \? skills\.length : null/);
+  assert.match(section, /proposals: readAnswered \? proposals\.length : null/);
+  assert.match(sectionHelpers, /count: counts\[item\.id\] \?\? null/);
 });
 
 /* ── House rules ──────────────────────────────────────────────────────── */

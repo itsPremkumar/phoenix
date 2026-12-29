@@ -209,9 +209,11 @@ test("InsertMenu closes before opening the OS dialog, and returns focus on Escap
   // Escape/focus/outside-click now live in the shared hook; this menu opts
   // into its focus behaviour and delegates the rest (the hook source and
   // its helpers are pinned by `use-floating-menu.test.mjs`).
-  assert.match(menu, /useFloatingMenu\(triggerRef, panelRef, \{/);
-  assert.match(menu, /focusTriggerOnEscape: true/, "Escape returns focus to the trigger");
-  assert.match(menu, /focusTriggerOnOpen: true/, "opening focuses the trigger, as before");
+  assert.match(menu, /useFloatingMenuShell\(PANEL_WIDTH\)/);
+  assert.match(menu, /<FloatingPortalPanel[\s\S]*?open=\{open\}/);
+  const sharedMenu = read("../../src/components/floatingMenuShared.ts");
+  assert.match(sharedMenu, /focusTriggerOnEscape: true/, "Escape returns focus to the trigger");
+  assert.match(sharedMenu, /focusTriggerOnOpen: true/, "opening focuses the trigger, as before");
   const hook = read("../../src/lib/use-floating-menu.ts");
   assert.match(hook, /decideFloatingMenuEscape\(event\.key/, "the hook owns Escape dismissal");
   // Both refs, because the panel is portalled out of the trigger's wrapper.

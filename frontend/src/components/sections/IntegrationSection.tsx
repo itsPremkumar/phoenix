@@ -1,8 +1,10 @@
 "use client";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { useNoticeTimer } from "@/lib/use-notice";
+import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
 
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import {
   fetchIntegrationHealth,
   fetchPluginInventory,
@@ -311,12 +313,7 @@ function PluginInventoryPanel() {
       setLoading(false);
     }
   }, []);
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   return (
     <SettingsCard
@@ -399,9 +396,7 @@ export function capabilitySummary(health: IntegrationHealth): string {
 
 export function IntegrationSection() {
   const [health, setHealth] = useState<IntegrationHealth | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading, error, setError, notice, setNotice] = usePendingFeedback(true);
   const [kindFilter, setKindFilter] = useState<string>("all");
   const [tab, setTab] = useState<IntegrationTab>("coverage");
 
@@ -415,14 +410,9 @@ export function IntegrationSection() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setError, setLoading]);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 

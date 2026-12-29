@@ -1,5 +1,6 @@
 import { get, send, asList, pick } from "./http";
 import { text } from "./api-envelope";
+import { listGroupRooms } from "./group-rooms";
 import { subscribeSseChannel, type SseChannelStatus } from "./sse-channel";
 
 /**
@@ -123,12 +124,8 @@ export interface Room {
 // callers must render an "unavailable" state, never an empty success.
 
 export async function listRooms(): Promise<Array<{ name: string; members: string[]; status: string }>> {
-  const d = await get<unknown>("/groups");
-  return asList(d, ["rooms", "groups", "data"]).map((g) => ({
-    name: String(pick(g, ["name"], "")),
-    members: Array.isArray(g["members"]) ? (g["members"] as string[]) : [],
-    status: String(pick(g, ["status", "state"], "")),
-  }));
+  const rooms = await listGroupRooms();
+  return rooms.map(({ name, members, status }) => ({ name, members, status }));
 }
 
 export async function getRoom(name: string): Promise<Room> {

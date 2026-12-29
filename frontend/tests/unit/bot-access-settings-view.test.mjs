@@ -37,6 +37,7 @@ function load() {
     (dependency) => {
       if (dependency === "./http") return http;
       if (dependency === "./api-envelope") return stubModuleExports("./api-envelope");
+      if (dependency === "./coerce") return stubModuleExports("./coerce");
       throw new Error(`Unexpected dependency: ${dependency}`);
     },
     { exports },
@@ -49,6 +50,7 @@ const mod = load();
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const providersPanel = read("../../src/components/bots/settings/ProvidersKeysPanel.tsx");
 const safetyPanel = read("../../src/components/bots/settings/SafetyApprovalsPanel.tsx");
+const sectionEditor = read("../../src/components/bots/settings/section-editor.ts");
 const client = read("../../src/lib/bot-access-settings.ts");
 
 /* ── Provider parser tolerance ──────────────────────────────────────────── */
@@ -297,7 +299,7 @@ test("the safety panel explains every mode and never preselects an unreported on
   assert.match(safetyPanel, /APPROVAL_MODE_EXPLANATIONS\[mode\]/);
   assert.match(safetyPanel, /none of the options below is preselected/);
   assert.doesNotMatch(safetyPanel, /\?\?\s*["'](?:smart|manual|off)["']/);
-  assert.match(safetyPanel, /errMsg\(err\)/);
+  assert.match(sectionEditor, /setSaveError\(errMsg\(err\)\)/);
 });
 
 test("both panels go through the per-bot settings client", () => {

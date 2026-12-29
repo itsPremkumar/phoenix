@@ -63,9 +63,16 @@ test("the close control is absolutely positioned, so placement geometry is uncha
 test("the invisible close control cannot steal clicks", () => {
   // `opacity: 0` alone leaves a button fully clickable. Without the guard an
   // invisible control sits over the pet's corner swallowing clicks.
+  const sharedControlRule = style.match(/\.lion-pet-settings-hint,\s*\.lion-pet-close-button\s*\{[^}]*\}/s)?.[0] ?? "";
+  assert.match(
+    sharedControlRule,
+    /opacity:\s*0;/,
+    "the shared control base starts invisible",
+  );
   assert.match(
     style,
-    /\.lion-pet-close-button\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/s,
+    /\.lion-pet-close-button\s*\{[^}]*pointer-events:\s*none;/s,
+    "the close-specific rule disables pointer events while hidden",
   );
   assert.match(
     style,

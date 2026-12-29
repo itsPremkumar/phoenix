@@ -1,4 +1,5 @@
 import { get, send, asList, pick } from "./http";
+import { asRecord } from "./api-envelope";
 
 export interface ThreadGoal {
   goal: string | null;
@@ -35,9 +36,10 @@ interface ThreadGoalEvaluation {
  * `TypeError: Cannot read properties of undefined (reading 'toLowerCase')` and
  * took down the whole app on load.
  */
-export function threadTitle(t: Record<string, unknown>): string {
-  const meta = (t["metadata"] ?? {}) as Record<string, unknown>;
-  const values = (t["values"] ?? {}) as Record<string, unknown>;
+export function threadTitle(thread: unknown): string {
+  const t = asRecord(thread) ?? {};
+  const meta = asRecord(t["metadata"]) ?? {};
+  const values = asRecord(t["values"]) ?? {};
   const title = t["title"] ?? meta["title"] ?? values["title"];
   return typeof title === "string" && title ? title : "Untitled";
 }

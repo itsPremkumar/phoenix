@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
@@ -66,10 +67,13 @@ function loadProjects(overrides = {}) {
       return 0;
     },
   };
+  const envelope = stubModuleExports("./api-envelope");
   new Function("exports", "require", compiled)(exports, (dependency) => {
+    if (dependency === "./api-envelope") return envelope;
     if (dependency === "./generated/project-templates") return templateExports;
     if (dependency === "./project-hub") return hub;
     if (dependency === "./comm") return comm;
+    if (dependency === "./project-thread-pagination") return stubModuleExports("./project-thread-pagination");
     assert.equal(dependency, "./http");
     return http;
   });

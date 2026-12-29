@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { useCallback, useState } from "react";
 import { type RunInfo, type RunUsage, fetchRunUsage, formatCost, formatTokenCount } from "@/lib/runs";
 import { Badge, Btn, ErrorBox, SkeletonList } from "@/components/ui";
 import { UsageCallRow, UsageModelRow, UsageStatTiles } from "@/components/agent-ui/shared";
@@ -44,12 +45,7 @@ export function RunUsagePanel(props: { threadId: string; runId: string; run: Run
     }
   }, [threadId, runId]);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const totalTokens = usage ? usage.total_tokens : run.total_tokens;
   const totalCost = usage ? usage.total_cost : null;

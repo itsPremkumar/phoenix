@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useReconciliationDraft } from "@/components/hooks/use-reconciliation-draft";
+import { PageSizeRow } from "@/components/common/PageSizeRow";
 import {
   RECONCILE_VERDICTS,
   SIDE_EFFECT_LEVELS,
@@ -373,11 +375,18 @@ export function EffectsSection() {
   const [freshLoading, setFreshLoading] = useState(false);
 
   const [verdict, setVerdict] = useState<string>("confirmed_success");
-  const [reason, setReason] = useState<string>("");
-  const [acknowledged, setAcknowledged] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [result, setResult] = useState<ReconcileResult | null>(null);
+  const {
+    reason,
+    setReason,
+    acknowledged,
+    setAcknowledged,
+    submitting,
+    setSubmitting,
+    submitError,
+    setSubmitError,
+    result,
+    setResult,
+  } = useReconciliationDraft<ReconcileResult>();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -434,7 +443,17 @@ export function EffectsSection() {
     } finally {
       setFreshLoading(false);
     }
-  }, []);
+  }, [
+    setAcknowledged,
+    setFreshEntry,
+    setFreshError,
+    setFreshLoading,
+    setReason,
+    setResult,
+    setSelectedId,
+    setSubmitError,
+    setTab,
+  ]);
 
   const closeEntry = useCallback(() => {
     setSelectedId(null);
@@ -444,7 +463,7 @@ export function EffectsSection() {
     setSubmitError(null);
     // Closing the detail returns to the queue it was opened from.
     setTab("journal");
-  }, []);
+  }, [setFreshEntry, setFreshError, setResult, setSelectedId, setSubmitError, setTab]);
 
   const submit = useCallback(async () => {
     if (selectedId === null) return;
@@ -563,20 +582,7 @@ export function EffectsSection() {
               options={SIDE_EFFECT_LEVELS}
               widthClass="w-44"
             />
-            <SettingsRow label="Page size" description="The list is bounded by this limit, not by the ledger's total.">
-              <select
-                className={`${inputCls} w-28`}
-                value={String(limit)}
-                onChange={(e) => setLimit(Number(e.target.value))}
-                aria-label="Entries per page"
-              >
-                {[25, 50, 100, 250, 500].map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </SettingsRow>
+            <PageSizeRow value={limit} onChange={setLimit} ariaLabel="Entries per page" />
           </SettingsCard>
 
           <SettingsCard

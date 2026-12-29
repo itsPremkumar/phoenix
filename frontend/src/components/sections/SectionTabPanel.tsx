@@ -1,6 +1,29 @@
 import type React from "react";
 import { pageTabIds } from "@/components/patterns";
 
+/** Shared accessible panel frame used by section-owned tab strips. */
+export function TabPanelFrame(props: {
+  id?: string;
+  labelledBy?: string;
+  label?: string;
+  active: boolean;
+  className: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      role="tabpanel"
+      id={props.id}
+      aria-labelledby={props.labelledBy}
+      aria-label={props.label}
+      hidden={!props.active}
+      className={props.className}
+    >
+      {props.children}
+    </div>
+  );
+}
+
 /**
  * A tab panel owned by a section's own tab state.
  *
@@ -15,14 +38,13 @@ export function SectionTabPanel(props: {
   children: React.ReactNode;
 }) {
   return (
-    <div
-      role="tabpanel"
-      aria-label={props.label}
-      hidden={!props.active}
+    <TabPanelFrame
+      label={props.label}
+      active={props.active}
       className={props.className}
     >
       {props.children}
-    </div>
+    </TabPanelFrame>
   );
 }
 
@@ -34,18 +56,18 @@ export function SectionTabPanelById<T extends string>(props: {
   id: T;
   active: boolean;
   baseId: string;
+  className?: string;
   children: React.ReactNode;
 }) {
   const ids = pageTabIds(props.baseId, props.id);
   return (
-    <div
-      role="tabpanel"
+    <TabPanelFrame
       id={ids.panel}
-      aria-labelledby={ids.tab}
-      hidden={!props.active}
-      className="space-y-4 focus-visible:outline-none"
+      labelledBy={ids.tab}
+      active={props.active}
+      className={props.className ?? "space-y-4 focus-visible:outline-none"}
     >
       {props.children}
-    </div>
+    </TabPanelFrame>
   );
 }

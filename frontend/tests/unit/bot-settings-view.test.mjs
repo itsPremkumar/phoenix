@@ -245,6 +245,7 @@ test("save PUTs only the value, and expected_version only when one was read", as
 const shell = read("../../src/components/bots/settings/BotSettingsPanel.tsx");
 const editor = read("../../src/components/bots/settings/section-editor.ts");
 const saveBarSource = read("../../src/components/bots/settings/section-ui.tsx");
+const sectionUi = saveBarSource;
 const detail = read("../../src/components/bots/BotDetailView.tsx");
 
 const forms = {
@@ -329,14 +330,21 @@ test("the shell groups the five core sections and only shows registered slots", 
 });
 
 for (const [section, source] of Object.entries(forms)) {
-  test(`${section} form: useAsyncRead states, dirty-only save, not-reported placeholders`, () => {
-    assert.match(source, /useAsyncRead</);
-    assert.match(source, new RegExp(`fetchBotSetting\\(name, "${section}"\\)`));
-    assert.match(source, /useSectionEditor\(name, "/);
-    assert.match(source, /dirty=\{editor\.dirty\}/);
-    assert.match(source, /onRetry=\{reload\}/);
-    assert.match(source, /not reported/);
-    // Forms never save directly: the editor strips unchanged fields.
+  test(`${section} form uses the shared section editor and preserves not-reported values`, () => {
+    if (section === "memory" || section === "voice") {
+      assert.match(source, /<SectionSettingsPanel/);
+      assert.match(source, new RegExp(`section="${section}"`));
+    } else {
+      assert.match(source, /useAsyncRead</);
+      assert.match(source, new RegExp(`fetchBotSetting\\(name, "${section}"\\)`));
+      assert.match(source, new RegExp(`useSectionEditor\\(name, "${section}", read\\)`));
+      assert.match(source, /<EditorSaveBar editor=\{editor\} \/>/);
+    }
+    assert.match(sectionUi, /export function SectionSettingsPanel/);
+    assert.match(sectionUi, /<EditorSaveBar editor=\{editor\} \/>/);
+    assert.match(sectionUi, /onRetry=\{reload\}/);
+    assert.match(sectionUi, /not reported/);
+    // Forms never save directly: the common editor strips unchanged fields.
     assert.doesNotMatch(source, /saveBotSetting\(/);
   });
 }
@@ -397,6 +405,7 @@ test("the shared editor sends only changed fields with the version it read", () 
   assert.match(editor, /saveBotSetting\([\s\S]*?dirtyFields as SectionValueMap/);
   assert.match(editor, /entry\.version \?\? undefined/);
   assert.match(editor, /errMsg\(err\)/);
+  assert.match(editor, /if \(Object\.keys\(dirtyFields\)\.length === 0\) return;/);
 });
 
 test("the save bar is disabled while clean or saving and names the failure", () => {

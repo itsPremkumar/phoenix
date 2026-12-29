@@ -13,6 +13,14 @@ export interface ConfirmDialogProps {
   destructive?: boolean;
 }
 
+export interface PendingAction {
+  title: string;
+  description?: string;
+  confirmLabel?: string;
+  destructive?: boolean;
+  run: () => Promise<unknown>;
+}
+
 /** Turn an arbitrary rejection reason into a sentence a person can act on. */
 function messageOf(cause: unknown): string {
   if (cause instanceof Error && cause.message.trim().length > 0) return cause.message;
@@ -154,5 +162,29 @@ export function ConfirmDialog({
         </p>
       ) : null}
     </Dialog>
+  );
+}
+
+/** Render a pending action using the shared dialog and close it after success. */
+export function PendingActionDialog(props: {
+  pending: PendingAction | null;
+  onClose: () => void;
+  forceDestructive?: boolean;
+}): React.ReactElement | null {
+  const pending = props.pending;
+  return (
+    <ConfirmDialog
+      open={pending !== null}
+      onCancel={props.onClose}
+      onConfirm={async () => {
+        if (!pending) return;
+        await pending.run();
+        props.onClose();
+      }}
+      title={pending?.title ?? ""}
+      {...(pending?.description === undefined ? {} : { description: pending.description })}
+      confirmLabel={pending?.confirmLabel ?? "Confirm"}
+      destructive={props.forceDestructive === true || pending?.destructive === true}
+    />
   );
 }

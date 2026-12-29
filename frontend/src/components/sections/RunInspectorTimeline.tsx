@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, Flag, Waypoints } from "lucide-react";
 import { Badge, ErrorBox, Panel } from "@/components/ui";
 import { absoluteStamp, clockTime } from "@/lib/time";
+import { stringifyPayload } from "@/lib/json-preview";
 import type { Timeline, TimelineEvent } from "@/lib/runs-inspector";
 import {
   TIMELINE_FILTERS,
@@ -74,12 +75,7 @@ function shortTime(value: string | null): string {
 /** A bounded preview of a persisted payload. */
 function Payload(props: { value: unknown; label: string; maxChars?: number }) {
   const limit = props.maxChars ?? 1800;
-  let body: string | null = null;
-  try {
-    body = typeof props.value === "string" ? props.value : JSON.stringify(props.value, null, 2);
-  } catch {
-    body = null;
-  }
+  const body = stringifyPayload(props.value);
   if (body === null) {
     return <p className="text-[11px] italic text-muted-foreground">{props.label} could not be read.</p>;
   }

@@ -2,6 +2,11 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
+import {
+  initialLoadStubUrl,
+  pendingFeedbackModuleUrl,
+  readMutationFeedbackModuleUrl,
+} from "../support/test-modules.mjs";
 
 const HARNESS_COMPILER_OPTIONS = {
   target: ts.ScriptTarget.ES2022,
@@ -41,12 +46,39 @@ export function createRenderHarness(importMetaUrl) {
   const TABS_URL = toDataUrl(
     "export const TAB_FOCUS = ''; export const TAB_DISABLED = ''; export function TabCount(props) { return props.count; }",
   );
+  const INITIAL_LOAD_URL = initialLoadStubUrl();
+  const PENDING_FEEDBACK_URL = pendingFeedbackModuleUrl(resolveUrl("react"));
+  const READ_MUTATION_FEEDBACK_URL = readMutationFeedbackModuleUrl(resolveUrl("react"));
+  const SCALAR_VALUE_URL = toDataUrl(transpile(read("../../src/lib/scalar-value.ts")));
+  const SECTION_HELPERS_HTTP_URL = toDataUrl(
+    "export function errMsg(error) { return error instanceof Error ? error.message : String(error); }",
+  );
+  const SECTION_TABS_SELECTION_URL = toDataUrl(
+    "export function pickSectionTab(items, id) { return items.find((item) => item.id === id)?.id ?? null; }",
+  );
+  const SECTION_HELPERS_URL = toDataUrl(
+    transpile(read("../../src/components/sections/section-helpers.ts"))
+      .replace(/from "@\/lib\/http"/g, `from "${SECTION_HELPERS_HTTP_URL}"`)
+      .replace(/from "\.\/section-tabs"/g, `from "${SECTION_TABS_SELECTION_URL}"`),
+  );
+  const SECTION_TAB_PANEL_URL = toDataUrl(`
+import { createElement } from ${JSON.stringify(resolveUrl("react"))};
+export function SectionTabPanel(props) {
+  return createElement("div", { role: "tabpanel", "aria-label": props.label, hidden: !props.active, className: props.className }, props.children);
+}
+`);
   const reactRewrites = (code) =>
     code
       .replace(/from "react\/jsx-runtime"/g, `from "${resolveUrl("react/jsx-runtime")}"`)
       .replace(/from "react"/g, `from "${resolveUrl("react")}"`)
       .replace(/from "@\/lib\/a11y"/g, `from "${A11Y_URL}"`)
       .replace(/from "@\/lib\/use-notice"/g, `from "${USE_NOTICE_URL}"`)
+      .replace(/from "@\/components\/hooks\/use-initial-load"/g, `from "${INITIAL_LOAD_URL}"`)
+      .replace(/from "@\/components\/hooks\/use-pending-feedback"/g, `from "${PENDING_FEEDBACK_URL}"`)
+      .replace(/from "@\/components\/hooks\/use-read-mutation-feedback"/g, `from "${READ_MUTATION_FEEDBACK_URL}"`)
+      .replace(/from "@\/lib\/scalar-value"/g, `from "${SCALAR_VALUE_URL}"`)
+      .replace(/from "\.\/section-helpers"/g, `from "${SECTION_HELPERS_URL}"`)
+      .replace(/from "\.\/SectionTabPanel"/g, `from "${SECTION_TAB_PANEL_URL}"`)
       .replace(/from "\.\/primitives\/Tabs"/g, `from "${TABS_URL}"`);
 
   return { require, resolveUrl, read, toDataUrl, transpile, loadUrl, reactRewrites };

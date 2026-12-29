@@ -194,14 +194,18 @@ test("the page opens with the shared PageHeader, not a duplicate Section title",
 
 test("the body is grouped into labelled tab panels that stay mounted", () => {
   const body = stripComments(OVERVIEW_SRC);
+  const tabs = read("../../src/components/sections/section-tabs.tsx");
+  const panel = read("../../src/components/sections/SectionTabPanel.tsx");
   // The shared skeleton: the domain strip comes from PageTabs, and each
   // domain renders one panel named by the same label table as its tab.
-  assert.match(body, /<PageTabs\b[\s\S]*?aria-label="Overview domains"/, "the domains are navigated by PageTabs");
-  assert.match(body, /role="tabpanel"/);
-  assert.match(body, /aria-labelledby=\{ids\.tab\}/, "a panel is named by the tab that owns it");
-  assert.match(body, /id=\{ids\.panel\}/, "and is the element that tab controls");
-  assert.match(body, /hidden=\{!props\.active\}/, "inactive panels are hidden, not unmounted");
-  assert.equal((body.match(/<OverviewTabPanel\b/g) ?? []).length, 3, "three domains, three panels");
+  assert.match(body, /<SectionPageTabs\b[\s\S]*?ariaLabel="Overview domains"/, "the domains use the shared section tab strip");
+  assert.match(body, /<SectionTabPanel\b/);
+  assert.match(tabs, /<PageTabs\b/);
+  assert.match(tabs, /<SectionTabPanelById/);
+  assert.match(panel, /role="tabpanel"/);
+  assert.match(panel, /aria-labelledby=\{props\.labelledBy\}/, "a panel is named by its controlling tab");
+  assert.match(panel, /hidden=\{!props\.active\}/, "inactive panels are hidden, not unmounted");
+  assert.equal((body.match(/<SectionTabPanel\b/g) ?? []).length, 3, "three domains, three panels");
   for (const label of ["Atlas", "Snapshot", "Attention"]) {
     assert.ok(body.includes(label), `missing domain label ${label}`);
   }

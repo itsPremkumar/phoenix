@@ -104,12 +104,7 @@ const NET_HTTP_URL = dataUrl(`
   export function errMsg(e) { return e instanceof Error ? e.message : String(e); }
 `);
 
-const NET_URL = dataUrl(
-  transpile(read("../../src/lib/network.ts")).replace(
-    /from\s+"\.\/http"/,
-    `from "${NET_HTTP_URL}"`,
-  ),
-);
+const NET_URL = moduleUrl("network", { stubs: { "./http": NET_HTTP_URL } });
 
 const vitalsCode = transpile(read("../../src/components/WorkspaceVitals.tsx"), {
   jsx: ts.JsxEmit.ReactJSX,
@@ -1024,10 +1019,14 @@ function dataStub() {
 const STUB_URL = dataStub();
 const { setHttpHandler } = await import(STUB_URL);
 
-const envelopeCode = transpile(read("../../src/lib/api-envelope.ts"));
+const envelopeUrl = moduleUrl("api-envelope");
 const teamopsCode = transpile(read("../../src/lib/teamops.ts"))
   .replace(/from\s+"\.\/http"/, `from "${STUB_URL}"`)
-  .replace(/from\s+"\.\/api-envelope"/, `from "${dataUrl(envelopeCode)}"`);
+  .replace(/from\s+"\.\/api-envelope"/, `from "${envelopeUrl}"`)
+  .replace(
+    /from\s+"\.\/group-rooms"/,
+    `from "${moduleUrl("group-rooms", { stubs: { "./http": STUB_URL } })}"`,
+  );
 
 const teamops = await load(teamopsCode);
 
@@ -1597,6 +1596,7 @@ test("the free-models control has an accessible name and a state-derived dot", (
   // unchanged — only the file they read moved. `free-catalog-view.test.mjs`
   // covers the panel this one now points away from.
   const source = read("../../src/components/FreeCatalogMenu.tsx");
+  const sharedMenu = read("../../src/components/floatingMenuShared.ts");
   const button = source.match(
     /<button[\s\S]{0,600}?Free keyless models[\s\S]{0,900}?<\/button>/,
   );
@@ -1613,10 +1613,12 @@ test("the free-models control has an accessible name and a state-derived dot", (
   );
   // It opens a dialog rather than firing a probe: clicking to read the numbers
   // must not mutate the health state the numbers report.
-  assert.match(button[0], /aria-expanded=\{open\}/);
+  assert.match(button[0], /menuTriggerA11yProps\(\{ open, menuId: MENU_ID, toggle \}\)/);
+  assert.match(sharedMenu, /"aria-expanded": opts\.open/);
+  assert.match(sharedMenu, /"aria-haspopup": "true"/);
   assert.match(
-    button[0],
-    /onClick=\{\(\) => \(open \? close\(\) : setOpen\(true\)\)\}/,
+    sharedMenu,
+    /onClick: opts\.toggle/,
   );
 });
 

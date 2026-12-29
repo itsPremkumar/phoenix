@@ -51,6 +51,30 @@ function SummaryHeading(props: { icon: ReactNode; label: string; count: number }
   );
 }
 
+function AgentSummarySection(props: {
+  label: string;
+  ariaLabel: string;
+  icon: ReactNode;
+  agents: readonly AgentRosterItem[];
+  selected: string | null;
+  onSelect: (agent: AgentRosterItem) => void;
+}): JSX.Element | null {
+  if (props.agents.length === 0) return null;
+  return (
+    <section aria-label={props.ariaLabel} className="flex flex-col gap-1">
+      <SummaryHeading icon={props.icon} label={props.label} count={props.agents.length} />
+      {props.agents.map((agent) => (
+        <AgentCard
+          key={agent.name}
+          agent={agent}
+          active={agent.name === props.selected}
+          onOpen={props.onSelect}
+        />
+      ))}
+    </section>
+  );
+}
+
 /** A failed read is an error with its reason - never an empty roster. */
 function ReadError(props: { reason: string; onRetry: () => void }): JSX.Element {
   return (
@@ -179,40 +203,26 @@ export function AgentRosterSidebar(props: AgentRosterSidebarProps): JSX.Element 
   } else {
     body = (
       <div className="flex flex-col gap-3">
-        {!searching && attention.length > 0 ? (
-          <section aria-label="Agents needing attention" className="flex flex-col gap-1">
-            <SummaryHeading
-              icon={<Inbox aria-hidden="true" className="size-3.5" />}
-              label="Attention"
-              count={attention.length}
-            />
-            {attention.map((agent) => (
-              <AgentCard
-                key={agent.name}
-                agent={agent}
-                active={agent.name === selected}
-                onOpen={onSelect}
-              />
-            ))}
-          </section>
+        {!searching ? (
+          <AgentSummarySection
+            label="Attention"
+            ariaLabel="Agents needing attention"
+            icon={<Inbox aria-hidden="true" className="size-3.5" />}
+            agents={attention}
+            selected={selected}
+            onSelect={onSelect}
+          />
         ) : null}
 
-        {!searching && pinned.length > 0 ? (
-          <section aria-label="Pinned agents" className="flex flex-col gap-1">
-            <SummaryHeading
-              icon={<Pin aria-hidden="true" className="size-3.5" />}
-              label="Pinned"
-              count={pinned.length}
-            />
-            {pinned.map((agent) => (
-              <AgentCard
-                key={agent.name}
-                agent={agent}
-                active={agent.name === selected}
-                onOpen={onSelect}
-              />
-            ))}
-          </section>
+        {!searching ? (
+          <AgentSummarySection
+            label="Pinned"
+            ariaLabel="Pinned agents"
+            icon={<Pin aria-hidden="true" className="size-3.5" />}
+            agents={pinned}
+            selected={selected}
+            onSelect={onSelect}
+          />
         ) : null}
 
         <section aria-label="All agents" className="flex flex-col gap-2">

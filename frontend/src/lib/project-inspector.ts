@@ -1,5 +1,6 @@
 import { get } from "./http";
 import { asRecord, first, text } from "./api-envelope";
+import { projectConversationPageBoundary } from "./project-thread-pagination";
 import type { CrewMember, CrewRoom, Project, ProjectMemory, ProjectThread, TranscriptDigest, TranscriptMessage } from "./projects";
 
 /**
@@ -110,6 +111,8 @@ async function section<T>(read: () => Promise<T>): Promise<InspectorSection<T>> 
   }
 }
 
+export { section as captureProjectSection };
+
 // ---------------------------------------------------------------------------
 // Identity — the project row itself
 // ---------------------------------------------------------------------------
@@ -213,6 +216,8 @@ async function fetchState(projectId: string): Promise<ProjectStateDigest> {
     updated_at: str(record, "updated_at") ?? "",
   };
 }
+
+export { fetchState as readProjectStateDigest };
 
 // ---------------------------------------------------------------------------
 // Crew — members, the group room, and the coordination policy, in one read
@@ -390,14 +395,7 @@ async function fetchConversations(projectId: string): Promise<ProjectConversatio
         metadata: asRecord(record["metadata"]),
       };
     });
-    const boundaryFirst = mapped[0];
-    const boundaryLast = mapped[mapped.length - 1];
-    const boundary =
-      boundaryFirst && boundaryLast ? `${boundaryFirst.thread_id}:${boundaryLast.thread_id}` : "";
-    if (mapped.length === THREAD_PAGE_SIZE && boundary && boundary === previousBoundary) {
-      throw new Error("Project conversation pagination did not advance; stopped to avoid an endless loop.");
-    }
-    previousBoundary = boundary;
+    previousBoundary = projectConversationPageBoundary(mapped, THREAD_PAGE_SIZE, previousBoundary);
     for (const conversation of mapped) {
       if (seen.has(conversation.thread_id)) continue;
       seen.add(conversation.thread_id);
@@ -517,6 +515,8 @@ async function fetchConstitution(projectId: string): Promise<ProjectConstitution
   };
 }
 
+export { fetchConstitution as readProjectConstitution };
+
 export interface ProjectContext {
   project_id: string;
   bot_role: string;
@@ -572,6 +572,8 @@ async function fetchDecisions(projectId: string): Promise<ProjectDecision[]> {
   }));
 }
 
+export { fetchDecisions as readProjectDecisions };
+
 export interface ProjectEvent {
   id: string;
   seq: number | null;
@@ -584,9 +586,10 @@ export interface ProjectEvent {
   payload: Record<string, unknown> | null;
 }
 
-async function fetchEvents(projectId: string): Promise<ProjectEvent[]> {
+async function fetchEvents(projectId: string, bounded = true): Promise<ProjectEvent[]> {
   // The route caps `limit` at 1000 and `after_seq` at >= 0.
-  const body = await get<unknown>(`/projects/${enc(projectId)}/events?after_seq=0&limit=1000`);
+  const query = bounded ? "?after_seq=0&limit=1000" : "";
+  const body = await get<unknown>(`/projects/${enc(projectId)}/events${query}`);
   const record = asRecord(body);
   if (!record) throw new Error("The server returned an unreadable event feed.");
   return collection(record, "events")
@@ -604,6 +607,45 @@ async function fetchEvents(projectId: string): Promise<ProjectEvent[]> {
     // undated row sorts last rather than first, so a row the server did not
     // date cannot displace a real recent event.
     .sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
+}
+
+export function readProjectEvents(projectId: string): Promise<ProjectEvent[]> {
+  return fetchEvents(projectId, false);
+}
+
+export interface ProjectPendingWork {
+  locks: number;
+  lock_requests: number;
+  approvals: number;
+  checkpoints: number;
+  handoffs: number;
+}
+
+export async function readProjectPendingWork(projectId: string): Promise<ProjectPendingWork> {
+  const base = `/projects/${enc(projectId)}`;
+  const [locks, lockRequests, approvals, checkpoints, handoffs] = await Promise.allSettled([
+    get<unknown>(`${base}/locks`),
+    get<unknown>(`${base}/lock-requests`),
+    get<unknown>(`${base}/approvals`),
+    get<unknown>(`${base}/checkpoints`),
+    get<unknown>(`${base}/handoffs`),
+  ]);
+  const settled = [locks, lockRequests, approvals, checkpoints, handoffs];
+  const rejected = settled.find((result) => result.status === "rejected");
+  if (rejected?.status === "rejected") {
+    throw rejected.reason instanceof Error ? rejected.reason : new Error(String(rejected.reason));
+  }
+  const value = (result: PromiseSettledResult<unknown>): unknown =>
+    result.status === "fulfilled" ? result.value : undefined;
+  const records = (result: PromiseSettledResult<unknown>, key: string): number =>
+    collection(asRecord(value(result)) ?? {}, key).length;
+  return {
+    locks: records(locks, "locks"),
+    lock_requests: records(lockRequests, "pending_requests"),
+    approvals: records(approvals, "approvals"),
+    checkpoints: records(checkpoints, "checkpoints"),
+    handoffs: records(handoffs, "handoffs"),
+  };
 }
 
 // ---------------------------------------------------------------------------

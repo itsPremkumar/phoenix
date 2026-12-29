@@ -15,6 +15,8 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 const section = read("../../src/components/sections/ScheduledSection.tsx");
 const registry = read("../../src/lib/workspace-view.ts");
 const sectionLoaders = read("../../src/lib/workspace-registry.ts");
+const sectionTabs = read("../../src/components/sections/section-tabs.tsx");
+const tabPanel = read("../../src/components/sections/SectionTabPanel.tsx");
 
 // The full Tailwind default palette under every utility that paints a colour.
 // Agent tokens are not in this set (`agent` is not a family), so any hit is a
@@ -42,10 +44,10 @@ test("the page opens with PageHeader and groups its domains in PageTabs", () => 
   // The shared skeleton every migrated page uses: one h1 from PageHeader, the
   // domain strip from PageTabs, and one labelled tabpanel per domain.
   assert.match(section, /import\s*\{[^}]*PageHeader[^}]*\}\s*from\s*"@\/components\/patterns"/);
-  assert.match(section, /import\s*\{[^}]*PageTabs[^}]*\}\s*from\s*"@\/components\/patterns"/);
+  assert.match(section, /import\s*\{[^}]*SectionPageTabs[^}]*\}\s*from\s*"\.\/section-tabs"/);
   assert.match(section, /<PageHeader\b[\s\S]*?title="Scheduled"/);
-  assert.match(section, /<PageTabs\b[\s\S]*?aria-label="Scheduled domains"/);
-  assert.match(section, /role="tabpanel"/);
+  assert.match(section, /<SectionPageTabs\b[\s\S]*?ariaLabel="Scheduled domains"/);
+  assert.match(tabPanel, /role="tabpanel"/);
 });
 
 test("the three domains are the schedules, the create form and the run history", () => {
@@ -60,8 +62,11 @@ test("each panel is named by its tab and stays mounted when inactive", () => {
   // controls the panel it really renders. Inactive panels are hidden, never
   // unmounted: a half-written schedule and the selected run history survive a
   // tab switch.
-  assert.match(section, /const ids = pageTabIds\(props\.baseId, props\.id\);/);
-  assert.match(section, /role="tabpanel" id=\{ids\.panel\} aria-labelledby=\{ids\.tab\} hidden=\{!props\.active\}/);
+  assert.match(sectionTabs, /<SectionTabPanelById[\s\S]*?id=\{props\.id\}[\s\S]*?baseId=\{props\.baseId\}/);
+  assert.match(tabPanel, /const ids = pageTabIds\(props\.baseId, props\.id\);/);
+  assert.match(tabPanel, /id=\{ids\.panel\}/);
+  assert.match(tabPanel, /labelledBy=\{ids\.tab\}/);
+  assert.match(tabPanel, /hidden=\{!props\.active\}/);
 });
 
 test("every existing read and action survives the restructure", () => {
@@ -80,8 +85,8 @@ test("every existing read and action survives the restructure", () => {
     /"Save schedule"/,
     /"Run now"/,
     /"Run history"/,
-    /<Pause className="size-3\.5" \/> Pause/,
-    /<Play className="size-3\.5" \/> Resume/,
+    /const label = paused \? "Resume" : "Pause";/,
+    /<Icon className="size-3\.5" \/> \{label\}/,
     /Trash2 className="size-3\.5" \/> Delete/,
   ]) {
     assert.match(section, pin, `missing retained behavior: ${pin}`);

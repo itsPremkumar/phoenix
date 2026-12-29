@@ -1,4 +1,5 @@
 "use client";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { useNoticeTimer } from "@/lib/use-notice";
 
 import type React from "react";
@@ -11,7 +12,6 @@ import { SectionTabPanel } from "./SectionTabPanel";
 import { errMsg } from "@/lib/http";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { buildSectionTabItems, sectionTabLabel, selectSectionTab } from "./section-helpers";
-import { useSectionLoad } from "./use-section-load";
 import { RefreshCw, PlugZap, Unplug } from "lucide-react";
 
 /** The page's real domains: the roster, the connectable apps, the live links, the Lark status. */
@@ -67,7 +67,7 @@ export function ChannelsSection() {
     setLoading(false);
   }, []);
 
-  useSectionLoad(load);
+  useInitialLoad(load);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 

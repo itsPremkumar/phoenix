@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import type { ReactNode, RefObject } from "react";
+import type { ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Plus,
@@ -60,6 +60,7 @@ import {
 import { ChatRoster } from "@/components/chat/ChatRoster";
 import dynamic from "@/lib/dynamic";
 import { useFocusTrap, useScrollLock } from "@/lib/a11y";
+import { useScrollParent } from "@/components/hooks/use-scroll-parent";
 // One source for the build's version: `frontend/package.json` is one of the
 // three files `scripts/verify_versions.sh` pins, so the chip cannot drift from
 // the release the way the hardcoded `v3.0` it replaced had (the app shipped
@@ -1153,39 +1154,6 @@ function MenuBtn(props: {
 const THREAD_ROW_ESTIMATE = 40;
 /** Rows kept mounted above and below the viewport while scrolling. */
 const THREAD_OVERSCAN = 5;
-
-/**
- * The nearest scrollable ancestor of `ref`.
- *
- * `undefined` until the first layout pass resolves it, then the element, or
- * `null` when there is none. The sidebar's single scroller is an ancestor of
- * every group list, so it is found rather than created: a nested scroller
- * would steal the wheel from the sidebar and overflow its fixed rail.
- */
-function useScrollParent(
-  ref: RefObject<HTMLElement | null>,
-): HTMLElement | null | undefined {
-  const [element, setElement] = useState<HTMLElement | null | undefined>(
-    undefined,
-  );
-  useLayoutEffect(() => {
-    let node = ref.current?.parentElement ?? null;
-    while (node) {
-      const overflowY = window.getComputedStyle(node).overflowY;
-      if (
-        overflowY === "auto" ||
-        overflowY === "scroll" ||
-        overflowY === "overlay"
-      ) {
-        setElement(node);
-        return;
-      }
-      node = node.parentElement;
-    }
-    setElement(null);
-  }, [ref]);
-  return element;
-}
 
 /**
  * One project group's thread rows, virtualized against the sidebar scroller.

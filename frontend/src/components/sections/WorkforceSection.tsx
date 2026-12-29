@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { EmptyState, ErrorBox, Btn, Badge, Field, inputCls } from "@/components/ui";
 import { SearchField } from "@/components/primitives";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
@@ -39,6 +39,51 @@ export interface WorkforceBot {
 }
 
 type TabId = "warroom" | "inbox" | "presence" | "curator" | "automation" | "oversight" | "insights";
+
+function useWorkforceProjectOptions(
+  focusedProjectId: string | null,
+  refreshToken: number,
+  setSelectedProject: Dispatch<SetStateAction<string>>,
+  clearWhenEmpty: boolean,
+): {
+  projects: Array<{ id: string; name: string }>;
+  projectsError: string | null;
+  retryProjects: () => void;
+} {
+  const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [projectsNonce, setProjectsNonce] = useState(0);
+  const projectsReadKey = useRef("");
+
+  useEffect(() => {
+    let live = true;
+    const key = `${focusedProjectId ?? ""}|${refreshToken}|${projectsNonce}`;
+    projectsReadKey.current = key;
+    listProjects().then((rows) => {
+      if (!live || projectsReadKey.current !== key) return;
+      setProjects(rows.map((row) => ({ id: row.id, name: row.name })));
+      const focused = focusedProjectId !== null && rows.some((row) => row.id === focusedProjectId);
+      const firstProject = rows[0];
+      if (focused) setSelectedProject(focusedProjectId);
+      else if (firstProject) setSelectedProject(firstProject.id);
+      else if (clearWhenEmpty) setSelectedProject("");
+      setProjectsError(null);
+    }).catch((cause) => {
+      if (!live || projectsReadKey.current !== key) return;
+      setProjects([]);
+      setProjectsError(errMsg(cause));
+    });
+    return () => {
+      live = false;
+    };
+  }, [clearWhenEmpty, focusedProjectId, projectsNonce, refreshToken, setSelectedProject]);
+
+  return {
+    projects,
+    projectsError,
+    retryProjects: () => setProjectsNonce((nonce) => nonce + 1),
+  };
+}
 
 /** One workspace queue: its tab label and the hint shown above its panel. */
 interface WorkforceQueue {
@@ -222,39 +267,13 @@ function PresenceTab(props: {
   onOpenProjectDetails?: ((projectId: string) => void) | undefined;
   refreshToken: number;
 }) {
-  const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
-  const [projectsError, setProjectsError] = useState<string | null>(null);
-  const [projectsNonce, setProjectsNonce] = useState(0);
   const [projectId, setProjectId] = useState("");
-  // Identity of the project-list read: focus, page refresh and the retry
-  // nonce are read triggers, so an answer from an older input set is dropped
-  // instead of repainting the picker.
-  const projectsReadKey = useRef("");
-  useEffect(() => {
-    let live = true;
-    const key = `${props.focusedProjectId ?? ""}|${props.refreshToken}|${projectsNonce}`;
-    projectsReadKey.current = key;
-    listProjects().then((p) => {
-      if (!live) return;
-      if (projectsReadKey.current !== key) return;
-      setProjects(p.map((x) => ({ id: x.id, name: x.name })));
-      // The focused project wins over the first one, but only if the server
-      // actually lists it. A focused id the server does not have (a deleted
-      // project, a stale link) falls back rather than leaving the tab blank.
-      const focused = props.focusedProjectId && p.some((x) => x.id === props.focusedProjectId);
-      if (focused) setProjectId(props.focusedProjectId as string);
-      else if (p[0]) setProjectId(p[0].id);
-      setProjectsError(null);
-    }).catch((e) => {
-      if (!live) return;
-      if (projectsReadKey.current !== key) return;
-      // An empty picker is "unavailable", not "this owner has no projects".
-      // Keeping the failure separate lets the tab say which answer it has.
-      setProjects([]);
-      setProjectsError(errMsg(e));
-    });
-    return () => { live = false; };
-  }, [props.focusedProjectId, props.refreshToken, projectsNonce]);
+  const { projects, projectsError, retryProjects } = useWorkforceProjectOptions(
+    props.focusedProjectId,
+    props.refreshToken,
+    setProjectId,
+    false,
+  );
   const presence = useAsync<PresenceMember[]>(
     () => (projectId ? fetchPresence(projectId) : Promise.resolve([])),
     [projectId, props.refreshToken],
@@ -270,7 +289,7 @@ function PresenceTab(props: {
         <div className="md:col-span-2">
           <ErrorBox
             message={`Projects could not be listed — the empty picker below is not a claim that none exist. (${projectsError})`}
-            onRetry={() => setProjectsNonce((nonce) => nonce + 1)}
+            onRetry={retryProjects}
           />
         </div>
       )}
@@ -668,7 +687,6 @@ function WarRoomTab(props: {
   onOpenProjectDetails?: ((projectId: string) => void) | undefined;
   refreshToken: number;
 }) {
-  const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
   /* Empty means "no project chosen", and it is deliberately **not** the literal
      * "default"*.
 
@@ -684,6 +702,12 @@ function WarRoomTab(props: {
        The reads below are gated on a non-empty id, and an empty list now renders
        as an honest absence rather than a selectable fiction. */
   const [selectedProject, setSelectedProject] = useState<string>("");
+  const { projects, projectsError, retryProjects } = useWorkforceProjectOptions(
+    props.focusedProjectId,
+    props.refreshToken,
+    setSelectedProject,
+    true,
+  );
   const [approvalBusy, setApprovalBusy] = useState<Record<string, boolean>>({});
   const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
   const [expandedSpecKey, setExpandedSpecKey] = useState<string | null>(null);
@@ -696,43 +720,6 @@ function WarRoomTab(props: {
   const tuneBudgetId = React.useId();
   const tuneCompactionId = React.useId();
   const newGoalTitleId = React.useId();
-
-  const [projectsError, setProjectsError] = useState<string | null>(null);
-  const [projectsNonce, setProjectsNonce] = useState(0);
-
-  // Identity of the project-list read: focus, page refresh and the retry
-  // nonce are read triggers, so an answer from an older input set is dropped
-  // instead of repainting the picker.
-  const projectsReadKey = useRef("");
-  useEffect(() => {
-    let live = true;
-    const key = `${props.focusedProjectId ?? ""}|${props.refreshToken}|${projectsNonce}`;
-    projectsReadKey.current = key;
-    listProjects().then((p) => {
-      if (!live) return;
-      if (projectsReadKey.current !== key) return;
-      // Always publish the server's answer, including an empty one: a retained
-      // list would let the picker fire reads at a project that no longer exists.
-      setProjects(p.map((x) => ({ id: x.id, name: x.name })));
-      // Same rule as the presence tab: the focused project wins, but only if the
-      // server still lists it. Otherwise the first project is the honest default.
-      const focused = props.focusedProjectId && p.some((x) => x.id === props.focusedProjectId);
-      const firstProject = p[0];
-      if (firstProject) {
-        setSelectedProject(focused ? (props.focusedProjectId as string) : firstProject.id);
-      } else {
-        setSelectedProject("");
-      }
-      setProjectsError(null);
-    }).catch((e) => {
-      if (!live) return;
-      if (projectsReadKey.current !== key) return;
-      // A failed list is disclosed, never rendered as "no projects exist".
-      setProjects([]);
-      setProjectsError(errMsg(e));
-    });
-    return () => { live = false; };
-  }, [props.focusedProjectId, props.refreshToken, projectsNonce]);
 
   const warRoom = useAsync(() => (selectedProject ? fetchWarRoomData(selectedProject) : Promise.resolve(null)), [selectedProject, props.refreshToken]);
 
@@ -1058,7 +1045,7 @@ function WarRoomTab(props: {
       {projectsError && (
         <ErrorBox
           message={`Projects could not be listed — the picker below may be empty because the read failed, not because none exist. (${projectsError})`}
-          onRetry={() => setProjectsNonce((nonce) => nonce + 1)}
+          onRetry={retryProjects}
         />
       )}
       <SettingsCard title="War Room scope" description="The project this telemetry is read from.">

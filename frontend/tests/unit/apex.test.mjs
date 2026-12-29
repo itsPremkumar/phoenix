@@ -2031,8 +2031,8 @@ test("the menu is portalled and placed, not left as an absolute child", () => {
   const source = read("../../src/components/ApexModePicker.tsx");
   assert.match(
     source,
-    /createPortal\(/,
-    "the panel must escape the overflow-hidden ancestors",
+    /<FloatingPortalPanel[\s\S]*?open=\{open\}/,
+    "the panel delegates viewport rendering to the shared portal",
   );
   // Placement/outside-click now live in the shared hook (the behaviour was
   // copied identically into eight menus); this component delegates with its
@@ -2044,6 +2044,9 @@ test("the menu is portalled and placed, not left as an absolute child", () => {
     "placement and dismissal are delegated to the shared hook",
   );
   assert.match(source, /panelWidth: PANEL_WIDTH/, "its pinned width goes to the hook");
+  const portal = read("../../src/components/FloatingPortalPanel.tsx");
+  assert.match(portal, /createPortal\(/, "the shared panel escapes overflow-hidden ancestors");
+  assert.match(portal, /document\.body/);
   const hook = read("../../src/lib/use-floating-menu.ts");
   assert.match(
     hook,

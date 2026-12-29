@@ -1,4 +1,5 @@
 import { apiFetch, ApiClientError } from "./api-client";
+import { abortableDelay } from "./abortable-delay";
 import { equalJitterBackoffMs } from "./coerce";
 import {
   createSseDecoder,
@@ -89,22 +90,7 @@ function rejoinDelayMs(attempt: number): number {
 }
 
 function waitForReconnect(delay: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new ApiClientError("stopped"));
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-      reject(new ApiClientError("stopped"));
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, delay);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
+  return abortableDelay(delay, signal);
 }
 
 export async function consumeChatStream(

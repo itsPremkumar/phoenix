@@ -1,5 +1,6 @@
 "use client";
 
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   inspectProject,
@@ -42,12 +43,10 @@ import {
   projectCompanyIndex,
   projectRooms,
   projectSkillUnion,
-  type ProjectCompanyRef,
   type InspectorTab,
   type ProjectRoomsView,
   type ProjectSkill,
 } from "@/lib/project-hub";
-import type { Card } from "@/lib/kanban-board";
 import Link from "@/components/Link";
 import {
   Activity,
@@ -585,38 +584,11 @@ function CompanyPanel(props: {
   projectId: string;
   onOpenCompany?: ((companyId: string) => void) | undefined;
 }) {
-  const [state, setState] = useState<"loading" | "ok" | "failed">("loading");
-  const [companies, setCompanies] = useState<ProjectCompanyRef[]>([]);
-  const [unreadable, setUnreadable] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
-
-  // A different project is a different read; adjust the state during render
-  // (React's derived-state pattern) so the old answer is never committed
-  // under the new project's header.
-  const [loadedProjectId, setLoadedProjectId] = useState(props.projectId);
-  if (props.projectId !== loadedProjectId) {
-    setLoadedProjectId(props.projectId);
-    setState("loading");
-  }
-
-  useEffect(() => {
-    let alive = true;
-    projectCompanyIndex()
-      .then((index) => {
-        if (!alive) return;
-        setCompanies(index.byProject.get(props.projectId) ?? []);
-        setUnreadable(index.unreadable);
-        setState("ok");
-      })
-      .catch((err) => {
-        if (!alive) return;
-        setError(errMsg(err));
-        setState("failed");
-      });
-    return () => {
-      alive = false;
-    };
-  }, [props.projectId]);
+  const companyRead = useAsyncRead({ load: projectCompanyIndex, deps: [props.projectId] });
+  const companyIndex = companyRead.read.state === "ok" ? companyRead.read.value : null;
+  const companies = companyIndex?.byProject.get(props.projectId) ?? [];
+  const unreadable = companyIndex?.unreadable ?? [];
+  const error = companyRead.read.state === "error" ? companyRead.read.reason : null;
 
   return (
     <Panel
@@ -625,9 +597,9 @@ function CompanyPanel(props: {
       note="Which company owns this project, read from each company's own portfolio."
     >
       <StateBoundary
-        loading={state === "loading"}
-        error={state === "failed" ? `Company attribution could not be read: ${error ?? "the server gave no reason"}` : null}
-        empty={state === "ok" && companies.length === 0}
+        loading={companyRead.read.state === "loading"}
+        error={companyRead.read.state === "error" ? `Company attribution could not be read: ${error ?? "the server gave no reason"}` : null}
+        empty={companyRead.read.state === "ok" && companies.length === 0}
         emptyState={
           <p className="text-[11px] text-muted-foreground">
             Not linked to any company{unreadable.length ? " that could be read" : ""}. A company&rsquo;s Projects panel links
@@ -786,49 +758,24 @@ function BoardPanel(props: {
   projectId: string;
   onOpenBoard?: ((projectId: string) => void) | undefined;
 }) {
-  const [state, setState] = useState<"loading" | "ok" | "failed">("loading");
-  const [cards, setCards] = useState<Card[]>([]);
-  const [serverBoardError, setServerBoardError] = useState<string | null>(null);
-
-  const [loadedProjectId, setLoadedProjectId] = useState(props.projectId);
-  if (props.projectId !== loadedProjectId) {
-    setLoadedProjectId(props.projectId);
-    setState("loading");
-  }
-
-  useEffect(() => {
-    let alive = true;
-    loadProjectBoard(props.projectId)
-      .then((result) => {
-        if (!alive) return;
-        setCards(result.cards);
-        setServerBoardError(result.serverBoardError);
-        setState("ok");
-      })
-      .catch((err) => {
-        if (!alive) return;
-        setServerBoardError(errMsg(err));
-        setState("failed");
-      });
-    return () => {
-      alive = false;
-    };
-  }, [props.projectId]);
+  const boardRead = useAsyncRead({ load: () => loadProjectBoard(props.projectId), deps: [props.projectId] });
+  const board = boardRead.read.state === "ok" ? boardRead.read.value : null;
+  const cards = board?.cards ?? [];
+  const serverBoardError = board?.serverBoardError ?? null;
 
   const columns = boardColumns(cards).filter((column) => column.cards.length > 0);
 
   return (
     <Panel
-      title={`Board (${state === "ok" ? cards.length : "—"})`}
+      title={`Board (${boardRead.read.state === "ok" ? cards.length : "—"})`}
       icon={<LayoutGrid className="size-3.5 text-primary" />}
       note="Every card on the shared board that names this project. Moving and editing a card belongs to the Board view, which owns the write."
     >
       <StateBoundary
-        loading={state === "loading"}
-        error={state === "failed" ? `The board could not be read: ${serverBoardError ?? "the server gave no reason"}` : null}
+        loading={boardRead.read.state === "loading"}
+        error={boardRead.read.state === "error" ? `The board could not be read: ${boardRead.read.reason || "the server gave no reason"}` : null}
         skeleton={<p className="text-[11px] text-muted-foreground">Reading this project&rsquo;s board…</p>}
       >
-        
           {serverBoardError ? (
             <p className="text-[11px] text-agent-status-attention">
               The server&rsquo;s board did not answer ({serverBoardError}), so the cards below are this browser&rsquo;s
@@ -2147,12 +2094,7 @@ export function ProjectInspectorSection(props: {
     setLoading(true);
   }
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const selectTab = (id: string) => {
     const next = TABS.find((candidate) => candidate.id === id);

@@ -146,7 +146,7 @@ function loadIntegration(getImpl) {
   // import set so the network can still only be reached through the stubbed
   // `./http`, while the real envelope helpers run unchanged.
   assert.deepEqual(relativeLibImports(read("../../src/lib/integration.ts")).sort(), [
-    "./api-envelope", "./http",
+    "./api-envelope", "./coerce", "./http",
   ]);
   const integration = commonJsModule("integration", {
     require: requireStub({

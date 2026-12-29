@@ -27,6 +27,7 @@ const viewIds = read("../../src/lib/workspace-view.ts");
 const sectionLoaders = read("../../src/lib/workspace-registry.ts");
 const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
 const section = read("../../src/components/sections/ModsSection.tsx");
+const reconciliationDraft = read("../../src/components/hooks/use-reconciliation-draft.ts");
 const client = read("../../src/lib/mods.ts");
 
 /** Wave 7.1: the single registry in lib/workspace-view.ts (see
@@ -270,7 +271,8 @@ test("the store's own durability bound is stated where the store path is", () =>
 });
 
 test("the decision form is opt-in and gated on the acknowledgement", () => {
-  assert.match(section, /const \[acknowledged, setAcknowledged\] = useState\(false\);/);
+  assert.match(section, /useReconciliationDraft<HoldRecord>\(\)/);
+  assert.match(reconciliationDraft, /const \[acknowledged, setAcknowledged\] = useState\(false\);/);
   assert.match(section, /checked=\{acknowledged\}/);
   assert.match(section, /const decisionDisabled = submitting \|\| !acknowledged \|\| reasonTooLong;/);
   assert.match(section, /\{reason\.length\}\/\{HOLD_REASON_MAX_LENGTH\} characters/);

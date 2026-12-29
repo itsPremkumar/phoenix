@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { scalarValueText } from "@/lib/scalar-value";
 import {
   HARNESS_APPROVAL_KINDS,
   type HarnessBudgets,
@@ -105,10 +106,7 @@ function stampText(value: string | null): string {
 
 /** A scalar from an opaque record; `null` reads "not reported" in `DetailRow`. */
 function scalarText(value: unknown): string {
-  if (value === null || value === undefined) return "not reported";
-  if (typeof value === "string") return value === "" ? "(empty)" : value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  return JSON.stringify(value);
+  return scalarValueText(value) ?? JSON.stringify(value) ?? "not reported";
 }
 
 /** A byte size, with its absence named. */

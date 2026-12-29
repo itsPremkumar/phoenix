@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
-import { TAB_DISABLED, TAB_FOCUS, TabCount, type TabItem, useRovingTabList } from "../primitives/Tabs";
+import { TAB_DISABLED, TAB_FOCUS, TabTriggerList, type TabItem, useRovingTabList } from "../primitives/Tabs";
 
 /**
  * One entry in a `PageTabs` strip: the shared tab item. A count is a real
@@ -104,37 +104,24 @@ export function PageTabs({
       onKeyDown={handleKeyDown}
       className={cn(LIST[variant])}
     >
-      {items.map((item, index) => {
-        const selected = item.id === value;
-        const tabIds = pageTabIds(baseId, item.id);
-        return (
-          <button
-            key={item.id}
-            ref={(node) => {
-              tabRefs.current[index] = node;
-            }}
-            type="button"
-            role="tab"
-            id={tabIds.tab}
-            aria-controls={getPanelId ? getPanelId(item.id) : undefined}
-            aria-selected={selected}
-            disabled={item.disabled}
-            tabIndex={index === rovingIndex ? 0 : -1}
-            title={item.title}
-            onClick={() => onChange(item.id)}
-            className={cn(
-              "inline-flex items-center gap-1.5 transition-colors dur-fast",
-              TAB_FOCUS,
-              TAB_DISABLED,
-              TAB[variant],
-              selected ? TAB_SELECTED[variant] : TAB_IDLE[variant],
-            )}
-          >
-            {item.label}
-            {typeof item.count === "number" ? <TabCount count={item.count} /> : null}
-          </button>
-        );
-      })}
+      <TabTriggerList
+        items={items}
+        value={value}
+        onChange={onChange}
+        rovingIndex={rovingIndex}
+        tabRefs={tabRefs}
+        idFor={(item) => pageTabIds(baseId, item.id).tab}
+        panelIdFor={getPanelId}
+        classNameFor={(_item, selected) =>
+          cn(
+            "inline-flex items-center gap-1.5 transition-colors dur-fast",
+            TAB_FOCUS,
+            TAB_DISABLED,
+            TAB[variant],
+            selected ? TAB_SELECTED[variant] : TAB_IDLE[variant],
+          )
+        }
+      />
     </div>
   );
 }

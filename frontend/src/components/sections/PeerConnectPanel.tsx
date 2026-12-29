@@ -23,6 +23,7 @@
 
 import type React from "react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
 import { Check, Copy, Link2, QrCode, RefreshCw, ScanLine, ShieldAlert, Upload, X } from "lucide-react";
 import { Badge, Btn, ErrorBox, Field, Notice, inputCls } from "@/components/ui";
 import { PageTabs, pageTabIds } from "@/components/patterns";
@@ -359,9 +360,7 @@ function JoinInvite({ enabled, onConnected }: { enabled: boolean; onConnected: (
   const [raw, setRaw] = useState("");
   const [parsed, setParsed] = useState<ParsedInvite | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy, error, setError, notice, setNotice] = usePendingFeedback(false);
   const [scanning, setScanning] = useState(false);
   const [manualEndpoint, setManualEndpoint] = useState("");
   const [manualCode, setManualCode] = useState("");
@@ -389,7 +388,7 @@ function JoinInvite({ enabled, onConnected }: { enabled: boolean; onConnected: (
     } finally {
       setBusy(false);
     }
-  }, [manualEndpoint, manualCode, onConnected]);
+  }, [manualEndpoint, manualCode, onConnected, setBusy, setError, setNotice]);
 
   const problem = parsed ? redeemabilityProblem(parsed) : null;
 
@@ -427,7 +426,7 @@ function JoinInvite({ enabled, onConnected }: { enabled: boolean; onConnected: (
     } finally {
       setBusy(false);
     }
-  }, [parsed, raw, onConnected]);
+  }, [parsed, raw, onConnected, setBusy, setError, setNotice]);
 
   /**
    * Route a paste by what it actually contains.

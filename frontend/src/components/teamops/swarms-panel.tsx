@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { useCallback, useState } from "react";
 import {
   createSwarm, swarmAction, swarmMessages, publishSwarmMessage, SWARM_MESSAGE_WINDOW,
   swarmProgress, swarmProgressLabel, isRestartRecoverable,
@@ -403,12 +404,7 @@ function SwarmStructurePanel(props: { swarmId: string }) {
     setLoading(false);
   }, [props.swarmId]);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   if (loading) {
     return (
@@ -619,12 +615,7 @@ function SwarmMessagesPanel(props: { swarmId: string; bots: Array<{ id: string; 
     }
   }, [props.swarmId]);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const post = async () => {
     const text = draft.trim();

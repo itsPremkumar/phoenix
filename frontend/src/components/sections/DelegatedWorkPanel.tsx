@@ -1,5 +1,6 @@
 "use client";
 
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
@@ -104,12 +105,7 @@ export function DelegatedWorkPanel({ threadId }: { threadId: string | null }) {
     setError(null);
   }
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const hasActive = items?.some((item) => isActiveDelegation(item.status)) ?? false;
   useEffect(() => {

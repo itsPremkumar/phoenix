@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { useCallback, useState } from "react";
 import { createArenaRun, listArenaRuns, startArenaRun, type ArenaRun } from "@/lib/arena";
 import { get, send, errMsg } from "@/lib/http";
 import { optStr } from "@/lib/api-envelope";
@@ -44,12 +45,7 @@ export function ArenaPanel() {
     }
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await refresh();
-    })();
-  }, [refresh]);
+  useInitialLoad(refresh);
 
   const create = async () => {
     if (!task.trim()) return;

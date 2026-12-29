@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { useReadMutationFeedback } from "@/components/hooks/use-read-mutation-feedback";
+import { useCallback, useState } from "react";
 import {
   listUploads,
   uploadFiles,
@@ -41,12 +43,7 @@ const ROW_ACTION_DELETE = `${ROW_ACTION} hover:text-agent-status-error`;
 
 export function FilesSection(props: { threadId: string | null }) {
   const [files, setFiles] = useState<UploadedFile[]>([]);
-  const [loading, setLoading] = useState(false);
-  /** The upload list read's own failure; the list card retries it. */
-  const [listError, setListError] = useState<string | null>(null);
-  /** A failed upload, preview or delete; the list itself may still be fine. */
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading, listError, setListError, actionError, setActionError, notice, setNotice] = useReadMutationFeedback(false);
   const [uploading, setUploading] = useState(false);
   const [preview, setPreview] = useState<{ name: string; text: string } | null>(
     null,
@@ -66,7 +63,7 @@ export function FilesSection(props: { threadId: string | null }) {
     } finally {
       setLoading(false);
     }
-  }, [props.threadId]);
+  }, [props.threadId, setActionError, setListError, setLoading]);
 
   // A different thread has a different file list: reset the preview during
   // render (React's derived-state pattern) rather than from the read effect.
@@ -76,12 +73,7 @@ export function FilesSection(props: { threadId: string | null }) {
     setPreview(null);
   }
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const onPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!props.threadId || !e.target.files || e.target.files.length === 0)

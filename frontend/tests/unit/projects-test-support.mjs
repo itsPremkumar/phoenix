@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "@typescript/typescript6";
+import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const compileOptions = {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -62,6 +63,9 @@ export function loadProjects(overrides = {}) {
     if (dependency === "./generated/project-templates") return generatedExports;
     if (dependency === "./project-hub") return hub;
     if (dependency === "./comm") return comm;
+    if (dependency === "./api-envelope" || dependency === "./project-thread-pagination") {
+      return stubModuleExports(dependency);
+    }
     assert.equal(dependency, "./http");
     return http;
   });

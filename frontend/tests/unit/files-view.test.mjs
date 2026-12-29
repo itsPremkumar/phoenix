@@ -78,11 +78,12 @@ test("every existing read and action survives the restructure", () => {
 });
 
 test("the list read owns its states and a failed action does not hide the list", () => {
-  // The list read is a stable callback keyed on the conversation, so its
-  // effect needs no dependency suppression…
+  // The list read is a stable callback keyed on its conversation and feedback
+  // setters, so its effect follows the actual read boundary…
   assert.match(section, /const load = useCallback\(/);
-  assert.match(section, /\}, \[props\.threadId\]\);/);
-  assert.match(section, /\}, \[load\]\);/);
+  assert.match(section, /\}, \[props\.threadId, setActionError, setListError, setLoading\]\);/);
+  assert.match(section, /useReadMutationFeedback\(false\)/);
+  assert.match(section, /useInitialLoad\(load\)/, "the shared hook owns the initial effect wiring");
   // …and StateBoundary renders error, loading, empty or the rows in that order.
   assert.match(section, /<StateBoundary[\s\S]*?loading=\{loading\}/);
   assert.match(section, /<StateBoundary[\s\S]*?error=\{listError\}/);
@@ -90,7 +91,6 @@ test("the list read owns its states and a failed action does not hide the list",
   assert.match(section, /<StateBoundary[\s\S]*?onRetry=\{\(\) => void load\(\)\}/);
   // An upload/preview/delete failure keeps its own box; only the read owns the
   // boundary, so a failed action never replaces a good list with an error.
-  assert.match(section, /const \[actionError, setActionError\]/);
   assert.match(section, /actionError && <ErrorBox message=\{actionError\}/);
 });
 

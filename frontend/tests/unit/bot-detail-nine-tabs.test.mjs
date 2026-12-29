@@ -59,9 +59,11 @@ const hubSections = (() => {
 
 const view = read("../../src/components/bots/BotDetailView.tsx");
 const tabs = read("../../src/components/bots/hub/AgentHubTabs.tsx");
+const tabPrimitives = read("../../src/components/primitives/Tabs.tsx");
 const memoryTab = read("../../src/components/bots/BotMemoryTab.tsx");
 const skillsTab = read("../../src/components/bots/BotSkillsTab.tsx");
 const accessTab = read("../../src/components/bots/BotAccessTab.tsx");
+const sharedDetail = read("../../src/components/bots/detail-primitives.tsx");
 
 const NINE = ["overview", "chats", "work", "organization", "access", "memory", "skills", "learning", "settings"];
 
@@ -107,10 +109,11 @@ test("the tablist/tabpanel pair is wired by id with roving focus", () => {
   assert.match(tabs, /aria-controls=\{tabPanelId\(tab\.id\)\}/);
   assert.match(tabs, /id=\{tabId\(tab\.id\)\}/);
   assert.match(tabs, /tabIndex=\{index === rovingIndex \? 0 : -1\}/);
-  assert.match(tabs, /case "ArrowRight"/);
-  assert.match(tabs, /case "ArrowLeft"/);
-  assert.match(tabs, /case "Home"/);
-  assert.match(tabs, /case "End"/);
+  assert.match(tabs, /useRovingTabList\(/);
+  assert.match(tabPrimitives, /case "ArrowRight"/);
+  assert.match(tabPrimitives, /case "ArrowLeft"/);
+  assert.match(tabPrimitives, /case "Home"/);
+  assert.match(tabPrimitives, /case "End"/);
   // The panel answers the tab.
   assert.match(view, /role="tabpanel"/);
   assert.match(view, /id=\{tabPanelId\(tab\)\}/);
@@ -305,11 +308,13 @@ test("the access tab names the sandbox's absence instead of showing an empty pol
   // a retry bumps a monotonic token that the in-flight read checks before it
   // lands, so a slow answer cannot overwrite a newer one.
   assert.match(accessTab, /onClick=\{retry\}/);
-  assert.match(accessTab, /readToken\.current !== token/);
-  assert.match(accessTab, /fetchBotChannelBindings\(botId\)/);
+  assert.match(accessTab, /token\.current !== t/);
+  assert.match(accessTab, /useBotDetailRead\(botId, fetchBotChannelBindings\)/);
   // A failed channel read stays a failure with its reason; it never becomes
   // an empty binding list.
-  assert.match(accessTab, /state: "error", reason: read\.reason/);
+  assert.match(accessTab, /state=\{sectionReadState\(channels\)\}/);
+  assert.match(sharedDetail, /if \(read\.state === "error"\) return \{ state: "error", reason: read\.reason \}/);
+  assert.match(sharedDetail, /The gateway said:/);
   assert.match(accessTab, /value\.failures\.length > 0/);
 });
 

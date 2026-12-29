@@ -15,6 +15,7 @@
 //   * `last_run` is null when no pass was recorded, never a zero-signal run.
 import { get, send, pick } from "./http";
 import { numOrNull as countOrNull, strOrNull } from "./coerce";
+import { sentinelSignalBodyFields } from "./sentinel-signal";
 
 /** The newest Sentinel pass, as `/autonomy/status` summarises it. */
 export interface SentinelLastRun {
@@ -183,12 +184,7 @@ export async function getSentinelSignals(): Promise<SentinelSignals> {
       return {
         id: strOrNull(pick(row, ["id"], null)),
         state: strOrNull(row["state"]),
-        kind: strOrNull(body["kind"]),
-        severity: strOrNull(body["severity"]),
-        subject: strOrNull(body["subject"]),
-        detail: strOrNull(body["detail"]),
-        report_id: strOrNull(body["report_id"]),
-        at: strOrNull(body["at"]),
+        ...sentinelSignalBodyFields(body),
         recorded_at: strOrNull(row["created_at"]),
       };
     }),

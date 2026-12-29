@@ -35,6 +35,7 @@ const CHAT = "../../src/components/ChatView.tsx";
 const COMPOSER_FOOTER = "../../src/components/chat/ComposerFooter.tsx";
 const INSPECTOR_COLUMN = "../../src/components/chat/ChatInspectorColumn.tsx";
 const SHEET = "../../src/components/primitives/overlays/Sheet.tsx";
+const MODAL_SHELL = "../../src/components/primitives/overlays/useBackdropDismiss.ts";
 const A11Y = "../../src/lib/a11y.ts";
 const TOP_BAR = "../../src/components/chat-shell/WorkspaceTopBar.tsx";
 const PALETTE_HOST = "../../src/components/shell/CommandPaletteHost.tsx";
@@ -169,11 +170,12 @@ test("the closed inspector mounts no focus trap and the sheet returns focus", ()
     "the closed inspector must return before the sheet mounts its focus trap",
   );
 
-  // The Sheet is the shared owner of trap, Escape and restore; this pins that
-  // the inspector really uses it rather than a second hand-rolled overlay.
+  // Sheet delegates shared overlay lifecycle to the common modal-shell hook.
   const sheetSource = stripComments(read(SHEET));
-  assert.match(sheetSource, /useFocusTrap\(/, "the sheet owns the focus trap");
-  assert.match(sheetSource, /useScrollLock\(/, "the sheet owns the scroll lock");
+  assert.match(sheetSource, /useModalShell\(open, onClose\)/, "the sheet must use the shared modal lifecycle");
+  const modalShellSource = stripComments(read(MODAL_SHELL));
+  assert.match(modalShellSource, /useFocusTrap\(panelRef, open, onClose\)/, "the shared shell owns the focus trap");
+  assert.match(modalShellSource, /useScrollLock\(open\)/, "the shared shell owns the scroll lock");
   assert.match(
     stripComments(read(A11Y)),
     /previouslyFocused\.focus\(\)/,

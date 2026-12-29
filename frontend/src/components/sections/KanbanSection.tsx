@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import { BotOptionItems } from "@/components/common/EntityOptionItems";
 import {
   hydrateKanbanCards,
   loadCards,
@@ -2003,11 +2004,7 @@ export function KanbanSection(props: {
                   className={inputCls}
                 >
                   <option value="">Unassigned</option>
-                  {props.bots.map((b) => (
-                    <option key={b.name} value={b.name}>
-                      {b.display_name}
-                    </option>
-                  ))}
+                  <BotOptionItems bots={props.bots} />
                 </select>
               </Field>
               <Field label="Estimate (hours)" hint="The effort this card is expected to take.">

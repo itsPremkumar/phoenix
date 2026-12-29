@@ -23,6 +23,7 @@
 //  5. A failed request is never an empty list.
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useAsyncRead } from "@/lib/use-async-read";
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -35,7 +36,7 @@ import {
 } from "lucide-react";
 import { Badge, Btn, EmptyState, ErrorBox, Notice, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
-import { followVisibility } from "@/lib/visibility";
+import { followVisibility, pollWhileVisible } from "@/lib/visibility";
 import { OBJECT_URL_REVOKE_MS } from "@/lib/timings";
 import {
   exportTranscript,
@@ -204,35 +205,28 @@ function TranscriptRow({ entry }: { entry: TranscriptEntry }) {
   );
 }
 
+function useTurnRead<T>(read: () => Promise<T>) {
+  const result = useAsyncRead({ load: read, deps: [read], keepPrevious: true });
+  const data =
+    result.read.state === "ok"
+      ? result.read.value
+      : result.read.state === "error"
+        ? result.read.previous ?? null
+        : null;
+  const loading = result.read.state === "loading" || (result.read.state === "ok" && result.read.stale === true);
+  const error = result.read.state === "error" ? result.read.reason : null;
+  return { data, loading, error, load: result.reload };
+}
+
 function TurnForensics({ conversationId, runId }: { conversationId: string; runId: string }) {
-  const [turn, setTurn] = useState<TranscriptTurn | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setTurn(await getTurnForensics(conversationId, runId));
-      setError(null);
-    } catch (cause) {
-      setError(errMsg(cause));
-    } finally {
-      setLoading(false);
-    }
-  }, [conversationId, runId]);
-
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  const read = useCallback(() => getTurnForensics(conversationId, runId), [conversationId, runId]);
+  const { data: turn, loading, error, load } = useTurnRead<TranscriptTurn>(read);
 
   return (
     <StateBoundary
       loading={loading}
       error={error ? `Turn detail: ${error}` : null}
-      onRetry={() => void load()}
+      onRetry={() => load()}
       skeleton={<SkeletonList rows={3} />}
     >
       {turn && (
@@ -304,34 +298,14 @@ function Histogram({ title, data }: { title: string; data: Record<string, number
 }
 
 function TracePanel({ conversationId, runId }: { conversationId: string; runId: string }) {
-  const [data, setData] = useState<TurnTrace | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setData(await getTurnTrace(conversationId, runId));
-      setError(null);
-    } catch (cause) {
-      setError(errMsg(cause));
-    } finally {
-      setLoading(false);
-    }
-  }, [conversationId, runId]);
-
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  const read = useCallback(() => getTurnTrace(conversationId, runId), [conversationId, runId]);
+  const { data, loading, error, load } = useTurnRead<TurnTrace>(read);
 
   return (
     <StateBoundary
       loading={loading}
       error={error ? `Behaviour trace: ${error}` : null}
-      onRetry={() => void load()}
+      onRetry={() => load()}
       skeleton={<SkeletonList rows={2} />}
     >
       {data && (
@@ -443,18 +417,13 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
     }
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await refresh();
-    })();
-    // The conversation index is polled every 10 s; the poll is cleared while
-    // the document is hidden and catches up when it is shown again.
-    return followVisibility(
-      () => window.setInterval(() => void refresh(true), 10000),
+  useEffect(() =>
+    pollWhileVisible(
+      () => { void refresh(); },
       () => { void refresh(true); },
-    );
-  }, [refresh]);
+      10000,
+    ),
+  [refresh]);
 
   // Analytics is loaded lazily on first use of the Overview tab, so opening the
   // tab does not pay for counts nobody is looking at. A retry clears the error,

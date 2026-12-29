@@ -23,6 +23,7 @@
 // `body` together and keep an absent body count absent (`null`), never `0`.
 import { get, send, pick, failureText as sharedFailureText } from "./http";
 import { numOrNull, strOrNull } from "./coerce";
+import { sentinelSignalBodyFields } from "./sentinel-signal";
 
 /** The gateway's window for every capped Sentinel read. */
 const MAX_ANALYTICS_LIMIT = 200;
@@ -294,12 +295,7 @@ export async function getSentinelSignals(): Promise<SentinelSignals> {
     return {
       id: String(pick(raw, ["id"], "")),
       state: strOrNull(raw["state"]),
-      kind: strOrNull(body["kind"]),
-      severity: strOrNull(body["severity"]),
-      subject: strOrNull(body["subject"]),
-      detail: strOrNull(body["detail"]),
-      report_id: strOrNull(body["report_id"]),
-      at: strOrNull(body["at"]),
+      ...sentinelSignalBodyFields(body),
     };
   });
   const count = numOrNull(d["count"]);

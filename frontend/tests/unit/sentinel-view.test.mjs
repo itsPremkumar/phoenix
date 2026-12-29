@@ -27,6 +27,9 @@ const viewIds = read("../../src/lib/workspace-view.ts");
 const sectionLoaders = read("../../src/lib/workspace-registry.ts");
 const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
 const section = read("../../src/components/sections/SentinelSection.tsx");
+const sectionShell = read("../../src/components/sections/sentinelFormat.tsx");
+const sectionTabs = read("../../src/components/sections/section-tabs.tsx");
+const panelFrame = read("../../src/components/sections/SectionTabPanel.tsx");
 const client = read("../../src/lib/sentinel.ts");
 
 const httpUrl = controllableHttpStubUrl(`
@@ -110,16 +113,19 @@ test("the section is not reachable from another view's registry", () => {
 test("the page opens with PageHeader and groups its domains in PageTabs", () => {
   // The shared skeleton every migrated page uses: one h1 from PageHeader, the
   // domain strip from PageTabs, and one labelled tabpanel per domain.
-  assert.match(section, /import\s*\{[^}]*PageHeader[^}]*\}\s*from\s*"@\/components\/patterns"/);
-  assert.match(section, /import\s*\{[^}]*PageTabs[^}]*\}\s*from\s*"@\/components\/patterns"/);
-  assert.match(section, /<PageHeader\b[\s\S]*?title="Sentinel"/);
-  assert.match(section, /<PageTabs\b[\s\S]*?aria-label="Sentinel domains"/);
-  // One label source: the tab strip and its panel cannot drift apart.
-  assert.match(section, /items=\{TAB_IDS\.map\(\(id\) => \(\{ id, label: TAB_LABELS\[id\] \}\)\)\}/);
-  assert.match(section, /role="tabpanel"/);
-  assert.match(section, /const ids = pageTabIds\(props\.baseId, props\.id\);/);
-  assert.match(section, /id=\{ids\.panel\}/);
-  assert.match(section, /aria-labelledby=\{ids\.tab\}/);
+  assert.match(section, /import\s*\{[^}]*SectionShell[^}]*\}\s*from\s*"\.\/sentinelFormat"/);
+  assert.match(section, /<SectionShell[\s\S]*?title="Sentinel"/);
+  assert.match(sectionShell, /<PageHeader\b[\s\S]*?title=\{props\.title\}/);
+  assert.match(sectionShell, /<PageTabs\b[\s\S]*?id=\{props\.tabsBaseId\}/);
+  assert.match(sectionShell, /items=\{props\.tabIds\.map\(\(id\) => \(\{ id, label: props\.tabLabels\[id\] \}\)\)\}/);
+  assert.match(sectionShell, /getPanelId=\{\(tabId\) => pageTabIds\(props\.tabsBaseId, tabId\)\.panel\}/);
+  assert.match(section, /<SectionTabPanels<SentinelTab>/);
+  assert.match(sectionTabs, /<SectionTabPanel key=\{item\.id\} id=\{item\.id\} active=\{props\.activeId === item\.id\} baseId=\{props\.baseId\}>/);
+  assert.match(panelFrame, /role="tabpanel"/);
+  assert.match(panelFrame, /const ids = pageTabIds\(props\.baseId, props\.id\);/);
+  assert.match(panelFrame, /id=\{ids\.panel\}/);
+  assert.match(panelFrame, /labelledBy=\{ids\.tab\}/);
+  assert.match(panelFrame, /aria-labelledby=\{props\.labelledBy\}/);
 });
 
 test("every tab panel stays mounted and is hidden, not unmounted, when inactive", () => {
@@ -128,11 +134,12 @@ test("every tab panel stays mounted and is hidden, not unmounted, when inactive"
   // (repair-mode toggle, pending handoff decision, observed signals).
   for (const tab of ["overview", "kinds", "handoffs", "passes", "signals"]) {
     assert.ok(
-      section.includes(`<SentinelTabPanel id="${tab}" active={tab === "${tab}"} baseId={tabsBaseId}>`),
+      new RegExp(`id: "${tab}",\\s*children:`).test(section),
       `expected the ${tab} panel to stay mounted`,
     );
   }
-  assert.ok(section.includes("hidden={!props.active}"), "inactive tabs must be hidden, not unmounted");
+  assert.ok(sectionTabs.includes("props.items.map((item) => ("), "the shared panel list renders every panel");
+  assert.ok(panelFrame.includes("hidden={!props.active}"), "inactive tabs must be hidden, not unmounted");
   assert.doesNotMatch(section, /\{tab === "[a-z]+" && \(/, "a tab must not conditionally mount its panel");
 });
 
@@ -498,13 +505,14 @@ test("each read names itself when it fails", () => {
 });
 
 test("an unreadable store is never rendered as an empty queue", () => {
-  // The error goes to StateBoundary, which checks error before empty, rather
-  // than falling through to "nothing is waiting on a human".
+  // The shared ledger boundary treats a missing value plus an error as an
+  // unavailable read before the queue's empty state can render.
   assert.match(
     section,
-    /error=\{!rows && error \? `Sentinel handoffs unavailable: \$\{error\}` : null\}/,
+    /<LedgerPanel[\s\S]*?value=\{rows\}[\s\S]*?error=\{error\}[\s\S]*?unavailableMessage=\{\(e\) => `Sentinel handoffs unavailable: \$\{e\}`\}/,
   );
   assert.match(section, /Nothing is waiting on a human/);
+  assert.match(sectionShell, /error=\{!props\.value && props\.error \? props\.unavailableMessage\(props\.error\) : null\}/);
 });
 
 /* ── Nothing is painted optimistically ────────────────────────────────── */

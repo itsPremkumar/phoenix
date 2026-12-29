@@ -175,10 +175,13 @@ test("a null count renders 'not reported', never 0", () => {
 
 // -------------------------------------------------------------- destructive
 
-test("delete goes through ConfirmDialog", () => {
-  assert.match(section, /<ConfirmDialog/);
-  assert.match(section, /open=\{confirm !== null\}/);
-  assert.match(section, /onConfirm=\{async \(\) =>/);
+test("delete goes through the shared pending-action dialog", () => {
+  const dialog = read("../../src/components/primitives/overlays/ConfirmDialog.tsx");
+  assert.match(section, /<PendingActionDialog\s+pending=\{confirm\}/);
+  assert.match(section, /onClose=\{\(\) => setConfirm\(null\)\}/);
+  assert.match(dialog, /export function PendingActionDialog/);
+  assert.match(dialog, /await pending\.run\(\)/);
+  assert.match(dialog, /<ConfirmDialog/);
   assert.match(
     section,
     /run: \(\) => act\(\(\) => deleteProject\(p\.id\), "Deleted\."\)/,

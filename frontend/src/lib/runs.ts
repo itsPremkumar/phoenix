@@ -1,4 +1,5 @@
 import { get, send, asList, pick, ApiError } from "./http";
+import { runUsageFields, type RunUsageFields } from "./run-usage";
 
 /** Per-model token split persisted on a run (absent when never reported). */
 interface RunModelUsage {
@@ -8,7 +9,7 @@ interface RunModelUsage {
   cache_read_tokens: number | null;
 }
 
-export interface RunInfo {
+export interface RunInfo extends RunUsageFields {
   run_id: string;
   thread_id: string;
   status: string;
@@ -18,14 +19,6 @@ export interface RunInfo {
   updated_at: string;
   error: string | null;
   stop_reason: string | null;
-  total_input_tokens: number | null;
-  total_output_tokens: number | null;
-  total_tokens: number | null;
-  llm_call_count: number | null;
-  lead_agent_tokens: number | null;
-  subagent_tokens: number | null;
-  middleware_tokens: number | null;
-  message_count: number | null;
   token_usage_by_model: Record<string, RunModelUsage> | null;
 }
 
@@ -56,11 +49,6 @@ function toRun(r: Record<string, unknown>): RunInfo {
           Object.entries(rawSplit as Record<string, unknown>).map(([model, usage]) => [model, toModelUsage(usage)])
         )
       : null;
-  // The Rust API's run rows carry `tokens_in`/`tokens_out` instead of a total
-  // (phoenix-api lib.rs `list_thread_runs`); the total is their sum only when
-  // both were reported, matching the record route's own definition.
-  const totalIn = count(pick(r, ["total_input_tokens", "tokens_in"], null));
-  const totalOut = count(pick(r, ["total_output_tokens", "tokens_out"], null));
   return {
     run_id: String(pick(r, ["run_id", "id"], "")),
     thread_id: String(pick(r, ["thread_id"], "")),
@@ -73,14 +61,7 @@ function toRun(r: Record<string, unknown>): RunInfo {
     updated_at: String(pick(r, ["updated_at", "ended_at"], "")),
     error: (r["error"] as string | null) ?? null,
     stop_reason: (r["stop_reason"] as string | null) ?? null,
-    total_input_tokens: totalIn,
-    total_output_tokens: totalOut,
-    total_tokens: count(r["total_tokens"]) ?? (totalIn !== null && totalOut !== null ? totalIn + totalOut : null),
-    llm_call_count: count(r["llm_call_count"]),
-    lead_agent_tokens: count(r["lead_agent_tokens"]),
-    subagent_tokens: count(r["subagent_tokens"]),
-    middleware_tokens: count(r["middleware_tokens"]),
-    message_count: count(r["message_count"]),
+    ...runUsageFields(r),
     token_usage_by_model: split && Object.keys(split).length > 0 ? split : null,
   };
 }

@@ -5,57 +5,20 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type RefObject,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Bot, CheckCircle2, CircleDashed, CircleSlash, Clock, XCircle } from "lucide-react";
-import type { SubagentTask, SubagentTaskStatus } from "@/lib/sse-reducer";
+import { Bot } from "lucide-react";
+import type { SubagentTask } from "@/lib/sse-reducer";
 import type { ToolTiming } from "@/lib/activity";
 import { formatDuration, openTiming, settleTiming } from "@/lib/activity";
 import { subscribeClock } from "@/lib/clock";
+import { useScrollParent } from "@/components/hooks/use-scroll-parent";
+import { subagentStatusView, type SubagentTaskListProps } from "@/components/agent-ui/subagent-status";
 
 /** One row's height before it is measured: a status line plus one meta line. */
 const SUBAGENT_ROW_ESTIMATE = 44;
 /** Rows kept mounted above and below the viewport while scrolling. */
 const SUBAGENT_OVERSCAN = 4;
-
-/**
- * The nearest scrollable ancestor of `ref`.
- *
- * `undefined` until the first layout pass resolves it, then the element, or
- * `null` when there is none. This list lives inside a transcript scroller its
- * parent owns, so the virtualizer reads that element instead of opening a
- * second scroll region here - nested scrollers steal each other's wheel
- * events.
- */
-function useScrollParent(
-  ref: RefObject<HTMLElement | null>,
-): HTMLElement | null | undefined {
-  const [element, setElement] = useState<HTMLElement | null | undefined>(
-    undefined,
-  );
-  useLayoutEffect(() => {
-    let node = ref.current?.parentElement ?? null;
-    while (node) {
-      const overflowY = window.getComputedStyle(node).overflowY;
-      if (
-        overflowY === "auto" ||
-        overflowY === "scroll" ||
-        overflowY === "overlay"
-      ) {
-        setElement(node);
-        return;
-      }
-      node = node.parentElement;
-    }
-    setElement(null);
-  }, [ref]);
-  return element;
-}
-
-interface SubagentListProps {
-  tasks: SubagentTask[];
-}
 
 /**
  * One live row per delegated subagent, folded from `task_*` custom events.
@@ -75,7 +38,7 @@ interface SubagentListProps {
  * the surrounding transcript scroller: only the visible window (plus overscan)
  * is mounted, and each row is measured so multi-line rows keep their height.
  */
-export function SubagentList({ tasks }: SubagentListProps) {
+export function SubagentList({ tasks }: SubagentTaskListProps) {
   const [timings, setTimings] = useState<Record<string, ToolTiming>>({});
   const [now, setNow] = useState(() => Date.now());
   const rowsRef = useRef<HTMLDivElement>(null);
@@ -211,16 +174,8 @@ export function SubagentList({ tasks }: SubagentListProps) {
   );
 }
 
-const STATUS_VIEW: Record<SubagentTaskStatus, { label: string; className: string; Icon: typeof Bot }> = {
-  running: { label: "running", className: "text-sky-500", Icon: CircleDashed },
-  completed: { label: "completed", className: "text-emerald-500", Icon: CheckCircle2 },
-  failed: { label: "failed", className: "text-red-500", Icon: XCircle },
-  cancelled: { label: "cancelled", className: "text-muted-foreground", Icon: CircleSlash },
-  timed_out: { label: "timed out", className: "text-amber-500", Icon: Clock },
-};
-
 function SubagentRow({ task, timing, now }: { task: SubagentTask; timing?: ToolTiming; now: number }) {
-  const view = STATUS_VIEW[task.status];
+  const view = subagentStatusView(task.status);
   const Icon = view.Icon;
   const duration = formatDuration(timing, now);
   const label = task.description || "Subagent";

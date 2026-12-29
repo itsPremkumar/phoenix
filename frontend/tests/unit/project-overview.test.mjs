@@ -91,10 +91,11 @@ test("the deep per-project surface is handed the project that was opened", () =>
     focused.length >= 3,
     `expected the focus in the prop, the war-room selector and the presence selector, found ${focused.length}`,
   );
-  assert.match(workforce, /const focused = props\.focusedProjectId && p\.some/);
+  assert.match(workforce, /const focused = focusedProjectId !== null && rows\.some/);
   // The fallback must be the first project, and only when the focus does not apply.
-  assert.match(workforce, /const firstProject = p\[0\]/);
-  assert.match(workforce, /focused \? \(props\.focusedProjectId as string\) : firstProject\.id/);
+  assert.match(workforce, /const firstProject = rows\[0\]/);
+  assert.match(workforce, /if \(focused\) setSelectedProject\(focusedProjectId\)/);
+  assert.match(workforce, /else if \(firstProject\) setSelectedProject\(firstProject\.id\)/);
 });
 
 test("the panel never paints a failed or unknown read as a healthy one", () => {

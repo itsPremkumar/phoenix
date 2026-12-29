@@ -143,7 +143,7 @@ test("asRecord and record return the record itself or null", () => {
 test("the consolidated clients import asRecord and keep no local copy", () => {
   const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
   const files = [
-    "memory", "project-detail", "project-inspector", "bot-subagent-preset",
+    "memory", "project-inspector", "bot-subagent-preset",
     "bot-capabilities", "bot-detail", "bot-routines",
   ];
   for (const name of files) {
@@ -154,6 +154,9 @@ test("the consolidated clients import asRecord and keep no local copy", () => {
     assert.equal(/\bconst\s+asRow\b/.test(source), false, `${name}.ts no longer defines asRow`);
     assert.equal(/\bfunction\s+record\s*\(/.test(source), false, `${name}.ts no longer defines record`);
   }
+  const detail = read("../../src/lib/project-detail.ts");
+  assert.match(detail, /from "\.\/project-inspector"/, "project-detail delegates wire decoding to project-inspector");
+  assert.doesNotMatch(detail, /\bfunction\s+asRecord\s*\(|\bconst\s+asRecord\s*=/);
 });
 
 /* ── api-envelope: optNum/optStr/optBool (slice 2 — exact-duplicate locals) ── */

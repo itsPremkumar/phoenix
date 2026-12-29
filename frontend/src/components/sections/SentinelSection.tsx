@@ -1,19 +1,19 @@
 "use client";
 
-// SentinelSection â€” the Sentinel plane, finally readable: what it observed,
+// SentinelSection — the Sentinel plane, finally readable: what it observed,
 // and what a human still has to decide. It repairs nothing.
 //
 // Every number on this page comes from the Sentinel routes in the Rust host
 // (crates/hosts/phoenix-api-parity-ext/src/autonomy.rs, prefix /api/autonomy):
 //
-//   GET  /sentinel/analytics            â€” signals by kind/severity + handoff states
-//   GET  /sentinel/kinds               â€” the declared fault kinds + their detail
-//   GET  /sentinel/escalations         â€” human handoffs (ledger records)
-//   GET  /sentinel/reports             â€” the pass ledger records
-//   GET  /sentinel/signals             â€” the signal ledger records
-//   POST /sentinel/run                 â€” one observe-only pass (auto_heal=false;
+//   GET  /sentinel/analytics            — signals by kind/severity + handoff states
+//   GET  /sentinel/kinds               — the declared fault kinds + their detail
+//   GET  /sentinel/escalations         — human handoffs (ledger records)
+//   GET  /sentinel/reports             — the pass ledger records
+//   GET  /sentinel/signals             — the signal ledger records
+//   POST /sentinel/run                 — one observe-only pass (auto_heal=false;
 //                                        the server refuses true with 422)
-//   POST /sentinel/escalations/{id}/acknowledge | /resolve  â€” admin decisions
+//   POST /sentinel/escalations/{id}/acknowledge | /resolve  — admin decisions
 //
 // The ground rules this page is built on:
 //
@@ -66,10 +66,10 @@ import {
   StateBoundary,
 } from "@/components/patterns";
 import { Activity, Radar } from "lucide-react";
-import { SectionTabPanelById } from "./SectionTabPanel";
+import { SectionTabPanels } from "./section-tabs";
 import { SectionShell, formatByKind, formatCheckedYesNo, LedgerPanel, PassHistoryTableHead, PassStateBadge, useAsyncResource, useManualAsyncResource, useSectionTabs } from "./sentinelFormat";
 
-/* â•â• Page shell â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* ══ Page shell ═════════════════════════════════════════════════════════ */
 
 /** The page's real domains; every tab is one `role="tabpanel"` below. */
 type SentinelTab = "overview" | "kinds" | "handoffs" | "passes" | "signals";
@@ -98,7 +98,7 @@ export function SentinelSection() {
   return (
     <SectionShell
       title="Sentinel"
-      description="The Sentinel plane: what it observed, and what a human still has to decide. This server runs observe-only passes â€” it repairs nothing. Every value below is read from the Sentinel ledger, never simulated."
+      description="The Sentinel plane: what it observed, and what a human still has to decide. This server runs observe-only passes — it repairs nothing. Every value below is read from the Sentinel ledger, never simulated."
       tabsBaseId={tabsBaseId}
       ariaLabel="Sentinel domains"
       tabIds={TAB_IDS}
@@ -108,27 +108,30 @@ export function SentinelSection() {
       onRefresh={bumpRefresh}
       notice={notice}
     >
-      <SectionTabPanelById id="overview" active={tab === "overview"} baseId={tabsBaseId}>
-        <AnalyticsPanel refreshKey={refreshKey} />
-      </SectionTabPanelById>
-      <SectionTabPanelById id="kinds" active={tab === "kinds"} baseId={tabsBaseId}>
-        <KindRegistryPanel refreshKey={refreshKey} />
-      </SectionTabPanelById>
-      <SectionTabPanelById id="handoffs" active={tab === "handoffs"} baseId={tabsBaseId}>
-        <HandoffPanel refreshKey={refreshKey} onNotice={flash} />
-      </SectionTabPanelById>
-      <SectionTabPanelById id="passes" active={tab === "passes"} baseId={tabsBaseId}>
-        <PassControls onNotice={flash} onRan={bumpRefresh} />
-        <HistoryPanel refreshKey={refreshKey} />
-      </SectionTabPanelById>
-      <SectionTabPanelById id="signals" active={tab === "signals"} baseId={tabsBaseId}>
-        <SignalsPanel />
-      </SectionTabPanelById>
+      <SectionTabPanels<SentinelTab>
+        baseId={tabsBaseId}
+        activeId={tab}
+        items={[
+          { id: "overview", children: <AnalyticsPanel refreshKey={refreshKey} /> },
+          { id: "kinds", children: <KindRegistryPanel refreshKey={refreshKey} /> },
+          { id: "handoffs", children: <HandoffPanel refreshKey={refreshKey} onNotice={flash} /> },
+          {
+            id: "passes",
+            children: (
+              <>
+                <PassControls onNotice={flash} onRan={bumpRefresh} />
+                <HistoryPanel refreshKey={refreshKey} />
+              </>
+            ),
+          },
+          { id: "signals", children: <SignalsPanel /> },
+        ]}
+      />
     </SectionShell>
   );
 }
 
-/* â•â• Aggregate readings â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* ══ Aggregate readings ═════════════════════════════════════════════════ */
 
 function AnalyticsPanel(_props: { refreshKey: number }) {
   const {
@@ -258,7 +261,7 @@ function KindCountTable(props: { entries: Array<{ kind: string; occurrences: num
   );
 }
 
-/* â•â• The declared fault kinds â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* ══ The declared fault kinds ═══════════════════════════════════════════ */
 
 function KindRegistryPanel(_props: { refreshKey: number }) {
   const { value: kinds, error, load } = useAsyncResource(getSentinelKinds, failureText);
@@ -309,7 +312,7 @@ function KindRegistryPanel(_props: { refreshKey: number }) {
   );
 }
 
-/* â•â• Human handoffs â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* ══ Human handoffs ════════════════════════════════════════════════════ */
 
 function ResolveHandoffButton(props: { disabled: boolean; onResolve: () => void }) {
   return (
@@ -469,7 +472,7 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
   );
 }
 
-/* â•â• Pass controls â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* ══ Pass controls ═════════════════════════════════════════════════════ */
 
 function PassControls(props: { onNotice: (message: string) => void; onRan: () => void }) {
   const [running, setRunning] = useState(false);
@@ -509,7 +512,7 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
           onClick={() => void runPass()}
           ariaLabel={`${running ? "Running" : "Run Sentinel pass"}: POST /api/autonomy/sentinel/run with auto_heal=false - runs observe-only on a worker thread and is journaled at the same choke point the supervisor loop uses. The server refuses auto_heal=true with 422; there is no repair mode.`}
         >
-          <Activity className="size-3.5" /> {running ? "Runningâ€¦" : "Run Sentinel pass (observe-only)"}
+          <Activity className="size-3.5" /> {running ? "Running…" : "Run Sentinel pass (observe-only)"}
         </Btn>
       </SettingsRow>
       <div className="space-y-2 py-3">
@@ -536,7 +539,7 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
                 pass {report.state ?? "state not reported"}
               </Badge>
               <span className="text-agent-ink-secondary">
-                signals {report.signals ?? "not reported"} Â· escalations {report.escalations ?? "not reported"}
+                signals {report.signals ?? "not reported"} · escalations {report.escalations ?? "not reported"}
               </span>
               <span className="text-agent-ink-secondary">
                 finished {report.finished_at ?? "not reported"}
@@ -559,7 +562,7 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
   );
 }
 
-/* â•â• Pass history â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* ══ Pass history ══════════════════════════════════════════════════════ */
 
 function HistoryPanel(_props: { refreshKey: number }) {
   const { value: reports, error, load } = useAsyncResource(getSentinelReports, failureText);
@@ -625,7 +628,7 @@ function HistoryPanel(_props: { refreshKey: number }) {
   );
 }
 
-/* â•â• Signals â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* ══ Signals ══════════════════════════════════════════════════════════ */
 
 function SignalsPanel() {
   const { value: signals, error, loading, load: observe } = useManualAsyncResource(getSentinelSignals, failureText);
@@ -637,7 +640,7 @@ function SignalsPanel() {
     >
       <div className="space-y-2 py-3">
         <Btn variant="ghost" disabled={loading} onClick={() => void observe()}>
-          <Radar className="size-3.5" /> {loading ? "Readingâ€¦" : "Read signals"}
+          <Radar className="size-3.5" /> {loading ? "Reading…" : "Read signals"}
         </Btn>
         <StateBoundary
           loading={loading}
@@ -654,7 +657,7 @@ function SignalsPanel() {
               {signals.signals.length === 0 ? (
                 <EmptyState
                   title="No signals observed"
-                  hint="The ledger held no signal record on this read â€” that is a measurement, not a success claim."
+                  hint="The ledger held no signal record on this read — that is a measurement, not a success claim."
                 />
               ) : (
                 <ul className="space-y-1 text-xs">

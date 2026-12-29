@@ -41,6 +41,16 @@ export interface SendMessageCallOptions {
   replay?: SendReplayOptions;
 }
 
+export type DraftProjectScope = (projectId: string | null) => {
+  projectId: string | null;
+  workspace: string | null;
+};
+
+export type PersistLocalHistory = (
+  operation: () => Promise<void>,
+  failureMessage: string,
+) => Promise<boolean>;
+
 export interface SendMessageOptions {
   /** The open conversation, or null for a draft. */
   activeThreadId: string | null;
@@ -57,17 +67,11 @@ export interface SendMessageOptions {
   pendingProjectId: string | null;
   setPendingProjectId: Dispatch<SetStateAction<string | null>>;
   /** The project/workspace pair a draft is admitted with. */
-  draftProjectScope: (projectId: string | null) => {
-    projectId: string | null;
-    workspace: string | null;
-  };
+  draftProjectScope: DraftProjectScope;
   /** The committed local thread metadata cache, keyed by thread id. */
   localThreadMetaRef: { current: Record<string, ThreadMeta> };
   /** Archive a local write and report its failure; true when it landed. */
-  persistLocalHistory: (
-    operation: () => Promise<void>,
-    failureMessage: string,
-  ) => Promise<boolean>;
+  persistLocalHistory: PersistLocalHistory;
   flash: (message: string) => void;
   isLoading: boolean;
   setIsLoading: Dispatch<SetStateAction<boolean>>;

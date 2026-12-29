@@ -12,6 +12,7 @@ import { Suspense } from "react";
 import dynamic from "@/lib/dynamic";
 import { ChatInspector, type ChatInspectorTab } from "./ChatInspector";
 import { RegistrySection, SectionFallback } from "./WorkspaceSections";
+import { registryBotOptions } from "./registry-bots";
 import type { BotProfile } from "@/types/bots";
 import type { Project } from "@/lib/projects";
 import type { WorkspaceContent } from "@/lib/workspace-sheet";
@@ -108,11 +109,7 @@ export function ChatInspectorColumn({
           <Suspense fallback={<SectionFallback />}>
             <RegistrySection
               id="kanban"
-              bots={bots.map((b) => ({
-                name: b.name,
-                display_name: b.display_name || b.name,
-                avatar: b.avatar,
-              }))}
+              bots={registryBotOptions(bots)}
               onOpenProjectDetails={openProjectDetails}
             />
           </Suspense>

@@ -1,5 +1,6 @@
 import { assertReason as sharedAssertReason, clampLimit, failureText, get, REASON_MAX_LENGTH, send } from "./http";
 import { optStr, optNum, optBool } from "./api-envelope";
+import { setNonEmptyQueryParam } from "./query-params";
 
 export { failureText };
 
@@ -990,12 +991,9 @@ function buildEventsPath(runId: string, limit?: number): string {
 /** Build `GET /experiences?…`, omitting empty filters and clamping `limit`. */
 export function buildExperiencesPath(query: HarnessExperienceQuery = {}): string {
   const params = new URLSearchParams();
-  const put = (key: string, value: string | undefined): void => {
-    if (value !== undefined && value !== "") params.set(key, value);
-  };
-  put("task_type", query.task_type);
-  put("scope", query.scope);
-  put("status", query.status);
+  setNonEmptyQueryParam(params, "task_type", query.task_type);
+  setNonEmptyQueryParam(params, "scope", query.scope);
+  setNonEmptyQueryParam(params, "status", query.status);
   for (const tag of query.domain_tag ?? []) {
     if (tag !== "") params.append("domain_tag", tag);
   }

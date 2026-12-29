@@ -75,10 +75,11 @@ const httpRef = emit("http", httpStub);
 /* ── the real modules, above the stub ──────────────────────────────────────── */
 
 const sseRef = emit("sse-reducer", compile("../../src/lib/sse-reducer.ts"));
-const runsRef = emit("runs", compile("../../src/lib/runs.ts", { specifiers: { "./http": httpRef } }));
+const runUsageRef = emit("run-usage", compile("../../src/lib/run-usage.ts"));
+const runsRef = emit("runs", compile("../../src/lib/runs.ts", { specifiers: { "./http": httpRef, "./run-usage": runUsageRef } }));
 const inspectorRef = emit(
   "runs-inspector",
-  compile("../../src/lib/runs-inspector.ts", { specifiers: { "./http": httpRef, "./runs": runsRef, "./sse-reducer": sseRef } })
+  compile("../../src/lib/runs-inspector.ts", { specifiers: { "./http": httpRef, "./runs": runsRef, "./run-usage": runUsageRef, "./sse-reducer": sseRef } })
 );
 const inspector = await loadFile("runs-inspector");
 emit("runs-inspector-picker", compile("../../src/lib/runs-inspector-picker.ts", { specifiers: { "./runs-inspector": inspectorRef } }));

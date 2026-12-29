@@ -395,6 +395,22 @@ function resultForHistoryCall(
   return { status: result.status, output: result.output };
 }
 
+function historyToolCall(
+  value: unknown,
+  results: Map<string, ToolHistoryResult> | undefined,
+  runId: string,
+  defaults?: { id: string; name: string; failed: true },
+) {
+  const call = asRecord(value);
+  const mapped = {
+    id: asString(call["id"]) || defaults?.id || "",
+    name: asString(call["name"]) || defaults?.name || "",
+    args: asRecord(call["args"]),
+  };
+  if (defaults) return { ...mapped, status: "failed" as const };
+  return { ...mapped, ...resultForHistoryCall(results, runId, call) };
+}
+
 function messageFromRow(message: unknown, index: number, toolResults?: Map<string, ToolHistoryResult>): ChatMessage[] {
   if (message === null || typeof message !== "object") return [];
   const row = message as Record<string, unknown>;
@@ -418,6 +434,7 @@ function messageFromRow(message: unknown, index: number, toolResults?: Map<strin
     const storedTodos = todosFromStored(asRecord(inner["additional_kwargs"])["todos"] ?? row["todos"]);
     const toolCalls = Array.isArray(inner["tool_calls"]) ? inner["tool_calls"] : [];
     const invalidToolCalls = Array.isArray(inner["invalid_tool_calls"]) ? inner["invalid_tool_calls"] : [];
+    const runId = historyRunId(row, inner);
     return [
       {
         id: text(inner["id"] || (row["seq"] !== undefined ? `seq-${text(row["seq"])}` : `msg-${index}`)),
@@ -426,25 +443,13 @@ function messageFromRow(message: unknown, index: number, toolResults?: Map<strin
         thinking: asString(asRecord(inner["additional_kwargs"])["thinking"]),
         ...(storedTodos?.length ? { todos: storedTodos } : {}),
         toolCalls: [
-          ...toolCalls.map((toolCallValue) => {
-            const toolCall = asRecord(toolCallValue);
-            return {
-              id: asString(toolCall["id"]),
-              name: asString(toolCall["name"]),
-              args: asRecord(toolCall["args"]),
-              // Resolved from the matching result row; absent only when the run
-              // genuinely produced no result for this call.
-              ...resultForHistoryCall(toolResults, historyRunId(row, inner), toolCall),
-            };
-          }),
+          ...toolCalls.map((toolCallValue) => historyToolCall(toolCallValue, toolResults, runId)),
           ...invalidToolCalls.map((toolCallValue, toolIndex) => {
-            const toolCall = asRecord(toolCallValue);
-            return {
-              id: asString(toolCall["id"]) || `invalid-${index}-${toolIndex}`,
-              name: asString(toolCall["name"]) || "invalid_tool",
-              args: asRecord(toolCall["args"]),
-              status: "failed" as const,
-            };
+            return historyToolCall(toolCallValue, undefined, runId, {
+              id: `invalid-${index}-${toolIndex}`,
+              name: "invalid_tool",
+              failed: true,
+            });
           }),
         ],
         // `null` when the Gateway stamped no time — never "now". Painting the
@@ -470,15 +475,9 @@ function messageFromRow(message: unknown, index: number, toolResults?: Map<strin
       content: typeof row["content"] === "string" ? row["content"] : JSON.stringify(row["content"]),
       thinking: asString(asRecord(row["additional_kwargs"])["thinking"]),
       ...(legacyTodos?.length ? { todos: legacyTodos } : {}),
-      toolCalls: legacyToolCalls.map((toolCallValue) => {
-        const toolCall = asRecord(toolCallValue);
-        return {
-          id: asString(toolCall["id"]),
-          name: asString(toolCall["name"]),
-          args: asRecord(toolCall["args"]),
-          ...resultForHistoryCall(toolResults, historyRunId(row), toolCall),
-        };
-      }),
+      toolCalls: legacyToolCalls.map((toolCallValue) =>
+        historyToolCall(toolCallValue, toolResults, historyRunId(row)),
+      ),
       createdAt: asString(row["created_at"]) || null,
       raw: message,
     } as ChatMessage,

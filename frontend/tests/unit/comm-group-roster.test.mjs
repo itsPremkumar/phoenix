@@ -18,7 +18,7 @@ import test from "node:test";
 import ts from "@typescript/typescript6";
 
 const compiled = new Map(
-  ["comm", "http", "api-client", "inbox", "group-activity", "api-envelope"].map((name) => [
+  ["comm", "http", "api-client", "inbox", "group-activity", "group-rooms", "api-envelope"].map((name) => [
     name,
     ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -36,7 +36,6 @@ new Function("exports", "require", compiled.get("group-activity"))(groupActivity
   if (dependency === "./api-envelope") return envelope;
   throw new Error(`Unexpected dependency: ${dependency}`);
 });
-
 class FakeApiError extends Error {
   constructor(status, message) {
     super(message);
@@ -81,12 +80,18 @@ function client(responder) {
       return fallback;
     },
   };
+  const groupRooms = {};
+  new Function("exports", "require", compiled.get("group-rooms"))(groupRooms, (dependency) => {
+    if (dependency === "./http") return http;
+    throw new Error(`Unexpected group-room dependency: ${dependency}`);
+  });
 
   const exports = {};
   new Function("exports", "require", "process", "console", compiled.get("comm"))(
     exports,
     (dependency) => {
       if (dependency === "./http") return http;
+      if (dependency === "./group-rooms") return groupRooms;
       if (dependency === "./inbox") {
         return { fetchRoster: async () => [], fetchInbox: async () => [], registerRosterAgent: async () => {} };
       }

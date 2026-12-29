@@ -55,6 +55,29 @@ function Chip(props: {
   );
 }
 
+function ChipGroup(props: {
+  legend: string;
+  chips: readonly InboxChip[];
+  countFor: (id: InboxChip["id"]) => number | null;
+  isActive: (chip: InboxChip) => boolean;
+  onPress: (chip: InboxChip) => void;
+}) {
+  return (
+    <fieldset className="m-0 min-w-0 border-0 p-0 flex shrink-0 items-center gap-1">
+      <legend className="sr-only">{props.legend}</legend>
+      {props.chips.map((chip) => (
+        <Chip
+          key={chip.id}
+          label={chipLabel(chip)}
+          count={props.countFor(chip.id)}
+          active={props.isActive(chip)}
+          onClick={() => props.onPress(chip)}
+        />
+      ))}
+    </fieldset>
+  );
+}
+
 export function MessagesFilterBar({ model }: { model: MessagesModel }) {
   const { scope, setScope, filter, setFilter, filterBarCounts } = model;
 
@@ -89,31 +112,21 @@ export function MessagesFilterBar({ model }: { model: MessagesModel }) {
       {/* Two named segments, one line: the visible Where/Focus labels are
           gone (that was the confusion), but a screen reader still hears which
           family each chip belongs to. */}
-      <fieldset className="m-0 min-w-0 border-0 p-0 flex shrink-0 items-center gap-1">
-        <legend className="sr-only">Conversation type</legend>
-        {SCOPE_CHIPS.map((chip) => (
-          <Chip
-            key={chip.id}
-            label={chipLabel(chip)}
-            count={filterBarCounts.get(chip.id) ?? null}
-            active={isActive(chip)}
-            onClick={() => press(chip)}
-          />
-        ))}
-      </fieldset>
+      <ChipGroup
+        legend="Conversation type"
+        chips={SCOPE_CHIPS}
+        countFor={(id) => filterBarCounts.get(id) ?? null}
+        isActive={isActive}
+        onPress={press}
+      />
       <span className="mx-0.5 h-4 w-px shrink-0 bg-border" aria-hidden="true" />
-      <fieldset className="m-0 min-w-0 border-0 p-0 flex shrink-0 items-center gap-1">
-        <legend className="sr-only">Attention</legend>
-        {FOCUS_CHIPS.map((chip) => (
-          <Chip
-            key={chip.id}
-            label={chipLabel(chip)}
-            count={filterBarCounts.get(chip.id) ?? null}
-            active={isActive(chip)}
-            onClick={() => press(chip)}
-          />
-        ))}
-      </fieldset>
+      <ChipGroup
+        legend="Attention"
+        chips={FOCUS_CHIPS}
+        countFor={(id) => filterBarCounts.get(id) ?? null}
+        isActive={isActive}
+        onPress={press}
+      />
     </fieldset>
   );
 }

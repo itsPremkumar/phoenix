@@ -2,6 +2,7 @@
 
 import type React from "react";
 import { PageTabs, pageTabIds } from "@/components/patterns";
+import { SectionTabPanelById } from "./SectionTabPanel";
 
 /** Resolve a tab id from a known list, preserving the list's typed id union. */
 export function pickSectionTab<T extends string>(
@@ -43,16 +44,27 @@ export function SectionTabPanel<T extends string>(props: {
   baseId: string;
   children: React.ReactNode;
 }) {
-  const ids = pageTabIds(props.baseId, props.id);
   return (
-    <div
-      role="tabpanel"
-      id={ids.panel}
-      aria-labelledby={ids.tab}
-      hidden={!props.active}
+    <SectionTabPanelById
+      id={props.id}
+      baseId={props.baseId}
+      active={props.active}
       className="space-y-4"
     >
       {props.children}
-    </div>
+    </SectionTabPanelById>
   );
+}
+
+/** Keep a section's tab panels mounted while sharing their tab-to-panel wiring. */
+export function SectionTabPanels<T extends string>(props: {
+  baseId: string;
+  activeId: T;
+  items: ReadonlyArray<{ id: T; children: React.ReactNode }>;
+}) {
+  return props.items.map((item) => (
+    <SectionTabPanel key={item.id} id={item.id} active={props.activeId === item.id} baseId={props.baseId}>
+      {item.children}
+    </SectionTabPanel>
+  ));
 }

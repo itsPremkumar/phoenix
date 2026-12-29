@@ -663,17 +663,8 @@ function asNullableText(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
 
-/** Browse canonical `memory_item` rows, optionally filtered by pillar/category. */
-export async function fetchSubstrateRecords(filters: SubstrateFilters = {}): Promise<SubstrateRecord[]> {
-  const params = new URLSearchParams();
-  for (const key of ["pillar", "category", "state", "about"] as const) {
-    const value = filters[key];
-    if (value) params.set(key, value);
-  }
-  if (filters.limit) params.set("limit", String(filters.limit));
-  const suffix = params.toString() ? `?${params.toString()}` : "";
-  const body = await get<Record<string, unknown>>(`/memory/substrate${suffix}`);
-  return asList(body, ["records"]).map((row) => ({
+function toSubstrateRecord(row: Record<string, unknown>): SubstrateRecord {
+  return {
     id: asTrimmedText(row["id"]) ?? "",
     content: text(row["content"]),
     pillar: text(row["pillar"]),
@@ -690,7 +681,20 @@ export async function fetchSubstrateRecords(filters: SubstrateFilters = {}): Pro
     valid_until: asNullableText(row["valid_until"]),
     supersedes: asNullableText(row["supersedes"]),
     created_at: asNullableText(row["created_at"]),
-  }));
+  };
+}
+
+/** Browse canonical `memory_item` rows, optionally filtered by pillar/category. */
+export async function fetchSubstrateRecords(filters: SubstrateFilters = {}): Promise<SubstrateRecord[]> {
+  const params = new URLSearchParams();
+  for (const key of ["pillar", "category", "state", "about"] as const) {
+    const value = filters[key];
+    if (value) params.set(key, value);
+  }
+  if (filters.limit) params.set("limit", String(filters.limit));
+  const suffix = params.toString() ? `?${params.toString()}` : "";
+  const body = await get<Record<string, unknown>>(`/memory/substrate${suffix}`);
+  return asList(body, ["records"]).map(toSubstrateRecord);
 }
 
 /** Provenance, recall traces and association edges for one canonical record. */
@@ -862,24 +866,7 @@ export async function clearBlackboardSection(section: string): Promise<number> {
 /** List due prospective intentions from the substrate (`GET /api/memory/substrate/prospective/due`). */
 export async function fetchDueIntentions(): Promise<SubstrateRecord[]> {
   const body = await get<Record<string, unknown>>("/memory/substrate/prospective/due");
-  return asList(body, ["intentions"]).map((row) => ({
-    id: asTrimmedText(row["id"]) ?? "",
-    content: text(row["content"]),
-    pillar: text(row["pillar"]),
-    category: text(row["category"]),
-    state: text(row["state"]),
-    confidence: optNum(row["confidence"]),
-    trust: optNum(row["trust"]),
-    salience: optNum(row["salience"]),
-    about: asNullableText(row["about"]),
-    source_kind: asNullableText(row["source_kind"]),
-    source_ref: asNullableText(row["source_ref"]),
-    asserted_at: asNullableText(row["asserted_at"]),
-    valid_from: asNullableText(row["valid_from"]),
-    valid_until: asNullableText(row["valid_until"]),
-    supersedes: asNullableText(row["supersedes"]),
-    created_at: asNullableText(row["created_at"]),
-  }));
+  return asList(body, ["intentions"]).map(toSubstrateRecord);
 }
 
 /** List parametric model/weight provenance rows (`GET /api/memory/substrate/parametric`). */

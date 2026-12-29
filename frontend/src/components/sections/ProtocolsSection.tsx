@@ -18,6 +18,7 @@
 //   * Inbox reads default to mark_as_read=false so viewing never consumes messages.
 //   * Failures surface the gateway's detail (the shared API client carries it); an
 //     unavailable subsystem renders its real error, never an empty success.
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -220,12 +221,7 @@ function A2APanel(_props: { refreshKey: number }) {
     }
   }, [skillFilter]);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const registerCard = async () => {
     setBusy(true);
@@ -718,12 +714,7 @@ function DeliveriesPanel(_props: { refreshKey: number }) {
     setIncidentsLoading(false);
   }, [taskId, unresolvedOnly]);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await loadBlueprints();
-    })();
-  }, [loadBlueprints]);
+  useInitialLoad(loadBlueprints);
 
   // Typing a task id is not a request to read it on every keystroke: wait for
   // a pause, and drop any answer a later id superseded. The Load button and
@@ -1062,12 +1053,7 @@ function MoaPanel(_props: { refreshKey: number }) {
     }
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const candidateModels = modelsInput
     .split(",")

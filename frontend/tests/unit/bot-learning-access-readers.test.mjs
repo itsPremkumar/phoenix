@@ -47,6 +47,7 @@ const botDetail = commonJsModule("bot-detail", {
 
 const learningTab = read("../../src/components/bots/BotLearningTab.tsx");
 const accessTab = read("../../src/components/bots/BotAccessTab.tsx");
+const sharedDetail = read("../../src/components/bots/detail-primitives.tsx");
 const view = read("../../src/components/bots/BotDetailView.tsx");
 const botDetailSource = read("../../src/lib/bot-detail.ts");
 
@@ -237,7 +238,10 @@ test("an empty learning ledger says so with the source named", () => {
 });
 
 test("a failed learning read is a failure with a retry, never an empty ledger", () => {
-  assert.match(learningTab, /state: "error", reason/);
+  assert.match(learningTab, /state=\{sectionReadState\(proposals\.read\)\}/);
+  assert.match(learningTab, /state=\{sectionReadState\(timeline\.read\)\}/);
+  assert.match(learningTab, /state=\{sectionReadState\(ledger\.read\)\}/);
+  assert.match(sharedDetail, /if \(read\.state === "error"\) return \{ state: "error", reason: read\.reason \}/);
   assert.match(learningTab, /onClick=\{\(\) => proposals\.reload\(\)\}/);
   assert.match(learningTab, /onClick=\{\(\) => timeline\.reload\(\)\}/);
   assert.match(learningTab, /onClick=\{\(\) => ledger\.reload\(\)\}/);
@@ -277,7 +281,7 @@ test("the Learning tab renders the ledger panel beside the evolution panel", () 
 
 test("the access tab shows the provider-key reference with set and clear controls", () => {
   assert.match(accessTab, /SECTION_TITLES\.providerKey/);
-  assert.match(accessTab, /fetchBotProviderKey\(botId\)/);
+  assert.match(accessTab, /useBotDetailRead\(botId, fetchBotProviderKey\)/);
   assert.match(accessTab, /await setBotProviderKey\(botId, provider, ref\)/);
   assert.match(accessTab, /await clearBotProviderKey\(botId\)/);
   assert.match(accessTab, /Key reference/);

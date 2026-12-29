@@ -1,6 +1,7 @@
 "use client";
 
 import type React from "react";
+import { scalarValueText } from "@/lib/scalar-value";
 import { absoluteStamp, clockTime, type TimeInput } from "@/lib/time";
 import type { SwarmAction } from "@/lib/teamops";
 
@@ -80,9 +81,8 @@ export function textOf(value: unknown): string | null {
 
 /** Readable one-liner for a server value that has no dedicated projection. */
 export function describeServerValue(value: unknown): string {
-  if (value === null || value === undefined) return "not reported";
-  if (typeof value === "string") return value === "" ? "(empty)" : value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  const scalarText = scalarValueText(value);
+  if (scalarText !== null) return scalarText;
   if (Array.isArray(value)) {
     return value.length === 0 ? "none" : value.map((item) => describeServerValue(item)).join(", ").slice(0, 240);
   }

@@ -61,7 +61,11 @@ function hasHiddenDescendant(node) {
 
 test("every omnisearch button carries an explicit aria-label", () => {
   const buttons = buttonOpenings();
-  assert.ok(buttons.length >= 7, `found ${buttons.length} buttons; the palette has at least the clear control, three quick actions and three result kinds`);
+  assert.equal(buttons.length, 4, "shared action and result rows keep their button markup in one place each");
+  assert.equal((source.match(/<QuickAction\b/g) || []).length, 3, "all three quick actions use the shared button owner");
+  assert.equal((source.match(/<ResultRow\b/g) || []).length, 3, "all three result kinds use the shared button owner");
+  assert.match(source, /function QuickAction[\s\S]*?aria-label=\{label\}/);
+  assert.match(source, /function ResultRow[\s\S]*?aria-label=\{label\}/);
   for (const button of buttons) {
     const label = attr(button, "aria-label");
     assert.ok(label, `button at line ${ast.getLineAndCharacterOfPosition(button.getStart(ast)).line + 1} has no aria-label`);
@@ -86,13 +90,21 @@ test("the icon-only clear control is named, and its icon is not exposed", () => 
 test("result buttons fall through to an identifier, never to an empty name", () => {
   // The three result kinds share one helper, so a blank display name cannot
   // produce a nameless row again.
+  const resultRows = [];
+  const visit = (node) => {
+    if (ts.isJsxElement(node) && node.openingElement.tagName.getText(ast) === "ResultRow") {
+      resultRows.push(node.openingElement);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ast);
   for (const phrase of ["Switch to agent", "Scope workspace to", "Open conversation"]) {
-    const button = buttonOpenings().find((opening) => {
-      const label = attr(opening, "aria-label");
+    const row = resultRows.find((opening) => {
+      const label = attr(opening, "label");
       return label && (label.initializer?.getText(ast) ?? "").includes(phrase);
     });
-    assert.ok(button, `a result button is named "${phrase} ..."`);
-    const value = attr(button, "aria-label").initializer?.getText(ast) ?? "";
+    assert.ok(row, `a result row is named "${phrase} ..."`);
+    const value = attr(row, "label").initializer?.getText(ast) ?? "";
     assert.match(value, /firstLabel\(/, `${phrase} falls back through firstLabel()`);
     assert.match(value, /\|\|\s*"/, `${phrase} ends in a stated placeholder`);
   }

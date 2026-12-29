@@ -39,10 +39,11 @@ const route = makeRoute(setHttpHandler);
 /* ── the real modules, above the stub ──────────────────────────────────────── */
 
 const sseRef = emit("sse-reducer", compile("../../src/lib/sse-reducer.ts"));
-const runsRef = emit("runs", compile("../../src/lib/runs.ts", { specifiers: { "./http": httpRef } }));
+const runUsageRef = emit("run-usage", compile("../../src/lib/run-usage.ts"));
+const runsRef = emit("runs", compile("../../src/lib/runs.ts", { specifiers: { "./http": httpRef, "./run-usage": runUsageRef } }));
 const inspectorRef = emit(
   "runs-inspector",
-  compile("../../src/lib/runs-inspector.ts", { specifiers: { "./http": httpRef, "./runs": runsRef, "./sse-reducer": sseRef } })
+  compile("../../src/lib/runs-inspector.ts", { specifiers: { "./http": httpRef, "./runs": runsRef, "./run-usage": runUsageRef, "./sse-reducer": sseRef } })
 );
 const inspector = await loadFile("runs-inspector");
 
@@ -55,6 +56,7 @@ const inspector = await loadFile("runs-inspector");
 // dependency in this graph; its own lucide import is pointed at the same bundle.
 const uiCatalogRef = emit("ui-catalog", compile("../../src/lib/ui-catalog.ts", { specifiers: { "lucide-react": lucide } }));
 const timeRef = emit("time", compile("../../src/lib/time.ts"));
+const jsonPreviewRef = emit("json-preview", compile("../../src/lib/json-preview.ts"));
 // ToolPill renders wire values through the canonical display-string reader.
 const apiEnvelopeRef = emit("api-envelope", compile("../../src/lib/api-envelope.ts"));
 // UI primitives import browser focus/scroll helpers (no-op for server render).
@@ -115,6 +117,7 @@ const timelineRef = emit(
       "lucide-react": lucide,
       "@/lib/http": httpRef,
       "@/lib/time": timeRef,
+      "@/lib/json-preview": jsonPreviewRef,
       "@/lib/runs": runsRef,
       "@/lib/runs-inspector": inspectorRef,
       "@/lib/runs-inspector-timeline": timelineModuleRef,
@@ -137,6 +140,7 @@ const _componentRef = emit(
       "lucide-react": lucide,
       "@/lib/http": httpRef,
       "@/lib/time": timeRef,
+      "@/lib/json-preview": jsonPreviewRef,
       "@/lib/runs": runsRef,
       "@/lib/runs-inspector": inspectorRef,
       "@/lib/runs-inspector-picker": pickerRef,
@@ -1577,6 +1581,7 @@ const _hookedComponentRef = emit(
       "lucide-react": lucide,
       "@/lib/http": httpRef,
       "@/lib/time": timeRef,
+      "@/lib/json-preview": jsonPreviewRef,
       "@/lib/runs": runsRef,
       "@/lib/runs-inspector": inspectorRef,
       "@/lib/runs-inspector-picker": pickerRef,

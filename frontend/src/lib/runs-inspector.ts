@@ -59,6 +59,7 @@
 
 import { get, send } from "./http";
 import { fetchRunEventsPage, type RunEvent, type RunEventSeverity, runEventSeverity } from "./runs";
+import { runUsageFields, type RunUsageFields } from "./run-usage";
 import { honestToolStatus } from "./sse-reducer";
 import type { ToolCallStatus } from "../types/chat";
 
@@ -173,7 +174,7 @@ export async function recheckRunVerification(threadId: string, runId: string): P
   return toRunVerification(d);
 }
 
-export interface RunRecord {
+export interface RunRecord extends RunUsageFields {
   run_id: string | null;
   thread_id: string | null;
   /** The server's own status string, verbatim. `null` when not reported. */
@@ -188,14 +189,6 @@ export interface RunRecord {
   updated_at: string | null;
   /** `metadata.alpha_trace_id` — the correlation id, when the run has one. */
   trace_id: string | null;
-  total_input_tokens: number | null;
-  total_output_tokens: number | null;
-  total_tokens: number | null;
-  llm_call_count: number | null;
-  lead_agent_tokens: number | null;
-  subagent_tokens: number | null;
-  middleware_tokens: number | null;
-  message_count: number | null;
   /** The messages the run was created with; `null` when not recorded. */
   input: RunInputMessage[] | null;
   /** False when `kwargs.input` was absent or not a readable message list. */
@@ -260,13 +253,6 @@ export function toRunRecord(raw: unknown): RunRecord {
         };
       })
     : null;
-  // The page route reports a run under the store's own names (`id`, `state`,
-  // `tokens_in`/`tokens_out`, threads.rs `run_page_json`) while the detail route
-  // uses the record names. One mapper reads both rather than dropping half of
-  // the page row.
-  const totalIn = count(r["total_input_tokens"]) ?? count(r["tokens_in"]);
-  const totalOut = count(r["total_output_tokens"]) ?? count(r["tokens_out"]);
-  const reportedTotal = count(r["total_tokens"]);
   return {
     run_id: str(r["run_id"]) ?? str(r["id"]),
     thread_id: str(r["thread_id"]),
@@ -279,17 +265,7 @@ export function toRunRecord(raw: unknown): RunRecord {
     created_at: str(r["created_at"]),
     updated_at: str(r["updated_at"]),
     trace_id: str(meta?.["alpha_trace_id"]),
-    total_input_tokens: totalIn,
-    total_output_tokens: totalOut,
-    // The page row carries no total of its own. The record route defines it as
-    // tokens_in + tokens_out, so the same sum is used only when both halves
-    // were reported.
-    total_tokens: reportedTotal ?? (totalIn !== null && totalOut !== null ? totalIn + totalOut : null),
-    llm_call_count: count(r["llm_call_count"]),
-    lead_agent_tokens: count(r["lead_agent_tokens"]),
-    subagent_tokens: count(r["subagent_tokens"]),
-    middleware_tokens: count(r["middleware_tokens"]),
-    message_count: count(r["message_count"]),
+    ...runUsageFields(r),
     input: input.messages,
     input_readable: input.readable,
     token_usage_by_model: byModel && byModel.length > 0 ? byModel : null,
@@ -556,11 +532,7 @@ export async function fetchRunTranscript(threadId: string, runId: string): Promi
   let afterSeq: number | null = 0;
 
   for (let page = 0; page < MESSAGE_MAX_PAGES; page++) {
-    const params = new URLSearchParams({ limit: String(MESSAGE_PAGE_LIMIT) });
-    if (afterSeq !== null) params.set("after_seq", String(afterSeq));
-    const body = rec(await get<unknown>(`${base}?${params.toString()}`));
-    const data = body && Array.isArray(body["data"]) ? body["data"] : null;
-    if (!data) throw new Error("The server returned an unreadable message page.");
+    const { body, data } = await fetchRunMessagePage(base, MESSAGE_PAGE_LIMIT, afterSeq);
     for (const row of data) {
       const message = rec(rec(row)?.["content"]) ?? {};
       const additional = rec(message["additional_kwargs"]) ?? {};
@@ -675,6 +647,19 @@ const MESSAGE_COUNT_PAGE = 200;
 const MESSAGE_COUNT_MAX_ROWS = 4000;
 const MESSAGE_COUNT_MAX_PAGES = 20;
 
+async function fetchRunMessagePage(
+  base: string,
+  limit: number,
+  afterSeq: number | null,
+): Promise<{ body: Record<string, unknown>; data: unknown[] }> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (afterSeq !== null) params.set("after_seq", String(afterSeq));
+  const body = rec(await get<unknown>(`${base}?${params.toString()}`));
+  const data = body && Array.isArray(body["data"]) ? body["data"] : null;
+  if (!body || !data) throw new Error("The server returned an unreadable message page.");
+  return { body, data };
+}
+
 /**
  * How many messages one run recorded, following `has_more` until the server
  * says there are no more or the bounded walk stops.
@@ -694,11 +679,7 @@ export async function fetchRunMessageCount(threadId: string, runId: string): Pro
   let afterSeq: number | null = 0;
 
   for (let page = 0; page < MESSAGE_COUNT_MAX_PAGES; page++) {
-    const params = new URLSearchParams({ limit: String(MESSAGE_COUNT_PAGE) });
-    if (afterSeq !== null) params.set("after_seq", String(afterSeq));
-    const body = rec(await get<unknown>(`${base}?${params.toString()}`));
-    const data = body && Array.isArray(body["data"]) ? body["data"] : null;
-    if (!data) throw new Error("The server returned an unreadable message page.");
+    const { body, data } = await fetchRunMessagePage(base, MESSAGE_COUNT_PAGE, afterSeq);
     seen += data.length;
     if (body?.["has_more"] !== true) return { count: seen, partial: false };
     const lastSeq = count(rec(data[data.length - 1])?.["seq"]);

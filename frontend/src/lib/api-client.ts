@@ -411,6 +411,23 @@ export function createErrorBodyCapture(fetchImpl?: typeof fetch): {
   };
 }
 
+export interface CapturedApiClientOptions {
+  baseUrl?: string;
+  fetch?: typeof fetch;
+  getCookie?: () => string;
+}
+
+/** Create the per-instance transport shared by clients with structured refusals. */
+export function createCapturedApiClient(options: CapturedApiClientOptions = {}) {
+  const capture = createErrorBodyCapture(options.fetch);
+  const request = createApiClient({
+    fetch: capture.fetch,
+    ...(options.getCookie ? { getCookie: options.getCookie } : {}),
+    ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
+  });
+  return { capture, request, base: options.baseUrl ?? GATEWAY_BASE };
+}
+
 export interface ConfiguredFetchTimeoutOptions {
   /** Primary ceiling — mirrors `api.ts`'s 30s page request. */
   timeoutMs?: number;

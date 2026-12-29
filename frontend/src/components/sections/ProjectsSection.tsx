@@ -1,8 +1,11 @@
 "use client";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { useNoticeTimer } from "@/lib/use-notice";
+import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { PendingActionDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { BotOptionItems } from "@/components/common/EntityOptionItems";
 import { FolderPicker } from "@/components/common/FolderPicker";
 import { createWorkspaceDir, listWorkspaceDir, validateWorkspacePath } from "@/lib/workspace-fs";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
@@ -218,9 +221,7 @@ export function ProjectsSection(props: {
   onOpenCompany?: (companyId: string) => void;
 }) {
   const [projects, setProjects] = useState<Project[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading, error, setError, notice, setNotice] = usePendingFeedback(true);
   /** Destructive-action confirmation rendered by the app's ConfirmDialog. */
   const [confirm, setConfirm] = useState<null | {
     title: string;
@@ -790,7 +791,7 @@ export function ProjectsSection(props: {
       // loaded must not wait on the slowest company.
       await refreshCompanyIndex();
     },
-    [refreshTeam, refreshCompanyIndex],
+    [refreshTeam, refreshCompanyIndex, setError, setLoading],
   );
 
   const refreshCreateCompanies = useCallback(async () => {
@@ -803,12 +804,7 @@ export function ProjectsSection(props: {
     }
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await refreshCreateCompanies();
-    })();
-  }, [refreshCreateCompanies]);
+  useInitialLoad(refreshCreateCompanies);
 
   useEffect(() => {
     // External read: the loader updates state only after the API answers.
@@ -1667,11 +1663,7 @@ export function ProjectsSection(props: {
                   className={`${inputCls} !w-auto font-medium`}
                 >
                   <option value="all">All bots</option>
-                  {props.bots.map((b) => (
-                    <option key={b.name} value={b.name}>
-                      {b.display_name}
-                    </option>
-                  ))}
+                  <BotOptionItems bots={props.bots} />
                 </select>
               </div>
             </section>
@@ -2140,26 +2132,28 @@ export function ProjectsSection(props: {
                               total={total}
                               companyLabel={companyLabel}
                               companyNote={companyNote}
-                              members={members}
-                              membersKnown={membersKnown}
-                              teamLoading={teamLoading}
-                              teamError={teamError}
-                              refreshTeam={refreshTeam}
-                              botLabel={botLabel}
-                              removeBot={removeBot}
-                              memberBusy={memberBusy}
-                              bots={props.bots}
-                              addAgentOpen={addAgentOpen}
-                              setAddAgentOpen={setAddAgentOpen}
-                              selectedCount={selectedCount}
-                              attachSelectedBots={attachSelectedBots}
-                              memberRole={memberRole}
-                              setMemberRole={setMemberRole}
-                              staffQuery={staffQuery}
-                              setStaffQuery={setStaffQuery}
-                              selectedBots={selectedBots}
-                              setSelectedBots={setSelectedBots}
-                              addable={addable}
+                              staffing={{
+                                bots: props.bots,
+                                members,
+                                membersKnown,
+                                teamLoading,
+                                teamError,
+                                refreshTeam,
+                                botLabel,
+                                removeBot,
+                                memberBusy,
+                                addAgentOpen,
+                                setAddAgentOpen,
+                                selectedCount,
+                                attachSelectedBots,
+                                memberRole,
+                                setMemberRole,
+                                staffQuery,
+                                setStaffQuery,
+                                selectedBots,
+                                setSelectedBots,
+                                addable,
+                              }}
                               editing={editing}
                               setEditing={setEditing}
                               editMeta={editMeta}
@@ -2230,19 +2224,9 @@ export function ProjectsSection(props: {
         )}
       </div>
 
-      <ConfirmDialog
-        open={confirm !== null}
-        onCancel={() => setConfirm(null)}
-        onConfirm={async () => {
-          const pending = confirm;
-          if (!pending) return;
-          await pending.run();
-          setConfirm(null);
-        }}
-        title={confirm?.title ?? ""}
-        {...(confirm?.description === undefined ? {} : { description: confirm.description })}
-        confirmLabel={confirm?.confirmLabel ?? "Confirm"}
-        destructive={confirm?.destructive ?? false}
+      <PendingActionDialog
+        pending={confirm}
+        onClose={() => setConfirm(null)}
       />
     </div>
   );

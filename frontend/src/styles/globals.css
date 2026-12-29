@@ -232,7 +232,7 @@ select option:disabled {
 
 /* ── Interaction affordances ───────────────────────────────────────────────
  *
- * ## Why this block exists
+ * ## Accessibility finding
  *
  * An audit of the running app measured **43 interactive elements whose hit
  * area was under 24x24px** - almost all of them in the thread sidebar, which

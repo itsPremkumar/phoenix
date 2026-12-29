@@ -1,4 +1,5 @@
 import { ApiClientError } from "./api-client";
+import { abortableDelay } from "./abortable-delay";
 import { equalJitterBackoffMs } from "./coerce";
 
 /**
@@ -101,32 +102,6 @@ function backoffMs(attempt: number, base: number, cap: number): number {
  * request's own signal aborts. A user cancel must not sit inside a
  * backoff sleep waiting to throw.
  */
-function abortableDelay(
-  delay: number,
-  signal: AbortSignal | undefined,
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new ApiClientError("stopped"));
-      return;
-    }
-    if (!signal) {
-      setTimeout(resolve, delay);
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-      reject(new ApiClientError("stopped"));
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, delay);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 /**
  * Send one request under an idempotency key, retrying only transport
  * failures with the *same* key, path, headers and body.

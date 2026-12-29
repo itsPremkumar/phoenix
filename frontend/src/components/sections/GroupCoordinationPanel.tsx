@@ -1,5 +1,6 @@
 "use client";
 
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -39,6 +40,23 @@ import { Badge, Btn, EmptyState, ErrorBox, inputCls, Notice, StatCard } from "@/
 import { subscribeClock } from "@/lib/clock";
 import { errMsg } from "@/lib/http";
 import { AlertTriangle, Hand, RefreshCw, Send, ShieldAlert, Users } from "lucide-react";
+
+function RetryRoomsButton(props: { busy: boolean; onRetry: () => void }) {
+  return (
+    <Btn
+      variant="ghost"
+      onClick={props.onRetry}
+      disabled={props.busy}
+      title="Read the room list again"
+    >
+      <RefreshCw
+        className={`size-3 ${props.busy ? "animate-spin" : ""}`}
+        aria-hidden="true"
+      />
+      Retry rooms
+    </Btn>
+  );
+}
 
 /**
  * Live coordination for one room: who is doing what, and what is stuck.
@@ -292,12 +310,7 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
     setError(null);
   }
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   // The live re-read.
   //
@@ -504,18 +517,10 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
                 <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
                 Room list unreadable — {roomsError}
               </span>
-              <Btn
-                variant="ghost"
-                onClick={() => setRoomDiscovery((n) => n + 1)}
-                disabled={roomsDiscovering}
-                title="Read the room list again"
-              >
-                <RefreshCw
-                  className={`size-3 ${roomsDiscovering ? "animate-spin" : ""}`}
-                  aria-hidden="true"
-                />
-                Retry rooms
-              </Btn>
+              <RetryRoomsButton
+                busy={roomsDiscovering}
+                onRetry={() => setRoomDiscovery((nonce) => nonce + 1)}
+              />
             </>
           )}
 
@@ -582,18 +587,10 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
           }
           action={
             roomsError !== null ? (
-              <Btn
-                variant="ghost"
-                onClick={() => setRoomDiscovery((n) => n + 1)}
-                disabled={roomsDiscovering}
-                title="Read the room list again"
-              >
-                <RefreshCw
-                  className={`size-3 ${roomsDiscovering ? "animate-spin" : ""}`}
-                  aria-hidden="true"
-                />
-                Retry rooms
-              </Btn>
+              <RetryRoomsButton
+                busy={roomsDiscovering}
+                onRetry={() => setRoomDiscovery((nonce) => nonce + 1)}
+              />
             ) : null
           }
         />

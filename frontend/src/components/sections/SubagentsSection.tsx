@@ -1,8 +1,10 @@
 "use client";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { useNoticeTimer } from "@/lib/use-notice";
+import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
 
 import type React from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   listSubagentCatalog,
   fetchLiveSubagentsStrict,
@@ -201,9 +203,7 @@ export function SubagentsSection(props: { threadId: string | null }) {
   const [tab, setTab] = useState<SubagentsTab>("running");
   const [catalog, setCatalog] = useState<SubagentDef[]>([]);
   const [live, setLive] = useState<LiveSubagent[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading, error, setError, notice, setNotice] = usePendingFeedback(true);
   const [objective, setObjective] = useState("");
   const [result, setResult] = useState<{ id: string; text: string } | null>(
     null,
@@ -253,14 +253,9 @@ export function SubagentsSection(props: { threadId: string | null }) {
       setLiveError(errMsg(l.reason));
     }
     setLoading(false);
-  }, []);
+  }, [setError, setLoading]);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 
@@ -1123,12 +1118,7 @@ function BatchesBlock(props: {
     setItemErrors({});
   }
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const openBatch = async (b: Batch) => {
     if (!threadId) return;

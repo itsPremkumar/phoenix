@@ -13,15 +13,24 @@ const src = readFileSync(
 
 test("a failed project read is disclosed rather than rendered as an empty picker", () => {
   const body = src.slice(src.indexOf("function PresenceTab"), src.indexOf("function CuratorTab"));
-  assert.match(body, /const \[projectsError, setProjectsError\] = useState<string \| null>\(null\)/);
-  assert.doesNotMatch(body, /\.catch\(\(\) => setProjects\(\[\]\)\)/);
-  assert.match(body, /setProjectsError\(errMsg\(e\)\)/);
+  const sharedRead = src.slice(
+    src.indexOf("function useWorkforceProjectOptions"),
+    src.indexOf("/** One workspace queue"),
+  );
+  assert.match(sharedRead, /const \[projectsError, setProjectsError\] = useState<string \| null>\(null\)/);
+  assert.doesNotMatch(sharedRead, /\.catch\(\(\) => setProjects\(\[\]\)\)/);
+  assert.match(sharedRead, /setProjectsError\(errMsg\(cause\)\)/);
+  assert.match(body, /useWorkforceProjectOptions\(/);
   assert.match(body, /Projects could not be listed — the empty picker below is not a claim that none exist/);
 });
 
 test("a stale focus change cannot publish the previous project list", () => {
-  const body = src.slice(src.indexOf("function PresenceTab"), src.indexOf("function CuratorTab"));
-  assert.match(body, /let live = true/);
-  assert.match(body, /if \(!live\) return/);
-  assert.match(body, /return \(\) => \{ live = false; \}/);
+  const sharedRead = src.slice(
+    src.indexOf("function useWorkforceProjectOptions"),
+    src.indexOf("/** One workspace queue"),
+  );
+  assert.match(sharedRead, /let live = true/);
+  assert.match(sharedRead, /projectsReadKey\.current !== key/);
+  assert.match(sharedRead, /return \(\) => \{\s*live = false;\s*\}/);
+  assert.match(sharedRead, /focusedProjectId, projectsNonce, refreshToken/);
 });

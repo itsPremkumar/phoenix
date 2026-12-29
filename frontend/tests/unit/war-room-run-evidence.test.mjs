@@ -165,6 +165,13 @@ export default { get, send, errMsg };
 );
 const { setHttpHandler } = await loadFile("http");
 
+const initialLoadRef = emit(
+  "use-initial-load",
+  compile("../../src/components/hooks/use-initial-load.ts", {
+    specifiers: { react: hooksRef },
+  }),
+);
+
 /* ── the real modules above the stub ───────────────────────────────────────── */
 
 const warRoomModelRef = emit("war-room-model", compile("../../src/lib/war-room-model.ts"));
@@ -216,6 +223,7 @@ const _componentRef = emit(
       react: hooksRef,
       "react/jsx-runtime": jsxRuntimeUrl,
       "lucide-react": lucideUrl,
+      "@/components/hooks/use-initial-load": initialLoadRef,
       "@/lib/war-room": warRoomRef,
       "@/components/ui": uiRef,
       "@/components/patterns": patternsRef,

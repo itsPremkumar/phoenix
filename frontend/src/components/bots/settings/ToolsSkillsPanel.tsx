@@ -244,7 +244,7 @@ export function ToolsSkillsPanel({
           {availableSkills.length === 0 ? (
             <p className="text-xs italic text-muted-foreground">No skills were offered to browse.</p>
           ) : hubSkills.length === 0 ? (
-            <p className="text-xs italic text-muted-foreground">Nothing matches â€œ{hubSearch.trim()}â€.</p>
+            <p className="text-xs italic text-muted-foreground">Nothing matches “{hubSearch.trim()}”.</p>
           ) : (
             <ul className="space-y-1">
               {hubSkills.map((skill) => (

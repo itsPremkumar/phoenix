@@ -65,3 +65,20 @@ export function followVisibility(
     host.removeEventListener("visibilitychange", onVisibilityChange);
   };
 }
+
+/** Read immediately, then keep refreshes on a visibility-aware interval. */
+export function pollWhileVisible(
+  readNow: () => void,
+  refreshOnShow: () => void,
+  periodMs: number,
+  host: VisibilityHost = document,
+  timers: IntervalHost = window,
+): () => void {
+  readNow();
+  return followVisibility(
+    () => timers.setInterval(refreshOnShow, periodMs),
+    refreshOnShow,
+    host,
+    timers,
+  );
+}

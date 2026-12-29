@@ -7,7 +7,7 @@ import type { BotProfile } from "@/types/bots";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { followVisibility } from "@/lib/visibility";
-import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { PendingActionDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
 import { OctagonAlert, Play, Pause, RefreshCw } from "lucide-react";
 import { SectionTabPanel } from "./SectionTabPanel";
@@ -528,19 +528,9 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
         </SectionTabPanel>
       </div>
 
-      <ConfirmDialog
-        open={confirm !== null}
-        onCancel={() => setConfirm(null)}
-        onConfirm={async () => {
-          const pending = confirm;
-          if (!pending) return;
-          await pending.run();
-          setConfirm(null);
-        }}
-        title={confirm?.title ?? ""}
-        {...(confirm?.description === undefined ? {} : { description: confirm.description })}
-        confirmLabel={confirm?.confirmLabel ?? "Confirm"}
-        destructive={confirm?.destructive ?? false}
+      <PendingActionDialog
+        pending={confirm}
+        onClose={() => setConfirm(null)}
       />
     </div>
   );

@@ -1,5 +1,6 @@
 import { assertReason as sharedAssertReason, clampLimit as sharedClampLimit, failureText, get, REASON_MAX_LENGTH, REASON_MIN_LENGTH, send } from "./http";
-import { optCounts, optStr, optNum, optBool } from "./api-envelope";
+import { asRecordOrEmpty as rec, optCounts, optStr, optNum, optBool } from "./api-envelope";
+import { assertAllowedFilter, setNonEmptyQueryParam } from "./query-params";
 
 export { failureText, REASON_MAX_LENGTH, REASON_MIN_LENGTH };
 
@@ -143,12 +144,6 @@ export interface SideEffectListQuery {
 // Mapping — verbatim where the server spoke, null where it did not
 // ---------------------------------------------------------------------------
 
-type Rec = Record<string, unknown>;
-
-function rec(v: unknown): Rec {
-  return v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : {};
-}
-
 /** Map one projected ledger row. Pure; exported for tests. */
 export function mapEntry(raw: unknown): SideEffectEntry {
   const e = rec(raw);
@@ -241,25 +236,17 @@ export function clampLimit(limit: number | null | undefined): number {
  * An empty string is *omitted* instead (see `buildListPath`): the server reads
  * `status=` as a value, not as "no filter".
  */
-function assertFilter(name: string, value: string | undefined, allowed: readonly string[]): void {
-  if (value === undefined || value === "") return;
-  if (!allowed.includes(value)) throw new Error(`unknown ${name} ${JSON.stringify(value)}; expected one of ${JSON.stringify([...allowed])}`);
-}
-
 /** Build `GET /side-effects?…`, omitting empty filters and clamping `limit`. */
 export function buildListPath(query: SideEffectListQuery = {}): string {
-  assertFilter("status", query.status, SIDE_EFFECT_STATUSES);
-  assertFilter("level", query.level, SIDE_EFFECT_LEVELS);
+  assertAllowedFilter("status", query.status, SIDE_EFFECT_STATUSES);
+  assertAllowedFilter("level", query.level, SIDE_EFFECT_LEVELS);
   const params = new URLSearchParams();
-  const put = (key: string, value: string | undefined): void => {
-    if (value !== undefined && value !== "") params.set(key, value);
-  };
-  put("status", query.status);
-  put("level", query.level);
-  put("tool_name", query.tool_name);
-  put("run_id", query.run_id);
-  put("thread_id", query.thread_id);
-  put("user_id", query.user_id);
+  setNonEmptyQueryParam(params, "status", query.status);
+  setNonEmptyQueryParam(params, "level", query.level);
+  setNonEmptyQueryParam(params, "tool_name", query.tool_name);
+  setNonEmptyQueryParam(params, "run_id", query.run_id);
+  setNonEmptyQueryParam(params, "thread_id", query.thread_id);
+  setNonEmptyQueryParam(params, "user_id", query.user_id);
   params.set("limit", String(clampLimit(query.limit)));
   return `/side-effects?${params.toString()}`;
 }

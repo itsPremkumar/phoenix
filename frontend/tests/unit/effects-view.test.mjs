@@ -25,6 +25,8 @@ const viewIds = read("../../src/lib/workspace-view.ts");
 const sectionLoaders = read("../../src/lib/workspace-registry.ts");
 const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
 const section = read("../../src/components/sections/EffectsSection.tsx");
+const reconciliationDraft = read("../../src/components/hooks/use-reconciliation-draft.ts");
+const tabPanel = read("../../src/components/sections/SectionTabPanel.tsx");
 const client = read("../../src/lib/side-effects.ts");
 
 /** Wave 7.1: the single registry in lib/workspace-view.ts (see
@@ -110,10 +112,11 @@ test("the page opens with PageHeader and groups its domains in PageTabs", () => 
   assert.match(section, /import\s*\{[^}]*PageTabs[^}]*\}\s*from\s*"@\/components\/patterns"/);
   assert.match(section, /<PageHeader\b[\s\S]*?title="Effects"/);
   assert.match(section, /<PageTabs\b[\s\S]*?aria-label="Effects domains"/);
-  assert.match(section, /role="tabpanel"/);
+  assert.match(section, /<SectionTabPanel\b/);
+  assert.match(tabPanel, /role="tabpanel"/);
   // Panels stay mounted: an inactive domain is hidden, never unmounted, so a
   // filter or a half-written verdict survives a look at another tab.
-  assert.match(section, /hidden=\{!props\.active\}/);
+  assert.match(tabPanel, /hidden=\{!props\.active\}/);
 });
 
 test("the three domains are the summary, the journal and the reconcile workflow", () => {
@@ -196,7 +199,8 @@ test("the submit is opt-in and gated on a 1-2000 character reason", () => {
     section,
     /const submitDisabled = props\.submitting \|\| !props\.acknowledged \|\| reasonEmpty \|\| reasonTooLong;/,
   );
-  assert.match(section, /useState\(false\);\s*\n\s*const \[submitting/, "the acknowledgement checkbox starts unchecked");
+  assert.match(section, /useReconciliationDraft<ReconcileResult>\(\)/);
+  assert.match(reconciliationDraft, /const \[acknowledged, setAcknowledged\] = useState\(false\)/, "the shared acknowledgement state starts unchecked");
   assert.match(section, /checked=\{props\.acknowledged\}/);
 });
 

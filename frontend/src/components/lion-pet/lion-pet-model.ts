@@ -205,14 +205,8 @@ export function resolveLionPetPlacement(args: {
   }
 
   // Nearest-first horizontal sweep at the requested height.
-  for (let distance = 1; distance <= maxRight; distance += 1) {
-    for (const right of [startRight - distance, startRight + distance]) {
-      if (right < 0 || right > maxRight) continue;
-      if (!lionPetOverlapsAny(rectFor(right, startBottom), keepOuts, gap)) {
-        return { right, bottom: startBottom };
-      }
-    }
-  }
+  const horizontalRight = nearestClearRight(startRight, startBottom, maxRight, rectFor, keepOuts, gap);
+  if (horizontalRight !== null) return { right: horizontalRight, bottom: startBottom };
 
   // No horizontal slot at this height: try the nearest free vertical edge of
   // each region. A top bar spans the viewport, so moving horizontally cannot
@@ -230,16 +224,27 @@ export function resolveLionPetPlacement(args: {
     if (!lionPetOverlapsAny(rectFor(startRight, bottom), keepOuts, gap)) {
       return { right: startRight, bottom };
     }
-    for (let distance = 1; distance <= maxRight; distance += 1) {
-      for (const right of [startRight - distance, startRight + distance]) {
-        if (right < 0 || right > maxRight) continue;
-        if (!lionPetOverlapsAny(rectFor(right, bottom), keepOuts, gap)) {
-          return { right, bottom };
-        }
-      }
-    }
+    const verticalRight = nearestClearRight(startRight, bottom, maxRight, rectFor, keepOuts, gap);
+    if (verticalRight !== null) return { right: verticalRight, bottom };
   }
 
+  return null;
+}
+
+function nearestClearRight(
+  startRight: number,
+  bottom: number,
+  maxRight: number,
+  rectFor: (right: number, bottom: number) => LionPetRect,
+  keepOuts: readonly LionPetRect[],
+  gap: number | undefined,
+): number | null {
+  for (let distance = 1; distance <= maxRight; distance += 1) {
+    for (const right of [startRight - distance, startRight + distance]) {
+      if (right < 0 || right > maxRight) continue;
+      if (!lionPetOverlapsAny(rectFor(right, bottom), keepOuts, gap)) return right;
+    }
+  }
   return null;
 }
 

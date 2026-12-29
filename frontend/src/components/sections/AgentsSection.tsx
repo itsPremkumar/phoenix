@@ -1,5 +1,6 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
+import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
 
 import { useCallback, useEffect, useId, useState } from "react";
 import { listAgents, createAgent, updateAgent, deleteAgent, fetchUserProfile, saveUserProfile, type CustomAgent } from "@/lib/agents";
@@ -25,9 +26,7 @@ const AGENTS_TABS: ReadonlyArray<{ id: AgentsTab; label: string }> = [
 
 export function AgentsSection(props: { enabled: boolean | null }) {
   const [agents, setAgents] = useState<CustomAgent[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading, error, setError, notice, setNotice] = usePendingFeedback(true);
   const [form, setForm] = useState({ name: "", description: "", model: "", soul: "" });
   const [showForm, setShowForm] = useState(false);
   const [profile, setProfile] = useState("");
@@ -70,7 +69,7 @@ export function AgentsSection(props: { enabled: boolean | null }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setError, setLoading]);
 
   // A disabled section has nothing to load. The condition lives inside the
   // async boundary so the read starts without a synchronous state update.
@@ -79,7 +78,7 @@ export function AgentsSection(props: { enabled: boolean | null }) {
       if (props.enabled) void load();
       else setLoading(false);
     })();
-  }, [props.enabled, load]);
+  }, [props.enabled, load, setLoading]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 

@@ -32,6 +32,15 @@ import type { BotSmokeBadgeView } from "@/lib/bots";
 
 export type Tone = "neutral" | "good" | "warn" | "bad";
 
+/** Map the loading states used by read hooks into the detail section contract. */
+export function sectionReadState<T>(
+  read: DetailState<T> | { state: "idle" | "loading" },
+): DetailState<T> | { state: "loading" } {
+  if (read.state === "ok") return { state: "ok", value: read.value };
+  if (read.state === "error") return { state: "error", reason: read.reason };
+  return { state: "loading" };
+}
+
 /** The status vocabulary this build knows how to colour. */
 export const KNOWN_STATUSES = ["active", "paused", "disabled"] as const;
 

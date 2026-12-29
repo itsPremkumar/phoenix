@@ -442,11 +442,10 @@
   text-shadow: 0 1px 3px rgb(0 0 0 / 0.55);
 }
 
-.lion-pet-settings-hint {
+.lion-pet-settings-hint,
+.lion-pet-close-button {
   position: absolute;
   top: 0.2rem;
-  /* Clear of the close button, which occupies the corner itself. */
-  right: 2.15rem;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -461,6 +460,11 @@
   transition: opacity 160ms ease, transform 160ms ease;
 }
 
+.lion-pet-settings-hint {
+  /* Clear of the close button, which occupies the corner itself. */
+  right: 2.15rem;
+}
+
 .lion-pet-hit-area:hover .lion-pet-settings-hint,
 .lion-pet-hit-area:focus-visible .lion-pet-settings-hint {
   opacity: 1;
@@ -472,21 +476,7 @@
    that box, and a close button that grew the shell would push the companion out
    of legal positions. */
 .lion-pet-close-button {
-  position: absolute;
-  top: 0.2rem;
   right: 0.2rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  /* 1.65rem = 26.4px, over the 24px target-size floor. */
-  width: 1.65rem;
-  height: 1.65rem;
-  border: 1px solid rgb(120 53 15 / 0.15);
-  border-radius: 999px;
-  background: rgb(255 251 235 / 0.72);
-  color: var(--lion-warm-ink);
-  opacity: 0;
-  transform: translateY(-3px);
   /* `opacity: 0` alone leaves the button clickable, so an invisible control
      would sit over the pet's corner eating clicks. These go live only while it
      is actually shown. */

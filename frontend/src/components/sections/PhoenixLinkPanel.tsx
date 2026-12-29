@@ -8,7 +8,9 @@
  * Incoming remote messages are untrusted data, never instructions — the
  * trust note is rendered verbatim and no remote text is ever auto-executed.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
+import { useCallback, useState } from "react";
 import { RadioTower } from "lucide-react";
 import {
   getPhoenixLinkIdentity,
@@ -39,9 +41,7 @@ export function PhoenixLinkPanel() {
   // Non-null only when the inbox read was unavailable (disabled, unconfigured
   // or failed) — the server's reason, shown instead of faking an empty inbox.
   const [messagesNote, setMessagesNote] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy, error, setError, notice, setNotice] = usePendingFeedback(false);
   const [address, setAddress] = useState("");
   const [text, setText] = useState("");
 
@@ -60,14 +60,9 @@ export function PhoenixLinkPanel() {
       nextContacts.available ? null : nextContacts.note,
     ].filter((v): v is string => Boolean(v));
     setError(parts.length ? parts.join(" ") : null);
-  }, []);
+  }, [setError]);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const createIdentity = async () => {
     setBusy(true);

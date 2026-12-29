@@ -2,6 +2,7 @@
 
 import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useReconciliationDraft } from "@/components/hooks/use-reconciliation-draft";
 import {
   AUDIT_LIMIT_DEFAULT,
   HOLD_DECISIONS,
@@ -326,11 +327,18 @@ export function ModsSection() {
   const [previewInputError, setPreviewInputError] = useState<string | null>(null);
 
   const [deciding, setDeciding] = useState<string | null>(null);
-  const [reason, setReason] = useState<string>("");
-  const [acknowledged, setAcknowledged] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [recorded, setRecorded] = useState<HoldRecord | null>(null);
+  const {
+    reason,
+    setReason,
+    acknowledged,
+    setAcknowledged,
+    submitting,
+    setSubmitting,
+    submitError,
+    setSubmitError,
+    result: recorded,
+    setResult: setRecorded,
+  } = useReconciliationDraft<HoldRecord>();
 
   const load = useCallback(async () => {
     setLoading(true);

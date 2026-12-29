@@ -107,6 +107,12 @@ const httpStubUrl = toDataUrl(httpStub);
 
 // inbox.ts first (comm.ts imports it), with the same shared http stub.
 const envelopeUrl = toDataUrl(transpile(read("../../src/lib/api-envelope.ts")));
+const groupRoomsUrl = toDataUrl(
+  transpile(read("../../src/lib/group-rooms.ts")).replace(
+    /from\s+"\.\/http"/,
+    `from "${httpStubUrl}"`,
+  ),
+);
 let inboxCode = transpile(read("../../src/lib/inbox.ts"));
 inboxCode = inboxCode.replace(/from\s+"\.\/http"/, `from "${httpStubUrl}"`);
 inboxCode = inboxCode.replace(/from\s+"\.\/api-envelope"/, `from "${envelopeUrl}"`);
@@ -125,6 +131,7 @@ const groupActivityUrl = toDataUrl(
   ),
 );
 commCode = commCode.replace(/from\s+"\.\/group-activity"/, `from "${groupActivityUrl}"`);
+commCode = commCode.replace(/from\s+"\.\/group-rooms"/, `from "${groupRoomsUrl}"`);
 const prefsStubUrl = toDataUrl(`export async function listReadCursors() { return {}; } export async function saveReadCursor() {}`);
 commCode = commCode.replace(/from\s+"\.\/preferences"/, `from "${prefsStubUrl}"`);
 const sseChannelStubUrl = toDataUrl("export function subscribeSseChannel() { return () => {}; }");
@@ -135,6 +142,7 @@ const { listRooms, rollCall, listRoomRuns, listDmThreads } = await import(toData
 let teamopsCode = transpile(read("../../src/lib/teamops.ts"));
 teamopsCode = teamopsCode.replace(/from\s+"\.\/http"/, `from "${httpStubUrl}"`);
 teamopsCode = teamopsCode.replace(/from\s+"\.\/api-envelope"/, `from "${envelopeUrl}"`);
+teamopsCode = teamopsCode.replace(/from\s+"\.\/group-rooms"/, `from "${groupRoomsUrl}"`);
 const { orgEvents } = await import(toDataUrl(teamopsCode));
 
 const { fetchRoster } = await import(inboxUrl);

@@ -57,10 +57,11 @@ const route = makeRoute(setHttpHandler);
 /* ── the real modules, above the stub ──────────────────────────────────────── */
 
 const sseRef = emit("sse-reducer", compile("../../src/lib/sse-reducer.ts"));
-const runsRef = emit("runs", compile("../../src/lib/runs.ts", { specifiers: { "./http": httpRef } }));
+const runUsageRef = emit("run-usage", compile("../../src/lib/run-usage.ts"));
+const runsRef = emit("runs", compile("../../src/lib/runs.ts", { specifiers: { "./http": httpRef, "./run-usage": runUsageRef } }));
 const inspectorRef = emit(
   "runs-inspector",
-  compile("../../src/lib/runs-inspector.ts", { specifiers: { "./http": httpRef, "./runs": runsRef, "./sse-reducer": sseRef } })
+  compile("../../src/lib/runs-inspector.ts", { specifiers: { "./http": httpRef, "./runs": runsRef, "./run-usage": runUsageRef, "./sse-reducer": sseRef } })
 );
 const inspector = await loadFile("runs-inspector");
 
@@ -71,6 +72,7 @@ const inspector = await loadFile("runs-inspector");
 // dependency in this graph; its own lucide import is pointed at the same bundle.
 const uiCatalogRef = emit("ui-catalog", compile("../../src/lib/ui-catalog.ts", { specifiers: { "lucide-react": lucide } }));
 const timeRef = emit("time", compile("../../src/lib/time.ts"));
+const jsonPreviewRef = emit("json-preview", compile("../../src/lib/json-preview.ts"));
 // ToolPill renders wire values through the canonical display-string reader.
 const apiEnvelopeRef = emit("api-envelope", compile("../../src/lib/api-envelope.ts"));
 // UI primitives import browser focus/scroll helpers (no-op for server render).
@@ -103,6 +105,7 @@ const timelineRef = emit(
       "lucide-react": lucide,
       "@/lib/http": httpRef,
       "@/lib/time": timeRef,
+      "@/lib/json-preview": jsonPreviewRef,
       "@/lib/runs": runsRef,
       "@/lib/runs-inspector": inspectorRef,
       "@/lib/runs-inspector-timeline": timelineModuleRef,
@@ -137,6 +140,16 @@ export const RunReplayControls = marker("RunReplayControls");
 // specifier reaches Node unresolved and dies as package `@/lib` before any
 // assertion runs — a harness gap, not a defect in the section.
 const contextWindowRef = emit("context-window", compile("../../src/lib/context-window.ts", { specifiers: { "./http": httpRef } }));
+const sectionTabsRef = emit(
+  "section-tabs",
+  `export function pickSectionTab(items, id) { return items.find((item) => item.id === id)?.id ?? null; } export function SectionTabPanel(props) { return props.children; } export function SectionPageTabs() { return null; }`,
+);
+const sectionHelpersRef = emit(
+  "section-helpers",
+  compile("../../src/components/sections/section-helpers.ts", {
+    specifiers: { "@/lib/http": httpRef, "./section-tabs": sectionTabsRef },
+  }),
+);
 
 const _componentRef = emit(
   "RunInspectorSection",
@@ -147,6 +160,7 @@ const _componentRef = emit(
       "lucide-react": lucide,
       "@/lib/http": httpRef,
       "@/lib/time": timeRef,
+      "@/lib/json-preview": jsonPreviewRef,
       "@/lib/runs": runsRef,
       "@/lib/runs-inspector": inspectorRef,
       "@/lib/runs-inspector-picker": pickerRef,
@@ -927,6 +941,8 @@ const _runsSectionRef = emit(
       "@/lib/runs-inspector": inspectorRef,
       "@/components/ui": uiRef,
       "@/components/patterns": patternsRef,
+      "./section-tabs": sectionTabsRef,
+      "./section-helpers": sectionHelpersRef,
       // The three run-scoped surfaces, stubbed to a marker.
       "./RunInspectorSection": runsSectionStubsRef,
       "./RunUsagePanel": runsSectionStubsRef,

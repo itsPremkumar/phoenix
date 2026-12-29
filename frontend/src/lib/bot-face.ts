@@ -14,16 +14,9 @@
 // `randomize` shifts the hash seed for the "roll a new face" affordance; a
 // locked face pins the seed the operator chose.
 
-export type BotFaceVariant = "idle" | "working";
+import { fnv1a32 } from "./stable-hash";
 
-function fnv1a(value: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < value.length; i += 1) {
-    h ^= value.charCodeAt(i);
-    h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0;
-  }
-  return h >>> 0;
-}
+export type BotFaceVariant = "idle" | "working";
 
 /**
  * The deterministic face as an SVG data URL.
@@ -32,7 +25,7 @@ function fnv1a(value: string): number {
  * offset yields a different face, and a locked face stores the offset it liked.
  */
 export function botFaceDataUrl(name: string, seedOffset = 0, variant: BotFaceVariant = "idle"): string {
-  const base = fnv1a(name.trim().toLowerCase() || "bot");
+  const base = fnv1a32(name.trim().toLowerCase() || "bot");
   const h = (base ^ (seedOffset * 0x9e3779b9)) >>> 0;
   const hue = h % 360;
   const hue2 = (hue + 40 + (h % 60)) % 360;

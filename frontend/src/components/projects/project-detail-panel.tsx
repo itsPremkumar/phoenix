@@ -85,7 +85,9 @@ function DetailPanel(props: { tab: DetailTab; active: DetailTab; children: React
   );
 }
 
-export interface ProjectDetailPanelProps extends ProjectStaffingPanelProps {
+export interface ProjectDetailPanelProps {
+  project: Project;
+  staffing: Omit<ProjectStaffingPanelProps, "project">;
   detailTab: DetailTab;
   total: number;
   companyLabel: string | null;
@@ -137,29 +139,11 @@ export interface ProjectDetailPanelProps extends ProjectStaffingPanelProps {
 export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
   const {
     project: p,
+    staffing,
     detailTab,
     total,
     companyLabel,
     companyNote,
-    members,
-    membersKnown,
-    teamLoading,
-    teamError,
-    refreshTeam,
-    botLabel,
-    removeBot,
-    memberBusy,
-    addAgentOpen,
-    setAddAgentOpen,
-    selectedCount,
-    attachSelectedBots,
-    memberRole,
-    setMemberRole,
-    staffQuery,
-    setStaffQuery,
-    selectedBots,
-    setSelectedBots,
-    addable,
     editing,
     setEditing,
     editMeta,
@@ -304,29 +288,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                             </DetailPanel>
 
                             <DetailPanel tab="crew" active={detailTab}>
-                            <ProjectStaffingPanel
-                              project={p}
-                              bots={props.bots}
-                              members={members}
-                              membersKnown={membersKnown}
-                              teamLoading={teamLoading}
-                              teamError={teamError}
-                              refreshTeam={refreshTeam}
-                              botLabel={botLabel}
-                              removeBot={removeBot}
-                              memberBusy={memberBusy}
-                              addAgentOpen={addAgentOpen}
-                              setAddAgentOpen={setAddAgentOpen}
-                              selectedCount={selectedCount}
-                              attachSelectedBots={attachSelectedBots}
-                              memberRole={memberRole}
-                              setMemberRole={setMemberRole}
-                              staffQuery={staffQuery}
-                              setStaffQuery={setStaffQuery}
-                              selectedBots={selectedBots}
-                              setSelectedBots={setSelectedBots}
-                              addable={addable}
-                            />
+                            <ProjectStaffingPanel project={p} {...staffing} />
                             </DetailPanel>
 
                             <DetailPanel tab="details" active={detailTab}>
@@ -498,10 +460,10 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                                 empty={!roomsView || roomsView.rooms.length === 0}
                                 emptyState={
                                   <p className="text-xs text-agent-ink-secondary">
-                                    {membersKnown && members.length >= 2
+                                    {staffing.membersKnown && staffing.members.length >= 2
                                       ? "No room is bound to this project yet. Find room creates one for the crew."
-                                      : membersKnown
-                                        ? `No room yet — a shared room opens once this project has 2 agents. It has ${members.length}.`
+                                      : staffing.membersKnown
+                                        ? `No room yet — a shared room opens once this project has 2 agents. It has ${staffing.members.length}.`
                                         : "No room is bound to this project. The crew roster has not been read, so whether one is due is unknown."}
                                   </p>
                                 }
@@ -645,7 +607,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                                 projectName={p.name}
                                 onAddAgent={() => {
                                   setDetailTab("crew");
-                                  setAddAgentOpen(true);
+                                  staffing.setAddAgentOpen(true);
                                 }}
                               />
                             </ProjectCard>

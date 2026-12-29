@@ -18,40 +18,11 @@
 
 import {
   Bot,
-  CheckCircle2,
-  CircleDashed,
-  CircleSlash,
-  Clock,
   Network,
-  XCircle,
-  type LucideIcon,
 } from "lucide-react";
-import type { SubagentTask, SubagentTaskStatus } from "@/lib/sse-reducer";
+import { subagentStatusView, type SubagentTaskListProps } from "./subagent-status";
 
-interface SwarmBoardProps {
-  tasks: SubagentTask[];
-}
-
-const STATUS_VIEW: Record<
-  SubagentTaskStatus,
-  { label: string; className: string; Icon: LucideIcon }
-> = {
-  running: { label: "running", className: "text-sky-500", Icon: CircleDashed },
-  completed: {
-    label: "done",
-    className: "text-emerald-500",
-    Icon: CheckCircle2,
-  },
-  failed: { label: "failed", className: "text-red-500", Icon: XCircle },
-  cancelled: {
-    label: "cancelled",
-    className: "text-muted-foreground",
-    Icon: CircleSlash,
-  },
-  timed_out: { label: "timed out", className: "text-amber-500", Icon: Clock },
-};
-
-export function SwarmBoard({ tasks }: SwarmBoardProps) {
+export function SwarmBoard({ tasks }: SubagentTaskListProps) {
   if (tasks.length < 2) return null;
   const running = tasks.filter((t) => t.status === "running").length;
   const done = tasks.filter((t) => t.status !== "running").length;
@@ -78,7 +49,7 @@ export function SwarmBoard({ tasks }: SwarmBoardProps) {
         />
         <div className="space-y-1.5">
           {tasks.map((task) => {
-            const view = STATUS_VIEW[task.status];
+            const view = subagentStatusView(task.status, "done");
             const Icon = view.Icon;
             return (
               <div

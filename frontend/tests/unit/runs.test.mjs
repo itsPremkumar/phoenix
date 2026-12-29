@@ -12,8 +12,23 @@ import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs"
 
 const stubUrl = controllableHttpStubUrl();
 
-const runs = await import(moduleUrl("runs", { stubs: { "./http": stubUrl } }));
+const runUsage = await import(moduleUrl("run-usage"));
+const runs = await import(moduleUrl("runs", { stubs: { "./http": stubUrl, "./run-usage": moduleUrl("run-usage") } }));
 const { setHttpHandler } = await import(stubUrl);
+
+test("run usage projection is shared and preserves absent totals", () => {
+  assert.deepEqual(runUsage.runUsageFields({ tokens_in: 9, tokens_out: 4, llm_call_count: 2 }), {
+    total_input_tokens: 9,
+    total_output_tokens: 4,
+    total_tokens: 13,
+    llm_call_count: 2,
+    lead_agent_tokens: null,
+    subagent_tokens: null,
+    middleware_tokens: null,
+    message_count: null,
+  });
+  assert.equal(runUsage.runUsageFields({ tokens_in: 9 }).total_tokens, null);
+});
 
 /** N synthetic run events, seq-ordered, ending at `from + n - 1`. */
 function eventRows(from, n, eventType = "llm.ai.response") {

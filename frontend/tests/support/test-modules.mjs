@@ -19,6 +19,34 @@ export function stubUrl(source) {
   return toDataUrl(transpile(source));
 }
 
+/**
+ * Stub for the initial-load hook in server-rendered component tests.
+ * `useEffect` never runs during server rendering, so these suites need only a
+ * resolvable export while preserving the component's initial markup.
+ */
+export function initialLoadStubUrl() {
+  return stubUrl("export function useInitialLoad() {}");
+}
+
+/** Load a real component hook while resolving React for a `data:` module. */
+function componentHookUrl(name, reactUrl) {
+  const source = readFileSync(
+    new URL(`../../src/components/hooks/${name}.ts`, import.meta.url),
+    "utf8",
+  );
+  return toDataUrl(
+    transpile(source).replace(/from\s+"react"/g, `from "${reactUrl}"`),
+  );
+}
+
+export function pendingFeedbackModuleUrl(reactUrl) {
+  return componentHookUrl("use-pending-feedback", reactUrl);
+}
+
+export function readMutationFeedbackModuleUrl(reactUrl) {
+  return componentHookUrl("use-read-mutation-feedback", reactUrl);
+}
+
 /** A stub value is either a ready `data:` URL or stub source text to wrap. */
 function resolveStub(value) {
   if (typeof value !== "string") {
@@ -135,6 +163,22 @@ export function ConfirmDialog(props) {
     ),
   );
 }
+export function PendingActionDialog(props) {
+  const pending = props.pending;
+  return React.createElement(ConfirmDialog, {
+    open: pending !== null,
+    onCancel: props.onClose,
+    onConfirm: async () => {
+      if (!pending) return;
+      await pending.run();
+      props.onClose();
+    },
+    title: pending?.title ?? "",
+    ...(pending?.description === undefined ? {} : { description: pending.description }),
+    confirmLabel: pending?.confirmLabel ?? "Confirm",
+    destructive: props.forceDestructive === true || pending?.destructive === true,
+  });
+}
 `);
 }
 
@@ -180,7 +224,7 @@ export function moduleUrl(name, options = {}) {
   // imports must resolve to the transpiled form get rewritten. A type-only
   // `import type` erases during transpile, so `@/types/chat` needs no entry
   // here — it never survives into the emitted JavaScript.
-  source = source.replace(/from "\.\/(api-client|api-envelope|dummy-url|sse-reducer|http|chat-support-id|preferences|reasoning-effort|phoenix\/endpoints)"/g, (_, dependency) => `from "${moduleUrl(dependency)}"`);
+  source = source.replace(/from "\.\/(api-client|api-envelope|abortable-delay|coerce|dummy-url|group-rooms|project-inspector|project-thread-pagination|query-params|scalar-value|sentinel-signal|stable-hash|sse-reducer|http|chat-support-id|preferences|reasoning-effort|phoenix\/endpoints)"/g, (_, dependency) => `from "${moduleUrl(dependency)}"`);
   // Generated protocol constants are a real value import from the config-driven
   // module; resolve it to its transpiled data URL like any other dependency.
   source = source.replace(/from "@\/lib\/generated\/protocol"/g, () => `from "${moduleUrl("generated/protocol")}"`);

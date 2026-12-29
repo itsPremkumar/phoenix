@@ -1,5 +1,7 @@
 "use client";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { useNoticeTimer } from "@/lib/use-notice";
+import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
 
 import type React from "react";
 import { useCallback, useId, useState } from "react";
@@ -10,7 +12,6 @@ import { SectionReadBoundary } from "./SectionReadBoundary";
 import { SectionTabPanel } from "./section-tabs";
 import { errMsg } from "@/lib/http";
 import { buildSectionTabItems, runLoad, selectSectionTab } from "./section-helpers";
-import { useSectionLoad } from "./use-section-load";
 import { Search, RefreshCw, Download } from "lucide-react";
 
 /**
@@ -43,9 +44,7 @@ const SKILLS_TABS: ReadonlyArray<{ id: SkillsTab; label: string }> = [
 export function SkillsSection() {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [proposals, setProposals] = useState<SkillProposal[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading, error, setError, notice, setNotice] = usePendingFeedback(true);
   const [search, setSearch] = useState("");
   const [installName, setInstallName] = useState("");
   // The page's domains, navigated by PageTabs. The library opens first because
@@ -60,9 +59,9 @@ export function SkillsSection() {
       setSkills(s);
       setProposals(p);
     });
-  }, []);
+  }, [setError, setLoading]);
 
-  useSectionLoad(load);
+  useInitialLoad(load);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 
@@ -135,7 +134,7 @@ export function SkillsSection() {
       <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
         <PageHeader
           title="Skills"
-          description="Skills are abilities the agent can use ΓÇö web research, presentations, spreadsheets and more. Switch off anything you don't need."
+          description="Skills are abilities the agent can use — web research, presentations, spreadsheets and more. Switch off anything you don't need."
           actions={
             <Btn variant="ghost" onClick={() => void reloadSkills().then((m) => flash(m)).catch((e) => setError(errMsg(e)))}>
               <RefreshCw className="size-3.5" /> Reload
@@ -156,7 +155,7 @@ export function SkillsSection() {
         {error && <ErrorBox message={error} onRetry={() => void load()} />}
         {notice && <Notice message={notice} />}
 
-        {/* ΓöÇΓöÇ Skill library ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ */}
+        {/*  Skill library  */}
         <SectionTabPanel id="library" active={tab === "library"} baseId={tabsBaseId}>
           <SettingsCard
             title="Skill library"
@@ -166,7 +165,7 @@ export function SkillsSection() {
               <div className="flex flex-col sm:flex-row gap-2">
                 <div className="relative flex-1">
                   <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-agent-ink-secondary" />
-                  <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search skillsΓÇª" className={`${inputCls} pl-8`} aria-label="Search skills" />
+                  <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search skills…" className={`${inputCls} pl-8`} aria-label="Search skills" />
                 </div>
                 <span className="text-xs text-agent-ink-secondary self-center">
                   {enabledCount} of {skills.length} enabled
@@ -239,7 +238,7 @@ export function SkillsSection() {
             <div className="py-3">
               <Field label="Install a skill by name" hint="The name of a skill pack, e.g. a team-shared skill.">
                 <div className="flex gap-2">
-                  <input value={installName} onChange={(e) => setInstallName(e.target.value)} placeholder="skill-nameΓÇª" className={inputCls} aria-label="Skill name to install" />
+                  <input value={installName} onChange={(e) => setInstallName(e.target.value)} placeholder="skill-name…" className={inputCls} aria-label="Skill name to install" />
                   <Btn onClick={() => void installSkill(installName.trim()).then((m) => { flash(m); setInstallName(""); void load(); }).catch((e) => setError(errMsg(e)))} disabled={!installName.trim()}>
                     <Download className="size-3.5" /> Install
                   </Btn>
@@ -249,12 +248,12 @@ export function SkillsSection() {
           </SettingsCard>
         </SectionTabPanel>
 
-        {/* ΓöÇΓöÇ Proposals ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ */}
+        {/*  Proposals  */}
         <SectionTabPanel id="proposals" active={tab === "proposals"} baseId={tabsBaseId}>
           <SettingsCard title="Proposals">
             <div className="py-3 space-y-2">
               <p className="text-xs font-semibold">
-                Review requested ({readAnswered ? proposals.length : "not read"}) ΓÇö the agent proposes new skills, you approve them.
+                Review requested ({readAnswered ? proposals.length : "not read"}) — the agent proposes new skills, you approve them.
               </p>
               {readBoundary({
                 hasData: proposals.length > 0,

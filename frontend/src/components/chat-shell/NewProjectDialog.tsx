@@ -7,6 +7,7 @@ import { listCompanies, type CompanySummary } from "@/lib/company";
 import { errMsg } from "@/lib/http";
 import { Btn, ErrorBox, Field, inputCls } from "@/components/ui";
 import { FolderPicker } from "@/components/common/FolderPicker";
+import { CompanyOptionItems } from "@/components/common/EntityOptionItems";
 
 /**
  * Create a project under the selected bot.
@@ -180,12 +181,7 @@ export function NewProjectDialog(props: {
               aria-label="Company"
             >
               <option value="">No company (standalone)</option>
-              {companyListState === "ok" &&
-                companies.map((company) => (
-                  <option key={company.company_id} value={company.company_id}>
-                    {company.name || company.company_id} · {company.company_id}
-                  </option>
-                ))}
+              {companyListState === "ok" && <CompanyOptionItems companies={companies} />}
               {/* Keep a selection that is no longer in the list visible instead
                   of silently dropping it from the control. */}
               {companyId && !companies.some((c) => c.company_id === companyId) && (

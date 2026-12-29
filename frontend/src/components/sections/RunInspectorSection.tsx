@@ -22,6 +22,7 @@ import { PageHeader, PageTabs, StateBoundary } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { applyRunFilter, parseRunInspectorHash, runInspectorHash, runPermalink } from "@/lib/runs-inspector-picker";
 import { absoluteStamp, clockTime } from "@/lib/time";
+import { stringifyPayload } from "@/lib/json-preview";
 import {
   artifactsFrom,
   delegationsForRun,
@@ -172,12 +173,7 @@ function Measured(props: {
 
 function Json(props: { value: unknown; label: string; maxChars?: number }) {
   const limit = props.maxChars ?? 4000;
-  let body: string | null = null;
-  try {
-    body = typeof props.value === "string" ? props.value : JSON.stringify(props.value, null, 2);
-  } catch {
-    body = null;
-  }
+  const body = stringifyPayload(props.value);
   if (body === null) {
     return <p className="text-[11px] italic text-muted-foreground">{props.label} could not be read.</p>;
   }

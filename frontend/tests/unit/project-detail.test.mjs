@@ -18,8 +18,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { moduleUrl } from "../support/test-modules.mjs";
+import { moduleUrl, stubUrl } from "../support/test-modules.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
@@ -61,13 +60,11 @@ async function loadClient(routes) {
       return fallback;
     }
   `;
-  const source = stub + read("../../src/lib/project-detail.ts")
-    .replace(/^import[^\n]*\n/m, "")
-    .replace(/from\s+"\.\/api-envelope"/, `from "${moduleUrl("api-envelope")}"`);
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText;
-  return import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`);
+  const httpUrl = stubUrl(stub);
+  const inspectorUrl = moduleUrl("project-inspector", { stubs: { "./http": httpUrl } });
+  const client = await import(moduleUrl("project-detail", { stubs: { "./project-inspector": inspectorUrl } }));
+  const { calls } = await import(httpUrl);
+  return { ...client, calls };
 }
 
 const FULL_ROUTES = {

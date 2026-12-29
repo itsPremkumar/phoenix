@@ -91,7 +91,7 @@ test("divergent same-name locals stay local until their contracts are reconciled
   // match today; merging them is a type-contract decision, not a body copy.
   assert.match(source("components/sections/ProjectInspectorSection.tsx"), /function Failed\(/);
   assert.match(source("components/projects/project-overview-panel.tsx"), /function Failed\(/);
-  assert.match(source("lib/project-detail.ts"), /async function section</);
+  assert.match(source("lib/project-detail.ts"), /captureProjectSection/);
   assert.match(source("lib/project-inspector.ts"), /async function section</);
   // VitalsSection's `loadTone` dropped the finite guard the canonical
   // `lib/vitals-format.ts` copy has, so the two are not exact duplicates.
@@ -99,12 +99,16 @@ test("divergent same-name locals stay local until their contracts are reconciled
 });
 
 test("lib/api-client.ts owns the error-body capture both bot clients use", () => {
-  assert.match(source("lib/api-client.ts"), /export function createErrorBodyCapture\(/);
+  const apiClient = source("lib/api-client.ts");
+  assert.match(apiClient, /export function createErrorBodyCapture\(/);
+  assert.match(apiClient, /export function createCapturedApiClient\(/);
+  assert.match(apiClient, /const capture = createErrorBodyCapture\(options\.fetch\)/);
   for (const file of ["lib/bot-capabilities.ts", "lib/bot-model-config.ts"]) {
     const src = source(file);
     const apiImport = src.match(/import\s*\{([^}]*)\}\s*from\s*"\.\/api-client"/);
     assert.ok(apiImport, `${file} imports from ./api-client`);
-    assert.match(apiImport[1], /\bcreateErrorBodyCapture\b/, `${file} imports the shared capture`);
+    assert.match(apiImport[1], /\bcreateCapturedApiClient\b/, `${file} imports the shared capture client`);
+    assert.match(src, /createCapturedApiClient\(options\)/, `${file} uses the shared capture client`);
     assert.equal(
       /(function|const)\s+(capturingFetch|netFetch)\b/.test(src),
       false,

@@ -125,7 +125,7 @@ export function PluginsPanel({
       )}
 
       {catalogueLoading && (
-        <p className="text-xs text-muted-foreground">Reading the installation&apos;s plugin catalogueâ€¦</p>
+        <p className="text-xs text-muted-foreground">Reading the installation&apos;s plugin catalogue…</p>
       )}
 
       {catalogueError !== null && (

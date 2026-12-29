@@ -1,7 +1,8 @@
 "use client";
 
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { stampOr } from "@/lib/time";
 import {
   Badge,
@@ -114,16 +115,6 @@ function when(value: string | null | undefined): string {
   return stampOr(value, "raw") ?? value;
 }
 
-/** Run a loader once on mount (and when its identity changes). */
-function useMountLoad(load: () => Promise<void>): void {
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
-}
-
 function useListLoad<T>(fetcher: () => Promise<T[]>) {
   const [rows, setRows] = useState<T[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -139,7 +130,7 @@ function useListLoad<T>(fetcher: () => Promise<T[]>) {
       setLoading(false);
     }
   }, [fetcher]);
-  useMountLoad(load);
+  useInitialLoad(load);
   return { rows, setRows, error, setError, loading, setLoading, load };
 }
 
@@ -257,7 +248,7 @@ function ToolsPanel() {
     setLoading(false);
   }, []);
 
-  useMountLoad(load);
+  useInitialLoad(load);
 
   const visibility = (name: string) => {
     if (!visible) return "not reported";
@@ -681,7 +672,7 @@ function LearningPanel() {
     }
   }, []);
 
-  useMountLoad(load);
+  useInitialLoad(load);
 
   const stats = graph?.stats ?? {};
 

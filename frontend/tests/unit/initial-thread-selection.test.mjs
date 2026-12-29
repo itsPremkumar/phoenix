@@ -56,7 +56,12 @@ test("initial selection captures navigation intent and an explicit draft immedia
   const newChat = draftScopeSource.slice(draftScopeSource.indexOf("const handleNewChat"), draftScopeSource.indexOf("/** Owner of a thread"));
   assert.match(newChat, /stopVoiceForNavigation\(\)/);
   const fence = newChat.indexOf("historyLoadGenerationRef.current += 1");
-  assert.ok(fence >= 0 && fence < newChat.indexOf("setActiveThreadId(null)"));
+  const clearDraft = draftScopeSource.slice(
+    draftScopeSource.indexOf("export function clearDraftChatState"),
+    draftScopeSource.indexOf("export function useDraftScope"),
+  );
+  assert.ok(fence >= 0 && fence < newChat.indexOf("clearDraftChatState("));
+  assert.match(clearDraft, /setActiveThreadId\(null\)/);
   assert.doesNotMatch(newChat, /createThread\(|upsertLocalThread\(/, "choosing a draft must remain free of server admission");
 });
 

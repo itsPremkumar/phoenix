@@ -113,6 +113,7 @@ function commClient({ roster, mailbox }) {
       if (dependency === "./inbox") return inbox;
       if (dependency === "./group-activity") return groupActivity;
       if (dependency === "./http") return httpStub(async () => ({}));
+      if (dependency === "./group-rooms") return { listGroupRooms: async () => [] };
       if (dependency === "./preferences") {
         return { listReadCursors: async () => ({}), saveReadCursor: async () => {} };
       }

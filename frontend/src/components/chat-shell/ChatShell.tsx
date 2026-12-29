@@ -3,86 +3,22 @@
 import { type BotProfile, botDisplayName } from "@/types/bots";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import type { Project } from "@/lib/projects";
-import type { WorkspaceView } from "@/lib/workspace-view";
-import type { InspectorTab } from "@/lib/project-hub";
 import { threadTitle } from "@/lib/threads-ext";
-import { BotWorkspaceRail } from "./BotWorkspaceRail";
+import { BotWorkspaceRail, type BotWorkspaceRailProps } from "./BotWorkspaceRail";
 import { ChatShellLanding } from "./ChatShellLanding";
 import { WorkspaceTopBar } from "./WorkspaceTopBar";
 import { BotGlyph, LeadGlyph, PresenceLine } from "./Honest";
 import { botPresence } from "@/lib/chat-shell";
 import type { Thread } from "@/types/chat";
 
-export interface ChatShellProps {
-  bots: BotProfile[];
-  activeBot: BotProfile | null;
-  threads: Thread[];
-  projects: Project[];
-  activeThreadId: string | null;
-  /** The project the open conversation is in, resolved or not. */
-  activeProjectId: string | null;
-  onSelectBot: (bot: BotProfile | null) => void;
-  onSelectThread: (threadId: string) => void;
-  /** Blank conversation; `projectId` scopes it. */
-  onNewConversation: (projectId: string | null) => void;
-  onPickProject: (projectId: string | null) => void;
-  onOpenView: (view: WorkspaceView) => void;
-  /** Fire-and-forget refresh; the callback owns reporting its own failure. */
-  onProjectsChanged: () => void;
-  /** Open a project's full read; forwarded to the rail's project menu. */
-  onOpenProjectDetails?: (projectId: string, tab?: InspectorTab) => void;
-  /** Open one project's board, filtered to it; forwarded to the rail. */
-  onOpenProjectBoard?: (projectId: string) => void;
-  /** Pinned conversation ids, shared with the roster's filter. */
-  pinnedThreadIds?: string[];
-  /** Pin or unpin one conversation from its rail row. */
-  onTogglePin?: (threadId: string) => void;
-}
+export type ChatShellProps = BotWorkspaceRailProps;
 
 /**
  * The sidebar rail component: renders the left navigation hierarchy (AI Agents,
  * Current Agent, Projects, Standalone conversations, and New Project trigger).
  */
 export function ChatShell(props: ChatShellProps) {
-  const {
-    bots,
-    activeBot,
-    threads,
-    projects,
-    activeThreadId,
-    activeProjectId,
-    onSelectBot,
-    onSelectThread,
-    onNewConversation,
-    onPickProject,
-    onOpenView,
-    onProjectsChanged,
-    onOpenProjectDetails,
-    onOpenProjectBoard,
-    pinnedThreadIds,
-    onTogglePin,
-  } = props;
-
-  return (
-    <BotWorkspaceRail
-      bots={bots}
-      activeBot={activeBot}
-      threads={threads}
-      projects={projects}
-      activeThreadId={activeThreadId}
-      activeProjectId={activeProjectId}
-      onSelectBot={onSelectBot}
-      onSelectThread={onSelectThread}
-      onNewConversation={onNewConversation}
-      onPickProject={onPickProject}
-      onOpenView={onOpenView}
-      onProjectsChanged={onProjectsChanged}
-      onOpenProjectDetails={onOpenProjectDetails}
-      onOpenProjectBoard={onOpenProjectBoard}
-      {...(pinnedThreadIds ? { pinnedThreadIds } : {})}
-      {...(onTogglePin ? { onTogglePin } : {})}
-    />
-  );
+  return <BotWorkspaceRail {...props} />;
 }
 
 /**
@@ -118,7 +54,7 @@ export function ChatShellSummary(props: {
       <span className="truncate">
         {props.activeBot ? botDisplayName(props.activeBot) : DEFAULT_AGENT_NAME}
         {project ? ` in ${project.name}` : " outside any project"}
-        {thread ? ` — ${threadTitle(thread as unknown as Record<string, unknown>)}` : " — new conversation"}
+        {thread ? ` — ${threadTitle(thread)}` : " — new conversation"}
       </span>
       <PresenceLine view={presence} />
     </span>

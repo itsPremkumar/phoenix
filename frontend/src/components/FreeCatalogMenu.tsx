@@ -7,7 +7,7 @@
  *
  * Why a dropdown and not a tooltip: `Free models: 8/10 healthy, 8 eligible.`
  * was a sentence with no list behind it. Two of its three numbers were
- * unopenable â€” you could not see *which* 8 were healthy, which 2 were not, what
+ * unopenable — you could not see *which* 8 were healthy, which 2 were not, what
  * the 10 providers are called, or what "eligible" excludes. The count is a claim;
  * this is the evidence for it.
  *
@@ -16,7 +16,7 @@
  *
  * - **Health is measured per provider, never per model.** The server probes a
  *   gateway, not a model ID. A model listed under a green provider has *not*
- *   been individually proven to answer â€” it is served by a provider in that
+ *   been individually proven to answer — it is served by a provider in that
  *   state. The panel says so once, in the footer, instead of tinting each model
  *   row with its parent's verdict.
  * - **`healthy: null` is a state, not a soft `true`.** The server reports it for
@@ -48,7 +48,7 @@ import {
 import { relTime } from "@/lib/time";
 import type { FreeProviderHealth } from "@/lib/freeModels";
 import { fetchFreeRouter, syncFreeCatalog, type FreeRouterView } from "@/lib/free-router";
-// The shared derivation, not `ChatView` â€” the menu is rendered *by* ChatView, so
+// The shared derivation, not `ChatView` — the menu is rendered *by* ChatView, so
 // importing the tone helpers back out of it would make the cycle load-bearing.
 import { FREE_TONE_DOT, freeCatalogTone, type FreeCatalogTone } from "@/lib/freeCatalogTone";
 // The per-provider strings live in `lib/` so they can be driven directly by
@@ -86,7 +86,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
   const { providers, note, refreshing, onRefresh, error } = props;
   const { open, triggerRef, panelRef, panel, toggle } = useFloatingMenuShell(PANEL_WIDTH);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  // The user asked for the *healthy* models, so that is the default view â€” but
+  // The user asked for the *healthy* models, so that is the default view — but
   // hiding the failing and unmeasured providers would hide the reason the count
   // is not 10/10, so the filter is a toggle rather than a filter applied silently.
   const [healthyOnly, setHealthyOnly] = useState(false);
@@ -95,7 +95,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
   // current cooldowns, read live when the panel opens and after every sync.
   // A sync or a chat attempt changes what the next open sees, so this is a
   // measured view, not a decoration. Declared BEFORE the effect that reads it
-  // â€” the effect's dependency array is evaluated during render, so a later
+  // — the effect's dependency array is evaluated during render, so a later
   // declaration would be a temporal-dead-zone crash.
   const [routerView, setRouterView] = useState<FreeRouterView | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -153,11 +153,11 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
         ref={triggerRef}
         {...menuTriggerA11yProps({ open, menuId: MENU_ID, toggle })}
         className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground px-2 py-1 rounded-lg hover:bg-muted/70 transition-colors"
-        title={note || "Free keyless models â€” open the provider list"}
-        aria-label={note || "Free keyless models â€” not read yet. Open the provider list."}
+        title={note || "Free keyless models — open the provider list"}
+        aria-label={note || "Free keyless models — not read yet. Open the provider list."}
       >
         <span className={`size-1.5 rounded-full ${FREE_TONE_DOT[tone]}`} aria-hidden="true" />
-        <span className="hidden lg:inline">{refreshing ? "Refreshing freeâ€¦" : note ? note.split(".")[0] : "Free models"}</span>
+        <span className="hidden lg:inline">{refreshing ? "Refreshing free…" : note ? note.split(".")[0] : "Free models"}</span>
         <span className="lg:hidden">Free</span>
         <ChevronDown className={menuChevronClass(open)} aria-hidden="true" />
       </button>
@@ -186,17 +186,17 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                     <strong className="text-foreground font-semibold">{summary.healthy}</strong> of {summary.total} healthy
                     {summary.failing > 0 ? (
                       <>
-                        {" Â· "}
+                        {" · "}
                         <span className="text-red-500">{summary.failing} failing</span>
                       </>
                     ) : null}
                     {summary.notProbed > 0 ? (
                       <>
-                        {" Â· "}
+                        {" · "}
                         <span className="text-muted-foreground/80">{summary.notProbed} not probed</span>
                       </>
                     ) : null}
-                    {" Â· "}
+                    {" · "}
                     {summary.eligible} eligible {summary.eligible === 1 ? "provider" : "providers"} for chat
                   </span>
                 )}
@@ -216,7 +216,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
               <MenuActionButton
                 icon={RefreshCw}
                 busy={refreshing}
-                busyLabel={"Re-probing providersâ€¦"}
+                busyLabel={"Re-probing providers…"}
                 label={"Re-probe live"}
                 onClick={onRefresh}
               />
@@ -228,7 +228,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                 icon={CalendarClock}
                 busy={syncing}
                 busyIconClassName="animate-pulse"
-                busyLabel={"Syncing catalogâ€¦"}
+                busyLabel={"Syncing catalog…"}
                 label={"Sync daily now"}
                 onClick={() => {
                   void onSync();
@@ -241,7 +241,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                 <div className="rounded-lg border border-border/70 bg-muted/30 px-2 py-1.5 text-[11px]">
                   <p className="font-medium text-foreground">
                     Router: {routerView.eligible_candidates.length} eligible candidate(s)
-                    {routerView.due_for_sync ? " Â· daily sync due" : ""}
+                    {routerView.due_for_sync ? " · daily sync due" : ""}
                   </p>
                   {routerView.unavailable_reason ? (
                     <p className="text-muted-foreground">{routerView.unavailable_reason}</p>
@@ -268,7 +268,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                   Healthy only
                   {healthyOnly && hiddenByFilter > 0 ? (
                     <span className="text-muted-foreground/70">
-                      ({hiddenByFilter} hidden â€” they are not healthy, not empty)
+                      ({hiddenByFilter} hidden — they are not healthy, not empty)
                     </span>
                   ) : null}
                 </label>
@@ -370,7 +370,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                             {provider.modelIds.length === 0 ? (
                               <p className="text-[11px] text-muted-foreground">
                                 No model IDs reported for this provider
-                                {provider.discoveryOk === false ? " â€” its catalog fetch failed." : "."}
+                                {provider.discoveryOk === false ? " — its catalog fetch failed." : "."}
                               </p>
                             ) : (
                               <>
@@ -413,7 +413,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                 per-row tint, which would overstate what was measured.
               */}
               <p className="text-[11px] leading-relaxed text-muted-foreground/80 border-t border-border/50 pt-2">
-                Health is measured per provider, not per model â€” a listed ID is served by a
+                Health is measured per provider, not per model — a listed ID is served by a
                 gateway in that state, not individually proven.{" "}
                 {props.selectionMethod ? `${props.selectionMethod} ` : ""}
                 {props.disclaimer ?? ""}

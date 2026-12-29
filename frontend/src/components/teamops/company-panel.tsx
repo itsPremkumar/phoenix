@@ -1,5 +1,6 @@
 "use client";
 
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { useCallback, useEffect, useState } from "react";
 import { companyStatus } from "@/lib/teamops";
 import {
@@ -232,12 +233,7 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
     }
   }, [onError]);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const move = async (t: KanbanTask, dir: 1 | -1) => {
     if (busyCard) return;

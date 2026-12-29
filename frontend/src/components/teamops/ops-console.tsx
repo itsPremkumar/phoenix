@@ -7,7 +7,7 @@ import {
 } from "@/lib/teamops";
 import { EmptyState, ErrorBox, Notice, Btn, Field, SkeletonList, inputCls } from "@/components/ui";
 import { StateBoundary } from "@/components/patterns";
-import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { PendingActionDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { OpsCard, textOf, describeServerValue, type OpsConfirm, type ReadState } from "@/components/teamops/shared";
 import { errMsg } from "@/lib/http";
 import { absoluteStamp, clockTime, type TimeInput } from "@/lib/time";
@@ -39,6 +39,25 @@ function numberField(row: Record<string, unknown> | null | undefined, key: strin
 
 function timeOf(value: unknown): TimeInput {
   return typeof value === "string" || typeof value === "number" ? value : null;
+}
+
+function BotSelector(props: {
+  value: string;
+  bots: readonly Pick<WorkerLiveness, "id" | "name">[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <select
+      value={props.value}
+      onChange={(event) => props.onChange(event.target.value)}
+      className={inputCls}
+    >
+      <option value="">Pick a bot…</option>
+      {props.bots.map((bot) => (
+        <option key={bot.id || bot.name} value={bot.name}>{bot.name}</option>
+      ))}
+    </select>
+  );
 }
 
 /** Stable list key for a server row that may not carry an id. */
@@ -785,28 +804,18 @@ export function OpsConsole(props: OpsConsoleProps) {
               </Field>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <Field label="From">
-                  <select
+                  <BotSelector
                     value={handoff.from_bot}
-                    onChange={(event) => setHandoff({ ...handoff, from_bot: event.target.value })}
-                    className={inputCls}
-                  >
-                    <option value="">Pick a bot…</option>
-                    {(props.bots ?? []).map((bot) => (
-                      <option key={bot.id || bot.name} value={bot.name}>{bot.name}</option>
-                    ))}
-                  </select>
+                    bots={props.bots ?? []}
+                    onChange={(from_bot) => setHandoff({ ...handoff, from_bot })}
+                  />
                 </Field>
                 <Field label="To">
-                  <select
+                  <BotSelector
                     value={handoff.to_bot}
-                    onChange={(event) => setHandoff({ ...handoff, to_bot: event.target.value })}
-                    className={inputCls}
-                  >
-                    <option value="">Pick a bot…</option>
-                    {(props.bots ?? []).map((bot) => (
-                      <option key={bot.id || bot.name} value={bot.name}>{bot.name}</option>
-                    ))}
-                  </select>
+                    bots={props.bots ?? []}
+                    onChange={(to_bot) => setHandoff({ ...handoff, to_bot })}
+                  />
                 </Field>
               </div>
               <Field label="Objective">
@@ -994,19 +1003,9 @@ export function OpsConsole(props: OpsConsoleProps) {
         </div>
       </div>
 
-      <ConfirmDialog
-        open={confirm !== null}
-        onCancel={() => setConfirm(null)}
-        onConfirm={async () => {
-          const pending = confirm;
-          if (!pending) return;
-          await pending.run();
-          setConfirm(null);
-        }}
-        title={confirm?.title ?? ""}
-        {...(confirm === null ? {} : { description: confirm.description })}
-        confirmLabel={confirm?.confirmLabel ?? "Confirm"}
-        destructive={confirm?.destructive ?? false}
+      <PendingActionDialog
+        pending={confirm}
+        onClose={() => setConfirm(null)}
       />
     </div>
   );

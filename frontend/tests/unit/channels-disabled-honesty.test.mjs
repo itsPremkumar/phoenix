@@ -128,13 +128,14 @@ test("ChannelsSection disables the connect control while a connect is in flight"
   // Shape 5: POST /channels/{provider}/connect mints a pairing code server-side,
   // so an unguarded double-click issues two connect attempts.
   const src = read("../../src/components/sections/ChannelsSection.tsx");
-  assert.match(src, /if \(!beginAction\(key\)\) return;/, "the handler must synchronously refuse a second click of the same action");
-  assert.match(src, /const key = busyKey\("connect", providerId\)/);
+  assert.match(src, /runAction\(busyKey\("connect", providerId\), async \(\) =>/);
+  const runner = src.slice(src.indexOf("const runAction"), src.indexOf("const onActivate"));
+  assert.match(runner, /if \(!beginAction\(key\)\) return;/, "the shared action runner must synchronously refuse a second click of the same action");
   // The busy lock is one of the reasons the control is disabled; a provider the
   // server reports as non-connectable is another, so the assertion pins the
   // busy guard without forbidding the second honest reason.
   assert.match(src, /disabled=\{[^}]*isBusy\(busyKey\("connect", p\.id\)\)/);
-  assert.match(src, /finally \{\s*endAction\(key\);/);
+  assert.match(runner, /finally \{\s*endAction\(key\);/);
 });
 
 test("the busy lock is per action, not one global flag", () => {
@@ -151,14 +152,14 @@ test("restart and unlink hold the same lock as connect", () => {
   // Same defect class in the same section: a second restart POSTs twice, and a
   // second DELETE for a link the server already removed 404s.
   const src = read("../../src/components/sections/ChannelsSection.tsx");
-  for (const action of ["restart", "unplug"]) {
-    assert.match(src, new RegExp(`const key = busyKey\\("${action}"`), `${action} must be keyed in the busy lock`);
-  }
+  assert.match(src, /runAction\(busyKey\("restart", name\), async \(\) =>/, "restart must use its action-specific lock");
+  assert.match(src, /runAction\(busyKey\("unplug", connectionId\), async \(\) =>/, "unlink must use its action-specific lock");
   assert.match(src, /const onRestart = async/);
   assert.match(src, /const onDisconnect = async/);
-  // Restart and unlink must re-read rather than assume their own effect.
+  const runner = src.slice(src.indexOf("const runAction"), src.indexOf("const onActivate"));
+  assert.match(runner, /await work\(\);\s*await load\(\);/, "the shared runner must re-read after a confirmed action");
   const restart = src.slice(src.indexOf("const onRestart"), src.indexOf("const onDisconnect"));
-  assert.ok(restart.indexOf("await restartChannel") < restart.lastIndexOf("await load()"), "restart must re-read the roster");
-  const unplug = src.slice(src.indexOf("const onDisconnect"));
-  assert.ok(unplug.indexOf("await disconnectConnection") < unplug.indexOf("await load()"), "unlink must re-read the list");
+  assert.match(restart, /restartChannel\(name\)/);
+  const unplug = src.slice(src.indexOf("const onDisconnect"), src.indexOf("const onSaveRuntimeConfig"));
+  assert.match(unplug, /disconnectConnection\(connectionId\)/);
 });

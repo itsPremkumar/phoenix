@@ -67,7 +67,7 @@ test("an unmeasured HTTP 200 resume never claims that a run completed", async (t
 
 test("approval panel keeps review and continuation separate and refreshes authoritative state", () => {
   const source = readFileSync(new URL("../../src/components/sections/UtilitiesSection.tsx", import.meta.url), "utf8");
-  assert.match(source, /fetchApprovalReview\(\)/);
+  assert.match(source, /useListLoad\(fetchApprovalReview\)/);
   assert.match(source, /!canDecideApproval\(row\)/);
   assert.match(source, /!canResumeApproval\(row\)/);
   assert.match(source, /data-approval-id=\{row.id\}/);

@@ -93,7 +93,7 @@ test("the empty crew text points at a control that actually exists", () => {
   assert.match(crewPanel, /props\.onAddAgent &&/, "the action renders only where the host can perform it");
   assert.match(
     detailPanel,
-    /onAddAgent=\{\(\) => \{\s*setDetailTab\("crew"\);\s*setAddAgentOpen\(true\);/,
+    /onAddAgent=\{\(\) => \{\s*setDetailTab\("crew"\);\s*staffing\.setAddAgentOpen\(true\);/,
     "the hub wires the real Crew tab / Add agent control",
   );
 });

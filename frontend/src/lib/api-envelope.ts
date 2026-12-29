@@ -14,6 +14,11 @@ export function asRecord(value: unknown): Row | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Row) : null
 }
 
+/** Return an empty record when a payload is absent or has the wrong shape. */
+export function asRecordOrEmpty(value: unknown): Row {
+  return asRecord(value) ?? {};
+}
+
 /** First key whose value is present and not null. */
 export function first<T = unknown>(row: unknown, keys: readonly string[]): T | undefined {
   const rec = asRecord(row)

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { PANEL_WIDTH } from "@/lib/workspace-menu-geometry";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
@@ -16,6 +16,27 @@ import { ChevronDown, LayoutGrid, Search, type LucideIcon } from "lucide-react";
 // the former union's source order, sentinel/effects/reliability run and
 // all, and carries the old WORKSPACE_TABS order as tabOrder seats.)
 export type { TabCategory, WorkspaceView } from "@/lib/workspace-view";
+
+function selectFromWorkspaceLink(
+  event: MouseEvent<HTMLAnchorElement>,
+  id: WorkspaceView,
+  onChange: (id: WorkspaceView) => void,
+  afterChange?: (() => void) | undefined,
+): void {
+  // Preserve native open-in-new-tab and open-in-new-window gestures.
+  if (
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey ||
+    event.button !== 0
+  ) {
+    return;
+  }
+  event.preventDefault();
+  onChange(id);
+  afterChange?.();
+}
 
 export interface WorkspaceTabItem {
   id: WorkspaceView;
@@ -192,22 +213,7 @@ export function NavTabs(props: {
             href={workspaceViewUrl(t.id)}
             title={t.blurb}
             aria-current={active ? "page" : undefined}
-            onClick={(event) => {
-              // Let the browser handle new-tab/new-window/middle-click: a real
-              // `href` is what makes a section link shareable and openable in a
-              // second tab, which a bare button cannot do.
-              if (
-                event.metaKey ||
-                event.ctrlKey ||
-                event.shiftKey ||
-                event.altKey ||
-                event.button !== 0
-              ) {
-                return;
-              }
-              event.preventDefault();
-              props.onChange(t.id);
-            }}
+            onClick={(event) => selectFromWorkspaceLink(event, t.id, props.onChange)}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold no-underline transition-all dur-fast ${
               active
                 ? "bg-primary text-primary-foreground elev-1 ring-1 ring-primary/30"
@@ -339,20 +345,9 @@ export function NavTabs(props: {
                           key={t.id}
                           href={workspaceViewUrl(t.id)}
                           aria-current={active ? "page" : undefined}
-                          onClick={(event) => {
-                            if (
-                              event.metaKey ||
-                              event.ctrlKey ||
-                              event.shiftKey ||
-                              event.altKey ||
-                              event.button !== 0
-                            ) {
-                              return;
-                            }
-                            event.preventDefault();
-                            props.onChange(t.id);
-                            closeDropdown();
-                          }}
+                          onClick={(event) =>
+                            selectFromWorkspaceLink(event, t.id, props.onChange, closeDropdown)
+                          }
                           className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-left no-underline transition-colors ${
                             active
                               ? "bg-primary text-primary-foreground font-semibold"

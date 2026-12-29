@@ -27,7 +27,8 @@
  * | `escalation_enabled: null` | *not reported* — no policy section at all, not "disabled" |
  * | an unrecognised `reason` string | rendered verbatim |
  */
-import { useCallback, useEffect, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { useCallback, useState } from "react";
 import { Badge, Btn, EmptyState, ErrorBox, Notice } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { fetchContextWindows, modelWindowView, windowSummaryText, type ContextWindows } from "@/lib/context-window";
@@ -50,12 +51,7 @@ export function ContextWindowsPanel() {
     }
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   return (
     <div className="space-y-3">

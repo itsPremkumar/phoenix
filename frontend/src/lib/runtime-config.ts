@@ -228,7 +228,7 @@ function sourceText(value: unknown): string | null {
   }
 }
 
-function updatedAtText(value: unknown): string | null {
+function timestampText(value: unknown): string | null {
   if (typeof value === "string" && value.trim()) return value;
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   return null;
@@ -270,7 +270,7 @@ function normalizeRuntimeConfigEntry(section: string, raw: unknown): RuntimeConf
         : sanitizeConfigValue(record),
     version: optNum(record["version"], { coerce: true }),
     source: sourceText(record["source"] ?? record["origin"]),
-    updatedAt: updatedAtText(record["updated_at"] ?? record["updatedAt"]),
+    updatedAt: timestampText(record["updated_at"] ?? record["updatedAt"]),
     applied: typeof record["applied"] === "boolean" ? record["applied"] : null,
     note: optStr(record["note"]),
   };
@@ -701,12 +701,6 @@ function statusText(value: unknown): string | null {
   return null;
 }
 
-function addedAtText(value: unknown): string | null {
-  if (typeof value === "string" && value.trim()) return value;
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  return null;
-}
-
 /** `{keys: [...]}`, `{data: [...]}` or a bare array; only ref/status/added_at survive. */
 export function normalizeProviderKeys(body: unknown): ProviderKeyRow[] {
   const root = asRecord(body);
@@ -726,7 +720,7 @@ export function normalizeProviderKeys(body: unknown): ProviderKeyRow[] {
     rows.push({
       ref,
       status: statusText(record["status"] ?? record["state"] ?? record["health"]),
-      addedAt: addedAtText(record["added_at"] ?? record["addedAt"] ?? record["created_at"]),
+      addedAt: timestampText(record["added_at"] ?? record["addedAt"] ?? record["created_at"]),
     });
   }
   return rows;

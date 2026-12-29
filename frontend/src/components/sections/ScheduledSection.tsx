@@ -1,5 +1,7 @@
 "use client";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { useNoticeTimer } from "@/lib/use-notice";
+import { useReadMutationFeedback } from "@/components/hooks/use-read-mutation-feedback";
 
 import { useCallback, useId, useState } from "react";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
@@ -9,7 +11,6 @@ import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls
 import { PageHeader, SettingsCard, StateBoundary } from "@/components/patterns";
 import { SectionPageTabs, SectionTabPanel } from "./section-tabs";
 import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
-import { useSectionLoad } from "./use-section-load";
 import { errMsg } from "@/lib/http";
 import { optStr } from "@/lib/api-envelope";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
@@ -62,12 +63,7 @@ export function nextRunLabel(
 
 export function ScheduledSection(props: { bots: Array<{ name: string; display_name: string }> }) {
   const [tasks, setTasks] = useState<ScheduledTask[]>([]);
-  const [loading, setLoading] = useState(true);
-  /** The schedule list read's own failure, shown beside that list. */
-  const [listError, setListError] = useState<string | null>(null);
-  /** A failed mutation (create / run / pause / resume / delete / preview). */
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading, listError, setListError, actionError, setActionError, notice, setNotice] = useReadMutationFeedback(true);
   const [tab, setTab] = useState<ScheduledTab>("schedules");
   // One id base for the strip and its panels, so every tab controls the panel
   // it really renders and every panel is named by its tab.
@@ -102,9 +98,9 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setListError, setLoading]);
 
-  useSectionLoad(load);
+  useInitialLoad(load);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 

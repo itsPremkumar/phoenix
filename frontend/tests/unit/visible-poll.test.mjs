@@ -15,7 +15,7 @@ import { moduleUrl } from "../support/test-modules.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
-const { followVisibility } = await import(moduleUrl("visibility"));
+const { followVisibility, pollWhileVisible } = await import(moduleUrl("visibility"));
 
 /**
  * A minimal `document` for the visibility-aware poller: the hidden flag plus
@@ -126,6 +126,33 @@ test("a StrictMode replay leaves exactly one interval and one listener", (t) => 
   assert.equal(host.listenerCount(), 0);
 });
 
+test("pollWhileVisible performs its initial read and preserves hidden catch-up semantics", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const host = fakeVisibilityHost();
+  let reads = 0;
+  let refreshes = 0;
+  const stop = pollWhileVisible(
+    () => { reads += 1; },
+    () => { refreshes += 1; },
+    1_000,
+    host,
+    globalThis,
+  );
+
+  assert.equal(reads, 1);
+  t.mock.timers.tick(1_000);
+  assert.equal(refreshes, 1);
+  host.hidden = true;
+  host.emit();
+  t.mock.timers.tick(5_000);
+  assert.equal(refreshes, 1);
+  host.hidden = false;
+  host.emit();
+  assert.equal(refreshes, 2);
+  stop();
+  assert.equal(host.listenerCount(), 0);
+});
+
 /* ── Every converted site ──────────────────────────────────────────────── */
 
 /**
@@ -137,10 +164,10 @@ const SITES = [
   { file: "src/components/sections/ApexSection.tsx", cadences: ["30_000"], polls: 1 },
   { file: "src/components/sections/BotOpsSection.tsx", cadences: ["15_000"], polls: 1 },
   { file: "src/components/sections/DelegatedWorkPanel.tsx", cadences: ["5000"], polls: 1 },
-  { file: "src/components/sections/ExternalAlphaSection.tsx", cadences: ["10000"], polls: 2 },
+  { file: "src/components/sections/ExternalAlphaSection.tsx", cadences: ["10000"], polls: 1, immediatePolls: 1 },
   { file: "src/components/sections/KanbanSection.tsx", cadences: ["12000"], polls: 1 },
   { file: "src/components/sections/MemorySection.tsx", cadences: ["5000"], polls: 1 },
-  { file: "src/components/sections/PeerNetworkSection.tsx", cadences: ["7000"], polls: 1 },
+  { file: "src/components/sections/PeerNetworkSection.tsx", cadences: ["7000"], polls: 0, immediatePolls: 1 },
   { file: "src/components/sections/ProactiveSection.tsx", cadences: ["30_000"], polls: 1 },
   { file: "src/components/sections/ProjectsSection.tsx", cadences: ["PROJECT_REFRESH_MS"], polls: 1 },
   { file: "src/components/sections/ReliabilitySection.tsx", cadences: ["POLL_MS"], polls: 1 },
@@ -162,28 +189,34 @@ const SITES = [
 const pollRegion = (source, poll) => source.slice(poll.index, poll.index + 400);
 
 for (const site of SITES) {
-  test(`${site.file} runs its ${site.cadences.join(" + ")} poll(s) through followVisibility`, () => {
+  test(`${site.file} runs its ${site.cadences.join(" + ")} poll(s) through the visibility helpers`, () => {
     const source = read(`../../${site.file}`);
     const polls = [...source.matchAll(/followVisibility\(/g)];
+    const immediatePolls = [...source.matchAll(/pollWhileVisible\(/g)];
     assert.equal(
       polls.length,
       site.polls,
       `${site.file} must start exactly ${site.polls} visibility-aware poll(s)`,
     );
-    for (const poll of polls) {
+    assert.equal(
+      immediatePolls.length,
+      site.immediatePolls ?? 0,
+      `${site.file} must start exactly ${site.immediatePolls ?? 0} immediate visibility-aware poll(s)`,
+    );
+    for (const poll of [...polls, ...immediatePolls]) {
       const region = pollRegion(source, poll);
-      assert.match(region, /setInterval\(/, "the poll must own an interval");
+      assert.match(region, /setInterval\(|pollWhileVisible\(/, "the poll must own an interval");
       assert.ok(
         site.cadences.some((cadence) => region.includes(cadence)),
-        `one of ${site.cadences.join(", ")} must live inside followVisibility, not beside it`,
+        `one of ${site.cadences.join(", ")} must live inside a visibility helper, not beside it`,
       );
     }
     // Every declared cadence is still spent by a poll, so dropping one (or
     // renaming a constant) fails even when another poll remains.
     for (const cadence of site.cadences) {
       assert.ok(
-        polls.some((poll) => pollRegion(source, poll).includes(cadence)),
-        `${site.file}: the ${cadence} cadence must live inside a followVisibility call`,
+        [...polls, ...immediatePolls].some((poll) => pollRegion(source, poll).includes(cadence)),
+        `${site.file}: the ${cadence} cadence must live inside a visibility-helper call`,
       );
     }
   });

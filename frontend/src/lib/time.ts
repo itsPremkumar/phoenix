@@ -155,6 +155,18 @@ export function stampOr(value: unknown, fallback: null | "" | "raw" = null): str
   return "";
 }
 
+/** Format epoch seconds with a shared fallback for missing or invalid values. */
+export function epochSecondsStamp(value: number | null | undefined, fallback = "—"): string {
+  if (!value || !Number.isFinite(value) || value <= 0) return fallback;
+  return stampOr(value * 1000) ?? fallback;
+}
+
+/** Format a timestamp and keep an unreadable non-empty wire value visible. */
+export function rawTimestamp(value: string | null | undefined, fallback = "—"): string {
+  if (!value) return fallback;
+  return stampOr(value, "raw") ?? value;
+}
+
 /** The browser's IANA zone, else "UTC" — the same default the schedules UI uses. */
 export function browserTimezone(): string {
   try {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { PageSizeRow } from "@/components/common/PageSizeRow";
 import {
   type ContractView,
   type FinalReport,
@@ -896,23 +897,7 @@ export function CompletionSection() {
                 ))}
               </select>
             </SettingsRow>
-            <SettingsRow
-              label="Page size"
-              description="The list is bounded by this limit, not by the ledger's total."
-            >
-              <select
-                className={`${inputCls} w-28`}
-                value={String(limit)}
-                onChange={(e) => setLimit(Number(e.target.value))}
-                aria-label="Scopes per page"
-              >
-                {[25, 50, 100, 250, 500].map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </SettingsRow>
+            <PageSizeRow value={limit} onChange={setLimit} ariaLabel="Scopes per page" />
           </SettingsCard>
 
           <div className="rounded-xl border border-border/60">

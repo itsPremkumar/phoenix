@@ -125,6 +125,7 @@ test("draft-only thread IDs hydrate locally without goal, history, or usage requ
     let messages;
     const dependencies = {
       activeThreadId, isLoading: false, historyLoadGenerationRef: { current: 0 },
+      clearThreadViewState: () => { messages = []; },
       setMessages: (value) => { messages = value; },
       setGoalText: () => {}, setGoalDetails: () => {}, setGoalReadError: () => {}, setGoalSaveError: () => {},
       setGoalLoading: () => {}, setGoalEditing: () => {}, setGoalDetailsOpen: () => {}, setUsage: () => {}, setSuggestions: () => {},

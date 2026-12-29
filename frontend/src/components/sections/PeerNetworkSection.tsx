@@ -25,7 +25,7 @@ import { Badge, Btn, EmptyState, ErrorBox, Field, Notice, SkeletonList, inputCls
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { pickSectionTab } from "./section-tabs";
 import { SectionTabPanel } from "./SectionTabPanel";
-import { followVisibility } from "@/lib/visibility";
+import { pollWhileVisible } from "@/lib/visibility";
 import {
   createPeerConversation,
   discoverPeers,
@@ -145,18 +145,13 @@ export function PeerNetworkSection() {
     }
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await refresh();
-    })();
-    // The roster and conversation lists are only useful on screen: the poll
-    // is cleared in a hidden window and catches up when it is shown again.
-    return followVisibility(
-      () => window.setInterval(() => void refresh(true), 7000),
+  useEffect(() =>
+    pollWhileVisible(
+      () => { void refresh(); },
       () => { void refresh(true); },
-    );
-  }, [refresh]);
+      7000,
+    ),
+  [refresh]);
 
   /**
    * A successful connect re-reads the roster from the Gateway rather than

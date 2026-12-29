@@ -17,7 +17,7 @@ import { readFileSync, writeFileSync, rmSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "@typescript/typescript6";
-import { confirmDialogStubUrl } from "../support/test-modules.mjs";
+import { confirmDialogStubUrl, initialLoadStubUrl } from "../support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);
 const resolve = (s) => pathToFileURL(require.resolve(s)).href;
@@ -29,6 +29,7 @@ const load = (code) => import(`data:text/javascript;charset=utf-8,${encodeURICom
 // BotOpsSection mounts ConfirmDialog but these markup checks never open it;
 // the shared stub keeps its props contract without react-dom or the a11y hooks.
 const confirmDialog = confirmDialogStubUrl(resolve("react"));
+const initialLoad = initialLoadStubUrl();
 
 const { createElement } = await import(resolve("react"));
 const { renderToStaticMarkup } = await import(resolve("react-dom/server"));
@@ -131,7 +132,31 @@ export function SettingsCard(props) {
 export function SettingsRow(props) {
   return h("div", null, h("span", null, props.label), props.description ?? null, props.children);
 }
+export function pageTabIds(baseId, tabId) {
+  return { tab: baseId + "-tab-" + tabId, panel: baseId + "-panel-" + tabId };
+}
 `,
+);
+
+const sectionTabPanelUrl = stub(
+  "section-tab-panel",
+  transpile(read("../../src/components/sections/SectionTabPanel.tsx"), { jsx: ts.JsxEmit.ReactJSX })
+    .replace(/from "react\/jsx-runtime"/g, `from "${resolve("react/jsx-runtime")}"`)
+    .replace(/from "react"/g, `from "${resolve("react")}"`)
+    .replace(/from "@\/components\/patterns"/g, `from "${patternsStubUrl}"`),
+);
+const sectionReadBoundaryUiUrl = stub(
+  "section-read-boundary-ui",
+  `import { createElement as h } from "${resolve("react")}";
+export function SkeletonList(props) { return h("div", { "aria-busy": "true", "data-rows": props.rows }); }`,
+);
+const sectionReadBoundaryUrl = stub(
+  "section-read-boundary",
+  transpile(read("../../src/components/sections/SectionReadBoundary.tsx"), { jsx: ts.JsxEmit.ReactJSX })
+    .replace(/from "react\/jsx-runtime"/g, `from "${resolve("react/jsx-runtime")}"`)
+    .replace(/from "react"/g, `from "${resolve("react")}"`)
+    .replace(/from "@\/components\/patterns"/g, `from "${patternsStubUrl}"`)
+    .replace(/from "@\/components\/ui"/g, `from "${sectionReadBoundaryUiUrl}"`),
 );
 
 const teamopsStubUrl = stub("teamops", `
@@ -166,6 +191,12 @@ const apiClientStubUrl = stub("api-client", `
 export class ApiClientError extends Error {}
 export async function apiFetch() { return { ok: true, status: 200, json: async () => ({}) }; }
 `);
+const sectionHelpersUrl = stub(
+  "section-helpers",
+  transpile(read("../../src/components/sections/section-helpers.ts"))
+    .replace(/from "@\/lib\/http"/g, `from "${httpStubUrl}"`)
+    .replace(/from "\.\/section-tabs"/g, `from "${stub("section-tabs", "export function pickSectionTab(items, id) { return items.find((item) => item.id === id)?.id ?? null; }")}"`),
+);
 const typesBotsStubUrl = stub("types-bots", `
 export const botDisplayName = (b) => b.display_name || b.name;
 export const botInitials = () => "?";
@@ -185,6 +216,7 @@ function loadComponent(rel, extraRewrites = {}) {
     'from "@/lib/http"': `from "${httpStubUrl}"`,
     // Owned notice timers are inert in a static render.
     'from "@/lib/use-notice"': `from "${stub("use-notice", "export function useNoticeTimer(setNotice) { return { flash: (m) => setNotice(m), clear: () => setNotice(null) }; }")}"`,
+    'from "@/components/hooks/use-initial-load"': `from "${initialLoad}"`,
     'from "@/lib/teamops"': `from "${teamopsStubUrl}"`,
     'from "@/lib/bots"': `from "${botsStubUrl}"`,
     'from "@/lib/time"': `from "${timeStubUrl}"`,
@@ -194,6 +226,9 @@ function loadComponent(rel, extraRewrites = {}) {
     'from "@/components/patterns"': `from "${patternsStubUrl}"`,
     'from "@/lib/visibility"': `from "${visibilityStubUrl}"`,
     'from "@/components/primitives/overlays/ConfirmDialog"': `from "${confirmDialog}"`,
+    'from "./SectionTabPanel"': `from "${sectionTabPanelUrl}"`,
+    'from "./SectionReadBoundary"': `from "${sectionReadBoundaryUrl}"`,
+    'from "./section-helpers"': `from "${sectionHelpersUrl}"`,
     'from "./api-client"': `from "${apiClientStubUrl}"`,
     ...extraRewrites,
   };

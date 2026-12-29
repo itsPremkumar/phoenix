@@ -23,6 +23,7 @@ const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf
 const panel = read("../../src/components/bots/BotModelConfigPanel.tsx");
 const detail = read("../../src/components/bots/BotDetailView.tsx");
 const client = read("../../src/lib/bot-model-config.ts");
+const sharedSettings = read("../../src/components/bots/settings/settings-panel-shared.tsx");
 
 // ------------------------------------------------------------- reachability
 
@@ -45,20 +46,20 @@ test("the panel reads the real per-bot routes through the shared client", () => 
   }
   // The client itself must not reach for a different transport or borrow the
   // roster client: this surface has exactly four routes of its own.
-  assert.match(client, /createApiClient\(/);
+  assert.match(client, /createCapturedApiClient\(/);
   assert.doesNotMatch(client, /from "\.\/bots"|from "\.\/bot-detail"|fetchBots/);
 });
 
 // ------------------------------------------------------------- the four states
 
 test("loading, failure and readiness are four distinct renderings", () => {
-  assert.match(panel, /kind: "loading"/);
-  assert.match(panel, /kind: "error"/);
-  assert.match(panel, /kind: "ready"/);
+  assert.match(panel, /renderSettingsPanelLoadState\(phase/);
+  assert.match(sharedSettings, /phase\.kind === "loading"/);
+  assert.match(sharedSettings, /phase\.kind === "error"/);
   // A failed read must quote the gateway, never render an empty form.
-  assert.match(panel, /Could not load the model configuration/);
-  assert.match(panel, /The gateway said:/);
-  assert.match(panel, /Loading the model configuration/);
+  assert.match(panel, /errorTitle: "Could not load the model configuration\."/);
+  assert.match(panel, /loadingMessage: "Loading the model configuration/);
+  assert.match(sharedSettings, /The gateway said:/);
   // Unsaved work is announced rather than silently diverging from the server.
   assert.match(panel, /Unsaved changes/);
   assert.match(panel, /In sync with the Gateway/);

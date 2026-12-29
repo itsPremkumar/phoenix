@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const source = readFileSync(new URL("../../src/lib/projects.ts", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, {
@@ -69,6 +70,9 @@ function loadProjects(overrides = {}) {
     if (dependency === "./generated/project-templates") return templateExports;
     if (dependency === "./project-hub") return hub;
     if (dependency === "./comm") return comm;
+    if (dependency === "./api-envelope" || dependency === "./project-thread-pagination") {
+      return stubModuleExports(dependency);
+    }
     assert.equal(dependency, "./http");
     return http;
   });

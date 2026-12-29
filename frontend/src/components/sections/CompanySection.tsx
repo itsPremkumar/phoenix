@@ -18,7 +18,9 @@
  *   - a disabled loop renders as disabled with the reason, not as idle.
  */
 
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ProjectOptionItems } from "@/components/common/EntityOptionItems";
 import {
   Archive,
   Bot,
@@ -221,12 +223,7 @@ export function CompanySection(props: {
     }
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await loadList();
-    })();
-  }, [loadList]);
+  useInitialLoad(loadList);
 
   // An empty workspaces registry is not an empty company portfolio. When the
   // canonical registry has rows, fall back to it so the operator sees the real
@@ -1265,12 +1262,7 @@ function ProjectsPanel({
     }
   }, []);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await loadProjects();
-    })();
-  }, [loadProjects]);
+  useInitialLoad(loadProjects);
 
   const linked = new Set(data.company.projects.map((project) => project.project_id));
   const available = projects.filter((project) => !linked.has(project.id));
@@ -1310,11 +1302,7 @@ function ProjectsPanel({
                 aria-label="Project to link to company"
               >
                 <option value="">Choose a project…</option>
-                {available.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name} · {project.id}
-                  </option>
-                ))}
+                <ProjectOptionItems projects={available} />
               </select>
             </Field>
             <ActionButton

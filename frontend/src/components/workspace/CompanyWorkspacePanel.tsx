@@ -38,6 +38,24 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "rooms", label: "Messages" },
 ];
 
+function companyRoomTitle(
+  roomName: string,
+  category: string | null | undefined,
+  bots: readonly Bot[],
+  address = roomName,
+): string {
+  if (category !== "direct") return `#${roomName}`;
+  const directTarget = address.replace(/^direct-/, "");
+  const matchedBot = bots.find(
+    (bot) =>
+      bot.id === directTarget ||
+      bot.profile_id === directTarget ||
+      directTarget.endsWith(`-${bot.id}`) ||
+      bot.name.toLowerCase() === directTarget.toLowerCase(),
+  );
+  return `Direct · ${matchedBot ? matchedBot.name : directTarget}`;
+}
+
 /**
  * One tab panel.
  *
@@ -1202,21 +1220,7 @@ export function CompanyWorkspacePanel({
                 ) : (
                   <ul className="space-y-2">
                     {view.rooms.map((entry) => {
-                      const directTarget = entry.name.replace(/^direct-/, "");
-                      const matchedBot =
-                        entry.category === "direct"
-                          ? view.bots.find(
-                              (bot) =>
-                                bot.id === directTarget ||
-                                bot.profile_id === directTarget ||
-                                directTarget.endsWith(`-${bot.id}`) ||
-                                bot.name.toLowerCase() === directTarget.toLowerCase(),
-                            )
-                          : undefined;
-                      const roomLabel =
-                        entry.category === "direct"
-                          ? `Direct · ${matchedBot ? matchedBot.name : directTarget}`
-                          : `#${entry.name}`;
+                      const roomLabel = companyRoomTitle(entry.name, entry.category, view.bots);
                       return (
                         <li
                           key={entry.name}
@@ -1262,24 +1266,12 @@ export function CompanyWorkspacePanel({
 
               {room
                 ? (() => {
-                    const directTarget = (room.room.description ?? room.room.name).replace(
-                      /^direct-/,
-                      "",
+                    const activeRoomTitle = companyRoomTitle(
+                      room.room.name,
+                      room.room.category,
+                      view.bots,
+                      room.room.description ?? room.room.name,
                     );
-                    const matchedBot =
-                      room.room.category === "direct"
-                        ? view.bots.find(
-                            (bot) =>
-                              bot.id === directTarget ||
-                              bot.profile_id === directTarget ||
-                              directTarget.endsWith(`-${bot.id}`) ||
-                              bot.name.toLowerCase() === directTarget.toLowerCase(),
-                          )
-                        : undefined;
-                    const activeRoomTitle =
-                      room.room.category === "direct"
-                        ? `Direct · ${matchedBot ? matchedBot.name : directTarget}`
-                        : `#${room.room.name}`;
                     return (
                       <WorkspaceCard title={activeRoomTitle} description="The conversation as the server returned it.">
                         <div className="max-h-64 space-y-1.5 overflow-y-auto">

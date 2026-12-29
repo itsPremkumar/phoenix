@@ -22,7 +22,11 @@ import { pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "@typescript/typescript6";
 import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
-import { confirmDialogStubUrl } from "../support/test-modules.mjs";
+import {
+  confirmDialogStubUrl,
+  initialLoadStubUrl,
+  pendingFeedbackModuleUrl,
+} from "../support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);
 const resolveUrl = (spec) => pathToFileURL(require.resolve(spec)).href;
@@ -73,6 +77,8 @@ const httpStubUrl = toUrl(`
   // has nothing to do with any assertion. Same shim the real module uses.
   export function errMsg(err) { return err instanceof Error ? err.message : "Something went wrong."; }
 `);
+const initialLoadUrl = initialLoadStubUrl();
+const pendingFeedbackUrl = pendingFeedbackModuleUrl(resolveUrl("react"));
 const { setHttpHandler } = await import(httpStubUrl);
 // This suite pins the legacy company-board contract. Return no active Company
 // OS company so the adapter intentionally exercises that compatibility path.
@@ -97,6 +103,7 @@ const sseChannelStubUrl = toUrl(`
 `);
 // The real canonical envelope module, for the clients that read scalars through it.
 const canonicalEnvelopeUrl = toUrl(transpile(read("../../src/lib/api-envelope.ts")));
+const scalarValueUrl = toUrl(transpile(read("../../src/lib/scalar-value.ts")));
 
 const compileTs = (name, deps = {}) => {
   let src = read(`../../src/lib/${name}.ts`);
@@ -110,11 +117,16 @@ const compileTs = (name, deps = {}) => {
   src = src.replaceAll('import("./company")', `import("${companyStubUrl}")`);
   return transpile(src);
 };
+const groupRoomsClientUrl = toUrl(compileTs("group-rooms", { http: httpStubUrl }));
 
 const kanbanUrl = toUrl(compileTs("kanban", { http: httpStubUrl, "sse-channel": sseChannelStubUrl }));
 const kanban = await load(compileTs("kanban", { http: httpStubUrl, "sse-channel": sseChannelStubUrl }));
 const board = await load(compileTs("kanban-board", { kanban: kanbanUrl }));
-const teamops = await load(compileTs("teamops", { http: httpStubUrl, "api-envelope": canonicalEnvelopeUrl }));
+const teamops = await load(compileTs("teamops", {
+  http: httpStubUrl,
+  "api-envelope": canonicalEnvelopeUrl,
+  "group-rooms": groupRoomsClientUrl,
+}));
 const subagents = await load(compileTs("subagents", { http: httpStubUrl }));
 // The real classifier, not a stub: the sections below branch on what it
 // returns, so a stub would test the stub. Only its `./http` dependency is
@@ -790,7 +802,12 @@ const swarmStructureViewUrl = toUrl(
   // Wave 7.2: objectOr/measuredCount now come from ./api-envelope.
   rewriteLibImports(transpile(read("../../src/lib/swarm-structure-view.ts"))),
 );
-const teamopsUrl = toUrl(compileTs("teamops", { http: httpStubUrl, "api-envelope": canonicalEnvelopeUrl }));
+const groupRoomsUrl = groupRoomsClientUrl;
+const teamopsUrl = toUrl(compileTs("teamops", {
+  http: httpStubUrl,
+  "api-envelope": canonicalEnvelopeUrl,
+  "group-rooms": groupRoomsUrl,
+}));
 // The run-scoped task projection client (3.5), whose only import is ./http.
 const runTasksUrl = toUrl(compileTs("tasks", { http: httpStubUrl }));
 // The mention composer (2.6) and its two lib deps, as data URLs.
@@ -854,6 +871,24 @@ export function SettingsCard(props) { return props.children ?? null; }
 export function SettingsRow(props) { return props.children ?? null; }
 export function pageTabIds(baseId, tabId) { return { tab: baseId + "-tab-" + tabId, panel: baseId + "-panel-" + tabId }; }
 `);
+const sectionTabPanelUrl = toUrl(
+  transpile(read("../../src/components/sections/SectionTabPanel.tsx"), { jsx: ts.JsxEmit.ReactJSX })
+    .replace(/from "react\/jsx-runtime"/g, `from "${resolveUrl("react/jsx-runtime")}"`)
+    .replace(/from "react"/g, `from "${resolveUrl("react")}"`)
+    .replace(/from "@\/components\/patterns"/g, `from "${patternsUrl}"`),
+);
+const sectionTabsUrl = toUrl(
+  transpile(read("../../src/components/sections/section-tabs.tsx"), { jsx: ts.JsxEmit.ReactJSX })
+    .replace(/from "react\/jsx-runtime"/g, `from "${resolveUrl("react/jsx-runtime")}"`)
+    .replace(/from "react"/g, `from "${resolveUrl("react")}"`)
+    .replace(/from "@\/components\/patterns"/g, `from "${patternsUrl}"`)
+    .replace(/from "\.\/SectionTabPanel"/g, `from "${sectionTabPanelUrl}"`),
+);
+const sectionHelpersUrl = toUrl(
+  transpile(read("../../src/components/sections/section-helpers.ts"))
+    .replace(/from "@\/lib\/http"/g, `from "${httpStubUrl}"`)
+    .replace(/from "\.\/section-tabs"/g, `from "${sectionTabsUrl}"`),
+);
 // The owned notice timer is a React hook; this pure render harness stubs it.
 const useNoticeStubUrl = toUrl(`
   export function useNoticeTimer(setNotice) {
@@ -879,11 +914,17 @@ const rewriteSectionImports = (code) => {
     .replace(/from\s+"lucide-react"/, `from "${LUCIDE}"`)
     .replace(/from\s+"@\/components\/ui"/, `from "${uiUrl}"`)
     .replace(/from\s+"@\/components\/patterns"/, `from "${patternsUrl}"`)
+    .replace(/from\s+"@\/components\/hooks\/use-initial-load"/, `from "${initialLoadUrl}"`)
+    .replace(/from\s+"@\/components\/hooks\/use-pending-feedback"/, `from "${pendingFeedbackUrl}"`)
     .replace(/from\s+"@\/lib\/visibility"/, `from "${visibilityUrl}"`)
     .replace(/from\s+"@\/lib\/http"/, `from "${httpStubUrl}"`)
     .replace(/from\s+"@\/lib\/server-reasons"/, `from "${serverReasonsUrl}"`)
     .replace(/from\s+"@\/lib\/use-notice"/, `from "${useNoticeStubUrl}"`)
     .replace(/from\s+"@\/lib\/time"/, `from "${timeUrl}"`)
+    .replace(/from\s+"@\/lib\/scalar-value"/, `from "${scalarValueUrl}"`)
+    .replace(/from\s+"\.\/SectionTabPanel"/, `from "${sectionTabPanelUrl}"`)
+    .replace(/from\s+"\.\/section-tabs"/, `from "${sectionTabsUrl}"`)
+    .replace(/from\s+"\.\/section-helpers"/, `from "${sectionHelpersUrl}"`)
     .replace(
       /from\s+"@\/lib\/teamops-progress"/,
       `from "${teamopsProgressUrl}"`,
@@ -964,10 +1005,13 @@ const loadAgentsSection = async () => {
     // The page is built from the shared patterns now; they are presentational
     // and are not what this suite measures.
     .replace(/from\s+"@\/components\/patterns"/, `from "${patternsUrl}"`)
+    .replace(/from\s+"@\/components\/hooks\/use-pending-feedback"/, `from "${pendingFeedbackUrl}"`)
     .replace(/from\s+"@\/lib\/visibility"/, `from "${visibilityUrl}"`)
     .replace(/from\s+"@\/lib\/http"/, `from "${httpStubUrl}"`)
     .replace(/from\s+"@\/lib\/server-reasons"/, `from "${serverReasonsUrl}"`)
     .replace(/from\s+"@\/lib\/use-notice"/, `from "${useNoticeStubUrl}"`)
+    .replace(/from\s+"\.\/section-tabs"/, `from "${sectionTabsUrl}"`)
+    .replace(/from\s+"\.\/section-helpers"/, `from "${sectionHelpersUrl}"`)
     .replace(
       /from\s+"@\/components\/primitives\/overlays\/ConfirmDialog"/,
       `from "${confirmDialogUrl}"`,

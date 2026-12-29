@@ -101,6 +101,22 @@ const STATUS_FILTERS: ProactiveCandidateStatusFilter[] = [
   "all",
 ];
 
+function CandidateDismissButton(props: {
+  id: string;
+  busy: string | null;
+  onDismiss: (id: string) => void;
+}) {
+  return (
+    <Btn
+      variant="ghost"
+      disabled={props.busy !== null}
+      onClick={() => props.onDismiss(props.id)}
+    >
+      Dismiss
+    </Btn>
+  );
+}
+
 /** Display names for the server's AttentionState wire words. */
 const ATTENTION_LABELS: Record<ProactiveAttentionState, string> = {
   engaged: "Engaged",
@@ -267,6 +283,13 @@ export function ProactiveSection() {
       }
     },
     [load],
+  );
+
+  const dismissCandidate = useCallback(
+    (id: string) => {
+      void act(id, "Candidate dismissed.", () => candidateDecision(id, "dismiss"));
+    },
+    [act],
   );
 
   const toggleEvents = useCallback(async (item: ProactiveCandidate) => {
@@ -992,17 +1015,11 @@ export function ProactiveSection() {
                                   >
                                     Snooze 1 day
                                   </Btn>
-                                  <Btn
-                                    variant="ghost"
-                                    disabled={busy !== null}
-                                    onClick={() =>
-                                      void act(item.id, "Candidate dismissed.", () =>
-                                        candidateDecision(item.id, "dismiss"),
-                                      )
-                                    }
-                                  >
-                                    Dismiss
-                                  </Btn>
+                                  <CandidateDismissButton
+                                    id={item.id}
+                                    busy={busy}
+                                    onDismiss={dismissCandidate}
+                                  />
                                 </>
                               )}
 
@@ -1139,17 +1156,11 @@ export function ProactiveSection() {
                                   >
                                     Mark complete
                                   </Btn>
-                                  <Btn
-                                    variant="ghost"
-                                    disabled={busy !== null}
-                                    onClick={() =>
-                                      void act(item.id, "Candidate dismissed.", () =>
-                                        candidateDecision(item.id, "dismiss"),
-                                      )
-                                    }
-                                  >
-                                    Dismiss
-                                  </Btn>
+                                  <CandidateDismissButton
+                                    id={item.id}
+                                    busy={busy}
+                                    onDismiss={dismissCandidate}
+                                  />
                                 </>
                               )}
 

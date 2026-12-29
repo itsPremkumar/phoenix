@@ -1,5 +1,6 @@
 "use client";
 
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   RUN_ISSUE_EVENT_TYPES,
@@ -70,12 +71,7 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
     }
   }, [threadId, runId, errorsOnly]);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   // The server narrows to failure-bearing TYPES; the button promises failures.
   // This keeps only the rows whose own status/action is a failure (a completed

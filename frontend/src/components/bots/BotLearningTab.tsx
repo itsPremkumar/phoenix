@@ -42,12 +42,11 @@ import {
   type BotLearningProposal,
   type BotLearningRevision,
   type BotLearningTimelineEvent,
-  type DetailState,
   type TypedFailure,
 } from "@/lib/bot-detail";
-import { useAsyncRead, type AsyncRead } from "@/lib/use-async-read";
+import { useAsyncRead } from "@/lib/use-async-read";
 
-import { ListState, Notice, Row, Section, VerbatimBadge } from "./detail-primitives";
+import { ListState, Notice, Row, Section, VerbatimBadge, sectionReadState } from "./detail-primitives";
 import { AgentHubCard, SECTION_TITLES } from "./hub";
 
 /**
@@ -58,13 +57,6 @@ const LEARNING_SOURCE = "GET /api/bots/{bot_id}/learning/proposals · /timeline 
 
 /** The proposal states this build knows how to colour; anything else stays verbatim. */
 const KNOWN_LEARNING_STATES: readonly string[] = ["pending", "evaluated", "rejected", "promoted"];
-
-/** `AsyncRead` (the hook's vocabulary) as the page's `DetailState` (the primitives'). */
-function detailState<T>(read: AsyncRead<T>): DetailState<T> | { state: "loading" } {
-  if (read.state === "ok") return { state: "ok", value: read.value };
-  if (read.state === "error") return { state: "error", reason: read.reason };
-  return { state: "loading" };
-}
 
 /**
  * A state chip for the server's state word.
@@ -355,7 +347,7 @@ export function BotLearningTab({ botId }: { botId: string | null }) {
         {/* ---- Proposals ------------------------------------------------ */}
         <Section
           title={SECTION_TITLES.learningProposals}
-          state={detailState(proposals.read)}
+          state={sectionReadState(proposals.read)}
           action={
             proposals.read.state === "error" ? (
               <Btn variant="ghost" onClick={() => proposals.reload()}>
@@ -407,7 +399,7 @@ export function BotLearningTab({ botId }: { botId: string | null }) {
         {/* ---- Revisions and active versions ---------------------------- */}
         <Section
           title={SECTION_TITLES.learningRevisions}
-          state={detailState(ledger.read)}
+          state={sectionReadState(ledger.read)}
           action={
             ledger.read.state === "error" ? (
               <Btn variant="ghost" onClick={() => ledger.reload()}>
@@ -524,7 +516,7 @@ export function BotLearningTab({ botId }: { botId: string | null }) {
         {/* ---- Timeline ------------------------------------------------- */}
         <Section
           title={SECTION_TITLES.learningTimeline}
-          state={detailState(timeline.read)}
+          state={sectionReadState(timeline.read)}
           action={
             timeline.read.state === "error" ? (
               <Btn variant="ghost" onClick={() => timeline.reload()}>

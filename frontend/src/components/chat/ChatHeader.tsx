@@ -81,7 +81,7 @@ export function ChatHeader(props: ChatHeaderProps) {
       data-shell="project-context"
       data-lion-pet-keepout=""
     >
-      {/* ΓöÇΓöÇ Top row: agent identity and conversation actions ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ */}
+      {/*  Top row: agent identity and conversation actions  */}
       <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 px-3 pb-2 pt-3 sm:gap-4">
         <BotDropdownMenu
           bots={bots}

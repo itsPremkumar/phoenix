@@ -14,7 +14,7 @@ import { followVisibility } from "@/lib/visibility";
 import { SystemMonitorSection } from "@/components/sections/SystemMonitorSection";
 import { AuditLogPanel } from "@/components/sections/AuditLogPanel";
 import { errMsg } from "@/lib/http";
-import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { PendingActionDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { RefreshCw, Trash2, Pause, Play } from "lucide-react";
 
 /** The page's real domains: the tab strip and each panel's name read this one table. */
@@ -528,18 +528,9 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
           </SettingsCard>
         </SectionTabPanel>
 
-        <ConfirmDialog
-          open={confirming !== null}
-          title={confirming?.title ?? "Confirm action"}
-          {...(confirming?.description ? { description: confirming.description } : {})}
-          confirmLabel={confirming?.confirmLabel ?? "Confirm"}
-          destructive={confirming?.destructive ?? false}
-          onCancel={() => setConfirming(null)}
-          onConfirm={async () => {
-            if (!confirming) return;
-            await confirming.run();
-            setConfirming(null);
-          }}
+        <PendingActionDialog
+          pending={confirming}
+          onClose={() => setConfirming(null)}
         />
       </div>
     </div>

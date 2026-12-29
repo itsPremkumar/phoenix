@@ -1,8 +1,9 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
-import { stampOr } from "@/lib/time";
+import { parseJsonInput } from "@/lib/json-input";
+import { epochSecondsStamp, rawTimestamp } from "@/lib/time";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import {
   listWorkflows,
   createWorkflow,
@@ -101,6 +102,23 @@ import { WorkflowRunInspector } from "@/components/sections/WorkflowRunInspector
 import { errMsg } from "@/lib/http";
 import { optStr } from "@/lib/api-envelope";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+
+type RetryActionSetter = Dispatch<SetStateAction<(() => void) | null>>;
+
+async function runRetryableAction(
+  action: () => Promise<void>,
+  setError: (message: string | null) => void,
+  setRetry: RetryActionSetter,
+): Promise<void> {
+  setError(null);
+  setRetry(null);
+  try {
+    await action();
+  } catch (cause) {
+    setError(errMsg(cause));
+    setRetry(() => () => void runRetryableAction(action, setError, setRetry));
+  }
+}
 import {
   RefreshCw,
   Plus,
@@ -157,27 +175,6 @@ const STATUS_TONES: Record<string, Tone> = {
 
 function statusTone(status: string): Tone {
   return STATUS_TONES[status] ?? "gray";
-}
-
-function fmtEpoch(sec: number | null | undefined): string {
-  if (!sec || !Number.isFinite(sec) || sec <= 0) return "—";
-  return stampOr(sec * 1000) ?? "—";
-}
-
-function fmtIso(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  return stampOr(iso, "raw") ?? iso;
-}
-
-/** Parse user-entered JSON honestly; throws with the real parse error. */
-function parseJson(text: string, what: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch (e) {
-    throw new Error(
-      `${what} must be valid JSON — ${e instanceof Error ? e.message : String(e)}`,
-    );
-  }
 }
 
 type PanelId =
@@ -575,7 +572,7 @@ function WorkflowsPanel(props: {
       if (!draft.name.trim())
         throw new Error("Workflow name is required.");
       const graph = draft.graphJson.trim()
-        ? (parseJson(draft.graphJson, "Graph") as Record<string, unknown>)
+        ? (parseJsonInput(draft.graphJson, "Graph") as Record<string, unknown>)
         : undefined;
       const created = await createWorkflow({
         id: draft.id.trim(),
@@ -669,7 +666,7 @@ function WorkflowsPanel(props: {
   const onPatch = () =>
     runAct(async () => {
       if (!activeRunId) return;
-      const parsed = parseJson(patchText, "Patch");
+      const parsed = parseJsonInput(patchText, "Patch");
       if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
         throw new Error(
           "Patch JSON must be one object; its keys are merged into the run's results map.",
@@ -1334,7 +1331,7 @@ function WorkflowsPanel(props: {
                 </p>
               </div>
               <p className="text-xs text-muted-foreground font-mono">
-                {activeRun.workflow_id} · updated {fmtIso(activeRun.updated_at)}
+                {activeRun.workflow_id} · updated {rawTimestamp(activeRun.updated_at)}
               </p>
               {activeRun.waiting_reason && (
                 <p className="rounded-lg border border-agent-status-attention/30 bg-agent-status-attention/5 px-2.5 py-1.5 text-xs text-agent-status-attention">
@@ -1488,7 +1485,7 @@ function WorkflowsPanel(props: {
                       {optStr(h["from"]) ?? "?"} → {optStr(h["to"]) ?? "?"}
                       {typeof h["reason"] === "string" ? ` — ${h["reason"]}` : ""}
                       {typeof h["timestamp"] === "string"
-                        ? ` · ${fmtIso(h["timestamp"])}`
+                        ? ` · ${rawTimestamp(h["timestamp"])}`
                         : ""}
                     </p>
                   ))}
@@ -1534,7 +1531,7 @@ function WorkflowsPanel(props: {
                         className="text-xs font-mono text-muted-foreground break-all"
                         title={JSON.stringify(e.payload)}
                       >
-                        {fmtIso(e.timestamp)} · {e.event_type}
+                        {rawTimestamp(e.timestamp)} · {e.event_type}
                       </p>
                     ))}
                   {events.count > 50 && (
@@ -1720,16 +1717,7 @@ function GoalsPanel(props: {
     })();
   }, [loadMissions, loadContracts, props.refreshKey]);
 
-  const act = async (fn: () => Promise<void>) => {
-    setActionError(null);
-    setActionRetry(null);
-    try {
-      await fn();
-    } catch (e) {
-      setActionError(errMsg(e));
-      setActionRetry(() => () => void act(fn));
-    }
-  };
+  const act = (fn: () => Promise<void>) => runRetryableAction(fn, setActionError, setActionRetry);
 
   const onAddContract = () =>
     act(async () => {
@@ -1748,7 +1736,7 @@ function GoalsPanel(props: {
       const raw = planDrafts[contractId]?.trim();
       if (!raw)
         throw new Error('Plan content is required, e.g. {"steps": ["…"]}.');
-      const parsed = parseJson(raw, "Plan content") as Record<string, unknown>;
+      const parsed = parseJsonInput(raw, "Plan content") as Record<string, unknown>;
       const plan = await createGoalPlan(contractId, parsed);
       setPlansByContract((prev) => ({
         ...prev,
@@ -1907,7 +1895,7 @@ function GoalsPanel(props: {
                       <Badge tone={statusTone(c.status)}>{c.status}</Badge>
                     </div>
                     <p className="text-xs font-mono text-muted-foreground">
-                      {c.id} · created {fmtEpoch(c.created_at)}
+                      {c.id} · created {epochSecondsStamp(c.created_at)}
                     </p>
 
                     {/* Plans created this session (API has no list-plans route) */}
@@ -2159,7 +2147,7 @@ function GoalsPanel(props: {
                     <p className="text-xs font-mono text-muted-foreground">
                       {m.mission_id} · {m.thread_ids.length} thread(s) ·{" "}
                       {m.artifacts.length} artifact(s) · created{" "}
-                      {fmtEpoch(m.created_at)}
+                      {epochSecondsStamp(m.created_at)}
                     </p>
                     {m.thread_ids.length > 0 && (
                       <p className="text-xs font-mono text-muted-foreground break-all">
@@ -2299,16 +2287,7 @@ function OpsPanel(props: {
     })();
   }, [loadJobs, loadCheckpoints, props.refreshKey]);
 
-  const act = async (fn: () => Promise<void>) => {
-    setActionError(null);
-    setActionRetry(null);
-    try {
-      await fn();
-    } catch (e) {
-      setActionError(errMsg(e));
-      setActionRetry(() => () => void act(fn));
-    }
-  };
+  const act = (fn: () => Promise<void>) => runRetryableAction(fn, setActionError, setActionRetry);
 
   const checkpointRoot = (checkpointId: string) =>
     checkpoints.find((checkpoint) => checkpoint.checkpoint_id === checkpointId)
@@ -2458,7 +2437,7 @@ function OpsPanel(props: {
                     </Badge>
                   </div>
                   <p className="text-xs font-mono text-muted-foreground break-all">
-                    {c.checkpoint_id} · {fmtEpoch(c.created_at)}
+                    {c.checkpoint_id} · {epochSecondsStamp(c.created_at)}
                     {c.git_ref ? ` · ${c.git_ref}` : " · no git ref"}
                   </p>
                   <div className="flex gap-2 flex-wrap">
@@ -2630,8 +2609,8 @@ function OpsPanel(props: {
                     )}
                   </div>
                   <p className="text-xs font-mono text-muted-foreground break-all">
-                    {j.job_id} · started {fmtEpoch(j.started_at)} · finished{" "}
-                    {fmtEpoch(j.completed_at)}
+                    {j.job_id} · started {epochSecondsStamp(j.started_at)} · finished{" "}
+                    {epochSecondsStamp(j.completed_at)}
                   </p>
                   {j.error && (
                     <p className="text-xs text-destructive break-all">

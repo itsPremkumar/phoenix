@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { useCallback, useState } from "react";
 import { RefreshCw, ScrollText } from "lucide-react";
 import { Badge, Btn, EmptyState, ErrorBox, SkeletonList, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
@@ -56,12 +57,7 @@ export function AuditLogPanel() {
     [kind],
   );
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const hasMore = page !== null && page.cursor > 0 && page.cursor < page.latest;
 

@@ -1,5 +1,6 @@
 import { assertReason as sharedAssertReason, clampLimit, failureText, get, REASON_MAX_LENGTH, send } from "./http";
-import { optCounts, optStr, optNum, optBool } from "./api-envelope";
+import { asRecordOrEmpty as rec, optCounts, optStr, optNum, optBool, type Row as Rec } from "./api-envelope";
+import { setNonEmptyQueryParam } from "./query-params";
 import { absoluteStamp, relTime } from "./time";
 
 export { failureText };
@@ -242,12 +243,6 @@ export interface HoldQuery {
 // ---------------------------------------------------------------------------
 // Mapping — verbatim where the server spoke, null where it did not
 // ---------------------------------------------------------------------------
-
-type Rec = Record<string, unknown>;
-
-function rec(v: unknown): Rec {
-  return v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : {};
-}
 
 function str(v: unknown, fallback = ""): string {
   return typeof v === "string" ? v : fallback;
@@ -501,12 +496,9 @@ export function assertHoldDecision(decision: string | undefined): void {
 /** `GET /mods/audit?…`, with the limit always present and clamped. */
 export function buildAuditPath(query: AuditQuery = {}): string {
   const params = new URLSearchParams();
-  const put = (key: string, value: string | undefined): void => {
-    if (value !== undefined && value !== "") params.set(key, value);
-  };
-  put("event_name", query.event_name);
-  put("mod_name", query.mod_name);
-  put("outcome", query.outcome);
+  setNonEmptyQueryParam(params, "event_name", query.event_name);
+  setNonEmptyQueryParam(params, "mod_name", query.mod_name);
+  setNonEmptyQueryParam(params, "outcome", query.outcome);
   params.set("limit", String(clampAuditLimit(query.limit)));
   return `/mods/audit?${params.toString()}`;
 }

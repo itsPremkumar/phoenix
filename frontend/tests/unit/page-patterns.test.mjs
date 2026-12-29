@@ -159,22 +159,21 @@ test("PageHeader renders exactly one h1 and every title-block slot", () => {
 
 test("PageTabs is a roving WAI-ARIA tablist that never invents a zero count", () => {
   const source = read("PageTabs.tsx");
+  const primitives = readFileSync(fileURLToPath(new URL("../primitives/Tabs.tsx", DIR)), "utf8");
   assert.match(source, /role="tablist"/);
-  assert.match(source, /role="tab"/);
-  assert.match(source, /tabIndex=/, "PageTabs must rove its tab stop");
-  assert.match(source, /rovingIndex/, "PageTabs must derive the roving tab stop");
+  assert.match(source, /TabTriggerList/, "the shared tab trigger owns tab markup");
+  assert.match(source, /useRovingTabList/, "PageTabs wires the shared roving-tab behavior");
+  assert.match(primitives, /role="tab"/);
+  assert.match(primitives, /tabIndex=\{index === props\.rovingIndex \? 0 : -1\}/, "the selected tab is the only tab stop");
+  assert.match(primitives, /typeof props\.item\.count === "number" \? <TabCount count=\{props\.item\.count\} \/> : null/, "the shared trigger renders a count only when it is measured");
   for (const key of ["ArrowLeft", "ArrowRight", "Home", "End"]) {
-    assert.match(source, new RegExp(`"${key}"`), `PageTabs must handle ${key}`);
+    assert.match(primitives, new RegExp(`"${key}"`), `the shared tab behavior must handle ${key}`);
   }
-  assert.match(
-    source,
-    /typeof item\.count === "number"/,
-    "a null count must render nothing: only numbers render",
-  );
-  assert.doesNotMatch(source, /count\s*\?\?\s*0/, "a null count must never collapse to 0");
+  assert.doesNotMatch(primitives, /count\s*\?\?\s*0/, "a null count must never collapse to 0");
   assert.match(source, /"aria-label": ariaLabel/, "PageTabs must take its accessible name");
   assert.match(source, /useId\(\)/, "the default base id must be render-stable");
-  assert.match(source, /aria-controls=/, "each tab can advertise the panel it drives");
+  assert.match(primitives, /panelId=\{props\.panelIdFor\?\.\(item\.id\)\}/, "the shared trigger receives the panel it drives");
+  assert.match(primitives, /aria-controls=\{props\.panelId\}/, "each tab advertises its panel relationship");
   assert.match(source, /getPanelId/, "the panel relationship is opt-in: no panel, no reference");
   assert.match(source, /pageTabIds/, "the tab/panel ids must derive from the exported helper");
 });

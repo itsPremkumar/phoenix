@@ -37,6 +37,7 @@ const registryEntries = [...registryBlock.matchAll(/\bid: "([a-z][a-z-]*)",([\s\
 const registryIds = registryEntries.map((e) => e.id);
 const entryChunk = (id) => registryEntries.find((e) => e.id === id)?.chunk ?? "";
 const section = read("../../src/components/sections/ReliabilitySection.tsx");
+const panel = read("../../src/components/sections/SectionTabPanel.tsx");
 const client = read("../../src/lib/reliability.ts");
 
 test("the view id exists in the workspace union", () => {
@@ -82,9 +83,10 @@ test("the page opens with PageHeader and groups its domains in PageTabs", () => 
   assert.match(section, /<PageTabs\b[\s\S]*?aria-label="Validation domains"/);
   // PageTabs emits no DOM ids, so a panel is named by the same label source the
   // tab strip reads, and an inactive panel is hidden rather than unmounted.
-  assert.match(section, /role="tabpanel"/);
-  assert.match(section, /aria-label=\{tabLabel\(props\.id\)\}/);
-  assert.match(section, /hidden=\{!props\.active\}/);
+  assert.match(section, /<SectionTabPanel label="Overview"/);
+  assert.match(panel, /role="tabpanel"/);
+  assert.match(panel, /aria-label=\{props\.label\}/);
+  assert.match(panel, /hidden=\{!props\.active\}/);
 });
 
 test("the panel polls, because a wave is running somewhere else", () => {
@@ -116,7 +118,7 @@ test("a readable but empty ledger says nothing was validated yet", () => {
 });
 
 test("absent measurements render as a dash, never as 0", () => {
-  assert.match(section, /const NOT_REPORTED = "—"/);
+  assert.match(section, /const NOT_REPORTED = "--"/);
   assert.match(
     section,
     /matrix\.total === null \? "not reported" : String\(matrix\.total\)/,

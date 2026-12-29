@@ -44,7 +44,7 @@ export interface ProjectContextHeaderProps {
   onNewProject?: () => void;
   onOpenView: (view: WorkspaceView) => void;
   /**
-   * Open the selected project's full read (Projects ΓåÆ drill-down).
+   * Open the selected project's full read (Projects → drill-down).
    *
    * The header already offers the in-chat inspector through
    * `onToggleInspector`; this is the way out to the *whole* project from the
@@ -93,7 +93,7 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
       data-shell="project-context"
       data-lion-pet-keepout=""
     >
-      {/* ΓöÇΓöÇ Top Row: Agent Profile & Project Chip ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ */}
+      {/*  Top Row: Agent Profile & Project Chip  */}
       <div className="px-4 pt-3 pb-2 flex items-center justify-between gap-4 flex-wrap">
         {/* Active Agent Info with Bot Dropdown */}
         <BotDropdownMenu
@@ -215,10 +215,10 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
         </div>
       </div>
 
-      {/* ΓöÇΓöÇ Breadcrumb invariant row (Strict adherence to chat-shell-breadcrumb test) ΓöÇΓöÇ */}
+      {/*  Breadcrumb invariant row (Strict adherence to chat-shell-breadcrumb test)  */}
       {/* No "ALPHA" wordmark leads this row. The product name is already in the
           browser tab, the favicon and the sidebar rail, so it was a fourth
-          spelling of a name the reader could not act on ΓÇö while costing the
+          spelling of a name the reader could not act on — while costing the
           breadcrumb its first segment and a separator. The row now opens on the
           thing it is actually for: which agent, which project, which thread. */}
       <ChatBreadcrumb
@@ -229,7 +229,7 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
         variant="project-context"
       />
 
-      {/* ΓöÇΓöÇ Workspace Context Tabs (Conversation | Files | Tasks | Knowledge) ΓöÇΓöÇ */}
+      {/*  Workspace Context Tabs (Conversation | Files | Tasks | Knowledge)  */}
       <div className="px-4 flex items-center gap-6 text-xs font-medium border-t border-border/40 mt-1">
         <button
           type="button"
@@ -287,7 +287,7 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
               knowledge each render a panel inside this view. "Agent" used to
               be a fifth member of that row, but `ChatView` only branches on
               files/tasks/knowledge, so selecting it fell through to the
-              conversation branch ΓÇö the tab lit up and the chat stayed on
+              conversation branch — the tab lit up and the chat stayed on
               screen, with no panel behind the label. There is a real Agents
               surface, so the control navigates to it instead of pretending a
               panel exists. */}

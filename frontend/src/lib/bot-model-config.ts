@@ -30,7 +30,7 @@
  *    *something* the operator can fix instead of throwing on mount.
  */
 
-import { ApiClientError, apiUrl, createApiClient, createErrorBodyCapture, GATEWAY_BASE } from "./api-client";
+import { ApiClientError, apiUrl, createCapturedApiClient } from "./api-client";
 
 // ── Server shapes ──────────────────────────────────────────────────────────
 
@@ -494,15 +494,7 @@ export function createModelConfigClient(options: ModelConfigClientOptions = {}):
   // The shared client consumes its own copy of an error body before throwing,
   // so the capture is the only place the raw `{message, issues}` payload
   // survives.
-  const capture = createErrorBodyCapture(options.fetch);
-
-  const request = createApiClient({
-    fetch: capture.fetch,
-    ...(options.getCookie ? { getCookie: options.getCookie } : {}),
-    ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
-  });
-
-  const base = options.baseUrl ?? GATEWAY_BASE;
+  const { capture, request, base } = createCapturedApiClient(options);
   const path = (name: string, suffix = "") => `/bots/${encodeURIComponent(name)}${suffix}`;
 
   /** Run one call, converting a captured 422 into a typed validation error. */

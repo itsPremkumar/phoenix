@@ -6,6 +6,7 @@ import { Badge, EmptyState, ErrorBox, SkeletonList, StatCard } from "@/component
 import { followVisibility } from "@/lib/visibility";
 import { LoadIndicator } from "@/components/common/LoadIndicator";
 import { errMsg } from "@/lib/http";
+import { formatScaledBytes } from "@/lib/byte-size";
 import { formatGiB, formatUptime, loadTone, loadToneClass } from "@/lib/vitals-format";
 import {
   type SystemAlert,
@@ -30,14 +31,7 @@ async function attempt<T>(fn: () => Promise<T>): Promise<FetchOutcome<T>> {
 
 function formatBytes(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return "0 B";
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
-  let v = n;
-  let u = 0;
-  while (v >= 1024 && u < units.length - 1) {
-    v /= 1024;
-    u += 1;
-  }
-  return `${v.toFixed(1)} ${units[u]}`;
+  return formatScaledBytes(n, ["B", "KiB", "MiB", "GiB", "TiB"]);
 }
 
 function AlertList({ alerts }: { alerts: SystemAlert[] }) {

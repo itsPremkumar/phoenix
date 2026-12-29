@@ -337,10 +337,20 @@ const IN_PLACE = [
 ];
 
 test("all eight menus delegate dismissal to useFloatingMenu and keep no private wiring", () => {
+  const shellMenus = new Set([
+    "components/FreeCatalogMenu.tsx",
+    "components/InsertMenu.tsx",
+    "components/ModelMenu.tsx",
+  ]);
   for (const [rel, name] of [...PORTALLED, ...IN_PLACE]) {
     const source = read(rel);
-    assert.match(source, /from "@\/lib\/use-floating-menu"/, `${name} must import the shared hook`);
-    assert.match(source, /useFloatingMenu\(/, `${name} must call the shared hook`);
+    if (shellMenus.has(rel)) {
+      assert.match(source, /from "@\/components\/floatingMenuShared"/, `${name} must import the shared shell`);
+      assert.match(source, /useFloatingMenuShell\(/, `${name} must call the shared shell`);
+    } else {
+      assert.match(source, /from "@\/lib\/use-floating-menu"/, `${name} must import the shared hook`);
+      assert.match(source, /useFloatingMenu\(/, `${name} must call the shared hook`);
+    }
     assert.doesNotMatch(source, /addEventListener\("mousedown"/, `${name} must not keep its own outside-click listener`);
     assert.doesNotMatch(source, /addEventListener\("keydown"/, `${name} must not keep its own Escape listener`);
     assert.doesNotMatch(source, /const useIsomorphicLayoutEffect =/, `${name} must not redefine the isomorphic-effect alias`);
@@ -348,9 +358,16 @@ test("all eight menus delegate dismissal to useFloatingMenu and keep no private 
 });
 
 test("the portalled menus pass their width and keep no private placement", () => {
+  const shell = read("components/floatingMenuShared.ts");
   for (const [rel, name] of PORTALLED) {
     const source = read(rel);
-    assert.match(source, /panelWidth:/, `${name} must hand its pinned width to the hook`);
+    if (["components/FreeCatalogMenu.tsx", "components/InsertMenu.tsx", "components/ModelMenu.tsx"].includes(rel)) {
+      assert.match(source, /useFloatingMenuShell\(PANEL_WIDTH\)/, `${name} passes its pinned width through the shared shell`);
+      assert.match(shell, /useFloatingMenu\(triggerRef, panelRef, \{/);
+      assert.match(shell, /panelWidth,/);
+    } else {
+      assert.match(source, /panelWidth:/, `${name} must hand its pinned width to the hook`);
+    }
     assert.doesNotMatch(source, /addEventListener\("resize"/, `${name} must not re-place itself`);
     assert.doesNotMatch(source, /addEventListener\("scroll"/, `${name} must not re-place itself`);
   }
@@ -377,11 +394,9 @@ test("menus that returned focus to the trigger keep doing so, via the hook optio
   // FreeCatalogMenu, InsertMenu and ModelMenu focus the trigger on open and
   // again on Escape. ApexModePicker and NavTabs never did (the nav focuses
   // its finder instead), so they must not opt in by accident.
-  for (const rel of ["components/FreeCatalogMenu.tsx", "components/InsertMenu.tsx", "components/ModelMenu.tsx"]) {
-    const source = read(rel);
-    assert.match(source, /focusTriggerOnOpen: true/, `${rel} focuses the trigger on open`);
-    assert.match(source, /focusTriggerOnEscape: true/, `${rel} returns focus on Escape`);
-  }
+  const shell = read("components/floatingMenuShared.ts");
+  assert.match(shell, /focusTriggerOnOpen: true/);
+  assert.match(shell, /focusTriggerOnEscape: true/);
   for (const rel of ["components/ApexModePicker.tsx", "components/NavTabs.tsx"]) {
     const source = read(rel);
     assert.doesNotMatch(source, /focusTriggerOnOpen: true/, `${rel} never focused the trigger on open`);

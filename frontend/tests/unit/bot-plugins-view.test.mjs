@@ -15,6 +15,7 @@ import { loadBotToolsSettings as load, recording } from "./bot-tools-settings-te
 
 const panel = readFileSync(new URL("../../src/components/bots/settings/PluginsPanel.tsx", import.meta.url), "utf8");
 const client = readFileSync(new URL("../../src/lib/bot-tools-settings.ts", import.meta.url), "utf8");
+const shared = readFileSync(new URL("../../src/components/bots/settings/settings-panel-shared.tsx", import.meta.url), "utf8");
 
 // ── The parser ────────────────────────────────────────────────────────────
 
@@ -115,8 +116,9 @@ test("an unreported plugin state is shown as 'not reported', never assumed enabl
   assert.match(panel, /none is assumed enabled/);
   // Each row's badge comes from the tri-state helper, and the switch never
   // treats unknown as checked.
-  assert.match(panel, /reportedState\(baseline, plugin\)/);
-  assert.match(panel, /selected\?\.includes\(plugin\) \?\? false/);
+  assert.match(panel, /<FilteredSelectionList[\s\S]*?reported=\{baseline\}[\s\S]*?selected=\{selected\}/);
+  assert.match(shared, /reportedState\(reported, item\)/);
+  assert.match(shared, /selected\?\.includes\(item\) \?\? false/);
 });
 
 test("the panel reads and writes through the settings client", () => {
@@ -127,6 +129,8 @@ test("the panel reads and writes through the settings client", () => {
 
 test("save is gated on a real diff", () => {
   assert.match(panel, /selectionDiff\(baseline, selected\)\.changed/);
-  assert.match(panel, /if \(saving \|\| !dirty\) return;/);
-  assert.match(panel, /disabled=\{!dirty \|\| saving\}/);
+  assert.match(panel, /<SelectionSaveBar dirty=\{dirty\} saving=\{saving\}/);
+  assert.match(shared, /if \(!dirty\) return;/);
+  assert.match(shared, /if \(busy\) return;/);
+  assert.match(shared, /disabled=\{!dirty \|\| saving\}/);
 });

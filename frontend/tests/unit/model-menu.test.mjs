@@ -315,6 +315,7 @@ test("first composer selection preserves a saved model only while it remains ava
 /* ══ Source pins on the component ═════════════════════════════════════════ */
 
 const menu = read("../../src/components/ModelMenu.tsx");
+const sharedActionButton = read("../../src/components/MenuActionButton.tsx");
 
 test("ModelMenu renders the shared disclosure once, never per row", () => {
   // A per-row tint is what would make one gateway probe look like forty model
@@ -332,7 +333,8 @@ test("ModelMenu renders the shared disclosure once, never per row", () => {
 });
 
 test("ModelMenu disables the probe while one is in flight", () => {
-  assert.match(menu, /onClick=\{onRefresh\}\s*\n\s*disabled=\{refreshing\}/);
+  assert.match(menu, /<MenuActionButton[\s\S]{0,300}?busy=\{refreshing\}[\s\S]{0,300}?onClick=\{onRefresh\}/);
+  assert.match(sharedActionButton, /disabled=\{disabled \?\? busy\}/, "the shared action control disables itself while busy");
 });
 
 test("ModelMenu never paints a result from a click", () => {

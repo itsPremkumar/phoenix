@@ -19,7 +19,12 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "@typescript/typescript6";
-import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
+import {
+  controllableHttpStubUrl,
+  initialLoadStubUrl,
+  moduleUrl,
+  pendingFeedbackModuleUrl,
+} from "../support/test-modules.mjs";
 import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 const require = createRequire(import.meta.url);
@@ -87,6 +92,7 @@ const tasksUrl = moduleUrl("tasks", { stubs: { "./http": httpUrl } });
 const progressUrl = toUrl(transpile(read("../../src/lib/teamops-progress.ts")));
 const structureUrl = toUrl(rewriteLibImports(transpile(read("../../src/lib/swarm-structure-view.ts"))));
 const timeUrl = toUrl(transpile(read("../../src/lib/time.ts")));
+const scalarValueUrl = toUrl(transpile(read("../../src/lib/scalar-value.ts")));
 
 
 const inboxUrl = toUrl(`
@@ -110,7 +116,7 @@ export function Badge() { return null; }
 export function Field() { return null; }
 export function SkeletonList() { return null; }
 `);
-const confirmUrl = toUrl("export function ConfirmDialog() { return null; }");
+const confirmUrl = toUrl("export function ConfirmDialog() { return null; } export function PendingActionDialog() { return null; }");
 // The visibility-aware poll is the shared lib helper; the section under test
 // imports the REAL module so the timer tests below exercise production code.
 const visibilityUrl = moduleUrl("visibility");
@@ -124,7 +130,26 @@ export function PageTabs() { return null; }
 export function StateBoundary(props) { return props.children ?? null; }
 export function SettingsCard(props) { return props.children ?? null; }
 export function SettingsRow(props) { return props.children ?? null; }
+export function pageTabIds(baseId, tabId) { return { tab: baseId + "-tab-" + tabId, panel: baseId + "-panel-" + tabId }; }
 `);
+const sectionTabPanelUrl = toUrl(
+  transpile(read("../../src/components/sections/SectionTabPanel.tsx"), { jsx: ts.JsxEmit.ReactJSX })
+    .replace(/from "react\/jsx-runtime"/g, `from "${resolve("react/jsx-runtime")}"`)
+    .replace(/from "react"/g, `from "${resolve("react")}"`)
+    .replace(/from "@\/components\/patterns"/g, `from "${patternsUrl}"`),
+);
+const sectionTabsUrl = toUrl(
+  transpile(read("../../src/components/sections/section-tabs.tsx"), { jsx: ts.JsxEmit.ReactJSX })
+    .replace(/from "react\/jsx-runtime"/g, `from "${resolve("react/jsx-runtime")}"`)
+    .replace(/from "react"/g, `from "${resolve("react")}"`)
+    .replace(/from "@\/components\/patterns"/g, `from "${patternsUrl}"`)
+    .replace(/from "\.\/SectionTabPanel"/g, `from "${sectionTabPanelUrl}"`),
+);
+const sectionHelpersUrl = toUrl(
+  transpile(read("../../src/components/sections/section-helpers.ts"))
+    .replace(/from "@\/lib\/http"/g, `from "${httpUrl}"`)
+    .replace(/from "\.\/section-tabs"/g, `from "${sectionTabsUrl}"`),
+);
 const mentionUrl = toUrl("export function MentionComposer() { return null; }");
 const arenaUrl = toUrl("export function ArenaPanel() { return null; }");
 const useNoticeUrl = toUrl(`
@@ -132,6 +157,8 @@ export function useNoticeTimer(setNotice) {
   return { flash: (message) => setNotice(message), clear: () => setNotice(null) };
 }
 `);
+const initialLoadUrl = initialLoadStubUrl();
+const pendingFeedbackUrl = pendingFeedbackModuleUrl(resolve("react"));
 
 function rewrite(code) {
   for (const [from, to] of [
@@ -147,10 +174,16 @@ function rewrite(code) {
     ['from "@/lib/http"', `from "${httpUrl}"`],
     ['from "@/lib/server-reasons"', `from "${serverReasonsUrl}"`],
     ['from "@/lib/time"', `from "${timeUrl}"`],
+    ['from "@/lib/scalar-value"', `from "${scalarValueUrl}"`],
     ['from "@/lib/use-notice"', `from "${useNoticeUrl}"`],
+    ['from "@/components/hooks/use-initial-load"', `from "${initialLoadUrl}"`],
+    ['from "@/components/hooks/use-pending-feedback"', `from "${pendingFeedbackUrl}"`],
     ['from "@/lib/visibility"', `from "${visibilityUrl}"`],
     ['from "@/components/ui"', `from "${uiUrl}"`],
     ['from "@/components/patterns"', `from "${patternsUrl}"`],
+    ['from "./SectionTabPanel"', `from "${sectionTabPanelUrl}"`],
+    ['from "./section-tabs"', `from "${sectionTabsUrl}"`],
+    ['from "./section-helpers"', `from "${sectionHelpersUrl}"`],
     ['from "@/components/primitives/overlays/ConfirmDialog"', `from "${confirmUrl}"`],
     ['from "@/components/groups/MentionComposer"', `from "${mentionUrl}"`],
     ['from "@/components/teamops/arena-panel"', `from "${arenaUrl}"`],
@@ -277,7 +310,7 @@ test("each card's failure or empty state keeps a retry path", () => {
 /* ── 6. Destructive controls go through ConfirmDialog ─────────────────── */
 
 test("pause and both stop transitions are confirmed, never sent directly", () => {
-  assert.match(consoleSource, /<ConfirmDialog/);
+  assert.match(consoleSource, /<PendingActionDialog/);
   assert.doesNotMatch(consoleSource, /window\.confirm/);
   assert.doesNotMatch(consoleSource, /onClick=\{[^}]*setKillSwitch/, "the stop must not be wired straight to a click");
   assert.doesNotMatch(consoleSource, /onClick=\{[^}]*pauseBot/, "pause must not be wired straight to a click");

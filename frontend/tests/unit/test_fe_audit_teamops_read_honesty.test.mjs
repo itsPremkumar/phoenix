@@ -39,7 +39,11 @@ const HERE = fileURLToPath(new URL("../../src/lib", import.meta.url));
 const FRONTEND = join(HERE, "..", "..");
 
 const stubUrl = controllableHttpStubUrl();
-const teamops = await import(moduleUrl("teamops", { stubs: { "./http": stubUrl, "./api-envelope": moduleUrl("api-envelope") } }));
+const teamops = await import(moduleUrl("teamops", { stubs: {
+  "./http": stubUrl,
+  "./api-envelope": moduleUrl("api-envelope"),
+  "./group-rooms": moduleUrl("group-rooms", { stubs: { "./http": stubUrl } }),
+} }));
 const { setHttpHandler } = await import(stubUrl);
 
 const GATEWAY_DOWN = () => {

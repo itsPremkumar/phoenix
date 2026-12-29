@@ -251,27 +251,31 @@ test("search filters the queue roster by label and hint", () => {
 test("both project pickers disclose a failed list, retry it, and never keep a stale roster", () => {
   const body = stripComments(WORKFORCE_SRC);
   assert.doesNotMatch(body, /\.catch\(\(\) => \{\}\)/, "a failed project read must not be swallowed");
-  const warRoom = body.slice(body.indexOf("function WarRoomTab"), body.indexOf("function QueueDetail"));
-  assert.match(warRoom, /const \[projectsError, setProjectsError\] = useState<string \| null>\(null\)/);
-  assert.match(warRoom, /setProjectsError\(errMsg\(e\)\)/, "the server's reason is kept");
-  assert.match(
-    warRoom,
-    /setProjects\(p\.map\(\(x\) => \(\{ id: x\.id, name: x\.name \}\)\)\)/,
-    "the list is always published, including an empty answer",
+  const projectOptions = body.slice(
+    body.indexOf("function useWorkforceProjectOptions"),
+    body.indexOf("interface WorkforceQueue"),
   );
-  assert.match(warRoom, /setSelectedProject\(""\)/, "an empty list clears the selection");
-  assert.match(warRoom, /onRetry=\{\(\) => setProjectsNonce/, "the failure is retryable");
+  assert.match(projectOptions, /const \[projectsError, setProjectsError\] = useState<string \| null>\(null\)/);
+  assert.match(projectOptions, /setProjects\(rows\.map\(\(row\) => \(\{ id: row\.id, name: row\.name \}\)\)\)/);
+  assert.match(projectOptions, /setProjectsError\(errMsg\(cause\)\)/, "the server's reason is kept");
+  assert.match(projectOptions, /if \(!live \|\| projectsReadKey\.current !== key\) return/);
+  assert.match(projectOptions, /retryProjects: \(\) => setProjectsNonce/);
+  const warRoom = body.slice(body.indexOf("function WarRoomTab"), body.indexOf("function QueueDetail"));
+  assert.match(warRoom, /useWorkforceProjectOptions\(/, "war room uses the shared project read");
+  assert.match(warRoom, /setSelectedProject,\s*true/);
+  assert.match(warRoom, /onRetry=\{retryProjects\}/, "the failure is retryable");
   assert.match(
     warRoom,
     /projectsError \? "Projects could not be listed" : "No projects exist yet"/,
     "a failed read is not worded as an empty install",
   );
-  // Both project-list effects re-run on the page-level Refresh.
+  // Both project pickers use the same hook and pass the page refresh token.
   assert.equal(
-    (body.match(/\[props\.focusedProjectId, props\.refreshToken, projectsNonce\]/g) || []).length,
+    (body.match(/= useWorkforceProjectOptions\(/g) || []).length,
     2,
     "presence and war room both refresh their project list",
   );
+  assert.equal((body.match(/props\.refreshToken,/g) || []).length, 2);
 });
 
 /* ── Forbidden constructs ───────────────────────────────────────────────── */

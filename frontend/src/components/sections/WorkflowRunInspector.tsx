@@ -15,7 +15,8 @@
 //   completed run is not a verified run.
 // - A dry run is drawn as a dry run. The simulation panel always shows the
 //   server's `execution_label`, so a projection can never be mistaken for work.
-import { useCallback, useEffect, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { useCallback, useState } from "react";
 import {
   Activity,
   GitBranch,
@@ -93,12 +94,7 @@ export function WorkflowRunInspector(props: {
     }
   }, [runId]);
 
-  useEffect(() => {
-    // External read: the loader updates state only after the API answers.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useInitialLoad(load);
 
   const act = useCallback(
     async (key: string, fn: () => Promise<void>) => {
