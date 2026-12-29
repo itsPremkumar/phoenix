@@ -22,7 +22,7 @@
  *     rendered as an empty list.
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, Plus, RefreshCw, Save, SlidersHorizontal, Trash2 } from "lucide-react";
 
 import { Badge, Btn, Field, Notice, UnavailableNotice, inputCls } from "@/components/ui";
@@ -33,6 +33,7 @@ import {
   SettingsRow,
   StateBoundary,
 } from "@/components/patterns";
+import { SectionTabPanel } from "@/components/sections/SectionTabPanel";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
 import { readServerPreference } from "@/lib/preferences";
@@ -112,27 +113,6 @@ function useRuntimeSaveFeedback(entry: RuntimeConfigEntry | null) {
  * provider-key card holds a loaded key list, and all of it must survive a tab
  * switch.
  */
-function TabPanel({
-  id,
-  active,
-  children,
-}: {
-  id: RuntimeTab;
-  active: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      role="tabpanel"
-      hidden={!active}
-      aria-label={tabLabel(id)}
-      className="space-y-4 focus-visible:outline-none"
-    >
-      {children}
-    </div>
-  );
-}
-
 export function RuntimeConfigSection() {
   const load = useCallback(() => fetchRuntimeConfig(), []);
   const { read, reload } = useAsyncRead({ load });
@@ -267,11 +247,11 @@ export function RuntimeConfigSection() {
           <UnavailableNotice what="the runtime configuration" reason={read.reason} onRetry={reload} />
         ) : (
           <>
-            <TabPanel id="models" active={tab === "models"}>
+            <SectionTabPanel label={tabLabel("models")} active={tab === "models"} className="space-y-4 focus-visible:outline-none">
               {rowsIn(MODELS_SECTION_IDS).map(sectionEditor)}
-            </TabPanel>
+            </SectionTabPanel>
 
-            <TabPanel id="workspace" active={tab === "workspace"}>
+            <SectionTabPanel label={tabLabel("workspace")} active={tab === "workspace"} className="space-y-4 focus-visible:outline-none">
               {rowsIn(WORKSPACE_SECTION_IDS).map(sectionEditor)}
               <UiDefaultsCard
                 key={`ui:${workspaceEntry?.version ?? "none"}:${workspaceEntry?.updatedAt ?? "none"}`}
@@ -279,17 +259,17 @@ export function RuntimeConfigSection() {
                 onSaved={onSaved}
                 onDirtyChange={onDirtyChange}
               />
-            </TabPanel>
+            </SectionTabPanel>
 
-            <TabPanel id="safety" active={tab === "safety"}>
+            <SectionTabPanel label={tabLabel("safety")} active={tab === "safety"} className="space-y-4 focus-visible:outline-none">
               <p className="text-xs italic text-muted-foreground" data-runtime-note="safety">
                 Security and limits are not runtime-config sections: the Gateway stores no rows
                 for them and rejects writes to those names. They are configured in the server
                 configuration file, not here.
               </p>
-            </TabPanel>
+            </SectionTabPanel>
 
-            <TabPanel id="other" active={tab === "other"}>
+            <SectionTabPanel label={tabLabel("other")} active={tab === "other"} className="space-y-4 focus-visible:outline-none">
               {otherRows.length === 0 ? (
                 <p className="text-xs italic text-muted-foreground">
                   The Gateway reported no sections outside the canonical list; anything it adds
@@ -298,11 +278,11 @@ export function RuntimeConfigSection() {
               ) : (
                 otherRows.map(sectionEditor)
               )}
-            </TabPanel>
+            </SectionTabPanel>
 
-            <TabPanel id="keys" active={tab === "keys"}>
+            <SectionTabPanel label={tabLabel("keys")} active={tab === "keys"} className="space-y-4 focus-visible:outline-none">
               <ProviderKeysCard />
-            </TabPanel>
+            </SectionTabPanel>
           </>
         )}
 

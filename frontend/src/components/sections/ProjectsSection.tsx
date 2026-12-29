@@ -3,7 +3,7 @@ import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { useNoticeTimer } from "@/lib/use-notice";
 import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { PendingActionDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { BotOptionItems } from "@/components/common/EntityOptionItems";
 import { FolderPicker } from "@/components/common/FolderPicker";
@@ -179,6 +179,25 @@ const staffRows = (bots: ProjectBot[], query: string, selected: string[]): Proje
 
 /** The refresh interval for the project list, in milliseconds. */
 const PROJECT_REFRESH_MS = 15000;
+
+async function refreshProjectRead<T>(
+  projectId: string,
+  load: (projectId: string) => Promise<T>,
+  setValue: Dispatch<SetStateAction<Record<string, T>>>,
+  setErrors: Dispatch<SetStateAction<Record<string, string | null>>>,
+  setLoading: Dispatch<SetStateAction<Record<string, boolean>>>,
+): Promise<void> {
+  setLoading((previous) => ({ ...previous, [projectId]: true }));
+  setErrors((previous) => ({ ...previous, [projectId]: null }));
+  try {
+    const value = await load(projectId);
+    setValue((previous) => ({ ...previous, [projectId]: value }));
+  } catch (error) {
+    setErrors((previous) => ({ ...previous, [projectId]: errMsg(error) }));
+  } finally {
+    setLoading((previous) => ({ ...previous, [projectId]: false }));
+  }
+}
 
 export function ProjectsSection(props: {
   onOpenThread: (id: string) => void;
@@ -708,31 +727,17 @@ export function ProjectsSection(props: {
     }
   }, []);
 
-  const refreshThreads = useCallback(async (projectId: string) => {
-    setThreadsLoading((previous) => ({ ...previous, [projectId]: true }));
-    setThreadsErrors((previous) => ({ ...previous, [projectId]: null }));
-    try {
-      const list = await projectThreads(projectId);
-      setThreads((previous) => ({ ...previous, [projectId]: list }));
-    } catch (err) {
-      setThreadsErrors((previous) => ({ ...previous, [projectId]: errMsg(err) }));
-    } finally {
-      setThreadsLoading((previous) => ({ ...previous, [projectId]: false }));
-    }
-  }, []);
+  const refreshThreads = useCallback(
+    (projectId: string) =>
+      refreshProjectRead(projectId, projectThreads, setThreads, setThreadsErrors, setThreadsLoading),
+    [],
+  );
 
-  const refreshRooms = useCallback(async (projectId: string) => {
-    setRoomsLoading((previous) => ({ ...previous, [projectId]: true }));
-    setRoomsErrors((previous) => ({ ...previous, [projectId]: null }));
-    try {
-      const view = await projectRooms(projectId);
-      setRoomsByProject((previous) => ({ ...previous, [projectId]: view }));
-    } catch (err) {
-      setRoomsErrors((previous) => ({ ...previous, [projectId]: errMsg(err) }));
-    } finally {
-      setRoomsLoading((previous) => ({ ...previous, [projectId]: false }));
-    }
-  }, []);
+  const refreshRooms = useCallback(
+    (projectId: string) =>
+      refreshProjectRead(projectId, projectRooms, setRoomsByProject, setRoomsErrors, setRoomsLoading),
+    [],
+  );
 
   const refreshCompanyIndex = useCallback(async () => {
     try {

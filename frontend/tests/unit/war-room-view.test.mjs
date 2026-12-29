@@ -221,6 +221,16 @@ test("a failed preview action retries that action, not the page's reads", () => 
   assert.match(section, /onRetry=\{actionError\.retry\}/);
 });
 
+test("enterprise actions share one loading, error, and retry lifecycle", () => {
+  const section = readFileSync(
+    new URL("../../src/components/sections/WarRoomSection.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.equal((section.match(/runAction\(async \(\) =>/g) ?? []).length, 6);
+  assert.match(section, /const runAction = async \(action: \(\) => Promise<void>, retry: \(\) => void\)/);
+  assert.match(section, /setActionError\(\{ message: errMsg\(error\), retry \}\)/);
+});
+
 test("an unknown section key reports no data rather than throwing", () => {
   assert.equal(sectionHasData("something_new", FULL_DATA), false);
 });

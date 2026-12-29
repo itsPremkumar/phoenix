@@ -22,13 +22,18 @@ import ts from "@typescript/typescript6";
 import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const compiled = new Map(
-  ["inbox", "comm", "group-activity", "api-envelope"].map((name) => [
+  ["inbox", "comm", "group-activity", "api-envelope", "stable-hash"].map((name) => [
     name,
     ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     }).outputText,
   ]),
 );
+
+const stableHash = {};
+new Function("exports", "require", compiled.get("stable-hash"))(stableHash, (dependency) => {
+  throw new Error(`Unexpected stable-hash dependency: ${dependency}`);
+});
 
 class FakeApiError extends Error {
   constructor(status, message) {
@@ -119,6 +124,7 @@ function commClient({ roster, inboxRows }) {
       if (dependency === "./preferences") return { listReadCursors: async () => ({}), saveReadCursor: async () => {} };
       if (dependency === "./sse-channel") return { subscribeSseChannel: () => () => {} };
       if (dependency === "./api-envelope") return envelope;
+      if (dependency === "./stable-hash") return stableHash;
       throw new Error(`Unexpected dependency: ${dependency}`);
     },
     { env: {} },

@@ -178,6 +178,18 @@ export function WarRoomSection() {
     setLoading(false);
   }, []);
 
+  const runAction = async (action: () => Promise<void>, retry: () => void) => {
+    setActionLoading(true);
+    setActionError(null);
+    try {
+      await action();
+    } catch (error) {
+      setActionError({ message: errMsg(error), retry });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   useEffect(() => {
     // External reads: the loader updates state only after the API answers.
     void (async () => {
@@ -185,81 +197,44 @@ export function WarRoomSection() {
     })();
   }, [loadAll]);
 
-  const handleHeartbeat = async () => {
-    setActionLoading(true);
-    setActionError(null);
-    try {
+  const handleHeartbeat = () =>
+    runAction(async () => {
       const res = await triggerEnterpriseHeartbeat();
       if (res.telemetry) setTelemetry(res.telemetry);
       await loadAll();
-    } catch (e) {
-      setActionError({ message: errMsg(e), retry: () => void handleHeartbeat() });
-    } finally {
-      setActionLoading(false);
-    }
-  };
+    }, () => void handleHeartbeat());
 
-  const handleStepDAG = async (sprintId: string) => {
-    setActionLoading(true);
-    setActionError(null);
-    try {
+  const handleStepDAG = (sprintId: string) =>
+    runAction(async () => {
       await stepSprintDAG(sprintId);
       const pipe = await fetchMissionPipeline();
       setSprints(pipe?.sprints || []);
-    } catch (e) {
-      setActionError({ message: errMsg(e), retry: () => void handleStepDAG(sprintId) });
-    } finally {
-      setActionLoading(false);
-    }
-  };
+    }, () => void handleStepDAG(sprintId));
 
-  const handleRunBenchmark = async (releaseId: string) => {
-    setActionLoading(true);
-    setActionError(null);
-    try {
+  const handleRunBenchmark = (releaseId: string) =>
+    runAction(async () => {
       await runHoldoutBenchmark(releaseId);
       const rels = await fetchCouncilReleases();
       setReleases(rels);
-    } catch (e) {
-      setActionError({ message: errMsg(e), retry: () => void handleRunBenchmark(releaseId) });
-    } finally {
-      setActionLoading(false);
-    }
-  };
+    }, () => void handleRunBenchmark(releaseId));
 
-  const handleSign = async (releaseId: string, role: string, bot: string) => {
-    setActionLoading(true);
-    setActionError(null);
-    try {
+  const handleSign = (releaseId: string, role: string, bot: string) =>
+    runAction(async () => {
       await signCouncilRelease(releaseId, role, bot);
       const rels = await fetchCouncilReleases();
       setReleases(rels);
-    } catch (e) {
-      setActionError({ message: errMsg(e), retry: () => void handleSign(releaseId, role, bot) });
-    } finally {
-      setActionLoading(false);
-    }
-  };
+    }, () => void handleSign(releaseId, role, bot));
 
-  const handleResetCircuitBreaker = async (deptId: string) => {
-    setActionLoading(true);
-    setActionError(null);
-    try {
+  const handleResetCircuitBreaker = (deptId: string) =>
+    runAction(async () => {
       await resetTreasuryCircuitBreaker(deptId);
       const treas = await fetchEnterpriseTreasury();
       setTreasury(treas);
-    } catch (e) {
-      setActionError({ message: errMsg(e), retry: () => void handleResetCircuitBreaker(deptId) });
-    } finally {
-      setActionLoading(false);
-    }
-  };
+    }, () => void handleResetCircuitBreaker(deptId));
 
   /** Submit one RFC draft; a retry repeats this exact write, not a page read. */
-  const submitRfc = async (title: string, proposal: string) => {
-    setActionLoading(true);
-    setActionError(null);
-    try {
+  const submitRfc = (title: string, proposal: string) =>
+    runAction(async () => {
       const created = await createEnterpriseRFC({
         title,
         author_bot: "bot-cto",
@@ -273,12 +248,7 @@ export function WarRoomSection() {
       setNewRfcTitle("");
       setNewRfcProposal("");
       setShowRfcModal(false);
-    } catch (err) {
-      setActionError({ message: errMsg(err), retry: () => void submitRfc(title, proposal) });
-    } finally {
-      setActionLoading(false);
-    }
-  };
+    }, () => void submitRfc(title, proposal));
 
   const handleCreateRfc = async (e: React.FormEvent) => {
     e.preventDefault();

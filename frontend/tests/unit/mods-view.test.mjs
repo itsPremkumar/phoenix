@@ -27,6 +27,7 @@ const viewIds = read("../../src/lib/workspace-view.ts");
 const sectionLoaders = read("../../src/lib/workspace-registry.ts");
 const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
 const section = read("../../src/components/sections/ModsSection.tsx");
+const sharedPanel = read("../../src/components/sections/SectionTabPanel.tsx");
 const reconciliationDraft = read("../../src/components/hooks/use-reconciliation-draft.ts");
 const client = read("../../src/lib/mods.ts");
 
@@ -99,10 +100,11 @@ test("every domain is a labelled tabpanel, and every panel stays mounted", () =>
   // PageTabs emits no DOM ids, so a panel is named by the same label table the
   // tablist renders. `hidden` keeps all five mounted: the reads fire on page
   // open and in-progress state survives a tab switch.
-  assert.match(section, /role="tabpanel"/);
-  assert.match(section, /aria-label=\{TAB_LABELS\[id\]\}/);
-  assert.match(section, /hidden=\{!active\}/);
-  assert.equal((section.match(/<ModsTabPanel\b/g) ?? []).length, 5, "five domains, five panels");
+  assert.match(section, /import \{ SectionTabPanel \} from "@\/components\/sections\/SectionTabPanel"/);
+  assert.match(sharedPanel, /role="tabpanel"/);
+  assert.match(sharedPanel, /aria-label=\{props\.label\}/);
+  assert.match(sharedPanel, /hidden=\{!props\.active\}/);
+  assert.equal((section.match(/<SectionTabPanel\b/g) ?? []).length, 5, "five domains, five panels");
   for (const label of ["Control chain", "Commands", "Impact preview", "Audit ledger", "Held actions"]) {
     assert.ok(section.includes(label), `missing domain label ${label}`);
   }

@@ -61,6 +61,9 @@ export function errMsg(err) { return err instanceof Error ? err.message : "Somet
 const hook = await import(moduleUrl("use-async-read", {
   stubs: { react: reactStub, "./http": httpStub },
 }));
+const independentRead = await import(moduleUrl("independent-read", {
+  stubs: { "./http": httpStub },
+}));
 
 const read = (rel) => readFileSync(new URL(`../../src/${rel}`, import.meta.url), "utf8");
 const hookSource = read("lib/use-async-read.ts");
@@ -114,6 +117,35 @@ test("a non-Error rejection takes errMsg's fallback wording, not String(err)", a
     (value) => applied.push(value),
   );
   assert.deepEqual(applied, [{ state: "error", reason: "Something went wrong." }]);
+});
+
+test("an independent read shares loading/error transitions and keeps previous data on failure", async () => {
+  const values = [];
+  const loadings = [];
+  const errors = [];
+  await independentRead.runIndependentRead(
+    () => Promise.resolve(["fresh"]),
+    (value) => values.push(value),
+    (loading) => loadings.push(loading),
+    (reason) => errors.push(reason),
+  );
+  assert.deepEqual(values, [["fresh"]]);
+  assert.deepEqual(loadings, [true, false]);
+  assert.deepEqual(errors, [null]);
+
+  values.length = 0;
+  loadings.length = 0;
+  errors.length = 0;
+  await independentRead.runIndependentRead(
+    () => Promise.reject(new Error("route unavailable")),
+    (value) => values.push(value),
+    (loading) => loadings.push(loading),
+    (reason) => errors.push(reason),
+    (error) => error instanceof Error ? `read failed: ${error.message}` : "read failed",
+  );
+  assert.deepEqual(values, []);
+  assert.deepEqual(loadings, [true, false]);
+  assert.deepEqual(errors, [null, "read failed: route unavailable"]);
 });
 
 test("a custom toReason replaces the default conversion", async () => {

@@ -6,7 +6,6 @@ import {
   useState,
   useCallback,
   useRef,
-  type ReactNode,
 } from "react";
 import { Cpu, PauseCircle, Power, Radio, ShieldCheck } from "lucide-react";
 import { stampOr } from "@/lib/time";
@@ -28,6 +27,7 @@ import {
   type PageTabItem,
 } from "@/components/patterns";
 import { followVisibility } from "@/lib/visibility";
+import { SectionTabPanel } from "@/components/sections/SectionTabPanel";
 import {
   APEX_PROFILES,
   ENABLE_PROFILES,
@@ -1544,15 +1544,6 @@ const APEX_TAB_ORDER: ApexTab[] = [
   "health",
 ];
 
-/** One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel. */
-function ApexTabPanel({ tab, children }: { tab: ApexTab; children: ReactNode }) {
-  return (
-    <div role="tabpanel" aria-label={APEX_TAB_LABELS[tab]} className="space-y-4">
-      {children}
-    </div>
-  );
-}
-
 export function ApexSection() {
   const [status, setStatus] = useState<ApexStatus | null>(null);
   const [policy, setPolicy] = useState<ApexContract | null>(null);
@@ -1809,7 +1800,7 @@ export function ApexSection() {
           {status && policy ? (
             <>
               {tab === "autopilot" && (
-                <ApexTabPanel tab="autopilot">
+                <SectionTabPanel label={APEX_TAB_LABELS.autopilot} active={true} className="space-y-4">
                   <ApexToggle
                     onError={setError}
                     onChanged={() => void refresh()}
@@ -1864,11 +1855,11 @@ export function ApexSection() {
                       </div>
                     )}
                   </SettingsCard>
-                </ApexTabPanel>
+                </SectionTabPanel>
               )}
 
               {tab === "objective" && (
-                <ApexTabPanel tab="objective">
+                <SectionTabPanel label={APEX_TAB_LABELS.objective} active={true} className="space-y-4">
                   <SettingsCard
                     title="Create and dispatch an objective"
                     description="Uses the currently enabled server profile and scope. Each line below is an acceptance criterion. Dispatch starts a real run; it does not verify completion. After a failed run this starts a fresh session and does not reuse its checkpoint."
@@ -1925,28 +1916,28 @@ export function ApexSection() {
                       </Btn>
                     </div>
                   </SettingsCard>
-                </ApexTabPanel>
+                </SectionTabPanel>
               )}
 
               {tab === "session" && (
-                <ApexTabPanel tab="session">
+                <SectionTabPanel label={APEX_TAB_LABELS.session} active={true} className="space-y-4">
                   {/* Session-scoped verbs and the approval gate, reading their own two
                       routes so a failure in one does not blank the other. It re-reads
                       whenever a cycle completes: a cycle can park the session and raise
                       an approval, and a card that read only on mount would render the
                       pre-cycle state beside the panel's own fresh status. */}
                   <SessionControlCard onError={setError} reloadKey={reloadKey} />
-                </ApexTabPanel>
+                </SectionTabPanel>
               )}
 
               {tab === "history" && (
-                <ApexTabPanel tab="history">
+                <SectionTabPanel label={APEX_TAB_LABELS.history} active={true} className="space-y-4">
                   <RecentApexSessions reloadKey={reloadKey} />
-                </ApexTabPanel>
+                </SectionTabPanel>
               )}
 
               {tab === "contract" && (
-                <ApexTabPanel tab="contract">
+                <SectionTabPanel label={APEX_TAB_LABELS.contract} active={true} className="space-y-4">
                   <SettingsCard
                     title="Contract preview"
                     description="A read-only preview of one profile's contract. It never changes the profile APEX runs at."
@@ -1973,11 +1964,11 @@ export function ApexSection() {
                   <ContractCard contract={policy} />
 
                   <PolicySitesCard contract={policy} />
-                </ApexTabPanel>
+                </SectionTabPanel>
               )}
 
               {tab === "health" && (
-                <ApexTabPanel tab="health">
+                <SectionTabPanel label={APEX_TAB_LABELS.health} active={true} className="space-y-4">
                   {status.sessions.available ? (
                     <SettingsCard
                       title="Session summary"
@@ -2059,7 +2050,7 @@ export function ApexSection() {
                       message={`Policy drift — this session was created under ${status.session.contract_digest}; the active contract differs. Revalidate before continuing.`}
                     />
                   )}
-                </ApexTabPanel>
+                </SectionTabPanel>
               )}
             </>
           ) : null}

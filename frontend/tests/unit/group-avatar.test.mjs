@@ -47,6 +47,13 @@ new Function("require", "module", "exports", compiled)(
 
 const { groupAvatarEmoji, GROUP_AVATAR_GLYPHS, GROUP_AVATAR_GENERATED_TITLE } =
   moduleShim.exports;
+const { rollingHash31 } = hashExports.exports;
+
+test("rollingHash31 preserves the stable 31-based string hash", () => {
+  assert.equal(rollingHash31(""), 0);
+  assert.equal(rollingHash31("a"), 97);
+  assert.equal(rollingHash31("abc"), 96354);
+});
 
 test("the same room name always yields the same picture", () => {
   for (const name of ["release-train", "platform-incidents", "brand-refresh"]) {

@@ -153,6 +153,11 @@ export function optBool(value: unknown): boolean | null {
   return typeof value === "boolean" ? value : null
 }
 
+/** A string list, or `null` when the value is not an array. */
+export function optStrList(value: unknown): string[] | null {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : null
+}
+
 export function record(value: unknown): Row | null {
   return asRecord(value)
 }

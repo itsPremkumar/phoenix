@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import {
   orgChart, fleetHealth, killSwitchState, setKillSwitch, pauseBot, resumeBot, handoffTask, matchBots, orgEvents,
   type WorkerLiveness, type KillSwitchState,
@@ -31,6 +31,18 @@ const ORG_PREVIEW_ROWS = 8;
 const EVENTS_WINDOW = 20;
 
 type OptionalReadState<T> = ReadState<T> | { status: "idle" };
+
+async function loadReadState<T>(
+  load: () => Promise<T>,
+  setRead: Dispatch<SetStateAction<ReadState<T>>>,
+): Promise<void> {
+  setRead({ status: "loading" });
+  try {
+    setRead({ status: "ready", value: await load() });
+  } catch (error) {
+    setRead({ status: "error", reason: errMsg(error) });
+  }
+}
 
 function numberField(row: Record<string, unknown> | null | undefined, key: string): number | null {
   const value = row?.[key];
@@ -481,38 +493,10 @@ export function OpsConsole(props: OpsConsoleProps) {
   const [showAllOrg, setShowAllOrg] = useState(false);
   const [confirm, setConfirm] = useState<OpsConfirm | null>(null);
 
-  const loadChart = useCallback(async () => {
-    setChartRead({ status: "loading" });
-    try {
-      setChartRead({ status: "ready", value: await orgChart() });
-    } catch (e) {
-      setChartRead({ status: "error", reason: errMsg(e) });
-    }
-  }, []);
-  const loadHealth = useCallback(async () => {
-    setHealthRead({ status: "loading" });
-    try {
-      setHealthRead({ status: "ready", value: await fleetHealth() });
-    } catch (e) {
-      setHealthRead({ status: "error", reason: errMsg(e) });
-    }
-  }, []);
-  const loadKill = useCallback(async () => {
-    setKillRead({ status: "loading" });
-    try {
-      setKillRead({ status: "ready", value: await killSwitchState() });
-    } catch (e) {
-      setKillRead({ status: "error", reason: errMsg(e) });
-    }
-  }, []);
-  const loadEvents = useCallback(async () => {
-    setEventsRead({ status: "loading" });
-    try {
-      setEventsRead({ status: "ready", value: await orgEvents(EVENTS_WINDOW) });
-    } catch (e) {
-      setEventsRead({ status: "error", reason: errMsg(e) });
-    }
-  }, []);
+  const loadChart = useCallback(() => loadReadState(orgChart, setChartRead), []);
+  const loadHealth = useCallback(() => loadReadState(fleetHealth, setHealthRead), []);
+  const loadKill = useCallback(() => loadReadState(killSwitchState, setKillRead), []);
+  const loadEvents = useCallback(() => loadReadState(() => orgEvents(EVENTS_WINDOW), setEventsRead), []);
 
   useEffect(() => {
     // External reads: the loaders update state only after the API answers.

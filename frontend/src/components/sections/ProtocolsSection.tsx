@@ -19,7 +19,7 @@
 //   * Failures surface the gateway's detail (the shared API client carries it); an
 //     unavailable subsystem renders its real error, never an empty success.
 import { useInitialLoad } from "@/components/hooks/use-initial-load";
-import type React from "react";
+import { SectionTabPanel } from "./SectionTabPanel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   listA2ACards,
@@ -123,27 +123,6 @@ function isPanelId(value: string): value is PanelId {
  * inbox, a measured count) across a tab switch. `PageTabs` emits no DOM ids, so
  * each panel is named by its tab label instead.
  */
-function TabPanel({
-  id,
-  active,
-  children,
-}: {
-  id: PanelId;
-  active: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <div
-      role="tabpanel"
-      hidden={!active}
-      aria-label={tabLabel(id)}
-      className="space-y-4 focus-visible:outline-none"
-    >
-      {children}
-    </div>
-  );
-}
-
 export function ProtocolsSection() {
   const [panel, setPanel] = useState<PanelId>("a2a");
   const [refreshKey, setRefreshKey] = useState(0);
@@ -173,21 +152,21 @@ export function ProtocolsSection() {
           }
         />
 
-        <TabPanel id="a2a" active={panel === "a2a"}>
+        <SectionTabPanel label={tabLabel("a2a")} active={panel === "a2a"} className="space-y-4 focus-visible:outline-none">
           <A2APanel refreshKey={refreshKey} />
-        </TabPanel>
-        <TabPanel id="messages" active={panel === "messages"}>
+        </SectionTabPanel>
+        <SectionTabPanel label={tabLabel("messages")} active={panel === "messages"} className="space-y-4 focus-visible:outline-none">
           <MessagesPanel refreshKey={refreshKey} />
-        </TabPanel>
-        <TabPanel id="deliveries" active={panel === "deliveries"}>
+        </SectionTabPanel>
+        <SectionTabPanel label={tabLabel("deliveries")} active={panel === "deliveries"} className="space-y-4 focus-visible:outline-none">
           <DeliveriesPanel refreshKey={refreshKey} />
-        </TabPanel>
-        <TabPanel id="polish" active={panel === "polish"}>
+        </SectionTabPanel>
+        <SectionTabPanel label={tabLabel("polish")} active={panel === "polish"} className="space-y-4 focus-visible:outline-none">
           <PolishPanel />
-        </TabPanel>
-        <TabPanel id="moa" active={panel === "moa"}>
+        </SectionTabPanel>
+        <SectionTabPanel label={tabLabel("moa")} active={panel === "moa"} className="space-y-4 focus-visible:outline-none">
           <MoaPanel refreshKey={refreshKey} />
-        </TabPanel>
+        </SectionTabPanel>
       </div>
     </div>
   );

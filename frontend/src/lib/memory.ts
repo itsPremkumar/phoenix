@@ -663,9 +663,9 @@ function asNullableText(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
 
-function toSubstrateRecord(row: Record<string, unknown>): SubstrateRecord {
+function toSubstrateRecord(row: Record<string, unknown>, fallbackId = ""): SubstrateRecord {
   return {
-    id: asTrimmedText(row["id"]) ?? "",
+    id: asTrimmedText(row["id"]) ?? fallbackId,
     content: text(row["content"]),
     pillar: text(row["pillar"]),
     category: text(row["category"]),
@@ -694,7 +694,7 @@ export async function fetchSubstrateRecords(filters: SubstrateFilters = {}): Pro
   if (filters.limit) params.set("limit", String(filters.limit));
   const suffix = params.toString() ? `?${params.toString()}` : "";
   const body = await get<Record<string, unknown>>(`/memory/substrate${suffix}`);
-  return asList(body, ["records"]).map(toSubstrateRecord);
+  return asList(body, ["records"]).map((row) => toSubstrateRecord(row));
 }
 
 /** Provenance, recall traces and association edges for one canonical record. */
@@ -703,26 +703,7 @@ export async function fetchSubstrateDetail(recordId: string): Promise<SubstrateD
   const raw = body["record"];
   const record = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
   return {
-    record: record
-      ? {
-          id: asTrimmedText(record["id"]) ?? recordId,
-          content: text(record["content"]),
-          pillar: text(record["pillar"]),
-          category: text(record["category"]),
-          state: text(record["state"]),
-          confidence: optNum(record["confidence"]),
-          trust: optNum(record["trust"]),
-          salience: optNum(record["salience"]),
-          about: asNullableText(record["about"]),
-          source_kind: asNullableText(record["source_kind"]),
-          source_ref: asNullableText(record["source_ref"]),
-          asserted_at: asNullableText(record["asserted_at"]),
-          valid_from: asNullableText(record["valid_from"]),
-          valid_until: asNullableText(record["valid_until"]),
-          supersedes: asNullableText(record["supersedes"]),
-          created_at: asNullableText(record["created_at"]),
-        }
-      : null,
+    record: record ? toSubstrateRecord(record, recordId) : null,
     recent_traces: asList(body, ["recent_traces"]).map((row) => ({
       record_id: text(row["record_id"]),
       query: text(row["query"]),
@@ -866,7 +847,7 @@ export async function clearBlackboardSection(section: string): Promise<number> {
 /** List due prospective intentions from the substrate (`GET /api/memory/substrate/prospective/due`). */
 export async function fetchDueIntentions(): Promise<SubstrateRecord[]> {
   const body = await get<Record<string, unknown>>("/memory/substrate/prospective/due");
-  return asList(body, ["intentions"]).map(toSubstrateRecord);
+  return asList(body, ["intentions"]).map((row) => toSubstrateRecord(row));
 }
 
 /** List parametric model/weight provenance rows (`GET /api/memory/substrate/parametric`). */

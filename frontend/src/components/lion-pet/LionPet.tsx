@@ -151,28 +151,22 @@ function browserStorage(): Storage | null {
   return lionPetStorageAdapter;
 }
 
+const STATE_PRESENTATION: Record<LionPetState, { label: string; emoji: string }> = {
+  idle: { label: "Ready", emoji: "✦" },
+  thinking: { label: "Thinking", emoji: "？" },
+  working: { label: "Working", emoji: "⚡" },
+  waiting: { label: "Needs you", emoji: "!" },
+  success: { label: "Complete", emoji: "✓" },
+  error: { label: "Needs attention", emoji: "!" },
+  sleeping: { label: "Resting", emoji: "z" },
+};
+
 function stateLabel(state: LionPetState): string {
-  return {
-    idle: "Ready",
-    thinking: "Thinking",
-    working: "Working",
-    waiting: "Needs you",
-    success: "Complete",
-    error: "Needs attention",
-    sleeping: "Resting",
-  }[state];
+  return STATE_PRESENTATION[state].label;
 }
 
 function stateEmoji(state: LionPetState): string {
-  return {
-    idle: "✦",
-    thinking: "？",
-    working: "⚡",
-    waiting: "!",
-    success: "✓",
-    error: "!",
-    sleeping: "z",
-  }[state];
+  return STATE_PRESENTATION[state].emoji;
 }
 
 function actionEmoji(action: LionPetAction): string {

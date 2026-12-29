@@ -113,6 +113,7 @@ const groupRoomsUrl = toDataUrl(
     `from "${httpStubUrl}"`,
   ),
 );
+const stableHashUrl = toDataUrl(transpile(read("../../src/lib/stable-hash.ts")));
 let inboxCode = transpile(read("../../src/lib/inbox.ts"));
 inboxCode = inboxCode.replace(/from\s+"\.\/http"/, `from "${httpStubUrl}"`);
 inboxCode = inboxCode.replace(/from\s+"\.\/api-envelope"/, `from "${envelopeUrl}"`);
@@ -137,6 +138,7 @@ commCode = commCode.replace(/from\s+"\.\/preferences"/, `from "${prefsStubUrl}"`
 const sseChannelStubUrl = toDataUrl("export function subscribeSseChannel() { return () => {}; }");
 commCode = commCode.replace(/from\s+"\.\/sse-channel"/, `from "${sseChannelStubUrl}"`);
 commCode = commCode.replace(/from\s+"\.\/api-envelope"/, `from "${envelopeUrl}"`);
+commCode = commCode.replace(/from\s+"\.\/stable-hash"/, `from "${stableHashUrl}"`);
 const { listRooms, rollCall, listRoomRuns, listDmThreads } = await import(toDataUrl(commCode));
 
 let teamopsCode = transpile(read("../../src/lib/teamops.ts"));

@@ -22,6 +22,7 @@ import {
   StateBoundary,
 } from "@/components/patterns";
 import { followVisibility } from "@/lib/visibility";
+import { SectionTabPanel } from "./SectionTabPanel";
 import { errMsg } from "@/lib/http";
 import {
   type ProactiveCandidate,
@@ -169,15 +170,6 @@ const TAB_LABELS: Record<ProactiveTab, string> = {
 };
 
 const TAB_IDS: ProactiveTab[] = ["engine", "agenda", "signals", "notifications", "proposal"];
-
-/** One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel. */
-function ProactiveTabPanel({ id, children }: { id: ProactiveTab; children: React.ReactNode }) {
-  return (
-    <div role="tabpanel" aria-label={TAB_LABELS[id]} className="space-y-4">
-      {children}
-    </div>
-  );
-}
 
 async function toggleRecordRows<Row>(
   id: string,
@@ -496,7 +488,7 @@ export function ProactiveSection() {
         {notice && <Notice message={notice} tone="success" />}
 
         {tab === "engine" && (
-          <ProactiveTabPanel id="engine">
+          <SectionTabPanel label={TAB_LABELS.engine} active={true} className="space-y-4">
             {/* Proactive Engine & Superagent Coordinator Live Control Panel */}
             <SettingsCard
               title="Proactive Engine & Superagent Dispatcher"
@@ -805,11 +797,11 @@ export function ProactiveSection() {
                 </div>
               </div>
             </SettingsCard>
-          </ProactiveTabPanel>
+          </SectionTabPanel>
         )}
 
         {tab === "agenda" && (
-          <ProactiveTabPanel id="agenda">
+          <SectionTabPanel label={TAB_LABELS.agenda} active={true} className="space-y-4">
             <SettingsCard
               title="Proactive metrics"
               description="Counts reported by the proactive metrics read. A failed read is shown as a failure, never as zeros."
@@ -1192,11 +1184,11 @@ export function ProactiveSection() {
                 </StateBoundary>
               </div>
             </SettingsCard>
-          </ProactiveTabPanel>
+          </SectionTabPanel>
         )}
 
         {tab === "signals" && (
-          <ProactiveTabPanel id="signals">
+          <SectionTabPanel label={TAB_LABELS.signals} active={true} className="space-y-4">
             {/* Signal inbox */}
             <SettingsCard
               title="Signal processing"
@@ -1277,11 +1269,11 @@ export function ProactiveSection() {
                 </StateBoundary>
               </div>
             </SettingsCard>
-          </ProactiveTabPanel>
+          </SectionTabPanel>
         )}
 
         {tab === "notifications" && (
-          <ProactiveTabPanel id="notifications">
+          <SectionTabPanel label={TAB_LABELS.notifications} active={true} className="space-y-4">
             {/* Notification policy */}
             <SettingsCard
               title="Notification policy"
@@ -1428,11 +1420,11 @@ export function ProactiveSection() {
                 </StateBoundary>
               </div>
             </SettingsCard>
-          </ProactiveTabPanel>
+          </SectionTabPanel>
         )}
 
         {tab === "proposal" && (
-          <ProactiveTabPanel id="proposal">
+          <SectionTabPanel label={TAB_LABELS.proposal} active={true} className="space-y-4">
             {/* Record a proposal */}
             <SettingsCard
               title="Record a proposal"
@@ -1479,7 +1471,7 @@ export function ProactiveSection() {
                 </div>
               </div>
             </SettingsCard>
-          </ProactiveTabPanel>
+          </SectionTabPanel>
         )}
       </div>
     </div>

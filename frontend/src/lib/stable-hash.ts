@@ -7,3 +7,12 @@ export function fnv1a32(value: string): number {
   }
   return hash;
 }
+
+/** Stable 32-bit polynomial hash used by the sender and search palettes. */
+export function rollingHash31(value: string): number {
+  let hash = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    hash = (hash * 31 + value.charCodeAt(index)) >>> 0;
+  }
+  return hash;
+}

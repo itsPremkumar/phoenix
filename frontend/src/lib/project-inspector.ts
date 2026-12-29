@@ -185,14 +185,10 @@ export interface ProjectStateDigest {
   updated_at: string;
 }
 
-async function fetchState(projectId: string): Promise<ProjectStateDigest> {
-  const body = await get<unknown>(`/projects/${enc(projectId)}/state`);
-  const record = asRecord(body);
-  if (!record) throw new Error("The server returned an unreadable project state.");
-  // A risk arrives as a bare string on some paths and as an object on others;
-  // both shapes are read, because a risk rendered as a blank bullet hides it.
+type ProjectStateFields = Omit<ProjectStateDigest, "project_id" | "open_risks">;
+
+function projectStateFields(record: Record<string, unknown>): ProjectStateFields {
   return {
-    project_id: str(record, "project_id") ?? str(record, "id"),
     goal: str(record, "goal") ?? "",
     phase: str(record, "phase") ?? "",
     state: str(record, "state") ?? "",
@@ -205,15 +201,26 @@ async function fetchState(projectId: string): Promise<ProjectStateDigest> {
     goals: num(record, "goals"),
     open_conflicts: num(record, "open_conflicts"),
     pending_approvals: num(record, "pending_approvals"),
+    last_verified: "last_verified" in record ? str(record, "last_verified") : undefined,
+    latest_decision: "latest_decision" in record ? str(record, "latest_decision") : undefined,
+    updated_at: str(record, "updated_at") ?? "",
+  };
+}
+
+async function fetchState(projectId: string): Promise<ProjectStateDigest> {
+  const body = await get<unknown>(`/projects/${enc(projectId)}/state`);
+  const record = asRecord(body);
+  if (!record) throw new Error("The server returned an unreadable project state.");
+  // A risk arrives as a bare string on some paths and as an object on others;
+  // both shapes are read, because a risk rendered as a blank bullet hides it.
+  return {
+    project_id: str(record, "project_id") ?? str(record, "id"),
+    ...projectStateFields(record),
     open_risks: (Array.isArray(record["open_risks"]) ? record["open_risks"] : []).map((risk) =>
       typeof risk === "string"
         ? risk
         : text(asRecord(risk)?.["description"] ?? asRecord(risk)?.["title"] ?? asRecord(risk)?.["risk"]),
     ),
-    // An absent key is "not reported"; an explicit null is "never verified".
-    last_verified: "last_verified" in record ? str(record, "last_verified") : undefined,
-    latest_decision: "latest_decision" in record ? str(record, "latest_decision") : undefined,
-    updated_at: str(record, "updated_at") ?? "",
   };
 }
 
@@ -1008,24 +1015,10 @@ async function fetchWarRoom(projectId: string): Promise<WarRoomAggregate> {
   const state = asRecord(record["state"]) ?? {};
   const stateDigest: ProjectStateDigest = {
     project_id: str(state, "project_id"),
-    goal: str(state, "goal") ?? "",
-    phase: str(state, "phase") ?? "",
-    state: str(state, "state") ?? "",
-    arch_version: str(state, "arch_version") ?? "",
-    active_agents: num(state, "active_agents"),
-    active_tasks: num(state, "active_tasks"),
-    blocked_tasks: num(state, "blocked_tasks"),
-    completed_tasks: num(state, "completed_tasks"),
-    failed_tasks: num(state, "failed_tasks"),
-    goals: num(state, "goals"),
-    open_conflicts: num(state, "open_conflicts"),
-    pending_approvals: num(state, "pending_approvals"),
+    ...projectStateFields(state),
     open_risks: (Array.isArray(state["open_risks"]) ? state["open_risks"] : []).map((risk) =>
       typeof risk === "string" ? risk : text(asRecord(risk)?.["description"]),
     ),
-    last_verified: "last_verified" in state ? str(state, "last_verified") : undefined,
-    latest_decision: "latest_decision" in state ? str(state, "latest_decision") : undefined,
-    updated_at: str(state, "updated_at") ?? "",
   };
 
   const livingSpecRecord = asRecord(record["living_spec"]);

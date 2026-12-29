@@ -18,7 +18,7 @@ import test from "node:test";
 import ts from "@typescript/typescript6";
 
 const compiled = new Map(
-  ["comm", "http", "api-client", "inbox", "group-activity", "group-rooms", "api-envelope"].map((name) => [
+  ["comm", "http", "api-client", "inbox", "group-activity", "group-rooms", "api-envelope", "stable-hash"].map((name) => [
     name,
     ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -35,6 +35,10 @@ const groupActivity = {};
 new Function("exports", "require", compiled.get("group-activity"))(groupActivity, (dependency) => {
   if (dependency === "./api-envelope") return envelope;
   throw new Error(`Unexpected dependency: ${dependency}`);
+});
+const stableHash = {};
+new Function("exports", "require", compiled.get("stable-hash"))(stableHash, (dependency) => {
+  throw new Error(`Unexpected stable-hash dependency: ${dependency}`);
 });
 class FakeApiError extends Error {
   constructor(status, message) {
@@ -108,6 +112,7 @@ function client(responder) {
       }
       if (dependency === "./sse-channel") return { subscribeSseChannel: () => () => {} };
       if (dependency === "./api-envelope") return envelope;
+      if (dependency === "./stable-hash") return stableHash;
       throw new Error(`Unexpected dependency: ${dependency}`);
     },
     { env: {} },

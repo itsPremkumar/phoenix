@@ -2,7 +2,6 @@
 
 import { endpoints, lmStudioBaseUrl, ollamaBaseUrl, vllmBaseUrl } from "@/lib/phoenix/endpoints";
 
-import type React from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   CheckCircle2,
@@ -45,6 +44,7 @@ import {
 import { clearLocalStore } from "@/lib/history-store";
 import { FALLBACK_LABELS, modelEffortLadder } from "@/lib/reasoning-effort";
 import { ModelCapabilityBadges } from "@/components/ModelCapabilityBadges";
+import { SectionTabPanel } from "@/components/sections/SectionTabPanel";
 import { ContextWindowsPanel } from "@/components/sections/ContextWindowsPanel";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { modelCapabilities } from "@/lib/model-capabilities";
@@ -127,6 +127,10 @@ const SETTINGS_TABS = [
 
 type SettingsTabId = (typeof SETTINGS_TABS)[number]["id"];
 
+function settingsTabLabel(id: SettingsTabId): string {
+  return SETTINGS_TABS.find((tab) => tab.id === id)?.label ?? id;
+}
+
 const MODEL_FILTERS = [
   { id: "all", label: "All" },
   { id: "keyless", label: "✨ Keyless Free" },
@@ -146,18 +150,6 @@ const PROVIDER_FILTERS = [
 ] as const;
 
 type ProviderFilter = (typeof PROVIDER_FILTERS)[number]["id"];
-
-/** One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel. */
-function SettingsTabPanel({ id, children }: { id: SettingsTabId; children: React.ReactNode }) {
-  // The panel's accessible name is the tab's own label, read from the single
-  // tab table so the tablist and the panel can never disagree.
-  const label = SETTINGS_TABS.find((tab) => tab.id === id)?.label ?? id;
-  return (
-    <div role="tabpanel" aria-label={label} className="space-y-4">
-      {children}
-    </div>
-  );
-}
 
 /** Observed probe-status badge styling for the Voice & Speakers engine matrix. */
 function probeBadge(status: string): string {
@@ -681,7 +673,7 @@ export function SettingsSection({
 
         {/* TAB CONTENT: GENERAL */}
         {activeTab === "general" && (
-          <SettingsTabPanel id="general">
+          <SectionTabPanel label={settingsTabLabel("general")} active={true} className="space-y-4">
             {/* This is where a name now comes from. Until this field existed the
                 app greeted everyone as "MK" - a developer's initials baked into
                 five component defaults - so there was no honest way to be called
@@ -849,12 +841,12 @@ export function SettingsSection({
                 </StateBoundary>
               </div>
             </SettingsCard>
-          </SettingsTabPanel>
+          </SectionTabPanel>
         )}
 
         {/* TAB CONTENT: APPEARANCE & UX */}
         {activeTab === "appearance" && (
-          <SettingsTabPanel id="appearance">
+          <SectionTabPanel label={settingsTabLabel("appearance")} active={true} className="space-y-4">
             <SettingsCard title="Theme & Visual Styling" description="Customize the color scheme and appearance">
               <div className="py-3">
                 {/* These three were `<div onClick>`: not focusable, not in the tab
@@ -934,12 +926,12 @@ export function SettingsSection({
                 </div>
               </SettingsRow>
             </SettingsCard>
-          </SettingsTabPanel>
+          </SectionTabPanel>
         )}
 
         {/* TAB CONTENT: MODELS */}
         {activeTab === "models" && (
-          <SettingsTabPanel id="models">
+          <SectionTabPanel label={settingsTabLabel("models")} active={true} className="space-y-4">
             <SettingsCard
               title="Model & API Key Configuration Studio"
               description="Select your primary LLM reasoning engine, manage API keys for free/commercial providers, or probe today's live keyless models."
@@ -1216,12 +1208,12 @@ export function SettingsSection({
                 <ContextWindowsPanel />
               </div>
             </SettingsCard>
-          </SettingsTabPanel>
+          </SectionTabPanel>
         )}
 
         {/* TAB CONTENT: PROVIDERS & KEYS */}
         {activeTab === "providers" && (
-          <SettingsTabPanel id="providers">
+          <SectionTabPanel label={settingsTabLabel("providers")} active={true} className="space-y-4">
             {/* Section 1: Provider API Key Management Studio */}
             <SettingsCard
               title="Provider Credentials & Free Quota Hub"
@@ -1597,12 +1589,12 @@ export function SettingsSection({
                 </button>
               </div>
             </SettingsCard>
-          </SettingsTabPanel>
+          </SectionTabPanel>
         )}
 
         {/* TAB CONTENT: CONNECTIVITY & APIS */}
         {activeTab === "connectivity" && (
-          <SettingsTabPanel id="connectivity">
+          <SectionTabPanel label={settingsTabLabel("connectivity")} active={true} className="space-y-4">
             <SettingsCard title="Gateway & Router Connectivity" description="Real-time status of backend service endpoints">
               <div className="flex flex-wrap items-center justify-between gap-2 py-3">
                 <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Subsystem probes</span>
@@ -1678,12 +1670,12 @@ export function SettingsSection({
                 </div>
               </div>
             </SettingsCard>
-          </SettingsTabPanel>
+          </SectionTabPanel>
         )}
 
         {/* TAB CONTENT: DIAGNOSTICS & SYSTEM */}
         {activeTab === "diagnostics" && (
-          <SettingsTabPanel id="diagnostics">
+          <SectionTabPanel label={settingsTabLabel("diagnostics")} active={true} className="space-y-4">
             <SettingsCard title="Integration Coverage Manifest" description="System-wide wiring proofs and capability statistics">
               {onOpenView && (
                 <div className="flex justify-end py-3">
@@ -1810,7 +1802,7 @@ export function SettingsSection({
                 )}
               </div>
             </SettingsCard>
-          </SettingsTabPanel>
+          </SectionTabPanel>
         )}
 
         <ConfirmDialog

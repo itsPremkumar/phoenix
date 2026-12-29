@@ -3,6 +3,7 @@
 import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useReconciliationDraft } from "@/components/hooks/use-reconciliation-draft";
+import { SectionTabPanel } from "@/components/sections/SectionTabPanel";
 import {
   AUDIT_LIMIT_DEFAULT,
   HOLD_DECISIONS,
@@ -273,22 +274,6 @@ const TAB_LABELS: Record<ModsTab, string> = {
 
 const TAB_IDS: ModsTab[] = ["chain", "commands", "impact", "audit", "holds"];
 
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * Every panel stays mounted and is only hidden when inactive: the four reads
- * fire on page open exactly as they always did, and in-progress state (a typed
- * preview argument, a pending hold decision, a command result) survives a tab
- * switch.
- */
-function ModsTabPanel({ id, active, children }: { id: ModsTab; active: boolean; children: React.ReactNode }) {
-  return (
-    <div role="tabpanel" aria-label={TAB_LABELS[id]} hidden={!active} className="space-y-4 focus-visible:outline-none">
-      {children}
-    </div>
-  );
-}
-
 export function ModsSection() {
   // Four independent reads. Each one can fail on its own: the fleet read is
   // member-readable, while audit and holds are admin-only and will 403 for a
@@ -530,7 +515,7 @@ export function ModsSection() {
 
         <div className="space-y-4" data-mods-section="kernel">
           {/* ── 1. The chain ─────────────────────────────────────────── */}
-          <ModsTabPanel id="chain" active={tab === "chain"}>
+          <SectionTabPanel label={TAB_LABELS.chain} active={tab === "chain"} className="space-y-4 focus-visible:outline-none">
             <Block
               testId="chain"
               title="Control chain"
@@ -589,10 +574,10 @@ export function ModsSection() {
                 <Notice tone="warn" message={`${unchained.length} described mod(s) have no row in the dispatch chain: ${unchained.map((entry) => entry.name).join(", ")}. The two lists came from one response, so this is reported rather than dropped.`} />
               )}
             </Block>
-          </ModsTabPanel>
+          </SectionTabPanel>
 
           {/* ── 2. Commands ──────────────────────────────────────────── */}
-          <ModsTabPanel id="commands" active={tab === "commands"}>
+          <SectionTabPanel label={TAB_LABELS.commands} active={tab === "commands"} className="space-y-4 focus-visible:outline-none">
             <Block
               testId="commands"
               title="Mod commands"
@@ -675,10 +660,10 @@ export function ModsSection() {
                 </div>
               )}
             </Block>
-          </ModsTabPanel>
+          </SectionTabPanel>
 
           {/* ── 3. Impact preview ────────────────────────────────────── */}
-          <ModsTabPanel id="impact" active={tab === "impact"}>
+          <SectionTabPanel label={TAB_LABELS.impact} active={tab === "impact"} className="space-y-4 focus-visible:outline-none">
             <Block
               testId="preview"
               title="Impact preview"
@@ -764,10 +749,10 @@ export function ModsSection() {
                 )}
               </StateBoundary>
             </Block>
-          </ModsTabPanel>
+          </SectionTabPanel>
 
           {/* ── 4. Audit ledger (admin) ──────────────────────────────── */}
-          <ModsTabPanel id="audit" active={tab === "audit"}>
+          <SectionTabPanel label={TAB_LABELS.audit} active={tab === "audit"} className="space-y-4 focus-visible:outline-none">
             <Block
               testId="audit"
               title="Audit ledger"
@@ -838,10 +823,10 @@ export function ModsSection() {
                 </div>
               </StateBoundary>
             </Block>
-          </ModsTabPanel>
+          </SectionTabPanel>
 
           {/* ── 5. Holds (admin) ─────────────────────────────────────── */}
-          <ModsTabPanel id="holds" active={tab === "holds"}>
+          <SectionTabPanel label={TAB_LABELS.holds} active={tab === "holds"} className="space-y-4 focus-visible:outline-none">
             <Block
               testId="holds"
               title="Held actions"
@@ -1018,7 +1003,7 @@ export function ModsSection() {
                 </div>
               </StateBoundary>
             </Block>
-          </ModsTabPanel>
+          </SectionTabPanel>
         </div>
 
         <p className="text-xs text-muted-foreground border-t border-border/50 pt-3">

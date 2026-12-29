@@ -1,6 +1,5 @@
 "use client";
 
-import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { scalarValueText } from "@/lib/scalar-value";
 import {
@@ -41,6 +40,7 @@ import {
 import { Badge, Block, Btn, DetailRow, EmptyState, ErrorBox, LoadingRows, Notice, SkeletonList, StatCard, UnavailableNotice, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { relTime } from "@/lib/time";
+import { runIndependentRead } from "@/lib/independent-read";
 import { FlaskConical, RefreshCw } from "lucide-react";
 
 /**
@@ -758,22 +758,12 @@ function isLabTab(value: string): value is LabTab {
 
 /* ── The view ───────────────────────────────────────────────────────────── */
 
-async function runHarnessRead<Value>(
+const runHarnessRead = <Value,>(
   load: () => Promise<Value>,
   setValue: (value: Value) => void,
-  setLoading: Dispatch<SetStateAction<boolean>>,
-  setError: Dispatch<SetStateAction<string | null>>,
-): Promise<void> {
-  setLoading(true);
-  setError(null);
-  try {
-    setValue(await load());
-  } catch (failure) {
-    setError(failureText(failure));
-  } finally {
-    setLoading(false);
-  }
-}
+  setLoading: (loading: boolean) => void,
+  setError: (reason: string | null) => void,
+): Promise<void> => runIndependentRead(load, setValue, setLoading, setError, failureText);
 
 export function HarnessLabSection() {
   /* Six independent reads — six independent loading/error/empty states. */

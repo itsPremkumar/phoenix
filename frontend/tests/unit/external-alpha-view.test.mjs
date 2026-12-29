@@ -19,6 +19,7 @@ const views = read("../../src/lib/workspace-view.ts");
 const sectionLoaders = read("../../src/lib/workspace-registry.ts");
 const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
 const section = read("../../src/components/sections/ExternalAlphaSection.tsx");
+const sharedPanel = read("../../src/components/sections/SectionTabPanel.tsx");
 
 /** Wave 7.1: registry entries in lib/workspace-view.ts (see
  *  workspace-view-registry.test.mjs) replace the NavTabs hand lists. */
@@ -127,8 +128,9 @@ test("the page opens with the shared PageHeader and PageTabs patterns", () => {
 test("every domain renders a tabpanel labelled by the same tab table", () => {
   // PageTabs emits no DOM ids, so the panel is named by its tab's label and
   // both sides read the one SUB_TABS table.
-  assert.match(section, /role="tabpanel"/);
-  assert.match(section, /aria-label=\{tabLabel\(id\)\}/);
+  assert.match(section, /import \{ SectionTabPanel \} from "@\/components\/sections\/SectionTabPanel"/);
+  assert.match(sharedPanel, /role="tabpanel"/);
+  assert.match(sharedPanel, /aria-label=\{props\.label\}/);
   for (const tab of [
     "overview",
     "conversations",
@@ -136,7 +138,7 @@ test("every domain renders a tabpanel labelled by the same tab table", () => {
     "timeline",
     "forensics",
   ]) {
-    assert.match(section, new RegExp(`<TabPanel id="${tab}"`));
+    assert.ok(section.includes(`<SectionTabPanel label={tabLabel("${tab}")}`));
   }
 });
 

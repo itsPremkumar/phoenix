@@ -1,7 +1,7 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
+import { SectionTabPanel } from "./SectionTabPanel";
 
-import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import {
   fetchMemory,
@@ -138,24 +138,6 @@ const SUBSTRATE_TAB_LABELS: Record<SubstrateTab, string> = {
 };
 
 const SUBSTRATE_TAB_IDS: SubstrateTab[] = ["records", "write", "coordination", "maintenance"];
-
-/** One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel. */
-function MemoryTabPanel({ id, children }: { id: ActiveTab; children: React.ReactNode }) {
-  return (
-    <div role="tabpanel" aria-label={TAB_LABELS[id]} className="space-y-4">
-      {children}
-    </div>
-  );
-}
-
-/** One rendered substrate sub-panel. */
-function SubstrateTabPanel({ id, children }: { id: SubstrateTab; children: React.ReactNode }) {
-  return (
-    <div role="tabpanel" aria-label={SUBSTRATE_TAB_LABELS[id]} className="space-y-4">
-      {children}
-    </div>
-  );
-}
 
 function countText(value: number | null | undefined): string {
   return typeof value === "number" ? String(value) : "not reported";
@@ -1267,7 +1249,7 @@ export function MemorySection() {
         ) : (
           <>
             {tab === "overview" && (
-              <MemoryTabPanel id="overview">
+              <SectionTabPanel label={TAB_LABELS.overview} active={true} className="space-y-4">
                 <MemoryRuntimeCard status={status} error={statusError} />
 
                 <SettingsCard
@@ -1310,11 +1292,11 @@ export function MemorySection() {
                   <ConsolidationCard result={consolidationResult} />
                   <ReconciliationCard result={reconciliationResult} evidence={semanticConflictEvidence} evidenceError={semanticConflictError} />
                 </div>
-              </MemoryTabPanel>
+              </SectionTabPanel>
             )}
 
             {tab === "prospective" && (
-              <MemoryTabPanel id="prospective">
+              <SectionTabPanel label={TAB_LABELS.prospective} active={true} className="space-y-4">
                 <SettingsCard
                   title="Reminders & Commitments"
                   description="Rows returned by GET /api/memory/prospective. The server's state word is shown verbatim."
@@ -1375,11 +1357,11 @@ export function MemorySection() {
                     </StateBoundary>
                   </fieldset>
                 </SettingsCard>
-              </MemoryTabPanel>
+              </SectionTabPanel>
             )}
 
             {tab === "recall" && (
-              <MemoryTabPanel id="recall">
+              <SectionTabPanel label={TAB_LABELS.recall} active={true} className="space-y-4">
                 <SettingsCard
                   title="Search memory"
                   description="The runtime searches episodic, semantic, procedural, working, and prospective rows by text."
@@ -1465,11 +1447,11 @@ export function MemorySection() {
                     </StateBoundary>
                   </div>
                 </SettingsCard>
-              </MemoryTabPanel>
+              </SectionTabPanel>
             )}
 
             {tab === "beliefs" && (
-              <MemoryTabPanel id="beliefs">
+              <SectionTabPanel label={TAB_LABELS.beliefs} active={true} className="space-y-4">
                 <SettingsCard
                   title="Add semantic belief"
                   description="Writes one subject–predicate–object belief into the semantic graph."
@@ -1592,11 +1574,11 @@ export function MemorySection() {
                     </div>
                   </SettingsCard>
                 )}
-              </MemoryTabPanel>
+              </SectionTabPanel>
             )}
 
             {tab === "skills" && (
-              <MemoryTabPanel id="skills">
+              <SectionTabPanel label={TAB_LABELS.skills} active={true} className="space-y-4">
                 <SettingsCard
                   title="Register procedural skill"
                   description="Saves a reusable procedure with its ordered execution steps."
@@ -1696,11 +1678,11 @@ export function MemorySection() {
                     </StateBoundary>
                   </div>
                 </SettingsCard>
-              </MemoryTabPanel>
+              </SectionTabPanel>
             )}
 
             {tab === "working" && (
-              <MemoryTabPanel id="working">
+              <SectionTabPanel label={TAB_LABELS.working} active={true} className="space-y-4">
                 <SettingsCard
                   title="Working memory"
                   description="Short-lived scratchpad rows for the running task."
@@ -1778,11 +1760,11 @@ export function MemorySection() {
                     </StateBoundary>
                   </div>
                 </SettingsCard>
-              </MemoryTabPanel>
+              </SectionTabPanel>
             )}
 
             {tab === "substrate" && (
-              <MemoryTabPanel id="substrate">
+              <SectionTabPanel label={TAB_LABELS.substrate} active={true} className="space-y-4">
                 <PageTabs
                   aria-label="Substrate views"
                   variant="segmented"
@@ -1805,7 +1787,7 @@ export function MemorySection() {
                 )}
 
                 {substrateTab === "records" && (
-                  <SubstrateTabPanel id="records">
+                  <SectionTabPanel label={SUBSTRATE_TAB_LABELS.records} active={true} className="space-y-4">
                     <SettingsCard
                       title="Canonical memory substrate"
                       description="One memory_item table · pillar / category · tri-temporal rows · auto-refresh every 5s"
@@ -1936,11 +1918,11 @@ export function MemorySection() {
                         </div>
                       </SettingsCard>
                     )}
-                  </SubstrateTabPanel>
+                  </SectionTabPanel>
                 )}
 
                 {substrateTab === "write" && (
-                  <SubstrateTabPanel id="write">
+                  <SectionTabPanel label={SUBSTRATE_TAB_LABELS.write} active={true} className="space-y-4">
                     <SettingsCard
                       title="Remember & reconcile"
                       description="Writes through the calibration gate and reconciles same-about facts automatically."
@@ -2131,11 +2113,11 @@ export function MemorySection() {
                         </div>
                       </div>
                     </SettingsCard>
-                  </SubstrateTabPanel>
+                  </SectionTabPanel>
                 )}
 
                 {substrateTab === "coordination" && (
-                  <SubstrateTabPanel id="coordination">
+                  <SectionTabPanel label={SUBSTRATE_TAB_LABELS.coordination} active={true} className="space-y-4">
                     <SettingsCard title={`Swarm blackboard (${bbSection})`}>
                       <div className="space-y-2.5 py-3">
                         <div className="flex items-center justify-between">
@@ -2308,11 +2290,11 @@ export function MemorySection() {
                         </StateBoundary>
                       </div>
                     </SettingsCard>
-                  </SubstrateTabPanel>
+                  </SectionTabPanel>
                 )}
 
                 {substrateTab === "maintenance" && (
-                  <SubstrateTabPanel id="maintenance">
+                  <SectionTabPanel label={SUBSTRATE_TAB_LABELS.maintenance} active={true} className="space-y-4">
                     <SettingsCard
                       title="Lifecycle watermark & supervision"
                       description="Durable watermark in _lifecycle_watermark blackboard section · survives restart"
@@ -2495,13 +2477,13 @@ export function MemorySection() {
                         )}
                       </div>
                     </SettingsCard>
-                  </SubstrateTabPanel>
+                  </SectionTabPanel>
                 )}
-              </MemoryTabPanel>
+              </SectionTabPanel>
             )}
 
             {tab === "facts" && (
-              <MemoryTabPanel id="facts">
+              <SectionTabPanel label={TAB_LABELS.facts} active={true} className="space-y-4">
                 <SettingsCard
                   title="New fact"
                   description="Creates a semantic fact through POST /api/memory/cognitive/semantic."
@@ -2561,7 +2543,7 @@ export function MemorySection() {
                     </StateBoundary>
                   </div>
                 </SettingsCard>
-              </MemoryTabPanel>
+              </SectionTabPanel>
             )}
           </>
         )}

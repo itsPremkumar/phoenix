@@ -52,6 +52,7 @@ import {
 } from "@/lib/systemMonitor";
 import { formatGiB, formatUptime, loadToneClass } from "@/lib/vitals-format";
 import { type ConsoleStats, fetchConsoleStats, fetchOpsVersion } from "@/lib/workspace";
+import { SectionTabPanel } from "./SectionTabPanel";
 
 /* -------------------------------------------------------------------------- *
  * Formatting helpers. Each one states its own absence in words, because the
@@ -391,19 +392,6 @@ function isVitalsTab(value: string): value is VitalsTab {
   return VITALS_TABS.some((tab) => tab.id === value);
 }
 
-function TabPanel({ id, active, children }: { id: VitalsTab; active: boolean; children: React.ReactNode }) {
-  return (
-    <div
-      role="tabpanel"
-      hidden={!active}
-      aria-label={tabLabel(id)}
-      className="space-y-4 focus-visible:outline-none"
-    >
-      {children}
-    </div>
-  );
-}
-
 /* -------------------------------------------------------------------------- *
  * Read states. A failed read names the read and repeats the Gateway's reason;
  * a read that has not answered is not emptiness, and neither is a zero.
@@ -529,7 +517,7 @@ function VitalsBody({
         </div>
 
         {/* ── Host: identity, then the conditions the monitor raised ───────── */}
-        <TabPanel id="host" active={tab === "host"}>
+        <SectionTabPanel label={tabLabel("host")} active={tab === "host"} className="space-y-4 focus-visible:outline-none">
           <SettingsCard
             title="Host"
             description="The machine this Gateway runs on, from GET /api/system/vitals (system)."
@@ -610,10 +598,10 @@ function VitalsBody({
               </ReadBoundary>
             </div>
           </SettingsCard>
-        </TabPanel>
+        </SectionTabPanel>
 
         {/* ── Load: the host's four resource domains ───────────────────────── */}
-        <TabPanel id="load" active={tab === "load"}>
+        <SectionTabPanel label={tabLabel("load")} active={tab === "load"} className="space-y-4 focus-visible:outline-none">
           <SettingsCard title="Memory" description="Host RAM and swap, from GET /api/system/vitals (memory).">
             <div className="py-3">
               <ReadBoundary
@@ -718,10 +706,10 @@ function VitalsBody({
               </div>
             </SettingsCard>
           )}
-        </TabPanel>
+        </SectionTabPanel>
 
         {/* ── Network: link, throughput and interfaces ─────────────────────── */}
-        <TabPanel id="network" active={tab === "network"}>
+        <SectionTabPanel label={tabLabel("network")} active={tab === "network"} className="space-y-4 focus-visible:outline-none">
           <SettingsCard
             title="Internet link"
             description="The runtime's own four-state connectivity reading with per-endpoint round-trips, from GET /api/ops/network — not the host monitor's single TCP probe."
@@ -926,10 +914,10 @@ function VitalsBody({
               )}
             </div>
           </SettingsCard>
-        </TabPanel>
+        </SectionTabPanel>
 
         {/* ── Processes: what is consuming the host right now ──────────────── */}
-        <TabPanel id="processes" active={tab === "processes"}>
+        <SectionTabPanel label={tabLabel("processes")} active={tab === "processes"} className="space-y-4 focus-visible:outline-none">
           <SettingsCard
             title="Busiest processes"
             description="Top processes by memory, from GET /api/system/processes. Safe telemetry only — no command lines and no environment."
@@ -965,10 +953,10 @@ function VitalsBody({
               )}
             </div>
           </SettingsCard>
-        </TabPanel>
+        </SectionTabPanel>
 
         {/* ── Subsystems: every probe, three verdicts ──────────────────────── */}
-        <TabPanel id="subsystems" active={tab === "subsystems"}>
+        <SectionTabPanel label={tabLabel("subsystems")} active={tab === "subsystems"} className="space-y-4 focus-visible:outline-none">
           <SettingsCard title="Subsystem readiness" description="Every subsystem the Gateway probes, from GET /api/features.">
             <div className="py-3">
               <ReadBoundary
@@ -1002,10 +990,10 @@ function VitalsBody({
               </ReadBoundary>
             </div>
           </SettingsCard>
-        </TabPanel>
+        </SectionTabPanel>
 
         {/* ── Workspace: the server's own lifetime counts ──────────────────── */}
-        <TabPanel id="workspace" active={tab === "workspace"}>
+        <SectionTabPanel label={tabLabel("workspace")} active={tab === "workspace"} className="space-y-4 focus-visible:outline-none">
           <SettingsCard
             title="Workspace totals"
             description="Lifetime counts from GET /api/console/stats. These are the server's own counts, not this UI's."
@@ -1038,7 +1026,7 @@ function VitalsBody({
               </ReadBoundary>
             </div>
           </SettingsCard>
-        </TabPanel>
+        </SectionTabPanel>
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 import { assertReason as sharedAssertReason, clampLimit, failureText, get, REASON_MAX_LENGTH, REASON_MIN_LENGTH, send } from "./http";
-import { optStr, optNum, optBool } from "./api-envelope";
+import { asRecord as optRec, asRecordOrEmpty as rec, optStrList as optList, optStr, optNum, optBool } from "./api-envelope";
 import { assertAllowedFilter, setNonEmptyQueryParam } from "./query-params";
 
 export { failureText, REASON_MAX_LENGTH, REASON_MIN_LENGTH };
@@ -499,24 +499,6 @@ interface EventQuery {
 // ---------------------------------------------------------------------------
 // Mapping — verbatim where the server spoke, null where it did not
 // ---------------------------------------------------------------------------
-
-type Rec = Record<string, unknown>;
-
-function rec(v: unknown): Rec {
-  return v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : {};
-}
-
-/** A list, or `null` when the Gateway sent something else. */
-function optList(v: unknown): string[] | null {
-  return Array.isArray(v)
-    ? v.filter((item): item is string => typeof item === "string")
-    : null;
-}
-
-/** An object, or `null`. An empty record stays `{}` — that is a real answer. */
-function optRec(v: unknown): Rec | null {
-  return v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : null;
-}
 
 /**
  * A record of enum strings, or `null`.

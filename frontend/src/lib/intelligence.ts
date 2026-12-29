@@ -1,5 +1,5 @@
 import { get } from "./http";
-import { optStr, optNum, optBool, optCounts } from "./api-envelope";
+import { asRecord as optObj, asRecordOrEmpty as rec, optStrList, optStr, optNum, optBool, optCounts } from "./api-envelope";
 
 type Rec = Record<string, unknown>;
 
@@ -191,18 +191,6 @@ export interface CapabilitySummary {
 // ---------------------------------------------------------------------------
 // Mapping — verbatim where the server spoke, null where it did not
 // ---------------------------------------------------------------------------
-
-function rec(v: unknown): Rec {
-  return v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : {};
-}
-
-function optStrList(v: unknown): string[] | null {
-  return Array.isArray(v) ? v.filter((entry): entry is string => typeof entry === "string") : null;
-}
-
-function optObj(v: unknown): Rec | null {
-  return v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : null;
-}
 
 /**
  * One section envelope. A section the Gateway omitted entirely is disclosed as

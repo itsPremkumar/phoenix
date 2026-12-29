@@ -178,56 +178,26 @@ export function tabBadge(tabId: WarRoomTabId, counts: EnterpriseCounts | null): 
   return String(raw);
 }
 
-/**
- * A named title for one failed section read.
- *
- * Each read reports its own failure. The alternative this replaced was one
- * `setError` for six routes, which left the operator unable to tell whether
- * the treasury was empty, missing, or simply the route that answered badly.
- */
+const SECTION_TITLES: Record<WarRoomSectionKey, { error: string; empty: string }> = {
+  telemetry: {
+    error: "Enterprise telemetry could not be read",
+    empty: "No telemetry recorded yet",
+  },
+  hierarchy: { error: "Org tree could not be read", empty: "No hierarchy published" },
+  rfcs: { error: "RFC blackboard could not be read", empty: "No RFCs on the blackboard" },
+  treasury: { error: "Treasury could not be read", empty: "No treasury published" },
+  missions: { error: "Mission pipeline could not be read", empty: "No sprints in the pipeline" },
+  council: { error: "Council releases could not be read", empty: "No release candidates" },
+};
+
+/** A named title for one failed section read. */
 export function sectionErrorTitle(section: WarRoomSectionKey): string {
-  switch (section) {
-    case "telemetry":
-      return "Enterprise telemetry could not be read";
-    case "hierarchy":
-      return "Org tree could not be read";
-    case "rfcs":
-      return "RFC blackboard could not be read";
-    case "treasury":
-      return "Treasury could not be read";
-    case "missions":
-      return "Mission pipeline could not be read";
-    case "council":
-      return "Council releases could not be read";
-    default:
-      return "This section could not be read";
-  }
+  return SECTION_TITLES[section]?.error ?? "This section could not be read";
 }
 
-/**
- * The empty-state wording for a tab whose read succeeded but returned nothing.
- *
- * Distinct from `sectionErrorTitle`: a server that answers "no rows" and a
- * server that answers 500 must not produce the same sentence, because one says
- * there is nothing to see and the other says we do not know.
- */
+/** Wording for a tab whose read succeeded but returned nothing. */
 export function sectionEmptyTitle(section: WarRoomSectionKey): string {
-  switch (section) {
-    case "telemetry":
-      return "No telemetry recorded yet";
-    case "hierarchy":
-      return "No hierarchy published";
-    case "rfcs":
-      return "No RFCs on the blackboard";
-    case "treasury":
-      return "No treasury published";
-    case "missions":
-      return "No sprints in the pipeline";
-    case "council":
-      return "No release candidates";
-    default:
-      return "Nothing to show";
-  }
+  return SECTION_TITLES[section]?.empty ?? "Nothing to show";
 }
 
 /**

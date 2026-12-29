@@ -14,6 +14,7 @@ const ROOM_SSE_BASE = "/api";
 import { fetchRoster, fetchInbox, registerRosterAgent } from "./inbox";
 import type { Breadcrumb, MembershipRule, RoomRoster, RoomScope, RoomState, TreeNode } from "./groups-tree";
 import { toRoomActivity, type RoomActivity } from "./group-activity";
+import { rollingHash31 } from "./stable-hash";
 
 export type { Breadcrumb, RoomRoster, RoomScope, RoomState, TreeNode };
 export type { RoomActivity } from "./group-activity";
@@ -27,9 +28,7 @@ const SENDER_COLORS = [
 ] as const;
 
 export function senderColor(name: string): string {
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
-  return SENDER_COLORS[h % SENDER_COLORS.length] ?? SENDER_COLORS[0];
+  return SENDER_COLORS[rollingHash31(name) % SENDER_COLORS.length] ?? SENDER_COLORS[0];
 }
 
 export interface ChatMsg {

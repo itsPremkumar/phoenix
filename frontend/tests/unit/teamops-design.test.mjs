@@ -199,9 +199,6 @@ const section = await load(rewrite(transpile(source, { jsx: ts.JsxEmit.ReactJSX 
 // The dispatch lists eight operations; two are pairs (kill/release,
 // pause/resume), so there are nine callable names. All nine are pinned.
 const OPS_CALLS = [
-  "orgChart",
-  "fleetHealth",
-  "killSwitchState",
   "setKillSwitch",
   "pauseBot",
   "resumeBot",
@@ -217,6 +214,21 @@ test("every Team Ops read and action is still imported and called", () => {
     assert.match(importBlock[1], new RegExp(`\\b${name}\\b`), `${name} must still be imported`);
     assert.match(consoleSource, new RegExp(`\\b${name}\\(`), `${name} must still be called`);
   }
+  assert.match(
+    consoleSource,
+    /loadReadState\(orgChart,\s*setChartRead\)/,
+    "the chart reader is passed to the shared read handler",
+  );
+  assert.match(
+    consoleSource,
+    /loadReadState\(fleetHealth,\s*setHealthRead\)/,
+    "the fleet health reader is passed to the shared read handler",
+  );
+  assert.match(
+    consoleSource,
+    /loadReadState\(killSwitchState,\s*setKillRead\)/,
+    "the kill-switch reader is passed to the shared read handler",
+  );
 });
 
 /* ── 2. No raw JSON <pre> remains ──────────────────────────────────────── */

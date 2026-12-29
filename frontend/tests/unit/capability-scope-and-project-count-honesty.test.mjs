@@ -303,6 +303,7 @@ const dynamicStub = dataUrl(
 );
 const threadsExtStub = dataUrl(`
 export function threadTitle(thread) { return thread.title || thread.thread_id; }
+export async function renameThread() {}
 export async function deleteThread() {}
 `);
 

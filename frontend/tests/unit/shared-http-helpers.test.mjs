@@ -13,7 +13,7 @@ import { stubModuleUrl } from "../support/transitive-import-stubs.mjs";
 const http = await import(stubModuleUrl("./http"));
 const envelope = await import(stubModuleUrl("./api-envelope"));
 const { ApiError, failureText, clampLimit, assertReason, REASON_MIN_LENGTH, REASON_MAX_LENGTH } = http;
-const { objectOr, measuredCount, optCounts, asRecord, record } = envelope;
+const { objectOr, measuredCount, optCounts, optStrList, asRecord, record } = envelope;
 
 const withStatus = (status, message) => Object.assign(new Error(message), { status });
 
@@ -124,6 +124,14 @@ test("optCounts is strict: one unreadable value makes the whole table null", () 
   assert.equal(optCounts({ a: 1, b: "x" }), null);
   assert.equal(optCounts({ a: Number.NaN }), null);
   assert.equal(optCounts({ a: Number.POSITIVE_INFINITY }), null);
+});
+
+test("optStrList keeps only reported strings and distinguishes a bad list", () => {
+  assert.deepEqual(optStrList(["active", 3, "", null]), ["active", ""]);
+  assert.deepEqual(optStrList([]), []);
+  for (const value of [null, undefined, "active", {}]) {
+    assert.equal(optStrList(value), null, `optStrList(${String(value)})`);
+  }
 });
 
 /* ── api-envelope: asRecord / record (the consolidated null-returning reader) ── */

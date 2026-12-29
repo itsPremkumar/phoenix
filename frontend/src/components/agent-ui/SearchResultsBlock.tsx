@@ -32,6 +32,7 @@ import {
   parseSearchResults,
 } from "@/lib/agent-ui";
 import { keyedList } from "@/lib/stable-keys";
+import { rollingHash31 } from "@/lib/stable-hash";
 import { CopyButton, DisclosureChevron } from "./shared";
 
 interface SearchResultsBlockProps {
@@ -55,10 +56,7 @@ const AVATAR_TONES = [
 ] as const;
 
 function avatarTone(domain: string): string {
-  let hash = 0;
-  for (let i = 0; i < domain.length; i++)
-    hash = (hash * 31 + domain.charCodeAt(i)) >>> 0;
-  return AVATAR_TONES[hash % AVATAR_TONES.length] ?? AVATAR_TONES[0];
+  return AVATAR_TONES[rollingHash31(domain) % AVATAR_TONES.length] ?? AVATAR_TONES[0];
 }
 
 export function SearchResultsBlock({

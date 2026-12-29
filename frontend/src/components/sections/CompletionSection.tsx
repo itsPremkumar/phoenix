@@ -50,6 +50,7 @@ import {
   StateBoundary,
 } from "@/components/patterns";
 import { SectionBlock as Block } from "@/components/sections/SectionBlock";
+import { SectionTabPanel } from "@/components/sections/SectionTabPanel";
 import { relTime } from "@/lib/time";
 import { objectOr } from "@/lib/api-envelope";
 import { RefreshCw, ShieldCheck, ClipboardCheck } from "lucide-react";
@@ -129,23 +130,6 @@ function tabLabel(id: CompletionTab): string {
  * Inactive panels are hidden, not unmounted: the detail pane's reasons,
  * reviewer and verdict inputs survive a look at another tab.
  */
-function CompletionTabPanel(props: {
-  id: CompletionTab;
-  active: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <div
-      role="tabpanel"
-      aria-label={tabLabel(props.id)}
-      hidden={!props.active}
-      className="space-y-4"
-    >
-      {props.children}
-    </div>
-  );
-}
-
 /** Badge tone for a scope status. An unrecognised status is grey, never a known colour. */
 function scopeTone(
   status: string,
@@ -840,7 +824,7 @@ export function CompletionSection() {
         />
 
         {/* ── Posture ─────────────────────────────────────────────────── */}
-        <CompletionTabPanel id="posture" active={tab === "posture"}>
+        <SectionTabPanel label={tabLabel("posture")} active={tab === "posture"} className="space-y-4">
           {healthError !== null && (
             <Notice
               tone="warn"
@@ -864,10 +848,10 @@ export function CompletionSection() {
           ) : (
             <PostureCard health={health} checks={checks} />
           )}
-        </CompletionTabPanel>
+        </SectionTabPanel>
 
         {/* ── The list ────────────────────────────────────────────────── */}
-        <CompletionTabPanel id="scopes" active={tab === "scopes"}>
+        <SectionTabPanel label={tabLabel("scopes")} active={tab === "scopes"} className="space-y-4">
           {listError !== null && (
             <Notice
               tone="warn"
@@ -958,10 +942,10 @@ export function CompletionSection() {
                 </p>
               )}
           </div>
-        </CompletionTabPanel>
+        </SectionTabPanel>
 
         {/* ── One scope ──────────────────────────────────────────────── */}
-        <CompletionTabPanel id="detail" active={tab === "detail"}>
+        <SectionTabPanel label={tabLabel("detail")} active={tab === "detail"} className="space-y-4">
           {selectedId === null ? (
             <EmptyState
               title="No scope selected"
@@ -992,10 +976,10 @@ export function CompletionSection() {
               onClose={closeScope}
             />
           )}
-        </CompletionTabPanel>
+        </SectionTabPanel>
 
         {/* ── Routes ─────────────────────────────────────────────────── */}
-        <CompletionTabPanel id="routes" active={tab === "routes"}>
+        <SectionTabPanel label={tabLabel("routes")} active={tab === "routes"} className="space-y-4">
           <Block
             title="Routes and durability"
             description="What this panel calls, what it decides, and what the ledger guarantees."
@@ -1010,7 +994,7 @@ export function CompletionSection() {
               cross-process exactly-once.
             </p>
           </Block>
-        </CompletionTabPanel>
+        </SectionTabPanel>
       </div>
     </div>
   );

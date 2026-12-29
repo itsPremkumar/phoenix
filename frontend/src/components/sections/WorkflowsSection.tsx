@@ -100,6 +100,7 @@ import {
 import { SectionBlock as Block } from "@/components/sections/SectionBlock";
 import { WorkflowRunInspector } from "@/components/sections/WorkflowRunInspector";
 import { errMsg } from "@/lib/http";
+import { runIndependentRead } from "@/lib/independent-read";
 import { optStr } from "@/lib/api-envelope";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 
@@ -1683,29 +1684,15 @@ function GoalsPanel(props: {
   const [report, setReport] = useState<IntegrityReport | null>(null);
   const [auditing, setAuditing] = useState(false);
 
-  const loadContracts = useCallback(async () => {
-    setContractsLoading(true);
-    setContractsError(null);
-    try {
-      setContracts(await listGoalContracts());
-    } catch (e) {
-      setContractsError(errMsg(e));
-    } finally {
-      setContractsLoading(false);
-    }
-  }, []);
+  const loadContracts = useCallback(
+    () => runIndependentRead(listGoalContracts, setContracts, setContractsLoading, setContractsError),
+    [],
+  );
 
-  const loadMissions = useCallback(async () => {
-    setMissionsLoading(true);
-    setMissionsError(null);
-    try {
-      setMissions(await listMissions());
-    } catch (e) {
-      setMissionsError(errMsg(e));
-    } finally {
-      setMissionsLoading(false);
-    }
-  }, []);
+  const loadMissions = useCallback(
+    () => runIndependentRead(listMissions, setMissions, setMissionsLoading, setMissionsError),
+    [],
+  );
 
   useEffect(() => {
     // External reads: the loaders update state only after the API answers.
@@ -2245,17 +2232,10 @@ function OpsPanel(props: {
   /** The checkpoint staged for rollback; the ConfirmDialog owns the decision. */
   const [rollbackTarget, setRollbackTarget] = useState<string | null>(null);
 
-  const loadCheckpoints = useCallback(async () => {
-    setCpLoading(true);
-    setCpError(null);
-    try {
-      setCheckpoints(await listCheckpoints());
-    } catch (e) {
-      setCpError(errMsg(e));
-    } finally {
-      setCpLoading(false);
-    }
-  }, []);
+  const loadCheckpoints = useCallback(
+    () => runIndependentRead(listCheckpoints, setCheckpoints, setCpLoading, setCpError),
+    [],
+  );
 
   // The mount-time read must not re-run on every filter change; the read still
   // needs the live filter, so it reads this ref.
@@ -2264,18 +2244,19 @@ function OpsPanel(props: {
     jobStatusRef.current = jobStatus;
   }, [jobStatus]);
 
-  const loadJobs = useCallback(async () => {
-    setJobsLoading(true);
-    setJobsError(null);
-    try {
-      const status = jobStatusRef.current;
-      setJobs(await listJobs(status ? { status } : {}));
-    } catch (e) {
-      setJobsError(errMsg(e));
-    } finally {
-      setJobsLoading(false);
-    }
-  }, []);
+  const loadJobs = useCallback(
+    () =>
+      runIndependentRead(
+        () => {
+          const status = jobStatusRef.current;
+          return listJobs(status ? { status } : {});
+        },
+        setJobs,
+        setJobsLoading,
+        setJobsError,
+      ),
+    [],
+  );
 
   useEffect(() => {
     // External reads: the loaders update state only after the API answers.

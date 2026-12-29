@@ -65,8 +65,8 @@ test("the consolidated sections import the shared primitives and keep no local c
 });
 
 // Protocols moved from the legacy `SubTabs` strip to the shared `PageTabs`
-// pattern. The pin follows the page: it must import and render PageTabs, own a
-// `tabpanel` per domain, and carry no local tab strip.
+// pattern. The shared SectionTabPanel now owns panel semantics, and this pin
+// follows the page's use of that owner for each domain.
 test("ProtocolsSection navigates with the shared PageTabs pattern", () => {
   const src = source("components/sections/ProtocolsSection.tsx");
   assert.match(
@@ -75,7 +75,9 @@ test("ProtocolsSection navigates with the shared PageTabs pattern", () => {
     "ProtocolsSection imports PageTabs from the shared patterns",
   );
   assert.match(src, /<PageTabs\b/, "ProtocolsSection renders PageTabs");
-  assert.match(src, /role="tabpanel"/, "ProtocolsSection owns its tab panels");
+  assert.match(src, /import\s+\{\s*SectionTabPanel\s*\}\s+from\s+"\.\/SectionTabPanel"/);
+  assert.equal((src.match(/<SectionTabPanel\b/g) ?? []).length, 5, "every domain uses the shared panel");
+  assert.match(source("components/sections/SectionTabPanel.tsx"), /role="tabpanel"/);
   assert.equal(/\bSubTabs\b/.test(src), false, "ProtocolsSection no longer uses the legacy SubTabs strip");
 });
 

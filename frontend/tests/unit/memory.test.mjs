@@ -399,6 +399,53 @@ test("a failed write rejects with the runtime's reason", async () => {
   await assert.rejects(memory.addWorkingMemory("task", "goal", "value"), /working memory store unavailable/);
 });
 
+test("substrate record lists and details share one record projection", async () => {
+  const row = {
+    content: "Remember this",
+    pillar: "semantic",
+    category: "fact",
+    state: "active",
+    confidence: 0.8,
+    trust: 0.7,
+    salience: 0.6,
+    about: "project phoenix",
+    source_kind: "operator",
+    source_ref: "note-1",
+    asserted_at: "2026-12-20T12:00:00Z",
+    valid_from: "2026-12-20T12:00:00Z",
+    valid_until: null,
+    supersedes: null,
+    created_at: "2026-12-20T12:00:00Z",
+  };
+  const { memory } = loadMemory((path) => {
+    if (path === "/memory/substrate") return { records: [{ ...row, id: "rec_list" }] };
+    if (path === "/memory/substrate/rec_detail") return { record: row };
+    throw new Error(`unexpected read ${path}`);
+  });
+
+  const [listed] = await memory.fetchSubstrateRecords();
+  const detail = await memory.fetchSubstrateDetail("rec_detail");
+  const expected = {
+    content: "Remember this",
+    pillar: "semantic",
+    category: "fact",
+    state: "active",
+    confidence: 0.8,
+    trust: 0.7,
+    salience: 0.6,
+    about: "project phoenix",
+    source_kind: "operator",
+    source_ref: "note-1",
+    asserted_at: "2026-12-20T12:00:00Z",
+    valid_from: "2026-12-20T12:00:00Z",
+    valid_until: null,
+    supersedes: null,
+    created_at: "2026-12-20T12:00:00Z",
+  };
+  assert.deepEqual(listed, { ...expected, id: "rec_list" });
+  assert.deepEqual(detail.record, { ...expected, id: "rec_detail" });
+});
+
 test("fetchLifecycleWatermark queries the substrate route and returns the watermark response", async () => {
   const sample = {
     owner: "default",

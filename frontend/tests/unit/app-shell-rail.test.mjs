@@ -21,6 +21,7 @@ const VIEW_SRC = read("../../src/lib/workspace-view.ts");
 const APP_RAIL_SRC = read("../../src/components/shell/AppRail.tsx");
 const COMMAND_PALETTE_SRC = read("../../src/components/shell/CommandPalette.tsx");
 const COMMAND_PALETTE_HOST_SRC = read("../../src/components/shell/CommandPaletteHost.tsx");
+const A11Y_SRC = read("../../src/lib/a11y.ts");
 const SHELL_INDEX_SRC = read("../../src/components/shell/index.ts");
 const CHAT_SRC = [
   read("../../src/components/ChatView.tsx"),
@@ -169,10 +170,14 @@ test("CommandPaletteHost registers the exact chord and spares editable targets",
   assert.match(COMMAND_PALETTE_HOST_SRC, /window\.removeEventListener\("keydown"/);
   assert.match(COMMAND_PALETTE_HOST_SRC, /metaKey/);
   assert.match(COMMAND_PALETTE_HOST_SRC, /ctrlKey/);
-  assert.match(COMMAND_PALETTE_HOST_SRC, /INPUT/);
-  assert.match(COMMAND_PALETTE_HOST_SRC, /TEXTAREA/);
-  assert.match(COMMAND_PALETTE_HOST_SRC, /SELECT/);
-  assert.match(COMMAND_PALETTE_HOST_SRC, /isContentEditable/);
+  assert.match(COMMAND_PALETTE_HOST_SRC, /isEditableTarget\(event\.target\)/);
+  const editableTargetStart = A11Y_SRC.indexOf("export function isEditableTarget");
+  assert.notEqual(editableTargetStart, -1, "the shared editable-target owner must exist");
+  const editableTarget = A11Y_SRC.slice(editableTargetStart);
+  for (const tag of ["INPUT", "TEXTAREA", "SELECT"]) {
+    assert.match(editableTarget, new RegExp(`target\\.tagName === "${tag}"`));
+  }
+  assert.match(editableTarget, /target\.isContentEditable/);
   assert.match(COMMAND_PALETTE_HOST_SRC, /preventDefault/);
 });
 

@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { Badge, Btn, EmptyState, ErrorBox, Notice, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
+import { SectionTabPanel } from "@/components/sections/SectionTabPanel";
 import { followVisibility, pollWhileVisible } from "@/lib/visibility";
 import { OBJECT_URL_REVOKE_MS } from "@/lib/timings";
 import {
@@ -83,15 +84,6 @@ const SUB_TABS: Array<{ id: SubTab; label: string }> = [
 
 function tabLabel(id: SubTab): string {
   return SUB_TABS.find((entry) => entry.id === id)?.label ?? id;
-}
-
-/** One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel. */
-function TabPanel({ id, children }: { id: SubTab; children: React.ReactNode }) {
-  return (
-    <div role="tabpanel" aria-label={tabLabel(id)} className="space-y-4">
-      {children}
-    </div>
-  );
 }
 
 function tone(value: string | null): "green" | "amber" | "red" | "gray" | "blue" {
@@ -615,7 +607,7 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
         )}
 
         {!chatOnly && tab === "overview" && (
-          <TabPanel id="overview">
+          <SectionTabPanel label={tabLabel("overview")} active={true} className="space-y-4">
             <SettingsCard
               title="Peer traffic"
               description="Server-counted totals across every cross-installation conversation. Nothing here is summed in the browser."
@@ -669,11 +661,11 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                 </div>
               </SettingsCard>
             )}
-          </TabPanel>
+          </SectionTabPanel>
         )}
 
         {!chatOnly && tab === "search" && (
-          <TabPanel id="search">
+          <SectionTabPanel label={tabLabel("search")} active={true} className="space-y-4">
             <SettingsCard
               title="Search peer transcripts"
               description="Every stored message the Gateway can find, across peer conversations. The server names how far its scan reached in the results."
@@ -762,11 +754,11 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                 </div>
               </SettingsCard>
             )}
-          </TabPanel>
+          </SectionTabPanel>
         )}
 
         {tab === "conversations" && (
-          <TabPanel id="conversations">
+          <SectionTabPanel label={tabLabel("conversations")} active={true} className="space-y-4">
             <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
               <SettingsCard
                 title={`Conversations (${filtered.length})`}
@@ -875,11 +867,11 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                 </div>
               </SettingsCard>
             </div>
-          </TabPanel>
+          </SectionTabPanel>
         )}
 
         {!chatOnly && tab === "timeline" && (
-          <TabPanel id="timeline">
+          <SectionTabPanel label={tabLabel("timeline")} active={true} className="space-y-4">
             <SettingsCard
               title="Peer events"
               description="GET /api/peer-network/events is a JSON snapshot of the peer-event ledger, not a stream. It is read once on open and re-read every 10 seconds while auto-refresh is on."
@@ -934,11 +926,11 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                 </StateBoundary>
               </div>
             </SettingsCard>
-          </TabPanel>
+          </SectionTabPanel>
         )}
 
         {!chatOnly && tab === "forensics" && (
-          <TabPanel id="forensics">
+          <SectionTabPanel label={tabLabel("forensics")} active={true} className="space-y-4">
             <SettingsCard
               title="Local Agent turns"
               description="One local turn in full: events, tool calls, tokens, behaviour traces and errors. Nothing here is proof a remote message was ignored."
@@ -970,7 +962,7 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                 )}
               </div>
             </SettingsCard>
-          </TabPanel>
+          </SectionTabPanel>
         )}
       </div>
     </div>

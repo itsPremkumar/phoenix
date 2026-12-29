@@ -214,6 +214,10 @@ test("MemorySection is navigated by the shared PageHeader and PageTabs patterns"
     new URL("../../src/components/sections/MemorySection.tsx", import.meta.url),
     "utf8",
   );
+  const sharedPanel = readFileSync(
+    new URL("../../src/components/sections/SectionTabPanel.tsx", import.meta.url),
+    "utf8",
+  );
 
   // The page title and the domain tablist come from the shared patterns, not
   // from a local header and a hand-rolled row of buttons.
@@ -222,9 +226,11 @@ test("MemorySection is navigated by the shared PageHeader and PageTabs patterns"
   assert.match(src, /<PageHeader[\s\S]*?title="Memory"/);
   assert.match(src, /<PageTabs[\s\S]*?aria-label="Memory domains"/);
 
-  // Every domain is a labelled tabpanel; the eight real domains survive.
-  assert.match(src, /role="tabpanel"/);
-  assert.match(src, /aria-label=\{TAB_LABELS\[id\]\}/);
+  // Every domain uses the shared labelled panel; the eight real domains survive.
+  assert.match(src, /import \{ SectionTabPanel \} from "\.\/SectionTabPanel"/);
+  assert.match(src, /<SectionTabPanel label=\{TAB_LABELS\.overview\}/);
+  assert.match(sharedPanel, /role="tabpanel"/);
+  assert.match(sharedPanel, /aria-label=\{props\.label\}/);
   for (const domain of [
     "Overview",
     "Recall",

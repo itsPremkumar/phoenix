@@ -2,8 +2,8 @@
 import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { useNoticeTimer } from "@/lib/use-notice";
 import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
+import { SectionTabPanel } from "@/components/sections/SectionTabPanel";
 
-import type React from "react";
 import { useCallback, useMemo, useState } from "react";
 import {
   listSubagentCatalog,
@@ -169,35 +169,6 @@ const TAB_IDS: SubagentsTab[] = [
   "batches",
   "catalog",
 ];
-
-/**
- * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
- *
- * Every panel stays mounted and is only hidden when inactive: each panel owns
- * an independent read that must fire on page open exactly as it always has,
- * and in-progress state (a spawn draft, an expanded batch, a selected catalog
- * definition, a shown result) must survive a tab switch.
- */
-function SubagentsTabPanel({
-  id,
-  active,
-  children,
-}: {
-  id: SubagentsTab;
-  active: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <div
-      role="tabpanel"
-      hidden={!active}
-      aria-label={TAB_LABELS[id]}
-      className="space-y-4 focus-visible:outline-none"
-    >
-      {children}
-    </div>
-  );
-}
 
 export function SubagentsSection(props: { threadId: string | null }) {
   const [tab, setTab] = useState<SubagentsTab>("running");
@@ -371,7 +342,7 @@ export function SubagentsSection(props: { threadId: string | null }) {
         {error && <ErrorBox message={error} onRetry={() => void load()} />}
         {notice && <Notice message={notice} />}
 
-        <SubagentsTabPanel id="running" active={tab === "running"}>
+        <SectionTabPanel label={TAB_LABELS.running} active={tab === "running"} className="space-y-4 focus-visible:outline-none">
           <SettingsCard title={`Running now (${runningCount})`}>
             <div className="py-3">
               <StateBoundary
@@ -499,9 +470,9 @@ export function SubagentsSection(props: { threadId: string | null }) {
               </pre>
             </section>
           )}
-        </SubagentsTabPanel>
+        </SectionTabPanel>
 
-        <SubagentsTabPanel id="start" active={tab === "start"}>
+        <SectionTabPanel label={TAB_LABELS.start} active={tab === "start"} className="space-y-4 focus-visible:outline-none">
           <SettingsCard
             title="Start a helper"
             description="Describe a self-contained job, e.g. “Research three competitors and summarize pricing”. Needs admin rights on the server."
@@ -527,24 +498,24 @@ export function SubagentsSection(props: { threadId: string | null }) {
               </Btn>
             </div>
           </SettingsCard>
-        </SubagentsTabPanel>
+        </SectionTabPanel>
 
-        <SubagentsTabPanel id="delegated" active={tab === "delegated"}>
+        <SectionTabPanel label={TAB_LABELS.delegated} active={tab === "delegated"} className="space-y-4 focus-visible:outline-none">
           <DelegatedWorkPanel threadId={props.threadId} />
-        </SubagentsTabPanel>
+        </SectionTabPanel>
 
-        <SubagentsTabPanel id="batches" active={tab === "batches"}>
+        <SectionTabPanel label={TAB_LABELS.batches} active={tab === "batches"} className="space-y-4 focus-visible:outline-none">
           <BatchesBlock threadId={props.threadId} onError={setError} />
-        </SubagentsTabPanel>
+        </SectionTabPanel>
 
-        <SubagentsTabPanel id="catalog" active={tab === "catalog"}>
+        <SectionTabPanel label={TAB_LABELS.catalog} active={tab === "catalog"} className="space-y-4 focus-visible:outline-none">
           <CatalogPanel
             catalog={catalog}
             loading={loading}
             error={catalogError}
             onRetry={() => void load()}
           />
-        </SubagentsTabPanel>
+        </SectionTabPanel>
 
         <ConfirmDialog
           open={stopTarget !== null}

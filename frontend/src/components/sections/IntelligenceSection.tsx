@@ -28,6 +28,7 @@ import {
 } from "@/lib/intelligence";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
+import { SectionTabPanel } from "@/components/sections/SectionTabPanel";
 import { errMsg } from "@/lib/http";
 import { Activity, Blocks, BookOpen, History, ListChecks, RefreshCw, Settings2, Target } from "lucide-react";
 
@@ -77,14 +78,6 @@ function tabLabel(id: IntelligenceTab): string {
  * Every panel stays mounted and is only hidden when inactive: the page has one
  * composed read, and switching tabs must not change what it says.
  */
-function IntelligenceTabPanel(props: { id: IntelligenceTab; active: boolean; children: React.ReactNode }) {
-  return (
-    <div role="tabpanel" aria-label={tabLabel(props.id)} hidden={!props.active} className="space-y-4">
-      {props.children}
-    </div>
-  );
-}
-
 /** Facts for one source's `data`, once its envelope says the data is there. */
 function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.ReactNode {
   switch (props.id) {
@@ -428,7 +421,7 @@ export function IntelligenceSection() {
         )}
 
         {/* ── Overview ────────────────────────────────────────────────── */}
-        <IntelligenceTabPanel id="overview" active={tab === "overview"}>
+        <SectionTabPanel label={tabLabel("overview")} active={tab === "overview"} className="space-y-4">
           <SettingsCard
             title="Composed summary"
             description="Every count by basis, exactly as the Gateway reported it: an absent count reads 'not reported', never 0."
@@ -438,10 +431,10 @@ export function IntelligenceSection() {
             </div>
           </SettingsCard>
           {plane.capability_summary !== null && <CapabilitySummaryCard summary={plane.capability_summary} />}
-        </IntelligenceTabPanel>
+        </SectionTabPanel>
 
         {/* ── Sources ─────────────────────────────────────────────────── */}
-        <IntelligenceTabPanel id="sources" active={tab === "sources"}>
+        <SectionTabPanel label={tabLabel("sources")} active={tab === "sources"} className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="md:col-span-2">
               <SourceCard id="loop_health" envelope={plane.loop_health} />
@@ -450,10 +443,10 @@ export function IntelligenceSection() {
               <SourceCard key={id} id={id} envelope={plane[id]} />
             ))}
           </div>
-        </IntelligenceTabPanel>
+        </SectionTabPanel>
 
         {/* ── Metrics ─────────────────────────────────────────────────── */}
-        <IntelligenceTabPanel id="metrics" active={tab === "metrics"}>
+        <SectionTabPanel label={tabLabel("metrics")} active={tab === "metrics"} className="space-y-4">
           <SettingsCard title="Metrics" description="the basis decides what renders — only a measured metric shows a number">
             <div className="py-3">
               <StateBoundary
@@ -490,7 +483,7 @@ export function IntelligenceSection() {
               </StateBoundary>
             </div>
           </SettingsCard>
-        </IntelligenceTabPanel>
+        </SectionTabPanel>
 
         <p className="text-xs text-muted-foreground">
           schema {plane.schema_version ?? "not reported"} · read-only route GET /api/intelligence/control-plane · every figure is read from the

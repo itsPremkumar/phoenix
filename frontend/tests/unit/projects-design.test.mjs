@@ -37,8 +37,6 @@ test("every read, mutation and destination from the old surface is still referen
     // reads
     "listProjects(",
     "listProjectAgents(",
-    "projectThreads(",
-    "projectRooms(",
     "projectCompanyIndex(",
     "listCompanies(",
     "listWorkspaceDir(",
@@ -86,6 +84,16 @@ test("every read, mutation and destination from the old surface is still referen
   for (const token of retained) {
     assert.ok(combined.includes(token), `the redesign dropped ${JSON.stringify(token)}`);
   }
+  assert.match(
+    section,
+    /refreshProjectRead\(projectId,\s*projectThreads,\s*setThreads,\s*setThreadsErrors,\s*setThreadsLoading\)/,
+    "project thread reads still pass through the shared read-state handler",
+  );
+  assert.match(
+    section,
+    /refreshProjectRead\(projectId,\s*projectRooms,\s*setRoomsByProject,\s*setRoomsErrors,\s*setRoomsLoading\)/,
+    "project room reads still pass through the shared read-state handler",
+  );
 });
 
 // ------------------------------------------------------------ presentation

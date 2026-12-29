@@ -28,6 +28,7 @@ const viewIds = read("../../src/lib/workspace-view.ts");
 const sectionLoaders = read("../../src/lib/workspace-registry.ts");
 const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
 const section = read("../../src/components/sections/CompletionSection.tsx");
+const sharedTabPanel = read("../../src/components/sections/SectionTabPanel.tsx");
 const client = read("../../src/lib/completion.ts");
 
 /** Whitespace-normalised copy, for sentences that wrap across source lines. */
@@ -354,13 +355,15 @@ test("the page opens with a PageHeader and groups its domains in PageTabs", () =
 });
 
 test("each tab renders a labelled tabpanel from the same label source", () => {
-  assert.match(section, /role="tabpanel"/);
-  assert.match(section, /aria-label=\{tabLabel\(props\.id\)\}/);
+  assert.match(section, /import \{ SectionTabPanel \} from "@\/components\/sections\/SectionTabPanel"/);
+  assert.match(section, /<SectionTabPanel label=\{tabLabel\("posture"\)\}/);
+  assert.match(sharedTabPanel, /role="tabpanel"/);
+  assert.match(sharedTabPanel, /aria-label=\{props\.label\}/);
   // The strip and the panel read one label table, so they cannot drift.
   assert.match(section, /function tabLabel\(id: CompletionTab\): string \{/);
   // Inactive panels are hidden, not unmounted: a look at another tab must not
   // throw away the detail pane's reason/reviewer/verdict inputs.
-  assert.match(section, /hidden=\{!props\.active\}/);
+  assert.match(sharedTabPanel, /hidden=\{!props\.active\}/);
 });
 
 /* ── Attribution and per-verb reasons ───────────────────────────────────── */

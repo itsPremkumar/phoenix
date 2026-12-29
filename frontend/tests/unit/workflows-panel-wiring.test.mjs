@@ -25,6 +25,11 @@ test("the header Refresh action re-reads every panel", () => {
   assert.match(section, /\[loadJobs, loadCheckpoints, props\.refreshKey\]/);
 });
 
+test("workflow list reads share one loading and error lifecycle", () => {
+  assert.equal((section.match(/runIndependentRead\(/g) ?? []).length, 4);
+  assert.match(section, /import \{ runIndependentRead \} from "@\/lib\/independent-read"/);
+});
+
 test("a failed event read does not discard the run that was read", () => {
   const stored = section.indexOf("setRuns((prev) => ({ ...prev, [runId]: run }))");
   const events = section.indexOf("await getRunEvents(runId)");
