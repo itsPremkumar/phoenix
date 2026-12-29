@@ -84,11 +84,13 @@ const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
 
 const systemMonitor = read("../../src/components/sections/SystemMonitorSection.tsx");
 const workspaceVitals = read("../../src/components/WorkspaceVitals.tsx");
+const vitalsSection = read("../../src/components/sections/VitalsSection.tsx");
 
 test("both vitals views read the host snapshot through the one client", () => {
   for (const [name, src] of [
     ["SystemMonitorSection", systemMonitor],
     ["WorkspaceVitals", workspaceVitals],
+    ["VitalsSection", vitalsSection],
   ]) {
     assert.match(
       src,

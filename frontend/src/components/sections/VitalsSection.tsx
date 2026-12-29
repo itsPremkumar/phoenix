@@ -50,19 +50,13 @@ import {
   fetchSystemVitals,
   type SystemHistoryPoint,
 } from "@/lib/systemMonitor";
-import { formatUptime, loadToneClass } from "@/lib/vitals-format";
+import { formatGiB, formatUptime, loadToneClass } from "@/lib/vitals-format";
 import { type ConsoleStats, fetchConsoleStats, fetchOpsVersion } from "@/lib/workspace";
 
 /* -------------------------------------------------------------------------- *
  * Formatting helpers. Each one states its own absence in words, because the
  * defect this page exists to prevent is a bare dash that reads as a value.
  * -------------------------------------------------------------------------- */
-
-function formatGiB(mb: number | null): string {
-  if (mb === null || !Number.isFinite(mb) || mb < 0) return "—";
-  if (mb === 0) return "0 GiB";
-  return `${(mb / 1024).toFixed(1)} GiB`;
-}
 
 function formatMB(mb: number | null): string {
   if (mb === null || !Number.isFinite(mb) || mb < 0) return "—";

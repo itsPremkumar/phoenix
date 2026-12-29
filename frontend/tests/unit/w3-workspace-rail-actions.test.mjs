@@ -22,12 +22,14 @@ import test from "node:test";
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 const rail = read("../../src/components/chat-shell/BotWorkspaceRail.tsx");
 const sidebar = read("../../src/components/ThreadSidebar.tsx");
+const threadsExt = read("../../src/lib/threads-ext.ts");
 const manifest = JSON.parse(read("../../../qa/endpoint-manifest.json"));
 
 const flat = (text) => text.replace(/\s+/g, " ").trim();
 const stripComments = (source) =>
   source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 const railCode = stripComments(rail);
+const threadsExtCode = stripComments(threadsExt);
 
 /** The shared row component, from its declaration to the next component. */
 const rowComponent = rail.slice(
@@ -71,23 +73,24 @@ test("the row offers exactly the thread actions the Gateway serves", () => {
   );
 });
 
-test("rename sends the title where PATCH actually reads it", () => {
+test("both conversation lists share the one corrected thread rename client", () => {
   // `patch_thread` reads the top-level `title`; a `metadata.title` body is
   // ignored while the server still answers updated:true.
   assert.match(
-    rail,
-    /send\(`\/threads\/\$\{encodeURIComponent\(threadId\)\}`, "PATCH", \{ title \}\)/,
-    "the rail must PATCH the top-level title field",
+    threadsExtCode,
+    /await send\(`\/threads\/\$\{encodeURIComponent\(threadId\)\}`, "PATCH", \{ title \}\)/,
+    "the shared thread client must PATCH the top-level title field",
   );
   assert.doesNotMatch(
-    railCode,
+    threadsExtCode,
     /metadata:\s*\{\s*title\s*\}/,
     "metadata.title is ignored by the current PATCH handler",
   );
-  // The sidebar list shares the same corrected request.
+  assert.match(rail, /import\s*\{[^}]*renameThread[^}]*\}\s*from "@\/lib\/threads-ext"/s);
+  assert.match(railCode, /await renameThread\(thread\.thread_id, next\)/);
   assert.match(
     sidebar,
-    /await renameConversationTitle\(renaming\.id, renaming\.title\.trim\(\)\)/,
+    /await renameThread\(renaming\.id, renaming\.title\.trim\(\)\)/,
   );
 });
 

@@ -29,6 +29,7 @@ import type { WorkspaceView } from "@/lib/workspace-view";
 import {
   searchThreads,
   deleteThread,
+  renameThread,
   branchThread,
   moveThread,
   threadTitle,
@@ -53,10 +54,7 @@ import { text } from "@/lib/api-envelope";
 import { branding } from "@/lib/branding";
 import { BrandMark } from "@/components/BrandLogo";
 import { ChatShell } from "@/components/chat-shell/ChatShell";
-import {
-  ThreadRowActionsContext,
-  renameConversationTitle,
-} from "@/components/chat-shell/BotWorkspaceRail";
+import { ThreadRowActionsContext } from "@/components/chat-shell/BotWorkspaceRail";
 import { ChatRoster } from "@/components/chat/ChatRoster";
 import dynamic from "@/lib/dynamic";
 import { useFocusTrap, useScrollLock } from "@/lib/a11y";
@@ -548,7 +546,7 @@ export function ThreadSidebar({
     if (!renaming?.title.trim()) return;
     const target = threads.find((t) => t.thread_id === renaming.id);
     try {
-      await renameConversationTitle(renaming.id, renaming.title.trim());
+      await renameThread(renaming.id, renaming.title.trim());
     } catch (e) {
       setError(`The chat was not renamed. ${errMsg(e)}`);
       return;

@@ -2,22 +2,11 @@
 
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { CommandPalette } from "./CommandPalette";
-import { hasOpenOverlay } from "@/lib/a11y";
+import { hasOpenOverlay, isEditableTarget } from "@/lib/a11y";
 import type { WorkspaceView } from "@/lib/workspace-view";
 
 export interface CommandPaletteHostProps {
   onOpenView: (view: WorkspaceView) => void;
-}
-
-/** A text field, a select or a rich editor owns its keys; the host stays out. */
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return (
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT" ||
-    target.isContentEditable
-  );
 }
 
 /**

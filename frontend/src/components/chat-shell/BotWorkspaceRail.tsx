@@ -43,7 +43,7 @@ import {
   type ProjectRailRow,
 } from "@/lib/chat-shell";
 import { groupThreadsByAge, nextGrowCount } from "@/lib/chat-experience";
-import { errMsg, send } from "@/lib/http";
+import { errMsg } from "@/lib/http";
 import { removeLocalThread, upsertLocalThread } from "@/lib/history-store";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 import { settleRead, type AsyncRead } from "@/lib/use-async-read";
@@ -51,7 +51,7 @@ import { PresenceDot } from "./Honest";
 import { BotDropdownMenu } from "./BotDropdownMenu";
 import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
 import dynamic from "@/lib/dynamic";
-import { deleteThread, threadTitle } from "@/lib/threads-ext";
+import { deleteThread, renameThread, threadTitle } from "@/lib/threads-ext";
 import type { Thread } from "@/types/chat";
 import type { WorkspaceView } from "@/lib/workspace-view";
 
@@ -150,24 +150,6 @@ export interface ThreadRowActionsContextValue {
 
 export const ThreadRowActionsContext =
   React.createContext<ThreadRowActionsContextValue>({});
-
-/**
- * Rename one conversation through the route the Gateway actually serves.
- *
- * `PATCH /api/threads/{id}` reads the title from the request's top-level
- * `title` field (`patch_thread` in
- * `crates/hosts/phoenix-api-core/src/core/threads.rs`), not from `metadata`:
- * a `{ metadata: { title } }` body is ignored while the handler answers
- * `{ updated: true }` - a rename that reports success and changes nothing.
- * `renameThread` in `lib/threads-ext.ts` sends the same top-level body; this
- * helper is what the rail rows and the sidebar list call.
- */
-export async function renameConversationTitle(
-  threadId: string,
-  title: string,
-): Promise<void> {
-  await send(`/threads/${encodeURIComponent(threadId)}`, "PATCH", { title });
-}
 
 export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
   const {
@@ -1278,7 +1260,7 @@ function ThreadRow(props: {
     setSaving(true);
     setActionError(null);
     try {
-      await renameConversationTitle(thread.thread_id, next);
+      await renameThread(thread.thread_id, next);
     } catch (error) {
       setActionError(`The conversation was not renamed. ${errMsg(error)}`);
       setSaving(false);
