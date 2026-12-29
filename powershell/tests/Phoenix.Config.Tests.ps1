@@ -63,7 +63,7 @@ try {
     [Environment]::SetEnvironmentVariable('PHOENIX_SHARE_LOCAL_URL', '  http://share.example  ', 'Process')
     Assert-PhoenixEqual (Resolve-PhoenixShareLocalUrl -LocalHost '127.0.0.1' -Port 8181) 'http://share.example' 'local URL override is trimmed'
     [Environment]::SetEnvironmentVariable('PHOENIX_SHARE_LOCAL_URL', $null, 'Process')
-    Assert-PhoenixEqual (Resolve-PhoenixShareLocalUrl -LocalHost '127.0.0.1' -Port 8181) 'http://127.0.0.1:8181' 'local URL is built from resolved host and port'
+    Assert-PhoenixEqual (Resolve-PhoenixShareLocalUrl -LocalHost '127.0.0.1' -Port $script:PhoenixPort) "http://127.0.0.1:$script:PhoenixPort" 'local URL is built from resolved host and port'
 } finally {
     foreach ($settingName in $shareSettingsNames) {
         [Environment]::SetEnvironmentVariable($settingName, $previousShareSettings[$settingName], 'Process')
