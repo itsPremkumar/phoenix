@@ -1,66 +1,6 @@
-// swarm-events.test.mjs — the swarm SSE client's failure and resume behavior.
-//
-// Two claims are pinned here:
-// 1. The server's `error` frame is a failure, not a change notification: it
-//    must reach `onError` with the server's message instead of being folded
-//    into another refresh.
-// 2. A resubscription resumes from the last event id (`Last-Event-ID`), and a
-//    terminal `end` frame clears it so a finished swarm starts fresh.
-
 import assert from "node:assert/strict";
 import test from "node:test";
-import { moduleUrl } from "../support/test-modules.mjs";
-
-const apiClientStub = `
-export async function apiFetch(url, init) {
-  globalThis.__swarmApiCalls.push({ url, init });
-  return globalThis.__swarmNextResponse();
-}`;
-
-const httpStub = `
-export function errMsg(err) { return err instanceof Error ? err.message : String(err); }`;
-
-const { subscribeSwarmEvents } = await import(
-  moduleUrl("swarm-events", { stubs: { "./api-client": apiClientStub, "./http": httpStub } })
-);
-
-function streamResponse(frames) {
-  const encoder = new TextEncoder();
-  const body = new ReadableStream({
-    start(controller) {
-      for (const frame of frames) controller.enqueue(encoder.encode(frame));
-      controller.close();
-    },
-  });
-  return new Response(body, { status: 200 });
-}
-
-/** Subscribe once, feeding one batch of frames, and settle when it stops. */
-async function consume(swarmId, frames) {
-  const calls = [];
-  const seen = [];
-  let error = null;
-  let settle;
-  const stopped = new Promise((resolve) => {
-    settle = resolve;
-  });
-  globalThis.__swarmApiCalls = calls;
-  globalThis.__swarmNextResponse = () => streamResponse(frames);
-  subscribeSwarmEvents(swarmId, {
-    onEvent: () => seen.push("event"),
-    onEnd: () => {
-      seen.push("end");
-      settle();
-    },
-    onError: (reason) => {
-      error = reason;
-      seen.push("error");
-      settle();
-    },
-  });
-  await stopped;
-  return { calls, seen, error };
-}
+import { consumeSwarmEvents as consume } from "../support/swarm-events-test-harness.mjs";
 
 test("the server error frame is surfaced through onError, not folded into a refresh", async () => {
   const { seen, error } = await consume("swm_error", [

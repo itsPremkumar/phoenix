@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
+import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
 
 /**
  * The agent roster sidebar's read states.
@@ -16,20 +15,8 @@ import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
-function instantiate(relative) {
-  const source = ts.transpileModule(read(relative), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-  const exports = {};
-  new Function("exports", "require", source)(exports, (dependency) => {
-    if (dependency === "./api-envelope") return stubModuleExports("./api-envelope");
-    throw new Error(`Unexpected dependency: ${dependency}`);
-  });
-  return exports;
-}
-
-const { rosterReadState } = instantiate(
-  "../../src/components/agents/shared/roster-state.ts",
+const { rosterReadState } = instantiateCommonJsSource(
+  read("../../src/components/agents/shared/roster-state.ts"),
 );
 
 const count = (snapshot) => snapshot.agents.length;

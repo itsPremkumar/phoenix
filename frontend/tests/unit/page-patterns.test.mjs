@@ -12,12 +12,14 @@
 // AttentionList's priority queue and StateBoundary's error-before-empty check
 // are both read from the source in the order they must be evaluated.
 
-import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
+
+import { findHexColorLiterals, findRawTailwindColors } from "../support/semantic-color-guard.mjs";
 
 const DIR = new URL("../../src/components/patterns/", import.meta.url);
 
@@ -89,16 +91,12 @@ const utilsUrl = dataUrl(
 );
 // PageTabs renders the shared tab pill from primitives/Tabs.
 const tabsUrl = dataUrl(
-  transpile(
-    readFileSync(fileURLToPath(new URL("../primitives/Tabs.tsx", DIR)), "utf8"),
-    { jsx: ts.JsxEmit.ReactJSX },
-  )
+  transpile(readFileSync(fileURLToPath(new URL("../primitives/Tabs.tsx", DIR)), "utf8"), {
+    jsx: ts.JsxEmit.ReactJSX,
+  })
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
     .replace(/from\s+"@\/lib\/utils"/, `from "${utilsUrl}"`)
-    .replace(
-      /from\s+"react\/jsx-runtime"/,
-      `from "${resolveUrl("react/jsx-runtime")}"`,
-    ),
+    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
 );
 const pageTabsUrl = dataUrl(
   transpile(read("PageTabs.tsx"), { jsx: ts.JsxEmit.ReactJSX })
@@ -138,18 +136,18 @@ test("every pattern marks its root with data-slot", () => {
   for (const [name, slots] of Object.entries(SLOTS)) {
     const source = read(name);
     for (const slot of slots) {
-      assert.match(source, new RegExp(`data-slot="${slot}"`), `${name} must render data-slot="${slot}"`);
+      assert.match(
+        source,
+        new RegExp(`data-slot="${slot}"`),
+        `${name} must render data-slot="${slot}"`,
+      );
     }
   }
 });
 
 test("PageHeader renders exactly one h1 and every title-block slot", () => {
   const source = read("PageHeader.tsx");
-  assert.equal(
-    [...source.matchAll(/<h1\b/g)].length,
-    1,
-    "PageHeader must render exactly one h1",
-  );
+  assert.equal([...source.matchAll(/<h1\b/g)].length, 1, "PageHeader must render exactly one h1");
   for (const slot of ["eyebrow", "badge", "actions", "tabs", "description"]) {
     assert.match(source, new RegExp(`\\{${slot}\\b`), `PageHeader must render the ${slot} slot`);
   }
@@ -164,16 +162,32 @@ test("PageTabs is a roving WAI-ARIA tablist that never invents a zero count", ()
   assert.match(source, /TabTriggerList/, "the shared tab trigger owns tab markup");
   assert.match(source, /useRovingTabList/, "PageTabs wires the shared roving-tab behavior");
   assert.match(primitives, /role="tab"/);
-  assert.match(primitives, /tabIndex=\{index === props\.rovingIndex \? 0 : -1\}/, "the selected tab is the only tab stop");
-  assert.match(primitives, /typeof props\.item\.count === "number" \? <TabCount count=\{props\.item\.count\} \/> : null/, "the shared trigger renders a count only when it is measured");
+  assert.match(
+    primitives,
+    /tabIndex=\{index === props\.rovingIndex \? 0 : -1\}/,
+    "the selected tab is the only tab stop",
+  );
+  assert.match(
+    primitives,
+    /typeof props\.item\.count === "number" \? <TabCount count=\{props\.item\.count\} \/> : null/,
+    "the shared trigger renders a count only when it is measured",
+  );
   for (const key of ["ArrowLeft", "ArrowRight", "Home", "End"]) {
     assert.match(primitives, new RegExp(`"${key}"`), `the shared tab behavior must handle ${key}`);
   }
   assert.doesNotMatch(primitives, /count\s*\?\?\s*0/, "a null count must never collapse to 0");
   assert.match(source, /"aria-label": ariaLabel/, "PageTabs must take its accessible name");
   assert.match(source, /useId\(\)/, "the default base id must be render-stable");
-  assert.match(primitives, /panelId=\{props\.panelIdFor\?\.\(item\.id\)\}/, "the shared trigger receives the panel it drives");
-  assert.match(primitives, /aria-controls=\{props\.panelId\}/, "each tab advertises its panel relationship");
+  assert.match(
+    primitives,
+    /panelId=\{props\.panelIdFor\?\.\(item\.id\)\}/,
+    "the shared trigger receives the panel it drives",
+  );
+  assert.match(
+    primitives,
+    /aria-controls=\{props\.panelId\}/,
+    "each tab advertises its panel relationship",
+  );
   assert.match(source, /getPanelId/, "the panel relationship is opt-in: no panel, no reference");
   assert.match(source, /pageTabIds/, "the tab/panel ids must derive from the exported helper");
 });
@@ -288,15 +302,16 @@ test("DataTablePage is a real table whose error branch wins over the empty branc
   assert.match(source, /<tbody\b/);
   assert.match(source, /Retry/, "the error branch must offer a Retry action");
   assert.match(source, /onRetry/, "Retry must be wired to onRetry");
-  assert.match(source, /hasError = error !== null && error !== undefined/, "an empty-string error is still a failure");
+  assert.match(
+    source,
+    /hasError = error !== null && error !== undefined/,
+    "an empty-string error is still a failure",
+  );
   const errorIndex = source.indexOf("{hasError ?");
   const emptyIndex = source.indexOf("rows.length === 0");
   assert.ok(errorIndex !== -1, "DataTablePage must branch on error");
   assert.ok(emptyIndex !== -1, "DataTablePage must branch on an empty result");
-  assert.ok(
-    errorIndex < emptyIndex,
-    "a failed read must never fall through to the empty table",
-  );
+  assert.ok(errorIndex < emptyIndex, "a failed read must never fall through to the empty table");
 });
 
 test("StateBoundary checks error, then loading, then empty, then children", () => {
@@ -313,44 +328,34 @@ test("StateBoundary checks error, then loading, then empty, then children", () =
   );
 });
 
-// The full Tailwind default palette, plus white/black, under every utility that
-// paints a colour. Agent tokens are not in this set (`agent` is not a family),
-// so any hit is a class that bypasses the semantic layer.
-const COLOUR_PREFIXES = [
-  "bg", "text", "border", "ring", "ring-offset", "divide", "outline", "fill",
-  "stroke", "from", "via", "to", "placeholder", "accent", "caret", "decoration",
-  "shadow",
-];
-const COLOUR_FAMILIES = [
-  "slate", "gray", "zinc", "neutral", "stone", "red", "orange", "amber",
-  "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue",
-  "indigo", "violet", "purple", "fuchsia", "pink", "rose",
-];
-const RAW_PALETTE = new RegExp(
-  `\\b(?:${COLOUR_PREFIXES.join("|")})-(?:${COLOUR_FAMILIES.join("|")})(?:-\\d{2,3})?\\b|` +
-    `\\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\\b`,
-  "g",
-);
-const HEX_COLOUR = /#[0-9a-fA-F]{3,8}\b/g;
-
 test("patterns use agent semantic tokens, never a raw palette value", () => {
   const offenders = [];
   for (const name of FILES) {
     const source = stripComments(read(name));
-    for (const match of source.matchAll(RAW_PALETTE)) offenders.push(`${name}: ${match[0]}`);
-    for (const match of source.matchAll(HEX_COLOUR)) offenders.push(`${name}: ${match[0]}`);
+    for (const color of findRawTailwindColors(source)) offenders.push(`${name}: ${color}`);
+    for (const color of findHexColorLiterals(source)) offenders.push(`${name}: ${color}`);
   }
   assert.deepEqual(offenders, [], `raw palette values must not appear: ${offenders.join(", ")}`);
 });
 
 test("patterns never use the 10px type size", () => {
   for (const name of FILES) {
-    assert.doesNotMatch(stripComments(read(name)), /text-\[10px\]/, `${name} must not use text-[10px]`);
+    assert.doesNotMatch(
+      stripComments(read(name)),
+      /text-\[10px\]/,
+      `${name} must not use text-[10px]`,
+    );
   }
 });
 
 test("patterns never suppress the type checker or the linter", () => {
-  const banned = [/@ts-ignore/, /@ts-expect-error/, /\bas\s+any\b/, /\bas\s+unknown\s+as\b/, /eslint-disable/];
+  const banned = [
+    /@ts-ignore/,
+    /@ts-expect-error/,
+    /\bas\s+any\b/,
+    /\bas\s+unknown\s+as\b/,
+    /eslint-disable/,
+  ];
   for (const name of FILES) {
     const source = read(name);
     for (const pattern of banned) {

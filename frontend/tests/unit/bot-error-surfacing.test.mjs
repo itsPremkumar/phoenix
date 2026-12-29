@@ -17,7 +17,11 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
 import { commonJsModule } from "../support/test-modules.mjs";
-import { requireStub, stubModuleExports } from "../support/transitive-import-stubs.mjs";
+import {
+  instantiateCommonJsSource,
+  requireStub,
+  stubModuleExports,
+} from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
@@ -63,20 +67,7 @@ test("fetch_bot_failure_is_not_null_with_console_error", async () => {
 
 /** Transpile the loader and evaluate it as CommonJS with the given imports. */
 function loadLoader(deps) {
-  const source = read("../../src/components/bots/bot-detail-loader.ts");
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-  const module = { exports: {} };
-  new Function("exports", "require", "module", compiled)(
-    module.exports,
-    (specifier) => {
-      if (Object.hasOwn(deps, specifier)) return deps[specifier];
-      throw new Error(`Unexpected dependency ${JSON.stringify(specifier)}`);
-    },
-    module,
-  );
-  return module.exports;
+  return instantiateCommonJsSource(read("../../src/components/bots/bot-detail-loader.ts"), deps);
 }
 
 /** A loader harness whose existence read answers `body` (or throws it). */
@@ -132,7 +123,10 @@ test("a well-formed profile answer still loads and fans out", async () => {
 
 test("a 404 is still the missing-bot state, not a malformed payload", async () => {
   const { loader, bundles } = loaderHarness(
-    Object.assign(new Error("Request failed (HTTP 404). Not found."), { kind: "http", status: 404 }),
+    Object.assign(new Error("Request failed (HTTP 404). Not found."), {
+      kind: "http",
+      status: 404,
+    }),
   );
   const result = await loader.loadBotDetail("no-such-bot");
   assert.equal(result.state, "unknown");
@@ -161,10 +155,7 @@ function loadEvolutionRead() {
 test("evolution_ledger_rows_are_normalized_not_cast", () => {
   const evolution = loadEvolutionRead();
   const proposals = evolution.proposalRows({
-    data: [
-      { id: "p1", state: "pending", base_version: "3" },
-      {},
-    ],
+    data: [{ id: "p1", state: "pending", base_version: "3" }, {}],
   });
   assert.equal(proposals[0].id, "p1");
   assert.equal(proposals[0].state, "pending");

@@ -24,6 +24,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { createMentionAgent as agent } from "../support/mention-agent-fixture.mjs";
+import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
 
 const dataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
 
@@ -33,23 +35,9 @@ const grammarSource = ts.transpileModule(
   { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } },
 ).outputText;
 
-const m = {};
-new Function("exports", "require", grammarSource)(m, (d) => {
-  throw new Error(`agent-mentions must have no imports, found ${d}`);
+const m = instantiateCommonJsSource(grammarSource, (dependency) => {
+  throw new Error(`agent-mentions must have no imports, found ${dependency}`);
 });
-
-function agent(handle, over = {}) {
-  return {
-    handle,
-    displayName: over.displayName ?? handle[0].toUpperCase() + handle.slice(1),
-    role: over.role ?? "Specialist",
-    department: over.department ?? "engineering",
-    status: over.status ?? "active",
-    avatar: over.avatar ?? "",
-    model: over.model ?? null,
-    capabilities: over.capabilities ?? [],
-  };
-}
 
 // ── the grouping module (.tsx: JSX runtime + icons stubbed as data URLs) ─────
 const jsxRuntime = dataUrl(`
@@ -138,8 +126,15 @@ test("dedupe is per group: a tag row and a switch row for one bot both stay", ()
   const sections = mentionSections([row(), sw, { ...sw }]);
   const tag = sections.find((s) => s.id === "tag");
   const mode = sections.find((s) => s.id === "mode");
-  assert.deepEqual(tag.rows.map(({ row: r }) => r.id), ["bot:ada"]);
-  assert.deepEqual(mode.rows.map(({ row: r }) => r.id), ["switch:ada"], "the repeated switch row renders once");
+  assert.deepEqual(
+    tag.rows.map(({ row: r }) => r.id),
+    ["bot:ada"],
+  );
+  assert.deepEqual(
+    mode.rows.map(({ row: r }) => r.id),
+    ["switch:ada"],
+    "the repeated switch row renders once",
+  );
   assert.match(mode.rows[0].row.subtitle, /agent for this chat/i);
 });
 
@@ -194,23 +189,39 @@ test("the search folds case without dropping the selected bot", () => {
     "the query is case-insensitive",
   );
   const matched = q("BO").matched;
-  assert.equal(matched.some((r) => r.id === "bot:bo"), true, "the matching bot is not dropped");
+  assert.equal(
+    matched.some((r) => r.id === "bot:bo"),
+    true,
+    "the matching bot is not dropped",
+  );
   assert.equal(m.activeMentionRow(matched, "bot:bo").row.id, "bot:bo");
 });
 
 // ── 4. no dead rows ─────────────────────────────────────────────────────────
 
 test("a refused row is a disclosure, never an actionable option", () => {
-  assert.equal(typeof m.actionableMentionRows, "function", "actionableMentionRows is the option reader");
+  assert.equal(
+    typeof m.actionableMentionRows,
+    "function",
+    "actionableMentionRows is the option reader",
+  );
   const many = Array.from({ length: 40 }, (_, i) => agent(`bot-${i}`));
   const rows = m.buildMentionRows({ agents: many });
   const everyone = rows.find((r) => r.id === "everyone");
   assert.notEqual(everyone.refusal, null, "over the ceiling this row cannot act");
   const actionable = m.actionableMentionRows(rows);
-  assert.equal(actionable.some((r) => r.id === "everyone"), false, "a row that cannot act is not an option");
+  assert.equal(
+    actionable.some((r) => r.id === "everyone"),
+    false,
+    "a row that cannot act is not an option",
+  );
   assert.equal(actionable.length, rows.filter((r) => r.refusal === null).length);
   const small = m.actionableMentionRows(m.buildMentionRows({ agents: [agent("ada")] }));
-  assert.equal(small.some((r) => r.id === "everyone"), true, "a resolvable @everyone is kept");
+  assert.equal(
+    small.some((r) => r.id === "everyone"),
+    true,
+    "a resolvable @everyone is kept",
+  );
 });
 
 // ── wiring pins for the group composer (no DOM harness here) ────────────────

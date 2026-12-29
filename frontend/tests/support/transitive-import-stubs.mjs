@@ -27,11 +27,34 @@ const nativeFetch = globalThis.fetch;
 
 /** Modules whose test loaders were updated to use this helper. */
 export const UPDATED_MODULES = [
-  "api", "apex", "benchmarks", "bots", "channels", "completion", "company",
-  "evolution", "external-alpha", "files", "harness-lab", "http", "inbox",
-  "comm", "teamops", "integration", "intelligence", "memory", "mods",
-  "notifications", "overview", "policy", "preferences", "side-effects",
-  "supervision", "systemMonitor", "workforce", "workshop",
+  "api",
+  "apex",
+  "benchmarks",
+  "bots",
+  "channels",
+  "completion",
+  "company",
+  "evolution",
+  "external-alpha",
+  "files",
+  "harness-lab",
+  "http",
+  "inbox",
+  "comm",
+  "teamops",
+  "integration",
+  "intelligence",
+  "memory",
+  "mods",
+  "notifications",
+  "overview",
+  "policy",
+  "preferences",
+  "side-effects",
+  "supervision",
+  "systemMonitor",
+  "workforce",
+  "workshop",
 ];
 
 export const libSource = (name) => readFileSync(new URL(`${name}.ts`, LIB), "utf8");
@@ -44,9 +67,10 @@ export function hasStub(specifier) {
 }
 
 const toDataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
-const transpile = (source, module) => ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module },
-}).outputText;
+const transpile = (source, module) =>
+  ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module },
+  }).outputText;
 
 /** All relative `from "./x"` specifiers of a source string (unique, in order). */
 export function relativeLibImports(source) {
@@ -74,7 +98,10 @@ export function stubModuleUrl(specifier) {
     // Cache a placeholder before recursing: http -> api-client -> ...
     const url = toDataUrl("");
     esmUrls.set(name, url);
-    esmUrls.set(name, toDataUrl(rewriteLibImports(transpile(libSource(name), ts.ModuleKind.ESNext))));
+    esmUrls.set(
+      name,
+      toDataUrl(rewriteLibImports(transpile(libSource(name), ts.ModuleKind.ESNext))),
+    );
   }
   return esmUrls.get(name);
 }
@@ -91,6 +118,17 @@ export function stubModuleExports(specifier) {
     cjsModules.set(name, module.exports);
   }
   return cjsModules.get(name);
+}
+
+/** Instantiate a TypeScript source string as CommonJS with strict lib imports. */
+export function instantiateCommonJsSource(source, dependencies = {}) {
+  const exports = {};
+  const module = { exports };
+  const compiled = transpile(source, ts.ModuleKind.CommonJS);
+  const resolveDependency =
+    typeof dependencies === "function" ? dependencies : requireStub(dependencies);
+  new Function("exports", "module", "require", compiled)(exports, module, resolveDependency);
+  return module.exports;
 }
 
 /**

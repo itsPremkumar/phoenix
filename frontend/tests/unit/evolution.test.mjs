@@ -9,59 +9,28 @@
 //
 // Pure Node test (node --test): transpiles the TS modules and executes them
 // against a stubbed http layer — no server, no browser.
+
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
-import ts from "@typescript/typescript6";
-import { assertRustRoutes, assertParityWired, parityMount } from "../support/rust-route-contract.mjs";
-import { installFetchTransport, requireStub, restoreFetchTransport } from "../support/transitive-import-stubs.mjs";
+import {
+  createGatewayClientHarness,
+  restoreFetchTransport,
+} from "../support/gateway-client-test-harness.mjs";
+import {
+  assertParityWired,
+  assertRustRoutes,
+  parityMount,
+} from "../support/rust-route-contract.mjs";
 
 afterEach(restoreFetchTransport);
 
-const transpile = (file) =>
-  ts.transpileModule(readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-
-const sources = {
-  "api-client": transpile("api-client.ts"),
-  http: transpile("http.ts"),
-  evolution: transpile("evolution.ts"),
-};
-
-function load(source, dependencies = {}) {
-  const exports = {};
-  new Function("exports", "require", "process", "console", "fetch", source)(
-    exports,
-    requireStub(dependencies),
-    { env: {} },
-    console,
-    () => {
-      throw new Error("Raw fetch must not be used");
-    },
-  );
-  return exports;
-}
-
-const client = load(sources["api-client"]);
-
-function fixture(respond) {
-  const calls = [];
-  // W2: the transport lives in api-client's global fetch hook, not in a
-  // separate apiFetch instance; install the recorder there.
-  installFetchTransport(async (url, init) => {
-    calls.push({ url, ...init });
-    return respond(url, init);
-  });
-  const http = load(sources.http, { "./api-client": client });
-  return { calls, evolution: load(sources.evolution, { "./http": http }) };
-}
+const { fixture } = createGatewayClientHarness("evolution");
 
 test("getEvolutionLedger reads GET /api/evolution/ledger with the default limit", async () => {
   const f = fixture(() =>
-    Response.json({ events: [{ event: "promoted", candidate_id: "ev-1", at: 1700000000.5 }] })
+    Response.json({ events: [{ event: "promoted", candidate_id: "ev-1", at: 1700000000.5 }] }),
   );
-  const events = await f.evolution.getEvolutionLedger();
+  const events = await f.client.getEvolutionLedger();
   assert.equal(f.calls[0].url, "/api/evolution/ledger?limit=100");
   assert.equal(f.calls[0].method, "GET");
   assert.equal(events.length, 1);
@@ -71,8 +40,8 @@ test("getEvolutionLedger reads GET /api/evolution/ledger with the default limit"
 
 test("ledger limit is clamped to the router's 500 ceiling and floored at 1", async () => {
   const f = fixture(() => Response.json({ events: [] }));
-  await f.evolution.getEvolutionLedger(9999);
-  await f.evolution.getEvolutionLedger(0);
+  await f.client.getEvolutionLedger(9999);
+  await f.client.getEvolutionLedger(0);
   assert.equal(f.calls[0].url, "/api/evolution/ledger?limit=500");
   assert.equal(f.calls[1].url, "/api/evolution/ledger?limit=1");
 });
@@ -94,9 +63,9 @@ test("getEvolutionIdentity reads GET /api/evolution/identity and keeps honesty f
       releaseChannel: "stable",
       updateState: "IDLE",
       capabilities: ["identity", "release_check", "evolution_ledger", "auto_update"],
-    })
+    }),
   );
-  const identity = await f.evolution.getEvolutionIdentity();
+  const identity = await f.client.getEvolutionIdentity();
   assert.equal(f.calls[0].url, "/api/evolution/identity");
   assert.equal(f.calls[0].method, "GET");
   assert.equal(identity.agentId, "alpha-deadbeef");
@@ -105,7 +74,12 @@ test("getEvolutionIdentity reads GET /api/evolution/identity and keeps honesty f
   assert.equal(identity.gitCommitSource, "unavailable");
   assert.equal(identity.gitCommitNote, "git rev-parse could not run: [WinError 2]");
   assert.equal(identity.updateState, "IDLE");
-  assert.deepEqual(identity.capabilities, ["identity", "release_check", "evolution_ledger", "auto_update"]);
+  assert.deepEqual(identity.capabilities, [
+    "identity",
+    "release_check",
+    "evolution_ledger",
+    "auto_update",
+  ]);
   assert.deepEqual(identity.repository, { owner: "owner", name: "repo" });
 });
 
@@ -117,21 +91,30 @@ test("getEvolutionUpdateState reads GET /api/evolution/update-state and preserve
       installedVersion: "2.1.0",
       latestTag: null,
       error: "GitHub latest-release request was refused with HTTP 403 (rate limited)",
-    })
+    }),
   );
-  const state = await f.evolution.getEvolutionUpdateState();
+  const state = await f.client.getEvolutionUpdateState();
   assert.equal(f.calls[0].url, "/api/evolution/update-state");
   assert.equal(state.state, "CHECK_FAILED");
   assert.equal(state.latestTag, null);
   assert.equal(state.installedVersion, "2.1.0");
-  assert.equal(state.error, "GitHub latest-release request was refused with HTTP 403 (rate limited)");
+  assert.equal(
+    state.error,
+    "GitHub latest-release request was refused with HTTP 403 (rate limited)",
+  );
 });
 
 test("checkForEvolutionUpdate POSTs /api/evolution/update-check and returns the in-body state", async () => {
   const f = fixture(() =>
-    Response.json({ state: "UP_TO_DATE", checkedAt: "t", installedVersion: "2.1.0", latestTag: "v2.1.0", error: null })
+    Response.json({
+      state: "UP_TO_DATE",
+      checkedAt: "t",
+      installedVersion: "2.1.0",
+      latestTag: "v2.1.0",
+      error: null,
+    }),
   );
-  const state = await f.evolution.checkForEvolutionUpdate();
+  const state = await f.client.checkForEvolutionUpdate();
   assert.equal(f.calls[0].url, "/api/evolution/update-check");
   assert.equal(f.calls[0].method, "POST");
   assert.deepEqual(JSON.parse(f.calls[0].body), {});
@@ -140,8 +123,10 @@ test("checkForEvolutionUpdate POSTs /api/evolution/update-check and returns the 
 });
 
 test("requestEvolutionUpdate POSTs the admin-only apply handoff without a client ref", async () => {
-  const f = fixture(() => Response.json({ ok: true, state: "APPLY_REQUESTED", transaction_id: "upd-test" }));
-  const result = await f.evolution.requestEvolutionUpdate(true);
+  const f = fixture(() =>
+    Response.json({ ok: true, state: "APPLY_REQUESTED", transaction_id: "upd-test" }),
+  );
+  const result = await f.client.requestEvolutionUpdate(true);
   assert.equal(f.calls[0].url, "/api/evolution/update-apply");
   assert.equal(f.calls[0].method, "POST");
   assert.deepEqual(JSON.parse(f.calls[0].body), { force: true });
@@ -150,9 +135,14 @@ test("requestEvolutionUpdate POSTs the admin-only apply handoff without a client
 
 test("proposeEvolutionCandidate POSTs /api/evolution/candidates with the documented body", async () => {
   const f = fixture(() =>
-    Response.json({ candidate_id: "ev-1", surface: "prompt", target: "summarizer", status: "candidate" })
+    Response.json({
+      candidate_id: "ev-1",
+      surface: "prompt",
+      target: "summarizer",
+      status: "candidate",
+    }),
   );
-  const candidate = await f.evolution.proposeEvolutionCandidate({
+  const candidate = await f.client.proposeEvolutionCandidate({
     surface: "prompt",
     target: "summarizer",
     payload: { variant: "b" },
@@ -170,9 +160,13 @@ test("proposeEvolutionCandidate POSTs /api/evolution/candidates with the documen
 
 test("recordEvolutionBenchmark POSTs /api/evolution/candidates/{id}/benchmark", async () => {
   const f = fixture(() =>
-    Response.json({ candidate_id: "ev-1", status: "benchmarking", benchmark: { passed: 5, failed: 0 } })
+    Response.json({
+      candidate_id: "ev-1",
+      status: "benchmarking",
+      benchmark: { passed: 5, failed: 0 },
+    }),
   );
-  const updated = await f.evolution.recordEvolutionBenchmark("ev-1", { passed: 5, failed: 0 });
+  const updated = await f.client.recordEvolutionBenchmark("ev-1", { passed: 5, failed: 0 });
   assert.equal(f.calls[0].url, "/api/evolution/candidates/ev-1/benchmark");
   assert.equal(f.calls[0].method, "POST");
   assert.deepEqual(JSON.parse(f.calls[0].body), { benchmark: { passed: 5, failed: 0 } });
@@ -181,7 +175,7 @@ test("recordEvolutionBenchmark POSTs /api/evolution/candidates/{id}/benchmark", 
 
 test("gateEvolutionCandidate defaults to NO autonomy and NO approval (omission never grants autonomy)", async () => {
   const f = fixture(() => Response.json({ promoted: false, reason: "awaiting human approval" }));
-  const outcome = await f.evolution.gateEvolutionCandidate("ev-1");
+  const outcome = await f.client.gateEvolutionCandidate("ev-1");
   assert.equal(f.calls[0].url, "/api/evolution/candidates/ev-1/gate");
   assert.equal(f.calls[0].method, "POST");
   assert.deepEqual(JSON.parse(f.calls[0].body), {
@@ -195,34 +189,47 @@ test("gateEvolutionCandidate defaults to NO autonomy and NO approval (omission n
 
 test("rollbackEvolutionCandidate POSTs /api/evolution/candidates/{id}/rollback with an encoded reason", async () => {
   const f = fixture(() => Response.json({ rolled_back: true }));
-  const rolled = await f.evolution.rollbackEvolutionCandidate("ev-1", "worse than baseline");
-  assert.equal(f.calls[0].url, "/api/evolution/candidates/ev-1/rollback?reason=worse%20than%20baseline");
+  const rolled = await f.client.rollbackEvolutionCandidate("ev-1", "worse than baseline");
+  assert.equal(
+    f.calls[0].url,
+    "/api/evolution/candidates/ev-1/rollback?reason=worse%20than%20baseline",
+  );
   assert.equal(f.calls[0].method, "POST");
   assert.equal(rolled, true);
 });
 
 test("a gateway failure rejects instead of rendering an empty ledger", async () => {
-  const f = fixture(() => ({ ok: false, status: 503, json() { assert.fail("error body must not be read"); } }));
-  await assert.rejects(f.evolution.getEvolutionLedger(), (err) => err.status === 503);
-  await assert.rejects(f.evolution.getEvolutionIdentity(), (err) => err.status === 503);
-  await assert.rejects(f.evolution.getEvolutionUpdateState(), (err) => err.status === 503);
+  const f = fixture(() => ({
+    ok: false,
+    status: 503,
+    json() {
+      assert.fail("error body must not be read");
+    },
+  }));
+  await assert.rejects(f.client.getEvolutionLedger(), (err) => err.status === 503);
+  await assert.rejects(f.client.getEvolutionIdentity(), (err) => err.status === 503);
+  await assert.rejects(f.client.getEvolutionUpdateState(), (err) => err.status === 503);
 });
 
 test("all evolution routes are registered and composed by the Rust API", () => {
-  assertRustRoutes([
-    ["POST", "/api/evolution/candidates"],
-    ["POST", "/api/evolution/candidates/{candidate_id}/benchmark"],
-    ["POST", "/api/evolution/candidates/{candidate_id}/gate"],
-    ["POST", "/api/evolution/candidates/{candidate_id}/rollback"],
-    ["GET", "/api/evolution/ledger"],
-    ["GET", "/api/evolution/identity"],
-    ["POST", "/api/evolution/update-check"],
-    ["GET", "/api/evolution/update-state"],
-    ["POST", "/api/evolution/update-apply"],
-    ["POST", "/api/evolution/update-skip"],
-    ["POST", "/api/evolution/update-recover"],
-  ], { parityFiles: ["routes/evolution_ext.rs", "routes/surfaces.rs"], mounts: [
-    parityMount("evolution_ext::router()"), parityMount("surfaces::router()"),
-  ] });
+  assertRustRoutes(
+    [
+      ["POST", "/api/evolution/candidates"],
+      ["POST", "/api/evolution/candidates/{candidate_id}/benchmark"],
+      ["POST", "/api/evolution/candidates/{candidate_id}/gate"],
+      ["POST", "/api/evolution/candidates/{candidate_id}/rollback"],
+      ["GET", "/api/evolution/ledger"],
+      ["GET", "/api/evolution/identity"],
+      ["POST", "/api/evolution/update-check"],
+      ["GET", "/api/evolution/update-state"],
+      ["POST", "/api/evolution/update-apply"],
+      ["POST", "/api/evolution/update-skip"],
+      ["POST", "/api/evolution/update-recover"],
+    ],
+    {
+      parityFiles: ["routes/evolution_ext.rs", "routes/surfaces.rs"],
+      mounts: [parityMount("evolution_ext::router()"), parityMount("surfaces::router()")],
+    },
+  );
   assertParityWired();
 });

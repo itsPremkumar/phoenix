@@ -23,6 +23,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { parseWorkspaceViewRegistry } from "../support/workspace-view-test-support.mjs";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
@@ -42,16 +43,7 @@ const flat = section.replace(/\s+/g, " ");
  * seats), so the adjacency pins below read the registry instead of the
  * NavTabs hand lists they used to slice.
  */
-const registryBlock = viewIds.slice(
-  viewIds.indexOf("export const VIEW_REGISTRY"),
-  viewIds.indexOf("] as const"),
-);
-const registryEntries = [...registryBlock.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g)].map(
-  (m) => ({ id: m[1], chunk: m[2] }),
-);
-const registryIds = registryEntries.map((e) => e.id);
-const entryChunk = (id) => registryEntries.find((e) => e.id === id)?.chunk ?? "";
-const tabOrderOf = (id) => Number(entryChunk(id).match(/tabOrder: (\d+)/)?.[1]);
+const { entryChunk, registryBlock, registryIds, tabOrderOf } = parseWorkspaceViewRegistry(viewIds);
 
 /* ── Reachability: four places, or nowhere ─────────────────────────────── */
 
@@ -190,16 +182,12 @@ test("an absent list and an empty list are different answers everywhere", () => 
     assert.ok(section.includes(title), `absent state missing: ${title}`);
   }
   assert.ok(section.includes("That is not a claim that the tree is empty"));
-  assert.ok(
-    section.includes("that is not a claim that nothing was recorded"),
-  );
+  assert.ok(section.includes("that is not a claim that nothing was recorded"));
 });
 
 test("an unreadable store shows its own reason, and unreadable rows are named, not dropped", () => {
   assert.ok(
-    section.includes(
-      `The store could not be read: \${store.reason ?? "no reason reported"}`,
-    ),
+    section.includes(`The store could not be read: \${store.reason ?? "no reason reported"}`),
   );
   assert.ok(section.includes("store row(s) could not be read and are not counted above"));
   assert.ok(
@@ -257,9 +245,7 @@ test("the execution plane discloses missing wiring by name and never claims it i
   );
   assert.ok(section.includes('{row.wiring_point || "wiring point not reported"}'));
   assert.ok(section.includes('{row.why_absent || "no reason reported"}'));
-  assert.ok(
-    flat.includes("refused or parked with the missing collaborator named — never faked"),
-  );
+  assert.ok(flat.includes("refused or parked with the missing collaborator named — never faked"));
 });
 
 test("resumability is the server's tri-state answer, never re-derived", () => {
@@ -271,19 +257,14 @@ test("resumability is the server's tri-state answer, never re-derived", () => {
   assert.ok(section.includes("next stage: {detail.next_stage}"));
   // No local terminal-stage table: the badges may tone a stage, but nothing
   // here derives "the run is over" from a stage list of its own.
-  assert.doesNotMatch(
-    section,
-    /\b(?:TERMINAL|TERMINAL_STAGES|STAGE_ORDER|LADDER_STAGES)\b/,
-  );
+  assert.doesNotMatch(section, /\b(?:TERMINAL|TERMINAL_STAGES|STAGE_ORDER|LADDER_STAGES)\b/);
 });
 
 test("the promotion ladder is rendered from the Gateway payload, never pinned locally", () => {
   assert.ok(section.includes("The ladder is read from the Gateway, never pinned here."));
   assert.ok(section.includes("Object.entries(promotions.ladder)"));
   assert.ok(
-    section.includes(
-      "The Gateway sent no ladder; the stage transitions are not reported here.",
-    ),
+    section.includes("The Gateway sent no ladder; the stage transitions are not reported here."),
   );
   assert.doesNotMatch(section, /\b(?:LADDER|LADDER_STAGES|STAGES)\b/);
 });
@@ -329,7 +310,9 @@ test("server refusals are rendered verbatim, including the disabled and absent-b
 
 test("every mutation re-reads the authoritative views instead of painting its receipt", () => {
   assert.ok(section.includes("await Promise.all([loadRuns(), loadStatus()]);"));
-  assert.ok(section.includes("await Promise.all([loadRuns(), loadRunDetail(runId), loadStatus()]);"));
+  assert.ok(
+    section.includes("await Promise.all([loadRuns(), loadRunDetail(runId), loadStatus()]);"),
+  );
   assert.ok(section.includes("await Promise.all([loadRuns(), loadRunDetail(runId)]);"));
   assert.ok(section.includes("await loadPromotions();"));
   assert.ok(
@@ -342,7 +325,9 @@ test("every mutation re-reads the authoritative views instead of painting its re
       "await Promise.all([loadStatus(), loadBundles(), loadPromotions(), loadBundleDetail(selectedBundleId)]);",
     ),
   );
-  assert.ok(section.includes("await Promise.all([loadStatus(), loadBundles(), loadPromotions()]);"));
+  assert.ok(
+    section.includes("await Promise.all([loadStatus(), loadBundles(), loadPromotions()]);"),
+  );
   assert.ok(
     flat.includes("The list below is re-read from the store rather than built from this receipt."),
   );
@@ -376,9 +361,7 @@ test("experience staleness is reported, not applied", () => {
 });
 
 test("the diff is requested without bodies and the panel says so", () => {
-  assert.ok(
-    section.includes("fetchHarnessBundleDiff(bundleId, { includeContents: false })"),
-  );
+  assert.ok(section.includes("fetchHarnessBundleDiff(bundleId, { includeContents: false })"));
   assert.ok(flat.includes("the client asks the server for the diff without them"));
 });
 
@@ -421,10 +404,7 @@ test("the load-bearing states carry data-harness hooks for their tests", () => {
 });
 
 test("the section is wired through the shared client, not through fetch", () => {
-  assert.ok(
-    !/\bfetch\s*\(/.test(section),
-    "components must call the client, never fetch directly",
-  );
+  assert.ok(!/\bfetch\s*\(/.test(section), "components must call the client, never fetch directly");
   assert.ok(section.includes('from "@/lib/harness-lab";'));
   assert.ok(section.includes("failureText"));
 });
@@ -454,9 +434,6 @@ test("the client exposes every helper the section renders", () => {
       client.includes(name),
       `${name} must be exported or defined by the harness-lab module`,
     );
-    assert.ok(
-      section.includes(name),
-      `${name} must be imported and used by the section`,
-    );
+    assert.ok(section.includes(name), `${name} must be imported and used by the section`);
   }
 });

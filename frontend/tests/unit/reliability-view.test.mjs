@@ -16,6 +16,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { parseWorkspaceViewRegistry } from "../support/workspace-view-test-support.mjs";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
@@ -24,18 +25,7 @@ const viewIds = read("../../src/lib/workspace-view.ts");
 const sectionLoaders = read("../../src/lib/workspace-registry.ts");
 const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
 
-/** Wave 7.1: the single registry in lib/workspace-view.ts (see
- *  workspace-view-registry.test.mjs). Reachability pins read it instead of
- *  the hand union/tab row/ChatView branch this file used to check. */
-const registryBlock = viewIds.slice(
-  viewIds.indexOf("export const VIEW_REGISTRY"),
-  viewIds.indexOf("] as const"),
-);
-const registryEntries = [...registryBlock.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g)].map(
-  (m) => ({ id: m[1], chunk: m[2] }),
-);
-const registryIds = registryEntries.map((e) => e.id);
-const entryChunk = (id) => registryEntries.find((e) => e.id === id)?.chunk ?? "";
+const { entryChunk, registryBlock, registryIds } = parseWorkspaceViewRegistry(viewIds);
 const section = read("../../src/components/sections/ReliabilitySection.tsx");
 const panel = read("../../src/components/sections/SectionTabPanel.tsx");
 const client = read("../../src/lib/reliability.ts");
@@ -43,7 +33,11 @@ const client = read("../../src/lib/reliability.ts");
 test("the view id exists in the workspace union", () => {
   // The registry keeps the former union order: reliability stays terminal.
   assert.equal(registryIds.at(-1), "reliability", "reliability is the terminal registry member");
-  assert.doesNotMatch(navTabs, /export type WorkspaceView =/, "NavTabs no longer hand-declares the union");
+  assert.doesNotMatch(
+    navTabs,
+    /export type WorkspaceView =/,
+    "NavTabs no longer hand-declares the union",
+  );
 });
 
 test("the tab is declared exactly once, with a label and a blurb", () => {
@@ -102,39 +96,24 @@ test("a failed read is disclosed as a failed read, never as an empty result", ()
 });
 
 test("an unreadable ledger renders the server's notice rather than a table", () => {
-  assert.match(
-    section,
-    /\{!matrix\.reported && <Notice message=\{matrix\.reasonText\} \/>\}/,
-  );
+  assert.match(section, /\{!matrix\.reported && <Notice message=\{matrix\.reasonText\} \/>\}/);
 });
 
 test("a readable but empty ledger says nothing was validated yet", () => {
   assert.match(section, /No workloads have run yet/);
   // And it must not be phrased as an absence of problems.
-  assert.doesNotMatch(
-    section,
-    /No workloads have run yet[^"]*all (clear|good|passing)/i,
-  );
+  assert.doesNotMatch(section, /No workloads have run yet[^"]*all (clear|good|passing)/i);
 });
 
 test("absent measurements render as a dash, never as 0", () => {
   assert.match(section, /const NOT_REPORTED = "--"/);
-  assert.match(
-    section,
-    /matrix\.total === null \? "not reported" : String\(matrix\.total\)/,
-  );
-  assert.match(
-    section,
-    /matrix\.broken === null \? "not reported" : String\(matrix\.broken\)/,
-  );
+  assert.match(section, /matrix\.total === null \? "not reported" : String\(matrix\.total\)/);
+  assert.match(section, /matrix\.broken === null \? "not reported" : String\(matrix\.broken\)/);
 });
 
 test("a truncated ledger discloses the bound instead of hiding it", () => {
   assert.match(section, /matrix\.truncated/);
-  assert.match(
-    section,
-    /Showing \{matrix\.returned\} of \{matrix\.total\} recorded workloads/,
-  );
+  assert.match(section, /Showing \{matrix\.returned\} of \{matrix\.total\} recorded workloads/);
 });
 
 test("the broken workloads are named, so a red row is actionable", () => {

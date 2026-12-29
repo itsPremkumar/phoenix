@@ -10,55 +10,18 @@
 //
 // Pure Node test (node --test): transpiles the TS modules and executes them
 // against a stubbed http layer — no server, no browser.
+
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
-import ts from "@typescript/typescript6";
+import {
+  createGatewayClientHarness,
+  restoreFetchTransport,
+} from "../support/gateway-client-test-harness.mjs";
 import { assertRustRoutes, coreMount } from "../support/rust-route-contract.mjs";
-import { installFetchTransport, requireStub, restoreFetchTransport } from "../support/transitive-import-stubs.mjs";
 
 afterEach(restoreFetchTransport);
 
-const transpile = (file) =>
-  ts.transpileModule(readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-
-const sources = {
-  "api-client": transpile("api-client.ts"),
-  http: transpile("http.ts"),
-  benchmarks: transpile("benchmarks.ts"),
-};
-
-function load(source, dependencies = {}) {
-  const exports = {};
-  new Function("exports", "require", "process", "console", "fetch", source)(
-    exports,
-    requireStub(dependencies),
-    { env: {} },
-    console,
-    () => {
-      throw new Error("Raw fetch must not be used");
-    },
-  );
-  return exports;
-}
-
-const client = load(sources["api-client"]);
-
-function fixture(respond) {
-  const calls = [];
-  // W2: http.ts calls createApiClient directly, so the request goes through the
-  // global fetch hook. Installing it here keeps the full /api/... URL and the
-  // production request init under assertion (the old apiFetch-only stub never
-  // saw a call and surfaced as "Network error").
-  installFetchTransport(async (url, init) => {
-    calls.push({ url, ...init });
-    return respond(url, init);
-  });
-  const http = load(sources.http, { "./api-client": client });
-  return { calls, benchmarks: load(sources.benchmarks, { "./http": http }) };
-}
+const { fixture } = createGatewayClientHarness("benchmarks");
 
 test("listBenchmarkSuites reads GET /api/benchmarks/suites and maps the suites envelope", async () => {
   const f = fixture(() =>
@@ -67,9 +30,9 @@ test("listBenchmarkSuites reads GET /api/benchmarks/suites and maps the suites e
         { name: "workforce-smoke", version: "v1", cases: 2 },
         { name: "eval-basic", version: "v3", cases: 12 },
       ],
-    })
+    }),
   );
-  const suites = await f.benchmarks.listBenchmarkSuites();
+  const suites = await f.client.listBenchmarkSuites();
   assert.equal(f.calls[0].url, "/api/benchmarks/suites");
   assert.equal(f.calls[0].method, "GET");
   assert.equal(suites.length, 2);
@@ -82,7 +45,7 @@ test("listBenchmarkSuites reads GET /api/benchmarks/suites and maps the suites e
 
 test("suite summaries coerce a missing case count to 0 instead of inventing one", async () => {
   const f = fixture(() => Response.json({ suites: [{ name: "empty", version: "v1" }] }));
-  const [suite] = await f.benchmarks.listBenchmarkSuites();
+  const [suite] = await f.client.listBenchmarkSuites();
   assert.equal(suite.cases, 0);
 });
 
@@ -101,9 +64,9 @@ test("listBenchmarkResults reads GET /api/benchmarks/results with the default li
           created_at: 1700000000.25,
         },
       ],
-    })
+    }),
   );
-  const rows = await f.benchmarks.listBenchmarkResults();
+  const rows = await f.client.listBenchmarkResults();
   assert.equal(f.calls[0].url, "/api/benchmarks/results?limit=50");
   assert.equal(f.calls[0].method, "GET");
   assert.equal(rows.length, 1);
@@ -118,8 +81,8 @@ test("listBenchmarkResults reads GET /api/benchmarks/results with the default li
 
 test("the result limit is clamped to the router's 200 ceiling and floored at 1", async () => {
   const f = fixture(() => Response.json({ results: [] }));
-  await f.benchmarks.listBenchmarkResults(9999);
-  await f.benchmarks.listBenchmarkResults(0);
+  await f.client.listBenchmarkResults(9999);
+  await f.client.listBenchmarkResults(0);
   assert.equal(f.calls[0].url, "/api/benchmarks/results?limit=200");
   assert.equal(f.calls[1].url, "/api/benchmarks/results?limit=1");
 });
@@ -133,12 +96,30 @@ test("runBenchmarkSuite POSTs /api/benchmarks/suites/{name}/run and maps the rep
       passed: 2,
       failed: 0,
       results: [
-        { result_id: "r1", suite: "workforce-smoke@v1", case_id: "evidence-gate", passed: true, score: 1, detail: "ok", duration_sec: 0.01, created_at: 10 },
-        { result_id: "r2", suite: "workforce-smoke@v1", case_id: "recovery-bounded", passed: true, score: 1, detail: "ok", duration_sec: 0.01, created_at: 11 },
+        {
+          result_id: "r1",
+          suite: "workforce-smoke@v1",
+          case_id: "evidence-gate",
+          passed: true,
+          score: 1,
+          detail: "ok",
+          duration_sec: 0.01,
+          created_at: 10,
+        },
+        {
+          result_id: "r2",
+          suite: "workforce-smoke@v1",
+          case_id: "recovery-bounded",
+          passed: true,
+          score: 1,
+          detail: "ok",
+          duration_sec: 0.01,
+          created_at: 11,
+        },
       ],
-    })
+    }),
   );
-  const report = await f.benchmarks.runBenchmarkSuite("workforce-smoke");
+  const report = await f.client.runBenchmarkSuite("workforce-smoke");
   assert.equal(f.calls[0].url, "/api/benchmarks/suites/workforce-smoke/run");
   assert.equal(f.calls[0].method, "POST");
   // No case filter sent => empty body, exactly as RunSuiteRequest expects.
@@ -154,29 +135,57 @@ test("runBenchmarkSuite POSTs /api/benchmarks/suites/{name}/run and maps the rep
 
 test("runBenchmarkSuite forwards an explicit case_ids filter (URL-encoded suite name)", async () => {
   const f = fixture(() =>
-    Response.json({ suite: "eval/basic", version: "v3", total: 1, passed: 0, failed: 1, results: [] })
+    Response.json({
+      suite: "eval/basic",
+      version: "v3",
+      total: 1,
+      passed: 0,
+      failed: 1,
+      results: [],
+    }),
   );
-  await f.benchmarks.runBenchmarkSuite("eval/basic", ["case-a"]);
+  await f.client.runBenchmarkSuite("eval/basic", ["case-a"]);
   assert.equal(f.calls[0].url, "/api/benchmarks/suites/eval%2Fbasic/run");
   assert.deepEqual(JSON.parse(f.calls[0].body), { case_ids: ["case-a"] });
 });
 
 test("an unknown suite 404 rejects instead of rendering a fake zero report", async () => {
-  const f = fixture(() => ({ ok: false, status: 404, json() { assert.fail("error body must not be read"); } }));
-  await assert.rejects(f.benchmarks.runBenchmarkSuite("nope"), (err) => err.status === 404);
+  const f = fixture(() => ({
+    ok: false,
+    status: 404,
+    json() {
+      assert.fail("error body must not be read");
+    },
+  }));
+  await assert.rejects(f.client.runBenchmarkSuite("nope"), (err) => err.status === 404);
 });
 
 test("a gateway failure rejects instead of rendering an empty suite list", async () => {
-  const f = fixture(() => ({ ok: false, status: 503, json() { assert.fail("error body must not be read"); } }));
-  await assert.rejects(f.benchmarks.listBenchmarkSuites(), (err) => err.status === 503);
-  await assert.rejects(f.benchmarks.listBenchmarkResults(), (err) => err.status === 503);
+  const f = fixture(() => ({
+    ok: false,
+    status: 503,
+    json() {
+      assert.fail("error body must not be read");
+    },
+  }));
+  await assert.rejects(f.client.listBenchmarkSuites(), (err) => err.status === 503);
+  await assert.rejects(f.client.listBenchmarkResults(), (err) => err.status === 503);
 });
 
 // Source registration/composition only; live backend behavior needs separate integration tests.
 test("all 3 benchmark routes are registered and composed by the Rust API", () => {
-  assertRustRoutes([
-    ["GET", "/api/benchmarks/suites"],
-    ["POST", "/api/benchmarks/suites/{name}/run"],
-    ["GET", "/api/benchmarks/results"],
-  ], { files: ["routes/execution/operations.rs"], mounts: [{ file: "routes/execution/mod.rs", contribution: "operations::router()" }, coreMount("routes::execution::router()")] });
+  assertRustRoutes(
+    [
+      ["GET", "/api/benchmarks/suites"],
+      ["POST", "/api/benchmarks/suites/{name}/run"],
+      ["GET", "/api/benchmarks/results"],
+    ],
+    {
+      files: ["routes/execution/operations.rs"],
+      mounts: [
+        { file: "routes/execution/mod.rs", contribution: "operations::router()" },
+        coreMount("routes::execution::router()"),
+      ],
+    },
+  );
 });

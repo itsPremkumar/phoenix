@@ -1,14 +1,34 @@
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
 import { lucideReactUrl } from "./lucide-entry.mjs";
 
 const urls = new Map();
 
-const transpile = (source) => ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
+const transpile = (source) =>
+  ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+  }).outputText;
 
 const toDataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
+
+/** Shared file, package-resolution and ESM transpile helpers for inline tests. */
+export function createInlineTestModuleTools(baseUrl) {
+  const require = createRequire(baseUrl);
+  const read = (relative) => readFileSync(new URL(relative, baseUrl), "utf8");
+  const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
+  const compile = (source, compilerOptions = {}) =>
+    ts.transpileModule(source, {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.ESNext,
+        ...compilerOptions,
+      },
+    }).outputText;
+
+  return { dataUrl: toDataUrl, read, resolveUrl, transpile: compile };
+}
 
 /**
  * Wrap stub source text as a `data:` module URL, using the same transpile and
@@ -47,9 +67,7 @@ function componentHookUrl(name, reactUrl) {
     new URL(`../../src/components/hooks/${name}.ts`, import.meta.url),
     "utf8",
   );
-  return toDataUrl(
-    transpile(source).replace(/from\s+"react"/g, `from "${reactUrl}"`),
-  );
+  return toDataUrl(transpile(source).replace(/from\s+"react"/g, `from "${reactUrl}"`));
 }
 
 export function pendingFeedbackModuleUrl(reactUrl) {
@@ -211,9 +229,14 @@ export function PendingActionDialog(props) {
 export function moduleUrl(name, options = {}) {
   const stubs = options?.stubs ?? {};
   if (typeof stubs !== "object" || stubs === null || Array.isArray(stubs)) {
-    throw new TypeError("moduleUrl options.stubs must be an object mapping specifiers to stub URLs or stub source");
+    throw new TypeError(
+      "moduleUrl options.stubs must be an object mapping specifiers to stub URLs or stub source",
+    );
   }
-  const stubEntries = Object.entries(stubs).map(([specifier, value]) => [specifier, resolveStub(value)]);
+  const stubEntries = Object.entries(stubs).map(([specifier, value]) => [
+    specifier,
+    resolveStub(value),
+  ]);
   const cacheKey = stubEntries.length ? `${name}\0${JSON.stringify(stubEntries)}` : name;
   if (urls.has(cacheKey)) return urls.get(cacheKey);
   let source = readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8");
@@ -229,18 +252,24 @@ export function moduleUrl(name, options = {}) {
   }
   if (unmatched.length > 0) {
     throw new Error(
-      `moduleUrl("${name}"): stub for ${JSON.stringify(unmatched[0])} never matched an import in src/lib/${name}.ts — `
-      + "stubs are keyed by the specifier exactly as written in the module",
+      `moduleUrl("${name}"): stub for ${JSON.stringify(unmatched[0])} never matched an import in src/lib/${name}.ts — ` +
+        "stubs are keyed by the specifier exactly as written in the module",
     );
   }
   // Pure modules with no imports are loaded directly; modules whose relative
   // imports must resolve to the transpiled form get rewritten. A type-only
   // `import type` erases during transpile, so `@/types/chat` needs no entry
   // here — it never survives into the emitted JavaScript.
-  source = source.replace(/from "\.\/(api-client|api-envelope|abortable-delay|coerce|dummy-url|group-rooms|project-inspector|project-thread-pagination|query-params|scalar-value|sentinel-signal|stable-hash|sse-lines|sse-reducer|http|chat-support-id|preferences|reasoning-effort|phoenix\/endpoints)"/g, (_, dependency) => `from "${moduleUrl(dependency)}"`);
+  source = source.replace(
+    /from "\.\/(api-client|api-envelope|abortable-delay|coerce|dummy-url|group-rooms|project-inspector|project-thread-pagination|query-params|scalar-value|sentinel-signal|stable-hash|sse-lines|sse-reducer|http|chat-support-id|preferences|reasoning-effort|phoenix\/endpoints)"/g,
+    (_, dependency) => `from "${moduleUrl(dependency)}"`,
+  );
   // Generated protocol constants are a real value import from the config-driven
   // module; resolve it to its transpiled data URL like any other dependency.
-  source = source.replace(/from "@\/lib\/generated\/protocol"/g, () => `from "${moduleUrl("generated/protocol")}"`);
+  source = source.replace(
+    /from "@\/lib\/generated\/protocol"/g,
+    () => `from "${moduleUrl("generated/protocol")}"`,
+  );
   if (name === "ui-catalog") {
     source = source.replace(/from "lucide-react"/g, () => `from "${lucideReactUrl}"`);
   }
@@ -273,29 +302,39 @@ const RESERVED_GLOBAL_NAMES = new Set(["require", "module", "exports"]);
 export function commonJsModule(name, options = {}) {
   const requires = options?.require ?? {};
   const globals = options?.globals ?? {};
-  const isPlainObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  const isPlainObject = (value) =>
+    typeof value === "object" && value !== null && !Array.isArray(value);
   if (!isPlainObject(requires) && typeof requires !== "function") {
-    throw new TypeError("commonJsModule options.require must be an object mapping specifiers to values, or a require function");
+    throw new TypeError(
+      "commonJsModule options.require must be an object mapping specifiers to values, or a require function",
+    );
   }
   if (!isPlainObject(globals)) {
-    throw new TypeError("commonJsModule options.globals must be an object mapping free-variable names to values");
+    throw new TypeError(
+      "commonJsModule options.globals must be an object mapping free-variable names to values",
+    );
   }
   const globalNames = Object.keys(globals);
   for (const key of globalNames) {
     if (!IDENTIFIER.test(key) || RESERVED_GLOBAL_NAMES.has(key)) {
-      throw new TypeError(`commonJsModule options.globals: ${JSON.stringify(key)} is not an injectable identifier`);
+      throw new TypeError(
+        `commonJsModule options.globals: ${JSON.stringify(key)} is not an injectable identifier`,
+      );
     }
   }
   const source = readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
-  const requireFn = typeof requires === "function"
-    ? requires
-    : (specifier) => {
-        if (Object.hasOwn(requires, specifier)) return requires[specifier];
-        throw new Error(`commonJsModule("${name}"): no require stub for ${JSON.stringify(specifier)}`);
-      };
+  const requireFn =
+    typeof requires === "function"
+      ? requires
+      : (specifier) => {
+          if (Object.hasOwn(requires, specifier)) return requires[specifier];
+          throw new Error(
+            `commonJsModule("${name}"): no require stub for ${JSON.stringify(specifier)}`,
+          );
+        };
   const module = { exports: {} };
   const evaluate = new Function("require", "module", "exports", ...globalNames, compiled);
   evaluate(requireFn, module, module.exports, ...globalNames.map((key) => globals[key]));

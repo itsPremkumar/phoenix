@@ -1,31 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import {
-  moduleUrl,
-  preferenceWriteFailureStubSource,
-} from "../support/test-modules.mjs";
+import { createMemoryStorage as storage } from "../support/memory-storage.mjs";
+import { moduleUrl, preferenceWriteFailureStubSource } from "../support/test-modules.mjs";
 
 const pref = await import(moduleUrl("swarm-preference"));
-
-function storage(initial = {}, { throwOn = null } = {}) {
-  const map = new Map(Object.entries(initial));
-  return {
-    map,
-    getItem: (k) => {
-      if (throwOn === "get") throw new Error("storage disabled");
-      return map.has(k) ? map.get(k) : null;
-    },
-    setItem: (k, v) => {
-      if (throwOn === "set") throw new Error("quota exceeded");
-      map.set(k, v);
-    },
-    removeItem: (k) => {
-      if (throwOn === "remove") throw new Error("storage disabled");
-      map.delete(k);
-    },
-  };
-}
 
 test("off/auto are not swarm modes - swarm is a topology, not a presence", () => {
   // "off" is the absence of swarm, handled by the enabled flag, not a mode.
@@ -87,11 +66,17 @@ test("out-of-range concurrency falls back to the default", () => {
 });
 
 test("reconciliation keeps a mode the build still offers", () => {
-  assert.deepEqual(pref.reconcileSwarmMode("debate", ["auto", "debate"]), { mode: "debate", restored: true });
+  assert.deepEqual(pref.reconcileSwarmMode("debate", ["auto", "debate"]), {
+    mode: "debate",
+    restored: true,
+  });
 });
 
 test("reconciliation discards a mode the build dropped", () => {
-  assert.deepEqual(pref.reconcileSwarmMode("removed-mode", ["auto", "parallel"]), { mode: "auto", restored: false });
+  assert.deepEqual(pref.reconcileSwarmMode("removed-mode", ["auto", "parallel"]), {
+    mode: "auto",
+    restored: false,
+  });
 });
 
 test("reconciliation cannot verify an unloaded catalog, so it keeps the value", () => {
@@ -100,7 +85,14 @@ test("reconciliation cannot verify an unloaded catalog, so it keeps the value", 
 
 test("storage that throws degrades to null / false", () => {
   assert.equal(pref.readStoredSwarmPreference(storage({}, { throwOn: "get" })), null);
-  assert.equal(pref.storeSwarmPreference(storage({}, { throwOn: "set" }), { enabled: true, mode: "auto", concurrency: 4 }), false);
+  assert.equal(
+    pref.storeSwarmPreference(storage({}, { throwOn: "set" }), {
+      enabled: true,
+      mode: "auto",
+      concurrency: 4,
+    }),
+    false,
+  );
   assert.equal(pref.defaultStorage(), null); // server render path
 });
 
@@ -109,16 +101,25 @@ test("ChatView restores the shared swarm preference before the modes sheet mount
     new URL("../../src/components/SwarmModeControl.tsx", import.meta.url),
     "utf8",
   );
-  const chat = readFileSync(
-    new URL("../../src/components/ChatView.tsx", import.meta.url),
-    "utf8",
-  );
+  const chat = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
 
   // The lifecycle is a page-level hook exported by the control...
   assert.match(control, /export function useSwarmPreferenceSync\(/);
-  assert.match(control, /readStoredSwarmPreference\(defaultStorage\(\)\)/, "the restore reads the shared store");
-  assert.match(control, /storeSwarmPreference\(defaultStorage\(\), next\)/, "changes are persisted");
-  assert.match(control, /reconcileSwarmMode\(stored\.mode, available\)/, "the restored mode is validated");
+  assert.match(
+    control,
+    /readStoredSwarmPreference\(defaultStorage\(\)\)/,
+    "the restore reads the shared store",
+  );
+  assert.match(
+    control,
+    /storeSwarmPreference\(defaultStorage\(\), next\)/,
+    "changes are persisted",
+  );
+  assert.match(
+    control,
+    /reconcileSwarmMode\(stored\.mode, available\)/,
+    "the restored mode is validated",
+  );
 
   // ...and ChatView calls it for the state the preflight and the send label
   // read, so the preference is live from the first paint.
@@ -136,7 +137,10 @@ test("ChatView restores the shared swarm preference before the modes sheet mount
 });
 
 test("composer keeps the topology selector and unique numeric concurrency control", () => {
-  const component = readFileSync(new URL("../../src/components/SwarmModeControl.tsx", import.meta.url), "utf8");
+  const component = readFileSync(
+    new URL("../../src/components/SwarmModeControl.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(component, /id="composer-swarm-mode"/);
   assert.match(component, /id="composer-swarm-concurrency"/);
   assert.match(component, /max=\{1000\}/);
@@ -171,7 +175,11 @@ test("a refused write rolls the swarm preference back and publishes the reason",
     const attempted = { enabled: true, mode: "debate", concurrency: 8 };
     storage.setItem(stubbed.SWARM_MODE_STORAGE_KEY, JSON.stringify(attempted));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.equal(storage.getItem(stubbed.SWARM_MODE_STORAGE_KEY), null, "the optimistic value is rolled back");
+    assert.equal(
+      storage.getItem(stubbed.SWARM_MODE_STORAGE_KEY),
+      null,
+      "the optimistic value is rolled back",
+    );
     assert.equal(events.length, 1, "exactly one failure is published");
     assert.equal(events[0].type, stubbed.SWARM_PREFERENCE_WRITE_FAILED_EVENT);
     assert.deepEqual(events[0].detail.attempted, attempted);
@@ -183,7 +191,10 @@ test("a refused write rolls the swarm preference back and publishes the reason",
 });
 
 test("the composer listens for a refused swarm write and rolls it back", () => {
-  const composer = readFileSync(new URL("../../src/components/Composer.tsx", import.meta.url), "utf8");
+  const composer = readFileSync(
+    new URL("../../src/components/Composer.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(composer, /SWARM_PREFERENCE_WRITE_FAILED_EVENT/);
   assert.match(composer, /onSwarmModeEnabledChange\?\.\(previous\.enabled\)/);
   assert.match(composer, /onSwarmModeChange\?\.\(previous\.mode\)/);

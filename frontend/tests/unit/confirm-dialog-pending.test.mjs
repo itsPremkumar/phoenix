@@ -14,16 +14,11 @@
 // assertions read the props of the elements it produced. The deferred promise
 // makes "in flight" an observable state instead of a race.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 
-const require = createRequire(import.meta.url);
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+const { dataUrl, read, resolveUrl, transpile } = createInlineTestModuleTools(import.meta.url);
 
 // The focus effect schedules its target on the next frame; the refs are empty
 // here (nothing is mounted), so the callback is a no-op - it just has to exist.
@@ -123,15 +118,11 @@ const { mount, rerender } = await import(hooksUrl);
 const buttonUrl = dataUrl("export function Button() { return null; }");
 const dialogUrl = dataUrl("export function Dialog() { return null; }");
 
-const componentCode = ts
-  .transpileModule(read("../../src/components/primitives/overlays/ConfirmDialog.tsx"), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      jsx: ts.JsxEmit.ReactJSX,
-    },
-  })
-  .outputText.replace(/from\s+"react"/, `from "${hooksUrl}"`)
+const componentCode = transpile(
+  read("../../src/components/primitives/overlays/ConfirmDialog.tsx"),
+  { jsx: ts.JsxEmit.ReactJSX },
+)
+  .replace(/from\s+"react"/, `from "${hooksUrl}"`)
   .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
   .replace(/from\s+"\.\.\/Button"/, `from "${buttonUrl}"`)
   .replace(/from\s+"\.\/Dialog"/, `from "${dialogUrl}"`);
@@ -154,7 +145,8 @@ function deferred() {
 const footerButtons = (tree) => tree.props.footer.props.children;
 
 /** The action whose visible label is `label`. */
-const byLabel = (tree, label) => footerButtons(tree).find((button) => button.props.children === label);
+const byLabel = (tree, label) =>
+  footerButtons(tree).find((button) => button.props.children === label);
 
 /* ── tests ────────────────────────────────────────────────────────────────── */
 
@@ -223,7 +215,11 @@ test("a rejected confirm stays open, announces the reason, and re-enables cancel
 
   const alert = tree.props.children;
   assert.equal(alert.props.role, "alert", "the failure is announced");
-  assert.equal(alert.props.children, "the store refused the change", "the server's own reason is shown");
+  assert.equal(
+    alert.props.children,
+    "the store refused the change",
+    "the server's own reason is shown",
+  );
   assert.ok(byLabel(tree, "Confirm"), "the dialog offers a retry rather than closing");
   assert.equal(footerButtons(tree)[0].props.disabled, false, "Cancel is available again");
 });

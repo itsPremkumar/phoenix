@@ -20,20 +20,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const transpile = (file) =>
-  ts.transpileModule(read(`../../src/lib/${file}`), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-
-function load(file) {
-  const source = transpile(file);
-  const exports = {};
-  new Function("exports", "module", "require", source)(exports, { exports }, () => ({}));
-  return exports;
-}
 
 const VIEW_SRC = read("../../src/lib/workspace-view.ts");
 const LOADER_SRC = read("../../src/lib/workspace-registry.ts");
@@ -44,25 +33,97 @@ const CHAT_SRC = read("../../src/components/chat/WorkspaceSections.tsx");
 // purpose: a registry entry added or dropped silently must fail here even if
 // every derived list agrees with itself.
 const EXPECTED_REGISTRY_ORDER = [
-  "overview", "chat", "warroom", "deliberation", "bots", "company", "messages",
-  "peers", "external-alpha", "kanban", "runs", "run-inspector", "files",
-  "scheduled", "subagents", "skills", "memory", "projects", "dashboard",
-  "agents", "vitals", "team", "channels", "workforce", "system", "integration",
-  "settings", "workflows", "forge", "supervisor", "protocols", "apex",
-  "intelligence", "execution-modes", "harness-lab", "proactive", "utilities",
-  "runtime-config", "completion", "mods", "sentinel", "effects", "reliability",
+  "overview",
+  "chat",
+  "warroom",
+  "deliberation",
+  "bots",
+  "company",
+  "messages",
+  "peers",
+  "external-alpha",
+  "kanban",
+  "runs",
+  "run-inspector",
+  "files",
+  "scheduled",
+  "subagents",
+  "skills",
+  "memory",
+  "projects",
+  "dashboard",
+  "agents",
+  "vitals",
+  "team",
+  "channels",
+  "workforce",
+  "system",
+  "integration",
+  "settings",
+  "workflows",
+  "forge",
+  "supervisor",
+  "protocols",
+  "apex",
+  "intelligence",
+  "execution-modes",
+  "harness-lab",
+  "proactive",
+  "utilities",
+  "runtime-config",
+  "completion",
+  "mods",
+  "sentinel",
+  "effects",
+  "reliability",
 ];
 
 // The tab order WORKSPACE_TABS carried before the derivation: the primary row
 // first in click order, then the More Views menu top to bottom.
 const EXPECTED_TAB_ORDER = [
-  "overview", "chat", "warroom", "deliberation", "bots", "projects", "company",
-  "kanban", "messages", "peers", "external-alpha", "dashboard", "team",
-  "workforce", "channels", "runs", "run-inspector", "files", "scheduled",
-  "subagents", "skills", "memory", "agents", "workflows", "proactive",
-  "utilities", "execution-modes", "forge", "vitals", "system", "integration",
-  "supervisor", "protocols", "apex", "reliability", "intelligence", "sentinel",
-  "effects", "harness-lab", "completion", "mods", "settings", "runtime-config",
+  "overview",
+  "chat",
+  "warroom",
+  "deliberation",
+  "bots",
+  "projects",
+  "company",
+  "kanban",
+  "messages",
+  "peers",
+  "external-alpha",
+  "dashboard",
+  "team",
+  "workforce",
+  "channels",
+  "runs",
+  "run-inspector",
+  "files",
+  "scheduled",
+  "subagents",
+  "skills",
+  "memory",
+  "agents",
+  "workflows",
+  "proactive",
+  "utilities",
+  "execution-modes",
+  "forge",
+  "vitals",
+  "system",
+  "integration",
+  "supervisor",
+  "protocols",
+  "apex",
+  "reliability",
+  "intelligence",
+  "sentinel",
+  "effects",
+  "harness-lab",
+  "completion",
+  "mods",
+  "settings",
+  "runtime-config",
 ];
 
 /** Registry entry chunks from the source: [{ id, chunk }] in source order. */
@@ -72,7 +133,9 @@ function registryEntries() {
   const to = VIEW_SRC.indexOf("] as const", from);
   assert.notEqual(to, -1, "VIEW_REGISTRY must be an as-const array");
   const block = VIEW_SRC.slice(from, to);
-  const chunks = [...block.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g)];
+  const chunks = [
+    ...block.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g),
+  ];
   return chunks.map((m) => ({ id: m[1], chunk: m[2] }));
 }
 
@@ -87,7 +150,9 @@ test("the registry holds exactly the 43 known view ids, with no duplicates", () 
 });
 
 test("VIEW_IDS and WORKSPACE_VIEW_IDS derive from the registry ids", () => {
-  const view = load("workspace-view.ts");
+  const view = instantiateCommonJsSource(read("../../src/lib/workspace-view.ts"), {
+    "lucide-react": {},
+  });
   assert.ok(Array.isArray(view.VIEW_IDS), "VIEW_IDS must be exported");
   assert.deepEqual([...view.VIEW_IDS], EXPECTED_REGISTRY_ORDER);
   assert.deepEqual(
@@ -125,7 +190,9 @@ test("the NavTabs union agrees with the registry ids as sets", () => {
 });
 
 test("every registry entry carries label, icon, blurb, category and a tab seat", () => {
-  const view = load("workspace-view.ts");
+  const view = instantiateCommonJsSource(read("../../src/lib/workspace-view.ts"), {
+    "lucide-react": {},
+  });
   const categories = new Set(["core", "collaboration", "operations", "system"]);
   const tabOrders = new Set();
   let primaries = 0;
@@ -150,10 +217,10 @@ test("every registry entry carries label, icon, blurb, category and a tab seat",
 });
 
 test("tabOrder preserves the historical WORKSPACE_TABS display order", () => {
-  const view = load("workspace-view.ts");
-  const byTab = [...view.VIEW_REGISTRY]
-    .sort((a, b) => a.tabOrder - b.tabOrder)
-    .map((e) => e.id);
+  const view = instantiateCommonJsSource(read("../../src/lib/workspace-view.ts"), {
+    "lucide-react": {},
+  });
+  const byTab = [...view.VIEW_REGISTRY].sort((a, b) => a.tabOrder - b.tabOrder).map((e) => e.id);
   assert.deepEqual(byTab, EXPECTED_TAB_ORDER);
 });
 
@@ -173,7 +240,11 @@ test("NavTabs derives WORKSPACE_TABS from the registry instead of hand-listing i
 test("ChatView derives its section components from the registry loaders", () => {
   assert.match(CHAT_SRC, /VIEW_REGISTRY/, "ChatView must iterate the metadata registry");
   assert.match(CHAT_SRC, /SECTION_LOADERS/, "ChatView must read the section loader registry");
-  assert.match(CHAT_SRC, /SECTION_COMPONENTS/, "ChatView must keep a registry-derived component map");
+  assert.match(
+    CHAT_SRC,
+    /SECTION_COMPONENTS/,
+    "ChatView must keep a registry-derived component map",
+  );
   assert.doesNotMatch(
     CHAT_SRC,
     /dynamic\(\s*\(\) =>\s*import\("@\/components\/sections\//,
@@ -182,9 +253,11 @@ test("ChatView derives its section components from the registry loaders", () => 
 });
 
 test("the section loaders cover exactly the 42 non-chat views", () => {
-  const loaders = [...LOADER_SRC.matchAll(
-    /^\s+"?([a-z][a-z-]*)"?: \(\) => import\("@\/components\/sections\/([A-Za-z]+)"\)\.then\(\(m\) => \(\{ default: m\.([A-Za-z]+) \}\)\),$/gm,
-  )].map((m) => ({ id: m[1], module: m[2], exported: m[3] }));
+  const loaders = [
+    ...LOADER_SRC.matchAll(
+      /^\s+"?([a-z][a-z-]*)"?: \(\) => import\("@\/components\/sections\/([A-Za-z]+)"\)\.then\(\(m\) => \(\{ default: m\.([A-Za-z]+) \}\)\),$/gm,
+    ),
+  ].map((m) => ({ id: m[1], module: m[2], exported: m[3] }));
   assert.equal(loaders.length, 42, `expected 42 section loaders, found ${loaders.length}`);
   assert.deepEqual(
     loaders.map((l) => l.id),
@@ -216,5 +289,9 @@ test("bespoke views keep a render branch in ChatView; generic views render via t
   for (const id of ["overview", "bots", "messages", "kanban", "company", "projects", "settings"]) {
     assert.match(CHAT_SRC, new RegExp(`view === "${id}"`), `${id} keeps its bespoke branch`);
   }
-  assert.match(CHAT_SRC, /<RegistrySection id=\{view\}/, "generic views render through RegistrySection");
+  assert.match(
+    CHAT_SRC,
+    /<RegistrySection id=\{view\}/,
+    "generic views render through RegistrySection",
+  );
 });

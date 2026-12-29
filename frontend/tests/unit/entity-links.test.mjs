@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { findRawTailwindColors } from "../support/semantic-color-guard.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
@@ -44,16 +45,11 @@ const entityRef = load("../../src/lib/entity-ref.ts", {
 const searchParams = (url) => new URL(url, "http://phoenix.invalid").searchParams;
 
 test("a project entity resolves through the existing project builder", () => {
-  assert.equal(
-    entityRef.entityUrl({ kind: "project", id: "p1" }),
-    view.projectViewUrl("p1"),
-  );
+  assert.equal(entityRef.entityUrl({ kind: "project", id: "p1" }), view.projectViewUrl("p1"));
 });
 
 test("an agent context on a board becomes the board's assignee filter", () => {
-  const params = searchParams(
-    entityRef.entityUrl({ kind: "board", id: "p1" }, { agent: "a1" }),
-  );
+  const params = searchParams(entityRef.entityUrl({ kind: "board", id: "p1" }, { agent: "a1" }));
   assert.equal(params.get("project"), "p1");
   assert.equal(params.get("assignee"), "a1");
 });
@@ -75,10 +71,7 @@ test("an agent entity is a path route with an encoded id", () => {
 
 test("an empty id is the plain target view, never another entity link", () => {
   assert.equal(entityRef.entityUrl({ kind: "room", id: "" }), view.workspaceViewUrl("messages"));
-  assert.equal(
-    entityRef.entityUrl({ kind: "room", id: "   " }),
-    view.workspaceViewUrl("messages"),
-  );
+  assert.equal(entityRef.entityUrl({ kind: "room", id: "   " }), view.workspaceViewUrl("messages"));
   assert.equal(searchParams(entityRef.entityUrl({ kind: "room", id: "" })).has("room"), false);
   // A context id must not stand in for the missing entity id.
   assert.equal(
@@ -109,10 +102,7 @@ test("every emitted query key is declared by the resolved view", () => {
     }
   }
   // The agent kind is exempt from the check: it is a path route, not a view.
-  assert.equal(
-    entityRef.entityUrl({ kind: "agent", id: "a1" }, FULL_CONTEXT),
-    "/bots/a1",
-  );
+  assert.equal(entityRef.entityUrl({ kind: "agent", id: "a1" }, FULL_CONTEXT), "/bots/a1");
 });
 
 // ------------------------------------------------ the renderers, pinned in source
@@ -183,21 +173,6 @@ test("the renderers use the agent semantic layer, not the legacy aliases", () =>
 });
 
 test("the renderers never use a raw palette, 10px text, or a suppressed check", () => {
-  const COLOUR_PREFIXES = [
-    "bg", "text", "border", "ring", "ring-offset", "divide", "outline", "fill",
-    "stroke", "from", "via", "to", "placeholder", "accent", "caret", "decoration",
-    "shadow",
-  ];
-  const COLOUR_FAMILIES = [
-    "slate", "gray", "zinc", "neutral", "stone", "red", "orange", "amber",
-    "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue",
-    "indigo", "violet", "purple", "fuchsia", "pink", "rose",
-  ];
-  const RAW_PALETTE = new RegExp(
-    `\\b(?:${COLOUR_PREFIXES.join("|")})-(?:${COLOUR_FAMILIES.join("|")})(?:-\\d{2,3})?\\b|` +
-      `\\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\\b`,
-    "g",
-  );
   for (const [name, source] of [
     ["EntityChip.tsx", CHIP],
     ["RelatedPanel.tsx", PANEL],
@@ -206,7 +181,7 @@ test("the renderers never use a raw palette, 10px text, or a suppressed check", 
     assert.doesNotMatch(source, /window\.confirm/, `${name} must not use window.confirm`);
     assert.doesNotMatch(source, /@ts-ignore|@ts-expect-error/, `${name} must not suppress tsc`);
     assert.doesNotMatch(source, /\bas\s+any\b/, `${name} must not cast to any`);
-    const offenders = [...source.matchAll(RAW_PALETTE)].map((match) => match[0]);
+    const offenders = findRawTailwindColors(source);
     assert.deepEqual(offenders, [], `${name} uses raw palette values: ${offenders.join(", ")}`);
   }
 });

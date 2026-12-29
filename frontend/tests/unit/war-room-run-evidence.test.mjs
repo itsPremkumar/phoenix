@@ -2,58 +2,21 @@
 //
 // The defect: clicking run A and then run B quickly issued two detail reads.
 // A's slower answer landed after B's and painted A's transcript and detail
-// under B's highlighted row. `RunsSection` already guards its glance reads
-// with a generation token; the War Room had none.
-//
-// There is no jsdom in this suite, so this is the small hooks harness
-// `swarm-run-board.test.mjs` uses: the REAL component is evaluated with
-// working useState/useEffect/useRef/useCallback, and its effects travel the
-// real war-room client into a controllable HTTP stub. The element tree is
-// never mounted; the assertion reads the props of the RunDetail element the
-// container produced, which is exactly the state that used to be overwritten.
+// under B's highlighted row. The component must keep the latest selection.
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
+import {
+  jsxRuntimeUrls as jsxRuntime,
+  makeTranspiledModuleHarness,
+} from "./transpiled-module-harness.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const OUT_DIR = join(tmpdir(), `war-room-run-evidence-${process.pid}`);
-mkdirSync(OUT_DIR, { recursive: true });
-
-function compile(relative, { jsx = false, specifiers = {} } = {}) {
-  let code = ts.transpileModule(read(relative), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      jsx: jsx ? ts.JsxEmit.ReactJSX : undefined,
-    },
-  }).outputText;
-  for (const [from, to] of Object.entries(specifiers)) {
-    code = code.replace(
-      new RegExp(`(from\\s+)"${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`, "g"),
-      `$1"${to}"`
-    );
-  }
-  return code;
-}
-
-function emit(name, code) {
-  writeFileSync(join(OUT_DIR, `${name}.mjs`), code, "utf8");
-  return pathToFileURL(join(OUT_DIR, `${name}.mjs`)).href;
-}
-
-const loadFile = (name) => import(pathToFileURL(join(OUT_DIR, `${name}.mjs`)).href);
-
-const require = createRequire(import.meta.url);
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const reactUrl = resolveUrl("react");
-const jsxRuntimeUrl = resolveUrl("react/jsx-runtime");
-
+const { compile, emit, loadFile } = makeTranspiledModuleHarness(
+  import.meta.url,
+  "war-room-run-evidence",
+);
+const reactUrl = jsxRuntime.react;
+const jsxRuntimeUrl = jsxRuntime["react/jsx-runtime"];
 
 /* ── the hooks harness ─────────────────────────────────────────────────────── */
 
@@ -147,7 +110,7 @@ export async function rerender(render, props) {
 }
 
 export default { createElement, useId };
-`
+`,
 );
 
 /* ── the stubbed transport ─────────────────────────────────────────────────── */
@@ -161,7 +124,7 @@ export async function get(path) { return handler(path, "GET", undefined); }
 export async function send(path, method, payload) { return handler(path, method, payload); }
 export function errMsg(err) { return err instanceof Error ? err.message : "Something went wrong."; }
 export default { get, send, errMsg };
-`
+`,
 );
 const { setHttpHandler } = await loadFile("http");
 
@@ -179,7 +142,7 @@ const warRoomRef = emit(
   "war-room",
   compile("../../src/lib/war-room.ts", {
     specifiers: { "@/lib/http": httpRef, "./war-room-model": warRoomModelRef },
-  })
+  }),
 );
 
 const uiRef = emit(
@@ -193,7 +156,7 @@ export function Badge() { return null; }
 export function SkeletonList() { return null; }
 export function Field() { return null; }
 export function Notice() { return null; }
-`
+`,
 );
 const patternsRef = emit(
   "patterns",
@@ -202,7 +165,7 @@ export function PageHeader() { return null; }
 export function PageTabs() { return null; }
 export function SettingsCard() { return null; }
 export function StateBoundary() { return null; }
-`
+`,
 );
 
 // The close confirmation renders through the shared dialog; this harness only
@@ -212,7 +175,7 @@ const confirmDialogRef = emit(
   "confirm-dialog",
   `
 export function ConfirmDialog() { return null; }
-`
+`,
 );
 
 const _componentRef = emit(
@@ -230,7 +193,7 @@ const _componentRef = emit(
       "@/components/primitives/overlays/ConfirmDialog": confirmDialogRef,
       "@/lib/http": httpRef,
     },
-  })
+  }),
 );
 
 /* ── tree helpers ──────────────────────────────────────────────────────────── */
@@ -267,6 +230,24 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
+/** Select the sole listed room and return the evidence props it renders. */
+async function openOnlyRoomEvidence(hooks, WarRoomRunsSection) {
+  const mounted = await hooks.mount(WarRoomRunsSection, {});
+  const button = collect(
+    mounted,
+    (element) => element.type === "button" && typeof element.props.onClick === "function",
+  )[0];
+  assert.ok(button, "the run row is clickable");
+  button.props.onClick();
+  const tree = await hooks.rerender(WarRoomRunsSection, {});
+  const detail = collect(
+    tree,
+    (element) => typeof element.type === "function" && element.type.name === "RunDetail",
+  )[0];
+  assert.ok(detail, "the run itself still renders");
+  return detail.props;
+}
+
 /* ── the test ─────────────────────────────────────────────────────────────── */
 
 test("a late answer for run A cannot replace run B's evidence", async () => {
@@ -291,7 +272,10 @@ test("a late answer for run A cannot replace run B's evidence", async () => {
   });
 
   const tree = await hooks.mount(WarRoomRunsSection, {});
-  const runButtons = collect(tree, (el) => el.type === "button" && typeof el.props.onClick === "function");
+  const runButtons = collect(
+    tree,
+    (el) => el.type === "button" && typeof el.props.onClick === "function",
+  );
   const buttonFor = (topic) => runButtons.find((el) => textOf(el).includes(topic));
   const a = buttonFor("Topic A");
   const b = buttonFor("Topic B");
@@ -307,9 +291,16 @@ test("a late answer for run A cannot replace run B's evidence", async () => {
   detailA.resolve({ data: { id: "A", question: "Topic A", state: "open" } });
   const after = await hooks.rerender(WarRoomRunsSection, {});
 
-  const detail = collect(after, (el) => typeof el.type === "function" && el.type.name === "RunDetail")[0];
+  const detail = collect(
+    after,
+    (el) => typeof el.type === "function" && el.type.name === "RunDetail",
+  )[0];
   assert.ok(detail, "the selected run's evidence is rendered");
-  assert.equal(detail.props.run.run_id, "B", "the highlighted run and the evidence must be the same run");
+  assert.equal(
+    detail.props.run.run_id,
+    "B",
+    "the highlighted run and the evidence must be the same run",
+  );
 });
 
 test("quorum policy tokens are explained, and an unknown token claims nothing", async () => {
@@ -329,24 +320,19 @@ test("a failed transcript read is a failure, not an empty transcript", async () 
   const { WarRoomRunsSection } = await loadFile("WarRoomRunsSection");
 
   setHttpHandler((path) => {
-    if (path === "/api/war-rooms") return { data: [{ id: "A", question: "Topic A", state: "open" }] };
-    if (path.startsWith("/api/war-rooms/A?")) return { data: { id: "A", question: "Topic A", state: "open" } };
+    if (path === "/api/war-rooms")
+      return { data: [{ id: "A", question: "Topic A", state: "open" }] };
+    if (path.startsWith("/api/war-rooms/A?"))
+      return { data: { id: "A", question: "Topic A", state: "open" } };
     if (path.includes("/transcript")) throw new Error("transcript store offline");
     throw new Error(`unexpected request ${path}`);
   });
 
-  const mounted = await hooks.mount(WarRoomRunsSection, {});
-  const button = collect(mounted, (el) => el.type === "button" && typeof el.props.onClick === "function")[0];
-  assert.ok(button, "the run row is clickable");
-  button.props.onClick();
-  const tree = await hooks.rerender(WarRoomRunsSection, {});
-
-  const detail = collect(tree, (el) => typeof el.type === "function" && el.type.name === "RunDetail")[0];
-  assert.ok(detail, "the run itself still renders");
-  assert.equal(detail.props.transcript, null);
+  const detail = await openOnlyRoomEvidence(hooks, WarRoomRunsSection);
+  assert.equal(detail.transcript, null);
   // The component must carry the reason to the panel: `null` transcript alone
   // would render "No transcript available", which claims nothing was recorded.
-  assert.match(detail.props.transcriptError, /transcript store offline/);
+  assert.match(detail.transcriptError, /transcript store offline/);
 });
 
 test("a stored-room read invents no quorum threshold or verdict", async () => {
@@ -374,17 +360,13 @@ test("a stored-room read invents no quorum threshold or verdict", async () => {
     throw new Error(`unexpected request ${path}`);
   });
 
-  const mounted = await hooks.mount(WarRoomRunsSection, {});
-  const button = collect(mounted, (el) => el.type === "button" && typeof el.props.onClick === "function")[0];
-  assert.ok(button, "the run row is clickable");
-  button.props.onClick();
-  const tree = await hooks.rerender(WarRoomRunsSection, {});
-
-  const detail = collect(tree, (el) => typeof el.type === "function" && el.type.name === "RunDetail")[0];
-  assert.ok(detail);
-  const run = detail.props.run;
+  const detail = await openOnlyRoomEvidence(hooks, WarRoomRunsSection);
+  const run = detail.run;
   assert.equal(run.final_quorum, null, "no quorum decision was sent, so none is reported");
-  assert.ok(run.stages.every((stage) => stage.quorum === null), "stages carry no invented quorum either");
+  assert.ok(
+    run.stages.every((stage) => stage.quorum === null),
+    "stages carry no invented quorum either",
+  );
   // The header says no quorum was recorded, and still names the policy.
   const summary = model.summariseRun(run);
   assert.match(summary, /no quorum recorded/);

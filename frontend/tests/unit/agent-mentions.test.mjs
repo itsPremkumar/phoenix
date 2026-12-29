@@ -10,29 +10,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { createMentionAgent as agent } from "../support/mention-agent-fixture.mjs";
+import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
 
-const source = ts.transpileModule(readFileSync(new URL("../../src/lib/agent-mentions.ts", import.meta.url), "utf8"), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText;
-
-const m = {};
-new Function("exports", "require", source)(m, (d) => {
-  throw new Error(`agent-mentions must have no imports, found ${d}`);
-});
-
-function agent(handle, over = {}) {
-  return {
-    handle,
-    displayName: over.displayName ?? handle[0].toUpperCase() + handle.slice(1),
-    role: over.role ?? "Specialist",
-    department: over.department ?? "engineering",
-    status: over.status ?? "active",
-    avatar: over.avatar ?? "",
-    model: over.model ?? null,
-    capabilities: over.capabilities ?? [],
-  };
-}
+const m = instantiateCommonJsSource(
+  readFileSync(new URL("../../src/lib/agent-mentions.ts", import.meta.url), "utf8"),
+  (dependency) => {
+    throw new Error(`agent-mentions must have no imports, found ${dependency}`);
+  },
+);
 
 const ROSTER = [
   agent("alice"),
@@ -71,7 +57,10 @@ test("a mention can never swallow a sentence: typing a space closes the token", 
 
 test("an explicit namespace is a commitment, not a filter hint", () => {
   assert.deepEqual(
-    { kind: m.findMentionAtCaret("@bot:ali", 8).kind, query: m.findMentionAtCaret("@bot:ali", 8).query },
+    {
+      kind: m.findMentionAtCaret("@bot:ali", 8).kind,
+      query: m.findMentionAtCaret("@bot:ali", 8).query,
+    },
     { kind: "bot", query: "ali" },
   );
   assert.equal(m.findMentionAtCaret("@role:", 6).kind, "role");
@@ -81,7 +70,11 @@ test("an explicit namespace is a commitment, not a filter hint", () => {
 
 test("a bare all/everyone is the fan-out selector, never a handle", () => {
   assert.equal(m.findMentionAtCaret("@all", 4).kind, "all");
-  assert.equal(m.findMentionAtCaret("@every", 6).kind, null, "partial text is still a bare handle search");
+  assert.equal(
+    m.findMentionAtCaret("@every", 6).kind,
+    null,
+    "partial text is still a bare handle search",
+  );
 });
 
 test("a caret moved back into an earlier token finds that token", () => {
@@ -213,7 +206,11 @@ test("a server-supplied role index is merged over the derived one", () => {
   const rows = m.buildMentionRows({ agents: ROSTER, roles: { oncall: ["alice", "bob"] } });
   const oncall = rows.find((r) => r.id === "role:oncall");
   assert.deepEqual(oncall.resolves.sort(), ["alice", "bob"]);
-  assert.equal(m.parseMentions("@role:oncall", m.rosterHandles(ROSTER), { oncall: ["alice", "bob"] }).resolvedHandles.length, 2);
+  assert.equal(
+    m.parseMentions("@role:oncall", m.rosterHandles(ROSTER), { oncall: ["alice", "bob"] })
+      .resolvedHandles.length,
+    2,
+  );
 });
 
 test("a role the roster cannot staff resolves to nobody and says so", () => {
@@ -223,8 +220,14 @@ test("a role the roster cannot staff resolves to nobody and says so", () => {
 });
 
 test("a role naming an agent outside the roster is refused whole, not partly applied", () => {
-  const resolution = m.parseMentions("@role:mixed go", m.rosterHandles(ROSTER), { mixed: ["alice", "ghost"] });
-  assert.deepEqual(resolution.resolvedHandles, [], "the server emits no target when any member is absent");
+  const resolution = m.parseMentions("@role:mixed go", m.rosterHandles(ROSTER), {
+    mixed: ["alice", "ghost"],
+  });
+  assert.deepEqual(
+    resolution.resolvedHandles,
+    [],
+    "the server emits no target when any member is absent",
+  );
   assert.match(resolution.unresolved[0].reason, /not in the roster/);
 });
 
@@ -246,7 +249,10 @@ test("a fan-out above the ceiling is refused with the numbers, not clamped", () 
 
 test("the ceiling itself is allowed", () => {
   const exact = Array.from({ length: m.MAX_TARGETS_PER_MESSAGE }, (_, i) => agent(`bot-${i}`));
-  assert.equal(m.buildMentionRows({ agents: exact }).find((r) => r.id === "everyone").refusal, null);
+  assert.equal(
+    m.buildMentionRows({ agents: exact }).find((r) => r.id === "everyone").refusal,
+    null,
+  );
   assert.equal(m.parseMentions("@everyone", m.rosterHandles(exact)).ok, true);
 });
 
@@ -255,13 +261,20 @@ test("the ceiling itself is allowed", () => {
 test("the active agent is not offered a switch back to itself", () => {
   const rows = m.buildMentionRows({ agents: ROSTER, activeHandle: "alice", allowSwitch: true });
   const switches = rows.filter((r) => r.mode === "switch").map((r) => r.switchHandle);
-  assert.equal(switches.includes("alice"), false, "a control that could only be a no-op is not a control");
+  assert.equal(
+    switches.includes("alice"),
+    false,
+    "a control that could only be a no-op is not a control",
+  );
   assert.equal(switches.includes("bob"), true);
 });
 
 test("no switch rows exist when the surface cannot switch", () => {
   const rows = m.buildMentionRows({ agents: ROSTER, allowSwitch: false });
-  assert.equal(rows.some((r) => r.mode === "switch"), false);
+  assert.equal(
+    rows.some((r) => r.mode === "switch"),
+    false,
+  );
 });
 
 test("a switch row writes the same resolvable token as its mention row", () => {
@@ -278,7 +291,9 @@ test("a switch row writes the same resolvable token as its mention row", () => {
 test("an exact handle ranks above a prefix, which ranks above a substring", () => {
   const agents = [agent("bo"), agent("bobby"), agent("oscar"), agent("rainbow"), agent("amy")];
   const rows = m.buildMentionRows({ agents });
-  const order = m.filterMentionRows(rows, { start: 0, end: 0, kind: null, query: "bo" }).matched.map((r) => r.badge);
+  const order = m
+    .filterMentionRows(rows, { start: 0, end: 0, kind: null, query: "bo" })
+    .matched.map((r) => r.badge);
   assert.deepEqual(order.slice(0, 3), ["@bo", "@bobby", "@rainbow"]);
   // The bare token is matched, so a bot is no longer offered merely because
   // its old `@bot:` token shared the typed prefix: `@oscar` holds no `bo`.
@@ -287,7 +302,12 @@ test("an exact handle ranks above a prefix, which ranks above a substring", () =
 
 test("a subsequence match is offered but never writes what the operator typed", () => {
   const rows = m.buildMentionRows({ agents: [agent("reviewer")] });
-  const matched = m.filterMentionRows(rows, { start: 0, end: 0, kind: null, query: "rvwr" }).matched;
+  const matched = m.filterMentionRows(rows, {
+    start: 0,
+    end: 0,
+    kind: null,
+    query: "rvwr",
+  }).matched;
   assert.equal(matched.length, 1);
   assert.equal(matched[0].token, "@reviewer", "the canonical handle is inserted, never the query");
 });
@@ -295,15 +315,33 @@ test("a subsequence match is offered but never writes what the operator typed", 
 test("an explicit namespace narrows the list instead of ranking within it", () => {
   const rows = m.buildMentionRows({ agents: ROSTER, allowSwitch: true });
   assert.deepEqual(
-    [...new Set(m.filterMentionRows(rows, { start: 0, end: 0, kind: "role", query: "" }).matched.map((r) => r.mode))],
+    [
+      ...new Set(
+        m
+          .filterMentionRows(rows, { start: 0, end: 0, kind: "role", query: "" })
+          .matched.map((r) => r.mode),
+      ),
+    ],
     ["role"],
   );
   assert.deepEqual(
-    [...new Set(m.filterMentionRows(rows, { start: 0, end: 0, kind: "all", query: "" }).matched.map((r) => r.mode))],
+    [
+      ...new Set(
+        m
+          .filterMentionRows(rows, { start: 0, end: 0, kind: "all", query: "" })
+          .matched.map((r) => r.mode),
+      ),
+    ],
     ["everyone"],
   );
   assert.deepEqual(
-    [...new Set(m.filterMentionRows(rows, { start: 0, end: 0, kind: "bot", query: "" }).matched.map((r) => r.mode))].sort(),
+    [
+      ...new Set(
+        m
+          .filterMentionRows(rows, { start: 0, end: 0, kind: "bot", query: "" })
+          .matched.map((r) => r.mode),
+      ),
+    ].sort(),
     ["mention", "switch"],
   );
 });
@@ -332,7 +370,11 @@ test("the status strip is warranted by a token count, so no-tag and dead-tag dif
   assert.equal(m.countMentionTokens("plain text"), 0);
   assert.equal(m.countMentionTokens("hi @bot:alice"), 1);
   assert.equal(m.countMentionTokens("@bot:alice @role:review @everyone"), 3);
-  assert.equal(m.countMentionTokens("@ghost"), 1, "a token that resolves to nobody still warrants the strip");
+  assert.equal(
+    m.countMentionTokens("@ghost"),
+    1,
+    "a token that resolves to nobody still warrants the strip",
+  );
 });
 
 // ── the mirror must not drift from the server grammar ────────────────────────
@@ -340,7 +382,19 @@ test("the status strip is warranted by a token count, so no-tag and dead-tag dif
 test("the client's token charset matches the server's", () => {
   // `alpha.channels.mentions._MENTION_RE` allows [A-Za-z0-9_.-] only.
   const server = /@(bot|role|everyone):([A-Za-z0-9_.-]+)|@([A-Za-z0-9_.-]+)/g;
-  const probes = ["alice", "rev-1", "rev_1", "a.b", "a b", "a/b", "a:b", "a@b", "a+b", "héllo", "a#b"];
+  const probes = [
+    "alice",
+    "rev-1",
+    "rev_1",
+    "a.b",
+    "a b",
+    "a/b",
+    "a:b",
+    "a@b",
+    "a+b",
+    "héllo",
+    "a#b",
+  ];
   for (const probe of probes) {
     const text = `@${probe}`;
     const serverHit = server.test(text);
@@ -356,6 +410,8 @@ test("the client mirror agrees with the server on the fan-out aliases and ceilin
 });
 
 test("an unfamiliar roster status is carried verbatim, never snapped", () => {
-  const row = m.buildMentionRows({ agents: [agent("x", { status: "hibernating_v2" })] }).find((r) => r.id === "bot:x");
+  const row = m
+    .buildMentionRows({ agents: [agent("x", { status: "hibernating_v2" })] })
+    .find((r) => r.id === "bot:x");
   assert.equal(row.status, "hibernating_v2");
 });

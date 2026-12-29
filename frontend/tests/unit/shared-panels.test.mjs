@@ -18,26 +18,11 @@
 // same row (name, archetype, status), now adapted by `lib/company-directory.ts`
 // and drawn by `components/common/CompanyDirectoryCard.tsx`.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "@typescript/typescript6";
-import { moduleUrl } from "../support/test-modules.mjs";
+import { createInlineTestModuleTools, moduleUrl } from "../support/test-modules.mjs";
 
-const require = createRequire(import.meta.url);
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const transpile = (source, extra = {}) =>
-  ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      ...extra,
-    },
-  }).outputText;
-const dataUrl = (code) =>
-  `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+const { dataUrl, read, resolveUrl, transpile } = createInlineTestModuleTools(import.meta.url);
 
 const reactUrl = resolveUrl("react");
 const jsxRuntimeUrl = resolveUrl("react/jsx-runtime");
@@ -157,9 +142,7 @@ test("formatGiB keeps a measured zero and refuses an absent reading", () => {
 });
 
 test("the load bar renders the measured percentage and the absence in words", () => {
-  const measured = renderToStaticMarkup(
-    h(LoadIndicator, { percent: 92.5, label: "RAM usage" }),
-  );
+  const measured = renderToStaticMarkup(h(LoadIndicator, { percent: 92.5, label: "RAM usage" }));
   // The meter is the native <progress>; the painted bar is aria-hidden, so the
   // platform supplies the role, the range and the value.
   assert.match(measured, /<progress\b/);
@@ -171,9 +154,7 @@ test("the load bar renders the measured percentage and the absence in words", ()
   assert.match(measured, /aria-hidden="true"[\s\S]*width:92\.5%/);
   assert.match(measured, /bg-red-500/);
 
-  const absent = renderToStaticMarkup(
-    h(LoadIndicator, { percent: null, label: "RAM usage" }),
-  );
+  const absent = renderToStaticMarkup(h(LoadIndicator, { percent: null, label: "RAM usage" }));
   assert.match(absent, /<progress\b/);
   assert.doesNotMatch(absent, /value="/, "an absent reading has no value");
   assert.match(absent, /aria-valuetext="RAM usage: not reported"/);
@@ -229,11 +210,7 @@ test("both company directories render the shared row and adapter", () => {
       /components\/common\/CompanyDirectoryCard/,
       `${name} must render the shared company row`,
     );
-    assert.match(
-      src,
-      /lib\/company-directory/,
-      `${name} must adapt its DTO into the shared entry`,
-    );
+    assert.match(src, /lib\/company-directory/, `${name} must adapt its DTO into the shared entry`);
   }
 });
 

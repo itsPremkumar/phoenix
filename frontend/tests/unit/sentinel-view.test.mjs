@@ -20,6 +20,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
+import { parseWorkspaceViewRegistry } from "../support/workspace-view-test-support.mjs";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
@@ -54,18 +55,7 @@ function respond(handler) {
   });
 }
 
-/** Wave 7.1: the single registry in lib/workspace-view.ts (see
- *  workspace-view-registry.test.mjs). Reachability pins read it instead of
- *  the four hand lists this file used to check separately. */
-const registryBlock = viewIds.slice(
-  viewIds.indexOf("export const VIEW_REGISTRY"),
-  viewIds.indexOf("] as const"),
-);
-const registryEntries = [...registryBlock.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g)].map(
-  (m) => ({ id: m[1], chunk: m[2] }),
-);
-const registryIds = registryEntries.map((e) => e.id);
-const entryChunk = (id) => registryEntries.find((e) => e.id === id)?.chunk ?? "";
+const { entryChunk, registryBlock, registryIds } = parseWorkspaceViewRegistry(viewIds);
 
 /* ── Reachability: four places, or nowhere ─────────────────────────────── */
 
@@ -117,10 +107,19 @@ test("the page opens with PageHeader and groups its domains in PageTabs", () => 
   assert.match(section, /<SectionShell[\s\S]*?title="Sentinel"/);
   assert.match(sectionShell, /<PageHeader\b[\s\S]*?title=\{props\.title\}/);
   assert.match(sectionShell, /<PageTabs\b[\s\S]*?id=\{props\.tabsBaseId\}/);
-  assert.match(sectionShell, /items=\{props\.tabIds\.map\(\(id\) => \(\{ id, label: props\.tabLabels\[id\] \}\)\)\}/);
-  assert.match(sectionShell, /getPanelId=\{\(tabId\) => pageTabIds\(props\.tabsBaseId, tabId\)\.panel\}/);
+  assert.match(
+    sectionShell,
+    /items=\{props\.tabIds\.map\(\(id\) => \(\{ id, label: props\.tabLabels\[id\] \}\)\)\}/,
+  );
+  assert.match(
+    sectionShell,
+    /getPanelId=\{\(tabId\) => pageTabIds\(props\.tabsBaseId, tabId\)\.panel\}/,
+  );
   assert.match(section, /<SectionTabPanels<SentinelTab>/);
-  assert.match(sectionTabs, /<SectionTabPanel key=\{item\.id\} id=\{item\.id\} active=\{props\.activeId === item\.id\} baseId=\{props\.baseId\}>/);
+  assert.match(
+    sectionTabs,
+    /<SectionTabPanel key=\{item\.id\} id=\{item\.id\} active=\{props\.activeId === item\.id\} baseId=\{props\.baseId\}>/,
+  );
   assert.match(panelFrame, /role="tabpanel"/);
   assert.match(panelFrame, /const ids = pageTabIds\(props\.baseId, props\.id\);/);
   assert.match(panelFrame, /id=\{ids\.panel\}/);
@@ -138,9 +137,19 @@ test("every tab panel stays mounted and is hidden, not unmounted, when inactive"
       `expected the ${tab} panel to stay mounted`,
     );
   }
-  assert.ok(sectionTabs.includes("props.items.map((item) => ("), "the shared panel list renders every panel");
-  assert.ok(panelFrame.includes("hidden={!props.active}"), "inactive tabs must be hidden, not unmounted");
-  assert.doesNotMatch(section, /\{tab === "[a-z]+" && \(/, "a tab must not conditionally mount its panel");
+  assert.ok(
+    sectionTabs.includes("props.items.map((item) => ("),
+    "the shared panel list renders every panel",
+  );
+  assert.ok(
+    panelFrame.includes("hidden={!props.active}"),
+    "inactive tabs must be hidden, not unmounted",
+  );
+  assert.doesNotMatch(
+    section,
+    /\{tab === "[a-z]+" && \(/,
+    "a tab must not conditionally mount its panel",
+  );
 });
 
 /* ── Analytics: the grouping the route really sends ───────────────────── */
@@ -178,9 +187,23 @@ test("the health word is derived from the real counters, with its reason", () =>
     by_severity: {},
     escalations: { total: 2, open: 0, acknowledged: 0, resolved: 2 },
   };
-  assert.equal(sentinel.analyticsHealthView({ ...base, signals: 0, by_kind: {}, escalations: { total: 0, open: 0, acknowledged: 0, resolved: 0 } }).label, "no signals on record");
-  assert.equal(sentinel.analyticsHealthView({ ...base, by_severity: { high: 2 } }).label, "high-severity signals");
-  const waiting = sentinel.analyticsHealthView({ ...base, escalations: { total: 2, open: 1, acknowledged: 0, resolved: 1 } });
+  assert.equal(
+    sentinel.analyticsHealthView({
+      ...base,
+      signals: 0,
+      by_kind: {},
+      escalations: { total: 0, open: 0, acknowledged: 0, resolved: 0 },
+    }).label,
+    "no signals on record",
+  );
+  assert.equal(
+    sentinel.analyticsHealthView({ ...base, by_severity: { high: 2 } }).label,
+    "high-severity signals",
+  );
+  const waiting = sentinel.analyticsHealthView({
+    ...base,
+    escalations: { total: 2, open: 1, acknowledged: 0, resolved: 1 },
+  });
   assert.equal(waiting.tone, "red");
   assert.match(waiting.reason, /1 of 2 escalation/);
   // An unrecognised severity word stays neutral, never green.
@@ -274,7 +297,11 @@ test("a decision re-reads the list and never paints its own click", () => {
   assert.match(section, /await load\(\);/);
   assert.doesNotMatch(section, /setRows\(\[.*resolved/);
   assert.match(section, /setPending\(`\$\{verb\}:\$\{escalation\.escalation_id\}`\)/);
-  assert.match(section, /disabled=\{pending !== null\}/, "a double-click cannot record two decisions");
+  assert.match(
+    section,
+    /disabled=\{pending !== null\}/,
+    "a double-click cannot record two decisions",
+  );
 });
 
 test("a decision maps the returned record and names its state", async () => {
@@ -304,7 +331,11 @@ test("the resolve note the operator typed reaches the server", async () => {
   await sentinel.resolveSentinelEscalation("escalation_03", "  Restarted the worker.  ");
   assert.equal(calls[0].method, "POST");
   assert.equal(calls[0].path, "/autonomy/sentinel/escalations/escalation_03/resolve");
-  assert.deepEqual(calls[0].payload, { note: "Restarted the worker." }, "the note is sent, trimmed as the server trims it");
+  assert.deepEqual(
+    calls[0].payload,
+    { note: "Restarted the worker." },
+    "the note is sent, trimmed as the server trims it",
+  );
 });
 
 test("acknowledge sends no note, and an over-long note is refused before any call", async () => {
@@ -378,7 +409,11 @@ test("pass history maps the ledger body and keeps the store's order", async () =
   }));
   const reports = await sentinel.getSentinelReports();
   assert.equal(calls[0].path, "/autonomy/sentinel/reports?limit=50");
-  assert.deepEqual(reports.reports.map((entry) => entry.id), ["report_2", "report_1"], "store order is preserved");
+  assert.deepEqual(
+    reports.reports.map((entry) => entry.id),
+    ["report_2", "report_1"],
+    "store order is preserved",
+  );
   const first = reports.reports[0];
   assert.equal(first.signals, 2);
   assert.equal(first.escalations, 1);
@@ -396,7 +431,10 @@ test("the history caption matches the order actually rendered", () => {
   // to reverse that while the caption said "newest first".
   assert.doesNotMatch(section, /\.reverse\(\)/);
   assert.match(section, /in the order the store returned it/);
-  assert.match(section, /Pass history: one row per recorded pass, in the order the store returned them/);
+  assert.match(
+    section,
+    /Pass history: one row per recorded pass, in the order the store returned them/,
+  );
 });
 
 test("the run result reads the created record's body, not flat RunReport fields", async () => {
@@ -468,7 +506,14 @@ test("signal rows read the ledger body", async () => {
         collection: "sentinel_signal",
         state: "open",
         version: 1,
-        body: { kind: "queue_starvation", severity: "high", subject: "job_1", detail: "next_run_at is in the past", report_id: "report_1", at: "2026-12-18T09:00:00Z" },
+        body: {
+          kind: "queue_starvation",
+          severity: "high",
+          subject: "job_1",
+          detail: "next_run_at is in the past",
+          report_id: "report_1",
+          at: "2026-12-18T09:00:00Z",
+        },
         created_at: "2026-12-18T09:00:00Z",
         updated_at: "2026-12-18T09:00:00Z",
       },
@@ -491,7 +536,10 @@ test("no single Promise.all blanks a panel that answered", () => {
   // Six panels, independent loads. One Promise.all would let one unreadable
   // store present itself as an entirely empty plane.
   const panels = section.match(/function \w+Panel\(/g) ?? [];
-  assert.ok(panels.length >= 5, `expected the panels to load independently, found ${panels.length}`);
+  assert.ok(
+    panels.length >= 5,
+    `expected the panels to load independently, found ${panels.length}`,
+  );
   assert.doesNotMatch(section, /Promise\.all\(/);
   assert.doesNotMatch(section, /Promise\.allSettled\(\[/);
 });
@@ -512,7 +560,10 @@ test("an unreadable store is never rendered as an empty queue", () => {
     /<LedgerPanel[\s\S]*?value=\{rows\}[\s\S]*?error=\{error\}[\s\S]*?unavailableMessage=\{\(e\) => `Sentinel handoffs unavailable: \$\{e\}`\}/,
   );
   assert.match(section, /Nothing is waiting on a human/);
-  assert.match(sectionShell, /error=\{!props\.value && props\.error \? props\.unavailableMessage\(props\.error\) : null\}/);
+  assert.match(
+    sectionShell,
+    /error=\{!props\.value && props\.error \? props\.unavailableMessage\(props\.error\) : null\}/,
+  );
 });
 
 /* ── Nothing is painted optimistically ────────────────────────────────── */

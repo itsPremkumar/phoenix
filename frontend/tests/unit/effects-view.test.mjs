@@ -17,6 +17,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { parseWorkspaceViewRegistry } from "../support/workspace-view-test-support.mjs";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
@@ -29,18 +30,7 @@ const reconciliationDraft = read("../../src/components/hooks/use-reconciliation-
 const tabPanel = read("../../src/components/sections/SectionTabPanel.tsx");
 const client = read("../../src/lib/side-effects.ts");
 
-/** Wave 7.1: the single registry in lib/workspace-view.ts (see
- *  workspace-view-registry.test.mjs). Reachability pins read it instead of
- *  the four hand lists this file used to check separately. */
-const registryBlock = viewIds.slice(
-  viewIds.indexOf("export const VIEW_REGISTRY"),
-  viewIds.indexOf("] as const"),
-);
-const registryEntries = [...registryBlock.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g)].map(
-  (m) => ({ id: m[1], chunk: m[2] }),
-);
-const registryIds = registryEntries.map((e) => e.id);
-const entryChunk = (id) => registryEntries.find((e) => e.id === id)?.chunk ?? "";
+const { entryChunk, registryBlock, registryIds } = parseWorkspaceViewRegistry(viewIds);
 
 /* ── Reachability: four places, or nowhere ─────────────────────────────── */
 
@@ -92,8 +82,14 @@ test("summary and list are read independently through allSettled", () => {
 test("each read carries its own error and its own notice", () => {
   assert.match(section, /setSummaryError\(failureText\(summaryResult\.reason\)\)/);
   assert.match(section, /setListError\(failureText\(listResult\.reason\)\)/);
-  assert.match(section, /The summary read failed: \$\{summaryError\}\. The list below is unaffected\./);
-  assert.match(section, /The entry list read failed: \$\{listError\}\. The summary above is unaffected\./);
+  assert.match(
+    section,
+    /The summary read failed: \$\{summaryError\}\. The list below is unaffected\./,
+  );
+  assert.match(
+    section,
+    /The entry list read failed: \$\{listError\}\. The summary above is unaffected\./,
+  );
 });
 
 test("a failed summary does not blank a list that answered", () => {
@@ -148,7 +144,10 @@ test("a failed read is disclosed as a failed read, never as an empty result", ()
 });
 
 test("absent counts render 'not reported', never 0", () => {
-  assert.match(section, /function countText\(count: number \| null\): string \{\s*return count === null \? "not reported" : String\(count\);/);
+  assert.match(
+    section,
+    /function countText\(count: number \| null\): string \{\s*return count === null \? "not reported" : String\(count\);/,
+  );
   assert.match(section, /countText\(summary\.total\)/);
   assert.match(section, /countText\(summary\.unknown\)/);
 });
@@ -184,7 +183,10 @@ test("an unreported reconcilability shows words and no button", () => {
   // A disabled button would imply a pending verdict the server never promised.
   assert.match(section, /reconcilability not reported/);
   const branch = section.slice(section.indexOf("reconcilability not reported"));
-  assert.ok(!/<Btn[^>]*>Record verdict<\/Btn>/.test(branch.slice(0, branch.indexOf("!canReconcile"))), "no submit button beside the unreported line");
+  assert.ok(
+    !/<Btn[^>]*>Record verdict<\/Btn>/.test(branch.slice(0, branch.indexOf("!canReconcile"))),
+    "no submit button beside the unreported line",
+  );
 });
 
 test("a settled or in-flight entry is explained, not offered a form", () => {
@@ -200,12 +202,19 @@ test("the submit is opt-in and gated on a 1-2000 character reason", () => {
     /const submitDisabled = props\.submitting \|\| !props\.acknowledged \|\| reasonEmpty \|\| reasonTooLong;/,
   );
   assert.match(section, /useReconciliationDraft<ReconcileResult>\(\)/);
-  assert.match(reconciliationDraft, /const \[acknowledged, setAcknowledged\] = useState\(false\)/, "the shared acknowledgement state starts unchecked");
+  assert.match(
+    reconciliationDraft,
+    /const \[acknowledged, setAcknowledged\] = useState\(false\)/,
+    "the shared acknowledgement state starts unchecked",
+  );
   assert.match(section, /checked=\{props\.acknowledged\}/);
 });
 
 test("nothing is painted before the server confirms the verdict", () => {
-  assert.match(section, /const confirmed = await reconcileSideEffect\(selectedId, verdict, reason\);\s*\n\s*setResult\(confirmed\)/);
+  assert.match(
+    section,
+    /const confirmed = await reconcileSideEffect\(selectedId, verdict, reason\);\s*\n\s*setResult\(confirmed\)/,
+  );
 });
 
 test("the response's own claims are rendered, with null kept as 'not reported'", () => {
@@ -215,7 +224,10 @@ test("the response's own claims are rendered, with null kept as 'not reported'",
 
 test("a successful verdict re-reads the rest of the ledger", () => {
   // The response speaks for one row; the queue and the counts are the rest.
-  assert.match(section, /setAcknowledged\(false\);\s*\n\s*\/\/ Re-read everything[\s\S]*?void load\(\);/);
+  assert.match(
+    section,
+    /setAcknowledged\(false\);\s*\n\s*\/\/ Re-read everything[\s\S]*?void load\(\);/,
+  );
 });
 
 test("a refusal keeps the server's own words", () => {
@@ -251,7 +263,12 @@ test("the section is wired through the shared client, not through fetch", () => 
 });
 
 test("the client exposes every constant the section renders", () => {
-  for (const name of ["SIDE_EFFECT_STATUSES", "SIDE_EFFECT_LEVELS", "RECONCILE_VERDICTS", "SIDE_EFFECT_LIMIT_DEFAULT"]) {
+  for (const name of [
+    "SIDE_EFFECT_STATUSES",
+    "SIDE_EFFECT_LEVELS",
+    "RECONCILE_VERDICTS",
+    "SIDE_EFFECT_LIMIT_DEFAULT",
+  ]) {
     assert.ok(client.includes(`export const ${name}`), `${name} must be exported`);
   }
 });

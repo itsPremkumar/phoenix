@@ -7,10 +7,12 @@
 // the linter, and the accessibility affordances the brief requires are present
 // in the source. Behaviour tests arrive with the first page that renders them.
 
-import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import test from "node:test";
 import { fileURLToPath } from "node:url";
+
+import { findHexColorLiterals, findRawTailwindColors } from "../support/semantic-color-guard.mjs";
 
 const DIR = new URL("../../src/components/primitives/", import.meta.url);
 
@@ -47,7 +49,15 @@ test("every primitive file exists and is exported from the barrel", () => {
     assert.ok(read(name).trim().length > 0, `${name} must exist and not be empty`);
   }
   const index = read("index.ts");
-  for (const component of ["Button", "Badge", "StatusDot", "StatusBadge", "Tabs", "Toolbar", "SearchField"]) {
+  for (const component of [
+    "Button",
+    "Badge",
+    "StatusDot",
+    "StatusBadge",
+    "Tabs",
+    "Toolbar",
+    "SearchField",
+  ]) {
     assert.match(index, new RegExp(`\\b${component}\\b`), `index.ts must export ${component}`);
   }
   for (const type of [
@@ -69,44 +79,34 @@ test("every component marks its root element with data-slot", () => {
   }
 });
 
-// The full Tailwind default palette, plus white/black, under every utility that
-// paints a colour. Agent tokens are not in this set (`agent` is not a family),
-// so any hit is a class that bypasses the semantic layer.
-const COLOUR_PREFIXES = [
-  "bg", "text", "border", "ring", "ring-offset", "divide", "outline", "fill",
-  "stroke", "from", "via", "to", "placeholder", "accent", "caret", "decoration",
-  "shadow",
-];
-const COLOUR_FAMILIES = [
-  "slate", "gray", "zinc", "neutral", "stone", "red", "orange", "amber",
-  "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue",
-  "indigo", "violet", "purple", "fuchsia", "pink", "rose",
-];
-const RAW_PALETTE = new RegExp(
-  `\\b(?:${COLOUR_PREFIXES.join("|")})-(?:${COLOUR_FAMILIES.join("|")})(?:-\\d{2,3})?\\b|` +
-    `\\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\\b`,
-  "g",
-);
-const HEX_COLOUR = /#[0-9a-fA-F]{3,8}\b/g;
-
 test("primitives use agent semantic tokens, never a raw palette value", () => {
   const offenders = [];
   for (const name of FILES) {
     const source = stripComments(read(name));
-    for (const match of source.matchAll(RAW_PALETTE)) offenders.push(`${name}: ${match[0]}`);
-    for (const match of source.matchAll(HEX_COLOUR)) offenders.push(`${name}: ${match[0]}`);
+    for (const color of findRawTailwindColors(source)) offenders.push(`${name}: ${color}`);
+    for (const color of findHexColorLiterals(source)) offenders.push(`${name}: ${color}`);
   }
   assert.deepEqual(offenders, [], `raw palette values must not appear: ${offenders.join(", ")}`);
 });
 
 test("primitives never use the 10px type size", () => {
   for (const name of FILES) {
-    assert.doesNotMatch(stripComments(read(name)), /text-\[10px\]/, `${name} must not use text-[10px]`);
+    assert.doesNotMatch(
+      stripComments(read(name)),
+      /text-\[10px\]/,
+      `${name} must not use text-[10px]`,
+    );
   }
 });
 
 test("primitives never suppress the type checker or the linter", () => {
-  const banned = [/@ts-ignore/, /@ts-expect-error/, /\bas\s+any\b/, /\bas\s+unknown\s+as\b/, /eslint-disable/];
+  const banned = [
+    /@ts-ignore/,
+    /@ts-expect-error/,
+    /\bas\s+any\b/,
+    /\bas\s+unknown\s+as\b/,
+    /eslint-disable/,
+  ];
   for (const name of FILES) {
     const source = read(name);
     for (const pattern of banned) {
@@ -154,7 +154,11 @@ test("StatusDot is an image with a human-readable name", () => {
 test("StatusBadge never guesses an unknown status", () => {
   const source = read("StatusBadge.tsx");
   assert.match(source, /readAgentStatus/, "the shared vocabulary decides what a status means");
-  assert.doesNotMatch(source, /STATUS_META\[status\]/, "an arbitrary string never indexes the known map");
+  assert.doesNotMatch(
+    source,
+    /STATUS_META\[status\]/,
+    "an arbitrary string never indexes the known map",
+  );
   const vocabulary = readFileSync(
     fileURLToPath(new URL("../../src/lib/status-vocabulary.ts", import.meta.url)),
     "utf8",

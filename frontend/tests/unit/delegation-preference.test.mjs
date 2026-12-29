@@ -1,32 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import {
-  moduleUrl,
-  preferenceWriteFailureStubSource,
-} from "../support/test-modules.mjs";
+import { createMemoryStorage as storage } from "../support/memory-storage.mjs";
+import { moduleUrl, preferenceWriteFailureStubSource } from "../support/test-modules.mjs";
 
 const pref = await import(moduleUrl("delegation-preference"));
 
 /** A Storage stand-in that records writes and can be made to throw. */
-function storage(initial = {}, { throwOn = null } = {}) {
-  const map = new Map(Object.entries(initial));
-  return {
-    map,
-    getItem: (k) => {
-      if (throwOn === "get") throw new Error("storage disabled");
-      return map.has(k) ? map.get(k) : null;
-    },
-    setItem: (k, v) => {
-      if (throwOn === "set") throw new Error("quota exceeded");
-      map.set(k, v);
-    },
-    removeItem: (k) => {
-      if (throwOn === "remove") throw new Error("storage disabled");
-      map.delete(k);
-    },
-  };
-}
 
 // --- shape validation -------------------------------------------------------
 
@@ -44,15 +24,33 @@ test("a catalog-prefixed mode needs a name after the prefix", () => {
 });
 
 test("nonsense is not a mode", () => {
-  for (const bad of [null, undefined, 42, "", "type", "category", "engine:arena", "TYPE:deep-security", {}]) {
-    assert.equal(pref.isDelegationModeShape(bad), false, `${JSON.stringify(bad)} must not be a mode`);
+  for (const bad of [
+    null,
+    undefined,
+    42,
+    "",
+    "type",
+    "category",
+    "engine:arena",
+    "TYPE:deep-security",
+    {},
+  ]) {
+    assert.equal(
+      pref.isDelegationModeShape(bad),
+      false,
+      `${JSON.stringify(bad)} must not be a mode`,
+    );
   }
 });
 
 // --- reconciliation against the live catalog --------------------------------
 
 test("a stored type survives when the catalog still carries it", () => {
-  const r = pref.reconcileDelegationMode("type:deep-security", ["off", "auto", "type:deep-security"]);
+  const r = pref.reconcileDelegationMode("type:deep-security", [
+    "off",
+    "auto",
+    "type:deep-security",
+  ]);
   assert.deepEqual(r, { mode: "type:deep-security", restored: true });
 });
 
@@ -60,12 +58,20 @@ test("a stored type is DISCARDED when the catalog dropped it", () => {
   // The whole reason this module is not a bare localStorage read: a renamed or
   // removed custom agent would otherwise leave the selector on a mode that
   // resolves to nothing.
-  const r = pref.reconcileDelegationMode("type:removed-agent", ["off", "auto", "type:deep-security"]);
+  const r = pref.reconcileDelegationMode("type:removed-agent", [
+    "off",
+    "auto",
+    "type:deep-security",
+  ]);
   assert.deepEqual(r, { mode: "off", restored: false });
 });
 
 test("a stored category is discarded when the catalog dropped it", () => {
-  const r = pref.reconcileDelegationMode("category:deep-research", ["off", "auto", "category:research"]);
+  const r = pref.reconcileDelegationMode("category:deep-research", [
+    "off",
+    "auto",
+    "category:research",
+  ]);
   assert.equal(r.mode, "off");
   assert.equal(r.restored, false);
 });
@@ -80,12 +86,21 @@ test("an unloaded catalog cannot verify, so the preference is kept", () => {
 test("auto is restored only when the catalog actually renders it", () => {
   assert.equal(pref.reconcileDelegationMode("auto", ["off", "auto"]).mode, "auto");
   // A catalog with neither is a degraded read; do not sit on a dead value.
-  assert.deepEqual(pref.reconcileDelegationMode("auto", ["type:bash"]), { mode: "off", restored: false });
+  assert.deepEqual(pref.reconcileDelegationMode("auto", ["type:bash"]), {
+    mode: "off",
+    restored: false,
+  });
 });
 
 test("an unknown value falls back to the default and reports not restored", () => {
-  assert.deepEqual(pref.reconcileDelegationMode("telepathy", ["off", "auto"]), { mode: "off", restored: false });
-  assert.deepEqual(pref.reconcileDelegationMode(undefined, ["off"]), { mode: "off", restored: false });
+  assert.deepEqual(pref.reconcileDelegationMode("telepathy", ["off", "auto"]), {
+    mode: "off",
+    restored: false,
+  });
+  assert.deepEqual(pref.reconcileDelegationMode(undefined, ["off"]), {
+    mode: "off",
+    restored: false,
+  });
 });
 
 // --- read / write -----------------------------------------------------------
@@ -133,8 +148,15 @@ test("an absent storage is handled without touching window", () => {
 // --- the wiring claims ------------------------------------------------------
 
 test("ChatView seeds the mode from the shared default, not a duplicated literal", () => {
-  const chatView = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
-  assert.equal(/useState\("off"\)/.test(chatView), false, "delegationMode must not hardcode the default");
+  const chatView = readFileSync(
+    new URL("../../src/components/ChatView.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.equal(
+    /useState\("off"\)/.test(chatView),
+    false,
+    "delegationMode must not hardcode the default",
+  );
   assert.match(chatView, /useState\(DEFAULT_DELEGATION_MODE\)/);
   assert.match(chatView, /from "@\/lib\/delegation-preference"/);
 });
@@ -145,7 +167,10 @@ test("Composer hydrates, validates and writes the mode", () => {
   // must await the server-backed read: reading the storage synchronously on
   // first paint answered "nothing stored" and the write effect then destroyed
   // the preference before the answer arrived.
-  const composer = readFileSync(new URL("../../src/components/Composer.tsx", import.meta.url), "utf8");
+  const composer = readFileSync(
+    new URL("../../src/components/Composer.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(composer, /hydrateDelegationMode\(/);
   assert.match(composer, /reconcileDelegationMode\(/);
   assert.match(composer, /storeDelegationMode\(/);
@@ -155,10 +180,16 @@ test("the write is gated on the restore having run", () => {
   // Without this gate the write effect fires on first paint and stores the
   // default "off" over the stored value before the restore reads it - the
   // preference would be destroyed by the act of restoring it.
-  const composer = readFileSync(new URL("../../src/components/Composer.tsx", import.meta.url), "utf8");
+  const composer = readFileSync(
+    new URL("../../src/components/Composer.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(composer, /delegationModeReady/);
   const writes = composer.match(/if \(!delegationModeReady\.current\) return;/g) ?? [];
-  assert.ok(writes.length >= 2, `both the validate and write effects must be gated, found ${writes.length}`);
+  assert.ok(
+    writes.length >= 2,
+    `both the validate and write effects must be gated, found ${writes.length}`,
+  );
 });
 
 // --- a refused server write is rolled back and named ------------------------
@@ -210,7 +241,10 @@ test("a refused write rolls the stored mode back and publishes the reason", asyn
 });
 
 test("the composer listens for a refused write and rolls the mode back", () => {
-  const composer = readFileSync(new URL("../../src/components/Composer.tsx", import.meta.url), "utf8");
+  const composer = readFileSync(
+    new URL("../../src/components/Composer.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(composer, /DELEGATION_PREFERENCE_WRITE_FAILED_EVENT/);
   assert.match(composer, /onDelegationModeChange\?\.\(previous\)/);
   assert.match(composer, /\{preferenceWriteError && \(/);

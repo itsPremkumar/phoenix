@@ -9,27 +9,17 @@
 // have. The DOM plumbing around it (visibility filtering, tabindex fallback)
 // stays pinned in design-overlays.test.mjs.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 
-const require = createRequire(import.meta.url);
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+const { dataUrl, read, resolveUrl, transpile } = createInlineTestModuleTools(import.meta.url);
 
 // a11y.ts imports the three hooks at module scope; the real React package
 // resolves them, and nothing in this test renders a component.
-const a11yCode = ts
-  .transpileModule(read("../../src/lib/a11y.ts"), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-    },
-  })
-  .outputText.replace(/from\s+"react"/, `from "${resolveUrl("react")}"`);
+const a11yCode = transpile(read("../../src/lib/a11y.ts")).replace(
+  /from\s+"react"/,
+  `from "${resolveUrl("react")}"`,
+);
 
 const { pickAutofocusTarget } = await import(dataUrl(a11yCode));
 

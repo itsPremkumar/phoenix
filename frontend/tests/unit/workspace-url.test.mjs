@@ -13,22 +13,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const transpile = (file) =>
-  ts.transpileModule(read(`../../src/lib/${file}`), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
 
-function load(file) {
-  const source = transpile(file);
-  const exports = {};
-  new Function("exports", "module", "require", source)(exports, { exports }, () => ({}));
-  return exports;
-}
-
-const view = load("workspace-view.ts");
+const view = instantiateCommonJsSource(read("../../src/lib/workspace-view.ts"), {
+  "lucide-react": {},
+});
 
 test("a view URL carries its own view id", () => {
   assert.equal(view.workspaceViewUrl("kanban"), "/?view=kanban");
@@ -40,18 +31,9 @@ test("a view URL carries its own view id", () => {
 test("a view keeps only the parameters it can restore", () => {
   const query = { project: "proj-1", company: "co-1", room: "room-1", panel: "work" };
 
-  assert.equal(
-    view.workspaceViewUrlFor("projects", "/", query),
-    "/?view=projects&project=proj-1",
-  );
-  assert.equal(
-    view.workspaceViewUrlFor("kanban", "/", query),
-    "/?view=kanban&project=proj-1",
-  );
-  assert.equal(
-    view.workspaceViewUrlFor("messages", "/", query),
-    "/?view=messages&room=room-1",
-  );
+  assert.equal(view.workspaceViewUrlFor("projects", "/", query), "/?view=projects&project=proj-1");
+  assert.equal(view.workspaceViewUrlFor("kanban", "/", query), "/?view=kanban&project=proj-1");
+  assert.equal(view.workspaceViewUrlFor("messages", "/", query), "/?view=messages&room=room-1");
   assert.equal(
     view.workspaceViewUrlFor("company", "/", query),
     "/?view=company&company=co-1&panel=work",

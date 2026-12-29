@@ -12,14 +12,19 @@
 // so the assertions below check that each overlay delegates to it and that the
 // hook still owns those two behaviours.
 
-import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import test from "node:test";
 import { fileURLToPath } from "node:url";
+
+import { findHexColorLiterals, findRawTailwindColors } from "../support/semantic-color-guard.mjs";
 
 const DIR = new URL("../../src/components/primitives/overlays/", import.meta.url);
 const A11Y = new URL("../../src/lib/a11y.ts", import.meta.url);
-const SHARED_MODAL = new URL("../../src/components/primitives/overlays/useBackdropDismiss.ts", import.meta.url);
+const SHARED_MODAL = new URL(
+  "../../src/components/primitives/overlays/useBackdropDismiss.ts",
+  import.meta.url,
+);
 const FILES = ["Dialog.tsx", "ConfirmDialog.tsx", "Sheet.tsx"];
 
 function read(name) {
@@ -51,7 +56,11 @@ test("Dialog and Sheet are modal dialogs labelled by their title", () => {
     assert.match(source, /aria-modal="true"/, `${name} must promise modality`);
     assert.match(source, /aria-labelledby=\{titleId\}/, `${name} must be labelled by its title`);
     assert.match(source, /if \(!open\) return null/, `${name} must render nothing when closed`);
-    assert.match(source, /useModalShell\(open, onClose\)/, `${name} must use the shared modal shell`);
+    assert.match(
+      source,
+      /useModalShell\(open, onClose\)/,
+      `${name} must use the shared modal shell`,
+    );
     assert.match(source, /onClick=\{closeFromBackdrop\}/, `${name} must wire the backdrop click`);
     assert.match(source, /aria-label="Close/, `${name}'s icon-only close control needs a name`);
   }
@@ -77,7 +86,11 @@ test("overlays dismiss only when the press itself started on the backdrop", () =
   // click-only check would discard the user's work mid-selection.
   for (const name of ["Dialog.tsx", "Sheet.tsx"]) {
     const source = read(name);
-    assert.match(source, /onPointerDown=\{trackPress\}/, `${name} must record where the press started`);
+    assert.match(
+      source,
+      /onPointerDown=\{trackPress\}/,
+      `${name} must record where the press started`,
+    );
   }
   const shared = readFileSync(fileURLToPath(SHARED_MODAL), "utf8");
   assert.match(shared, /pressedOnBackdrop\.current = e\.target === e\.currentTarget/);
@@ -87,14 +100,22 @@ test("overlays dismiss only when the press itself started on the backdrop", () =
 test("Dialog and Sheet delegate Escape and focus return to the shared trap", () => {
   for (const name of ["Dialog.tsx", "Sheet.tsx"]) {
     const source = read(name);
-    assert.match(source, /useModalShell\(open, onClose\)/, `${name} must delegate lifecycle to the shared shell`);
+    assert.match(
+      source,
+      /useModalShell\(open, onClose\)/,
+      `${name} must delegate lifecycle to the shared shell`,
+    );
   }
   const shared = readFileSync(fileURLToPath(SHARED_MODAL), "utf8");
   assert.match(shared, /useFocusTrap\(panelRef, open, onClose\)/);
   assert.match(shared, /useScrollLock\(open\)/);
   const a11y = readFileSync(fileURLToPath(A11Y), "utf8");
   assert.match(a11y, /e\.key === "Escape"/, "useFocusTrap must handle Escape");
-  assert.match(a11y, /previouslyFocused\.focus\(\)/, "useFocusTrap must return focus to the opener");
+  assert.match(
+    a11y,
+    /previouslyFocused\.focus\(\)/,
+    "useFocusTrap must return focus to the opener",
+  );
 });
 
 test("ConfirmDialog focuses the safe action first for destructive confirms", () => {
@@ -104,7 +125,11 @@ test("ConfirmDialog focuses the safe action first for destructive confirms", () 
     /destructive\s*\?\s*cancelRef\.current\s*:\s*confirmRef\.current/,
     "destructive confirms must focus Cancel, everything else must focus Confirm",
   );
-  assert.match(source, /requestAnimationFrame/, "focus must be applied after the trap's own autofocus frame");
+  assert.match(
+    source,
+    /requestAnimationFrame/,
+    "focus must be applied after the trap's own autofocus frame",
+  );
 });
 
 test("ConfirmDialog keeps a rejected onConfirm open and shows the error inline", () => {
@@ -114,7 +139,11 @@ test("ConfirmDialog keeps a rejected onConfirm open and shows the error inline",
   assert.match(source, /setError\(messageOf\(cause\)\)/, "the rejection reason must be surfaced");
   assert.match(source, /role="alert"/, "the inline error must be announced");
   assert.match(source, /open=\{open\}/, "visibility stays owned by the caller's open prop");
-  assert.match(source, /loading=\{pending\}/, "the confirm button must disable and show a busy label while pending");
+  assert.match(
+    source,
+    /loading=\{pending\}/,
+    "the confirm button must disable and show a busy label while pending",
+  );
   assert.doesNotMatch(source, /window\.confirm/);
 });
 
@@ -122,9 +151,20 @@ test("ConfirmDialog cannot be dismissed while the confirmed action is in flight"
   const source = read("ConfirmDialog.tsx");
   // Every dismissal path - Escape and the focus trap, the backdrop, the
   // header ✕, and the Cancel button - funnels through the gated handler.
-  assert.match(source, /const requestCancel = React\.useCallback\(\(\) => \{\s*if \(pendingRef\.current\) return;\s*onCancel\(\);/s);
-  assert.match(source, /<Dialog\s+open=\{open\}\s+onClose=\{requestCancel\}/s, "Escape, backdrop and the header ✕ route through the gate");
-  assert.match(source, /onClick=\{requestCancel\}/, "the Cancel button routes through the same gate");
+  assert.match(
+    source,
+    /const requestCancel = React\.useCallback\(\(\) => \{\s*if \(pendingRef\.current\) return;\s*onCancel\(\);/s,
+  );
+  assert.match(
+    source,
+    /<Dialog\s+open=\{open\}\s+onClose=\{requestCancel\}/s,
+    "Escape, backdrop and the header ✕ route through the gate",
+  );
+  assert.match(
+    source,
+    /onClick=\{requestCancel\}/,
+    "the Cancel button routes through the same gate",
+  );
   assert.match(source, /disabled=\{pending\}/, "the inert Cancel button must say so visibly");
 });
 
@@ -132,49 +172,51 @@ test("ConfirmDialog never clears an in-flight action from the open transition", 
   const source = read("ConfirmDialog.tsx");
   // A dismiss used to reset `pending`, so reopening offered a second confirm
   // of the same destructive action while the first was still running.
-  assert.match(source, /if \(!pendingRef\.current\) setPending\(false\)/, "the closed transition must leave an in-flight action alone");
-  assert.match(source, /if \(pendingRef\.current\) return;\s*pendingRef\.current = true;/, "a second confirm is refused synchronously, before re-render");
-  assert.match(source, /finally \{\s*pendingRef\.current = false;\s*setPending\(false\);/, "only the settled promise clears pending");
+  assert.match(
+    source,
+    /if \(!pendingRef\.current\) setPending\(false\)/,
+    "the closed transition must leave an in-flight action alone",
+  );
+  assert.match(
+    source,
+    /if \(pendingRef\.current\) return;\s*pendingRef\.current = true;/,
+    "a second confirm is refused synchronously, before re-render",
+  );
+  assert.match(
+    source,
+    /finally \{\s*pendingRef\.current = false;\s*setPending\(false\);/,
+    "only the settled promise clears pending",
+  );
 });
-
-// The full Tailwind default palette, plus white/black, under every utility that
-// paints a colour. Agent tokens are not in this set (`agent` is not a family),
-// so any hit is a class that bypasses the semantic layer.
-const COLOUR_PREFIXES = [
-  "bg", "text", "border", "ring", "ring-offset", "divide", "outline", "fill",
-  "stroke", "from", "via", "to", "placeholder", "accent", "caret", "decoration",
-  "shadow",
-];
-const COLOUR_FAMILIES = [
-  "slate", "gray", "zinc", "neutral", "stone", "red", "orange", "amber",
-  "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue",
-  "indigo", "violet", "purple", "fuchsia", "pink", "rose",
-];
-const RAW_PALETTE = new RegExp(
-  `\\b(?:${COLOUR_PREFIXES.join("|")})-(?:${COLOUR_FAMILIES.join("|")})(?:-\\d{2,3})?\\b|` +
-    `\\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\\b`,
-  "g",
-);
-const HEX_COLOUR = /#[0-9a-fA-F]{3,8}\b/g;
 
 test("overlays use agent semantic tokens, never a raw palette value", () => {
   const offenders = [];
   for (const name of FILES) {
     const source = stripComments(read(name));
-    for (const match of source.matchAll(RAW_PALETTE)) offenders.push(`${name}: ${match[0]}`);
-    for (const match of source.matchAll(HEX_COLOUR)) offenders.push(`${name}: ${match[0]}`);
+    for (const color of findRawTailwindColors(source)) offenders.push(`${name}: ${color}`);
+    for (const color of findHexColorLiterals(source)) offenders.push(`${name}: ${color}`);
   }
   assert.deepEqual(offenders, [], `raw palette values must not appear: ${offenders.join(", ")}`);
 });
 
 test("overlays never use the 10px type size", () => {
   for (const name of FILES) {
-    assert.doesNotMatch(stripComments(read(name)), /text-\[10px\]/, `${name} must not use text-[10px]`);
+    assert.doesNotMatch(
+      stripComments(read(name)),
+      /text-\[10px\]/,
+      `${name} must not use text-[10px]`,
+    );
   }
 });
 
 test("overlays never suppress the type checker or the linter", () => {
-  const banned = [/@ts-ignore/, /@ts-expect-error/, /\bas\s+any\b/, /\bas\s+unknown\s+as\b/, /eslint-disable/];
+  const banned = [
+    /@ts-ignore/,
+    /@ts-expect-error/,
+    /\bas\s+any\b/,
+    /\bas\s+unknown\s+as\b/,
+    /eslint-disable/,
+  ];
   for (const name of FILES) {
     const source = read(name);
     for (const pattern of banned) {

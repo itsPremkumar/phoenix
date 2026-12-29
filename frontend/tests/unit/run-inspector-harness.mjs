@@ -1,61 +1,15 @@
-﻿import { createRequire } from "node:module";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import ts from "@typescript/typescript6";
 import { lucideReactUrl as lucide } from "../support/lucide-entry.mjs";
+import {
+  jsxRuntimeUrls as jsxRuntime,
+  makeTranspiledModuleHarness,
+  resolvePackageUrl as resolveUrl,
+} from "./transpiled-module-harness.mjs";
 
-const require = createRequire(import.meta.url);
+export { jsxRuntime, resolveUrl };
 
-export const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-export const jsxRuntime = {
-  react: resolveUrl("react"),
-  "react/jsx-runtime": resolveUrl("react/jsx-runtime"),
-};
-
-/**
- * Temp-dir transpile harness for the run-inspector unit suites.
- *
- * Modules are written to a per-suite temp directory and imported as real files,
- * not as nested `data:` URLs: the inspector graph stacks several modules deep
- * and that nesting does not survive the data-URL scheme. Relative specifiers are
- * rewritten to sibling files, so Node resolves the graph as it would for the app.
- */
+/** Temp-dir transpile harness used by the run-inspector unit suites. */
 export function makeHarness(baseUrl, outName) {
-  const read = (relative) => readFileSync(new URL(relative, baseUrl), "utf8");
-  const OUT_DIR = join(tmpdir(), `${outName}-${process.pid}`);
-  mkdirSync(OUT_DIR, { recursive: true });
-
-  /** Transpile a repo source file, rewriting its specifiers to real modules. */
-  function compile(relative, { jsx = false, specifiers = {} } = {}) {
-    let code = ts.transpileModule(read(relative), {
-      compilerOptions: {
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.ESNext,
-        jsx: jsx ? ts.JsxEmit.ReactJSX : undefined,
-      },
-    }).outputText;
-    for (const [from, to] of Object.entries(specifiers)) {
-      code = code.replace(
-        new RegExp(`(from\\s+)"${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`, "g"),
-        `$1"${to}"`,
-      );
-    }
-    return code;
-  }
-
-  /** Write a transpiled module next to its siblings and return its file URL. */
-  function emit(name, code) {
-    writeFileSync(join(OUT_DIR, `${name}.mjs`), code, "utf8");
-    // Absolute file URL: a relative `../../src/lib/...` only resolves when the OS
-    // temp dir happens to sit two levels below `frontend/`.
-    return pathToFileURL(join(OUT_DIR, `${name}.mjs`)).href;
-  }
-
-  const loadFile = (name) => import(pathToFileURL(join(OUT_DIR, `${name}.mjs`)).href);
-
-  return { read, compile, emit, loadFile };
+  return makeTranspiledModuleHarness(baseUrl, outName);
 }
 
 /** Route a stub by path suffix; anything else fails loudly. */

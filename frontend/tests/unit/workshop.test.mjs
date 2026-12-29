@@ -8,63 +8,39 @@
 //
 // Pure Node test (node --test): transpiles the TS modules and executes them
 // against a stubbed http layer — no server, no browser.
+
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
-import ts from "@typescript/typescript6";
-import { assertRustRoutes, assertParityWired, assertHostFamilyWired, parityMount } from "../support/rust-route-contract.mjs";
-import { installFetchTransport, requireStub, restoreFetchTransport } from "../support/transitive-import-stubs.mjs";
+import {
+  createGatewayClientHarness,
+  restoreFetchTransport,
+} from "../support/gateway-client-test-harness.mjs";
+import {
+  assertHostFamilyWired,
+  assertParityWired,
+  assertRustRoutes,
+  parityMount,
+} from "../support/rust-route-contract.mjs";
 
 afterEach(restoreFetchTransport);
 
-const transpile = (file) =>
-  ts.transpileModule(readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-
-const sources = {
-  "api-client": transpile("api-client.ts"),
-  http: transpile("http.ts"),
-  workshop: transpile("workshop.ts"),
-};
-
-function load(source, dependencies = {}) {
-  const exports = {};
-  new Function("exports", "require", "process", "console", "fetch", source)(
-    exports,
-    requireStub(dependencies),
-    { env: {} },
-    console,
-    () => {
-      throw new Error("Raw fetch must not be used");
-    },
-  );
-  return exports;
-}
-
-const client = load(sources["api-client"]);
-
-function fixture(respond) {
-  const calls = [];
-  // W2: http.ts uses createApiClient, whose transport is the per-request global
-  // fetch hook; install the recorder there.
-  installFetchTransport(async (url, init) => {
-    calls.push({ url, ...init });
-    return respond(url, init);
-  });
-  const http = load(sources.http, { "./api-client": client });
-  return { calls, workshop: load(sources.workshop, { "./http": http }) };
-}
+const { fixture } = createGatewayClientHarness("workshop");
 
 test("listWorkshopProposals reads GET /api/skills/workshop/evolution and maps the proposals envelope", async () => {
   const f = fixture(() =>
     Response.json({
       proposals: [
-        { id: "p1", skill_name: "research", status: "validated", candidate_version: "2", evidence: [{ ref: "run:r1" }] },
+        {
+          id: "p1",
+          skill_name: "research",
+          status: "validated",
+          candidate_version: "2",
+          evidence: [{ ref: "run:r1" }],
+        },
       ],
-    })
+    }),
   );
-  const rows = await f.workshop.listWorkshopProposals();
+  const rows = await f.client.listWorkshopProposals();
   assert.equal(f.calls[0].url, "/api/skills/workshop/evolution");
   assert.equal(f.calls[0].method, "GET");
   assert.equal(rows.length, 1);
@@ -76,7 +52,7 @@ test("listWorkshopProposals reads GET /api/skills/workshop/evolution and maps th
 
 test("listWorkshopProposals forwards the status filter as a query parameter", async () => {
   const f = fixture(() => Response.json({ proposals: [] }));
-  assert.deepEqual(await f.workshop.listWorkshopProposals("validated"), []);
+  assert.deepEqual(await f.client.listWorkshopProposals("validated"), []);
   assert.equal(f.calls[0].url, "/api/skills/workshop/evolution?status=validated");
 });
 
@@ -90,16 +66,25 @@ test("proposal records keep the API's own validation/evidence/rejection labels v
           status: "validated",
           candidate_version: "3",
           base_version: "2",
-          evaluation: { validation_kind: "structural-only", checks_passed: 7, checks_total: 8, score: 0.875 },
-          moderation: { status: "not_configured", model: null, reason: "no moderation model configured" },
+          evaluation: {
+            validation_kind: "structural-only",
+            checks_passed: 7,
+            checks_total: 8,
+            score: 0.875,
+          },
+          moderation: {
+            status: "not_configured",
+            model: null,
+            reason: "no moderation model configured",
+          },
           notes: ["runtime behavior was NOT verified"],
           reject_reason: null,
           history: [{ event: "proposed", at: 1.0 }],
         },
       ],
-    })
+    }),
   );
-  const [row] = await f.workshop.listWorkshopProposals();
+  const [row] = await f.client.listWorkshopProposals();
   assert.equal(row.base_version, "2");
   assert.equal(row.evaluation?.validation_kind, "structural-only");
   assert.equal(row.evaluation?.checks_passed, 7);
@@ -123,9 +108,9 @@ test("distill posts sources to /api/skills/workshop/distil and returns the store
       state: "proposed",
       author: null,
       created_at: "2026-12-17T00:00:00Z",
-    })
+    }),
   );
-  const proposal = await f.workshop.distillSkillDraft({
+  const proposal = await f.client.distillSkillDraft({
     sources: ["research", "writing"],
     name: "merged",
     title: "Merged research skill",
@@ -140,7 +125,11 @@ test("distill posts sources to /api/skills/workshop/distil and returns the store
   assert.equal(proposal.id, "spro_1");
   assert.equal(proposal.skill_name, "merged");
   assert.equal(proposal.status, "proposed");
-  assert.equal(proposal.candidate_md, undefined, "the proposal body is not invented into a candidate markdown field");
+  assert.equal(
+    proposal.candidate_md,
+    undefined,
+    "the proposal body is not invented into a candidate markdown field",
+  );
 });
 
 test("publish sends the authored markdown as body to the proposal route", async () => {
@@ -156,9 +145,9 @@ test("publish sends the authored markdown as body to the proposal route", async 
       state: "proposed",
       author: null,
       created_at: "2026-12-17T00:00:00Z",
-    })
+    }),
   );
-  const published = await f.workshop.publishSkillDraft({
+  const published = await f.client.publishSkillDraft({
     skill_name: "skill-a",
     title: "Publish skill-a",
     body: "---\nname: skill-a\n---\nbody",
@@ -186,7 +175,7 @@ test("propose/get/evaluate/promote/rollback use the real evolution pipeline rout
   };
   const f = fixture(() => Response.json(proposal));
 
-  const proposed = await f.workshop.proposeSkillEvolution({
+  const proposed = await f.client.proposeSkillEvolution({
     skill_name: "research",
     title: "Research v2",
     body: "# body",
@@ -202,52 +191,79 @@ test("propose/get/evaluate/promote/rollback use the real evolution pipeline rout
   });
   assert.equal(proposed.id, "abc123");
 
-  await f.workshop.getWorkshopProposal("abc 123");
+  await f.client.getWorkshopProposal("abc 123");
   assert.equal(f.calls[1].url, "/api/skills/workshop/evolution/abc%20123");
   assert.equal(f.calls[1].method, "GET");
 
-  await f.workshop.evaluateSkillEvolution("abc123");
+  await f.client.evaluateSkillEvolution("abc123");
   assert.equal(f.calls[2].url, "/api/skills/workshop/evolution/abc123/evaluate");
   assert.equal(f.calls[2].method, "POST");
 
-  await f.workshop.promoteSkillEvolution("abc123");
+  await f.client.promoteSkillEvolution("abc123");
   assert.equal(f.calls[3].url, "/api/skills/workshop/evolution/abc123/promote");
   // Explicit human approval stays OFF by default (router: auto_promote defaults off).
   assert.deepEqual(JSON.parse(f.calls[3].body), { approve: false, reason: "" });
 
-  await f.workshop.rollbackSkillEvolution("abc123", "bad change");
+  await f.client.rollbackSkillEvolution("abc123", "bad change");
   assert.equal(f.calls[4].url, "/api/skills/workshop/evolution/abc123/rollback");
   assert.deepEqual(JSON.parse(f.calls[4].body), { reason: "bad change" });
 });
 
 test("a gateway failure rejects instead of rendering an empty proposal list", async () => {
-  const f = fixture(() => ({ ok: false, status: 403, json() { assert.fail("error body must not be read"); } }));
-  await assert.rejects(f.workshop.listWorkshopProposals(), (err) => err.status === 403);
+  const f = fixture(() => ({
+    ok: false,
+    status: 403,
+    json() {
+      assert.fail("error body must not be read");
+    },
+  }));
+  await assert.rejects(f.client.listWorkshopProposals(), (err) => err.status === 403);
 });
 
 test("a gateway failure rejects instead of rendering an empty list (503)", async () => {
-  const f = fixture(() => ({ ok: false, status: 503, json() { assert.fail("error body must not be read"); } }));
-  await assert.rejects(f.workshop.listWorkshopProposals(), (err) => err.status === 503);
+  const f = fixture(() => ({
+    ok: false,
+    status: 503,
+    json() {
+      assert.fail("error body must not be read");
+    },
+  }));
+  await assert.rejects(f.client.listWorkshopProposals(), (err) => err.status === 503);
 });
 
 test("all 8 workshop routes are registered and composed by the Rust API", () => {
-  assertRustRoutes([
-    ["POST", "/api/skills/workshop/distil"],
-    ["POST", "/api/skills/workshop/publish"],
-    ["POST", "/api/skills/workshop/evolution"],
-    ["GET", "/api/skills/workshop/evolution"],
-    ["GET", "/api/skills/workshop/evolution/{proposal_id}"],
-    ["POST", "/api/skills/workshop/evolution/{proposal_id}/evaluate"],
-    ["POST", "/api/skills/workshop/evolution/{proposal_id}/promote"],
-    ["POST", "/api/skills/workshop/evolution/{proposal_id}/rollback"],
-  ], { files: ["routes/evolution/skills.rs"], parityFiles: ["routes/tail.rs"], mounts: [
-    { file: "routes/evolution/mod.rs", contribution: "skills::router(state)" },
-    // The evolution family is mounted with the auth layer applied to the mount
-    // itself, so the contribution is the router and the layer is asserted
-    // separately instead of being glued into the mount expression.
-    { file: "lib.rs", operation: "router_with_extras_and_frontend_dir", contribution: "routes::evolution::router(app_state.clone())", family: "evolution" },
-    parityMount("tail::router()"),
-  ] });
-  assertHostFamilyWired({ family: "evolution", contribution: "routes::evolution::router(app_state.clone())" });
+  assertRustRoutes(
+    [
+      ["POST", "/api/skills/workshop/distil"],
+      ["POST", "/api/skills/workshop/publish"],
+      ["POST", "/api/skills/workshop/evolution"],
+      ["GET", "/api/skills/workshop/evolution"],
+      ["GET", "/api/skills/workshop/evolution/{proposal_id}"],
+      ["POST", "/api/skills/workshop/evolution/{proposal_id}/evaluate"],
+      ["POST", "/api/skills/workshop/evolution/{proposal_id}/promote"],
+      ["POST", "/api/skills/workshop/evolution/{proposal_id}/rollback"],
+    ],
+    {
+      files: ["routes/evolution/skills.rs"],
+      parityFiles: ["routes/tail.rs"],
+      mounts: [
+        { file: "routes/evolution/mod.rs", contribution: "skills::router(state)" },
+        // The evolution family is mounted with the auth layer applied to the mount
+        // itself, so the contribution is the router and the layer is asserted
+        // separately instead of being glued into the mount expression.
+        {
+          file: "lib.rs",
+          operation: "router_with_extras_and_frontend_dir",
+          contribution: "routes::evolution::router(app_state.clone())",
+          family: "evolution",
+        },
+        parityMount("tail::router()"),
+      ],
+    },
+  );
+  assertHostFamilyWired({
+    family: "evolution",
+    contribution: "routes::evolution::router(app_state.clone())",
+  });
   assertParityWired();
 });

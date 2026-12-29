@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
+import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
 
 /**
  * Hiding a bot is a view preference, not an empty roster. When every matching
@@ -13,19 +12,9 @@ import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
-function instantiate(relative) {
-  const source = ts.transpileModule(read(relative), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-  const exports = {};
-  new Function("exports", "require", source)(exports, (dependency) => {
-    if (dependency === "./api-envelope") return stubModuleExports("./api-envelope");
-    throw new Error(`Unexpected dependency: ${dependency}`);
-  });
-  return exports;
-}
-
-const { hiddenOnlyMessage } = instantiate("../../src/components/bots/gallery-hidden.ts");
+const { hiddenOnlyMessage } = instantiateCommonJsSource(
+  read("../../src/components/bots/gallery-hidden.ts"),
+);
 
 test("one hidden bot is named in the singular", () => {
   assert.equal(hiddenOnlyMessage(1, ""), "All 1 bot in this view is hidden.");
@@ -77,7 +66,11 @@ test("the section filter narrows the same pipeline the disclosures count", () =>
     /const anyFilter = !isDefaultFilters\(filters\) \|\| sectionFilter !== "all"/,
     "the section filter is a filter, so it earns the clear control too",
   );
-  assert.match(gallery, /const clearView = useCallback\(\(\) => \{[\s\S]{0,120}setFilters\(DEFAULT_BOT_FILTERS\);[\s\S]{0,80}setSectionFilter\("all"\);/, "clearing resets the section filter as well");
+  assert.match(
+    gallery,
+    /const clearView = useCallback\(\(\) => \{[\s\S]{0,120}setFilters\(DEFAULT_BOT_FILTERS\);[\s\S]{0,80}setSectionFilter\("all"\);/,
+    "clearing resets the section filter as well",
+  );
 });
 
 test("the hidden toggle states its state instead of the old 'Hiding off' label", () => {

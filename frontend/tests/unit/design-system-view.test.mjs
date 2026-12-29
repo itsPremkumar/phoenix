@@ -11,9 +11,11 @@
 // is the route, the completeness of the catalog, the state behind each overlay
 // trigger, and the absence of forbidden constructs. No renderer is needed for
 // any of those claims.
-import test from "node:test";
+
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import test from "node:test";
+import { findHexColorLiterals, findRawTailwindColors } from "../support/semantic-color-guard.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
@@ -42,10 +44,7 @@ function stripComments(source) {
  */
 function importsFrom(source, specifier) {
   const escaped = specifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(
-    `import\\s+(?:type\\s+)?\\{([^}]*)\\}\\s*from\\s*"${escaped}"`,
-    "g",
-  );
+  const pattern = new RegExp(`import\\s+(?:type\\s+)?\\{([^}]*)\\}\\s*from\\s*"${escaped}"`, "g");
   return [...source.matchAll(pattern)].map((match) => match[1]).join(",");
 }
 
@@ -206,25 +205,6 @@ test("the token section reads CSS variables and labels every swatch", () => {
 // 6. Forbidden constructs
 // ---------------------------------------------------------------------------
 
-// The full Tailwind default palette, plus white/black, under every utility that
-// paints a colour. Agent tokens are not in this set (`agent` is not a family),
-// so any hit is a class that bypasses the semantic layer.
-const COLOUR_PREFIXES = [
-  "bg", "text", "border", "ring", "ring-offset", "divide", "outline", "fill",
-  "stroke", "from", "via", "to", "placeholder", "accent", "caret", "decoration",
-  "shadow",
-];
-const COLOUR_FAMILIES = [
-  "slate", "gray", "zinc", "neutral", "stone", "red", "orange", "amber",
-  "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue",
-  "indigo", "violet", "purple", "fuchsia", "pink", "rose",
-];
-const RAW_PALETTE = new RegExp(
-  `\\b(?:${COLOUR_PREFIXES.join("|")})-(?:${COLOUR_FAMILIES.join("|")})(?:-\\d{2,3})?\\b|` +
-    `\\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\\b`,
-  "g",
-);
-
 test("no forbidden construct appears in the catalog", () => {
   const code = stripComments(VIEW);
   const banned = [
@@ -241,9 +221,9 @@ test("no forbidden construct appears in the catalog", () => {
   }
   const nonNull = [...code.matchAll(/[\w$)\]]!(?=[.)\];,])/g)].map((m) => m[0]);
   assert.deepEqual(nonNull, [], `non-null assertions are forbidden: ${nonNull.join(", ")}`);
-  const palette = [...code.matchAll(RAW_PALETTE)].map((m) => m[0]);
+  const palette = findRawTailwindColors(code);
   assert.deepEqual(palette, [], `raw palette classes are forbidden: ${palette.join(", ")}`);
-  const hex = [...code.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]);
+  const hex = findHexColorLiterals(code);
   assert.deepEqual(hex, [], `literal colours are forbidden: ${hex.join(", ")}`);
 });
 

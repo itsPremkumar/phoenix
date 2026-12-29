@@ -19,6 +19,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { parseWorkspaceViewRegistry } from "../support/workspace-view-test-support.mjs";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
@@ -31,18 +32,7 @@ const sharedPanel = read("../../src/components/sections/SectionTabPanel.tsx");
 const reconciliationDraft = read("../../src/components/hooks/use-reconciliation-draft.ts");
 const client = read("../../src/lib/mods.ts");
 
-/** Wave 7.1: the single registry in lib/workspace-view.ts (see
- *  workspace-view-registry.test.mjs). Reachability pins read it instead of
- *  the four hand lists this file used to check separately. */
-const registryBlock = viewIds.slice(
-  viewIds.indexOf("export const VIEW_REGISTRY"),
-  viewIds.indexOf("] as const"),
-);
-const registryEntries = [...registryBlock.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g)].map(
-  (m) => ({ id: m[1], chunk: m[2] }),
-);
-const registryIds = registryEntries.map((e) => e.id);
-const entryChunk = (id) => registryEntries.find((e) => e.id === id)?.chunk ?? "";
+const { entryChunk, registryBlock, registryIds } = parseWorkspaceViewRegistry(viewIds);
 
 /* ── Reachability: four places, or nowhere ─────────────────────────────── */
 
@@ -100,12 +90,21 @@ test("every domain is a labelled tabpanel, and every panel stays mounted", () =>
   // PageTabs emits no DOM ids, so a panel is named by the same label table the
   // tablist renders. `hidden` keeps all five mounted: the reads fire on page
   // open and in-progress state survives a tab switch.
-  assert.match(section, /import \{ SectionTabPanel \} from "@\/components\/sections\/SectionTabPanel"/);
+  assert.match(
+    section,
+    /import \{ SectionTabPanel \} from "@\/components\/sections\/SectionTabPanel"/,
+  );
   assert.match(sharedPanel, /role="tabpanel"/);
   assert.match(sharedPanel, /aria-label=\{props\.label\}/);
   assert.match(sharedPanel, /hidden=\{!props\.active\}/);
   assert.equal((section.match(/<SectionTabPanel\b/g) ?? []).length, 5, "five domains, five panels");
-  for (const label of ["Control chain", "Commands", "Impact preview", "Audit ledger", "Held actions"]) {
+  for (const label of [
+    "Control chain",
+    "Commands",
+    "Impact preview",
+    "Audit ledger",
+    "Held actions",
+  ]) {
     assert.ok(section.includes(label), `missing domain label ${label}`);
   }
 });
@@ -117,7 +116,12 @@ test("the chain, commands, ledger and holds are read independently", () => {
   // rejection: an admin-only ledger that 403s must not look like a workspace
   // with no policy chain in it.
   assert.match(section, /await Promise\.allSettled\(\[/);
-  for (const call of ["fetchModFleet()", "fetchModCommands()", "fetchModAudit({", "fetchModHolds({"]) {
+  for (const call of [
+    "fetchModFleet()",
+    "fetchModCommands()",
+    "fetchModAudit({",
+    "fetchModHolds({",
+  ]) {
     assert.ok(section.includes(call), `missing independent read ${call}`);
   }
   assert.doesNotMatch(section, /Promise\.all\(/, "no all-or-nothing read anywhere in the section");
@@ -141,8 +145,14 @@ test("each read carries its own error and its own notice", () => {
 /* ── The two admin blocks say what their refusal means ─────────────────── */
 
 test("a failed admin read is disclosed as a refusal, not as an empty queue", () => {
-  assert.match(section, /an absent ledger answers 503 rather than an empty list — neither is "no records"/);
-  assert.match(section, /a member's read answers 403 — that refusal is the answer, not an empty queue/);
+  assert.match(
+    section,
+    /an absent ledger answers 503 rather than an empty list — neither is "no records"/,
+  );
+  assert.match(
+    section,
+    /a member's read answers 403 — that refusal is the answer, not an empty queue/,
+  );
 });
 
 test("the pending set is the default hold view", () => {
@@ -156,7 +166,10 @@ test("the pending set is the default hold view", () => {
 /* ── Honest renderings of every absence ────────────────────────────────── */
 
 test("absent counts render 'not reported', never 0", () => {
-  assert.match(section, /function countText\(count: number \| null\): string \{\s*return count === null \? "not reported" : String\(count\);/);
+  assert.match(
+    section,
+    /function countText\(count: number \| null\): string \{\s*return count === null \? "not reported" : String\(count\);/,
+  );
   assert.match(section, /countText\(fleet\?\.total \?\? null\)/);
   assert.doesNotMatch(section, /\?\?\s*0\b/);
   assert.doesNotMatch(section, /\|\|\s*0\b/);
@@ -186,7 +199,10 @@ test("a describe that failed is reported as a failure, never as blank fields", (
 });
 
 test("manifest discrepancies keep 'absent' and 'none' apart", () => {
-  assert.match(section, /discrepancies not reported — the Gateway sent no manifest comparison for this mod/);
+  assert.match(
+    section,
+    /discrepancies not reported — the Gateway sent no manifest comparison for this mod/,
+  );
   assert.match(section, /no discrepancies reported — declared and observed agree/);
 });
 
@@ -242,7 +258,10 @@ test("an approval-gated command is labelled and its 409 shown verbatim", () => {
   assert.match(section, /this route refuses the command with 409 — it has no approval flow/);
   // No client-side transition rule: the Run button's only disable is the
   // in-flight guard, so the server's 409 is what the operator actually reads.
-  assert.match(section, /onClick=\{\(\) => void runCommand\(command\)\} disabled=\{running !== null\}/);
+  assert.match(
+    section,
+    /onClick=\{\(\) => void runCommand\(command\)\} disabled=\{running !== null\}/,
+  );
   assert.doesNotMatch(section, /command\.requires_approval\s*&&\s*[^}]*disabled/);
 });
 
@@ -268,7 +287,10 @@ test("expiry is read beside the decision and never gates a control", () => {
 });
 
 test("the store's own durability bound is stated where the store path is", () => {
-  assert.match(section, /a durable file for one Gateway process, not a shared multi-worker approval store/);
+  assert.match(
+    section,
+    /a durable file for one Gateway process, not a shared multi-worker approval store/,
+  );
   assert.match(section, /path not reported/);
 });
 
@@ -276,12 +298,18 @@ test("the decision form is opt-in and gated on the acknowledgement", () => {
   assert.match(section, /useReconciliationDraft<HoldRecord>\(\)/);
   assert.match(reconciliationDraft, /const \[acknowledged, setAcknowledged\] = useState\(false\);/);
   assert.match(section, /checked=\{acknowledged\}/);
-  assert.match(section, /const decisionDisabled = submitting \|\| !acknowledged \|\| reasonTooLong;/);
+  assert.match(
+    section,
+    /const decisionDisabled = submitting \|\| !acknowledged \|\| reasonTooLong;/,
+  );
   assert.match(section, /\{reason\.length\}\/\{HOLD_REASON_MAX_LENGTH\} characters/);
 });
 
 test("nothing is painted before the store records the decision", () => {
-  assert.match(section, /const decision = await decideHold\(holdId, verb, reason\);\s*\n\s*setRecorded\(decision\.hold\)/);
+  assert.match(
+    section,
+    /const decision = await decideHold\(holdId, verb, reason\);\s*\n\s*setRecorded\(decision\.hold\)/,
+  );
   // …and the queue is re-read, because one row's claim is not the queue.
   assert.match(section, /setDeciding\(null\);\s*\n\s*void load\(\);/);
 });
@@ -336,7 +364,12 @@ test("the section is wired through the shared client, not through fetch", () => 
 });
 
 test("the client exposes every constant the section renders", () => {
-  for (const name of ["AUDIT_LIMIT_DEFAULT", "HOLDS_LIMIT_DEFAULT", "HOLD_DECISIONS", "HOLD_REASON_MAX_LENGTH"]) {
+  for (const name of [
+    "AUDIT_LIMIT_DEFAULT",
+    "HOLDS_LIMIT_DEFAULT",
+    "HOLD_DECISIONS",
+    "HOLD_REASON_MAX_LENGTH",
+  ]) {
     assert.ok(client.includes(`export const ${name}`), `${name} must be exported`);
   }
 });

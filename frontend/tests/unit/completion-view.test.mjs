@@ -20,6 +20,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { parseWorkspaceViewRegistry } from "../support/workspace-view-test-support.mjs";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
@@ -41,16 +42,7 @@ const flat = section.replace(/\s+/g, " ");
  * the registry loader + generic map branch. These reachability pins read
  * the registry instead — same intent, canonical home.
  */
-const registryBlock = viewIds.slice(
-  viewIds.indexOf("export const VIEW_REGISTRY"),
-  viewIds.indexOf("] as const"),
-);
-const registryEntries = [...registryBlock.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g)].map(
-  (m) => ({ id: m[1], chunk: m[2] }),
-);
-const registryIds = registryEntries.map((e) => e.id);
-const entryChunk = (id) => registryEntries.find((e) => e.id === id)?.chunk ?? "";
-const tabOrderOf = (id) => Number(entryChunk(id).match(/tabOrder: (\d+)/)?.[1]);
+const { entryChunk, registryBlock, registryIds, tabOrderOf } = parseWorkspaceViewRegistry(viewIds);
 
 /* ── Reachability: four places, or nowhere ─────────────────────────────── */
 
@@ -68,7 +60,10 @@ test("the view id exists in the workspace union, above the pinned triple", () =>
 
 test("reliability stays terminal and the sentinel → effects → reliability triple stays adjacent", () => {
   assert.equal(registryIds.at(-1), "reliability", "reliability is the terminal registry member");
-  const triple = registryIds.slice(registryIds.indexOf("sentinel"), registryIds.indexOf("sentinel") + 3);
+  const triple = registryIds.slice(
+    registryIds.indexOf("sentinel"),
+    registryIds.indexOf("sentinel") + 3,
+  );
   assert.deepEqual(triple, ["sentinel", "effects", "reliability"]);
 });
 
@@ -146,10 +141,7 @@ test("an unreadable ledger shows the real reason and never a zero", () => {
   assert.ok(section.includes("The ledger could not be read:"));
   assert.ok(section.includes('{typeof h.error === "string" ? h.error : "no reason reported"}'));
   assert.match(flat, /every count reads \*not reported\* rather than 0/);
-  assert.match(
-    section,
-    /return count === null \? "not reported" : String\(count\);/,
-  );
+  assert.match(section, /return count === null \? "not reported" : String\(count\);/);
 });
 
 test("absent counts render 'not reported', never 0", () => {
@@ -169,19 +161,13 @@ test("an omitted scope list is not an empty scope list", () => {
   // sentences: no list arrived, versus a measured empty list.
   assert.ok(section.includes("the Gateway sent no scope list"));
   assert.match(section, /title="The Gateway sent no scope list"/);
-  assert.match(
-    section,
-    /This is not a claim that no completion scope was ever opened/,
-  );
+  assert.match(section, /This is not a claim that no completion scope was ever opened/);
 });
 
 test("an empty scope list says so in its own words", () => {
   assert.match(section, /title="No scopes match this filter"/);
   assert.match(section, /The Gateway answered with an empty list/);
-  assert.doesNotMatch(
-    section,
-    /No scopes match this filter[^"]*no completion scope/i,
-  );
+  assert.doesNotMatch(section, /No scopes match this filter[^"]*no completion scope/i);
 });
 
 test("the task and gate lists each keep absent and empty apart", () => {
@@ -213,10 +199,7 @@ test("a stale pass cannot answer for the present", () => {
 
 test("a gate with no evidence is distinct from a failed one", () => {
   assert.ok(section.includes("never been checked"));
-  assert.match(
-    section,
-    /A gate that has never been checked is not a gate that failed/,
-  );
+  assert.match(section, /A gate that has never been checked is not a gate that failed/);
   // The distinction is the presence of evidence, not the status word.
   assert.match(section, /const ev = gate\.latest_evidence;/);
   assert.match(section, /ev !== null && ev\.freshness === "current"/);
@@ -224,50 +207,26 @@ test("a gate with no evidence is distinct from a failed one", () => {
 
 test("observe mode never claims a completion it did not apply", () => {
   assert.ok(section.includes("enforced: false"));
-  assert.match(
-    section,
-    /enforced: false — decision recorded, status unchanged/,
-  );
-  assert.match(
-    section,
-    /labelled <span className="font-mono">enforced: false<\/span>/,
-  );
-  assert.match(
-    section,
-    /observe mode never claims a completion it did not apply/,
-  );
+  assert.match(section, /enforced: false — decision recorded, status unchanged/);
+  assert.match(section, /labelled <span className="font-mono">enforced: false<\/span>/);
+  assert.match(section, /observe mode never claims a completion it did not apply/);
 });
 
 /* ── The finalization guard is deliberate, then re-read ────────────────── */
 
 test("the finalize control requires an acknowledgement that starts unchecked", () => {
-  assert.match(
-    section,
-    /const \[acknowledged, setAcknowledged\] = useState\(false\);/,
-  );
+  assert.match(section, /const \[acknowledged, setAcknowledged\] = useState\(false\);/);
   assert.match(section, /checked=\{p\.acknowledged\}/);
   assert.match(section, /disabled=\{!p\.acknowledged \|\| p\.acting\}/);
-  assert.match(
-    section,
-    />\s*Finalize\s*</,
-    "the guard's button is labelled Finalize",
-  );
+  assert.match(section, />\s*Finalize\s*</, "the guard's button is labelled Finalize");
   // A completed act ticks the box back off, so the next finalize needs a new
   // deliberate acknowledgement.
-  assert.match(
-    section,
-    /setAcknowledged\(false\);\s*\n\s*await Promise\.all\(\[loadDetail/,
-  );
+  assert.match(section, /setAcknowledged\(false\);\s*\n\s*await Promise\.all\(\[loadDetail/);
 });
 
 test("nothing is painted from a click — a mutation re-reads the ledger", () => {
-  assert.ok(
-    section.includes("re-read the ledger rather than trusting this response"),
-  );
-  assert.match(
-    section,
-    /await Promise\.all\(\[loadDetail\(selectedId\), loadList\(\)\]\)/,
-  );
+  assert.ok(section.includes("re-read the ledger rather than trusting this response"));
+  assert.match(section, /await Promise\.all\(\[loadDetail\(selectedId\), loadList\(\)\]\)/);
   // The route's own response is discarded; only an error is rendered from it.
   assert.match(section, /setActionError\(failureText\(err\)\)/);
 });
@@ -281,10 +240,7 @@ test("authorisation is never inferred client-side", () => {
   // No local admin gate: the buttons render for every caller and the server's
   // 403 is the answer. A local `isAdmin` would be the second authority — and
   // it would hide the very refusal that answers.
-  assert.doesNotMatch(
-    section,
-    /\b(isAdmin|is_admin|adminUser|hasAdminRole|system_role|role ===)/,
-  );
+  assert.doesNotMatch(section, /\b(isAdmin|is_admin|adminUser|hasAdminRole|system_role|role ===)/);
 });
 
 test("each read carries its own failure and names which read it was", () => {
@@ -305,18 +261,12 @@ test("an unknown status string renders verbatim in a grey badge", () => {
 test("the vocabulary rules are stated where the operator reads them", () => {
   // Returned is not verified, not run is not passed: the two collapses this
   // engine exists to prevent, printed in the section's own hint.
-  assert.match(
-    section,
-    /'Returned' is not 'verified', 'not run' is not 'passed'/,
-  );
+  assert.match(section, /'Returned' is not 'verified', 'not run' is not 'passed'/);
   assert.match(section, /because returned is not verified/);
 });
 
 test("the section is wired through the shared client, not through fetch", () => {
-  assert.ok(
-    !/\bfetch\s*\(/.test(section),
-    "components must call the client, never fetch directly",
-  );
+  assert.ok(!/\bfetch\s*\(/.test(section), "components must call the client, never fetch directly");
   assert.match(section, /from "@\/lib\/completion";/);
   assert.match(section, /failureText/);
 });
@@ -355,7 +305,10 @@ test("the page opens with a PageHeader and groups its domains in PageTabs", () =
 });
 
 test("each tab renders a labelled tabpanel from the same label source", () => {
-  assert.match(section, /import \{ SectionTabPanel \} from "@\/components\/sections\/SectionTabPanel"/);
+  assert.match(
+    section,
+    /import \{ SectionTabPanel \} from "@\/components\/sections\/SectionTabPanel"/,
+  );
   assert.match(section, /<SectionTabPanel label=\{tabLabel\("posture"\)\}/);
   assert.match(sharedTabPanel, /role="tabpanel"/);
   assert.match(sharedTabPanel, /aria-label=\{props\.label\}/);
@@ -384,7 +337,13 @@ test("cancel, block and gate review each own their reason", () => {
   assert.match(section, /const \[reviewReason, setReviewReason\] = useState\(""\);/);
   assert.match(section, /cancelScope\(p\.scopeId, cancelReason\)/);
   assert.match(section, /blockReason\.trim\(\) \|\| "blocked from the completion panel"/);
-  assert.match(section, /approveGate\(\s*p\.scopeId,\s*gate\.gate_id,\s*reviewer\.trim\(\),\s*reviewReason,\s*\)/);
-  assert.match(section, /reviewGate\(\s*p\.scopeId,\s*gate\.gate_id,\s*verdict,\s*reviewer\.trim\(\),\s*reviewReason,\s*\)/);
+  assert.match(
+    section,
+    /approveGate\(\s*p\.scopeId,\s*gate\.gate_id,\s*reviewer\.trim\(\),\s*reviewReason,\s*\)/,
+  );
+  assert.match(
+    section,
+    /reviewGate\(\s*p\.scopeId,\s*gate\.gate_id,\s*verdict,\s*reviewer\.trim\(\),\s*reviewReason,\s*\)/,
+  );
   assert.doesNotMatch(section, /Reason \(cancel\/block\)/);
 });

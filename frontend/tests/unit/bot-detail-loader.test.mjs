@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
 
 /**
  * D-33 regression coverage: an unknown bot handle must cost ONE read.
@@ -21,20 +21,7 @@ const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf
 
 /** Transpile the loader and evaluate it as CommonJS with the given imports. */
 function loadLoader(deps) {
-  const source = read("../../src/components/bots/bot-detail-loader.ts");
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-  const module = { exports: {} };
-  new Function("exports", "require", "module", compiled)(
-    module.exports,
-    (specifier) => {
-      if (Object.hasOwn(deps, specifier)) return deps[specifier];
-      throw new Error(`Unexpected dependency ${JSON.stringify(specifier)}`);
-    },
-    module,
-  );
-  return module.exports;
+  return instantiateCommonJsSource(read("../../src/components/bots/bot-detail-loader.ts"), deps);
 }
 
 const notFound = () =>
@@ -123,13 +110,21 @@ test("the page renders the honest unknown state instead of mounting the probing 
   const view = read("../../src/components/bots/BotDetailView.tsx");
   assert.match(view, /loadBotDetail\(/, "the page loads through the existence-first loader");
   assert.match(view, /result\.state === "unknown"/, "a 404 has its own state");
-  assert.match(view, /if \(missing !== null\) \{/, "an unknown bot renders the honest state and stops");
+  assert.match(
+    view,
+    /if \(missing !== null\) \{/,
+    "an unknown bot renders the honest state and stops",
+  );
   // The early return must not mount the readers that probe sub-resources: the
   // settings/screen/evolution/logs panels only appear in the normal branch.
   const tabsAt = view.indexOf("<AgentHubTabs");
   const unknownBranch = view.slice(view.lastIndexOf("if (missing !== null)", tabsAt), tabsAt);
   for (const panel of ["BotSettingsPanel", "BotScreenPanel", "BotEvolutionPanel", "BotLogsPanel"]) {
-    assert.doesNotMatch(unknownBranch, new RegExp(`<${panel}\\b`), `${panel} must not mount for an unknown bot`);
+    assert.doesNotMatch(
+      unknownBranch,
+      new RegExp(`<${panel}\\b`),
+      `${panel} must not mount for an unknown bot`,
+    );
   }
   assert.match(view, /The bot profile could not be loaded\./, "the honest sentence survives");
   assert.match(view, /unknown,\s*\n?\s*not empty/, "unknown is never rendered as empty");
