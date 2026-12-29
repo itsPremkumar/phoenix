@@ -463,10 +463,8 @@ pub(crate) async fn delete_bot(
     with_bot(&state, &principal, &id, |caller, bot| async move {
         match caller.service.delete_bot(&bot.id, &caller.owner).await {
             Ok(true) => Json(json!({ "deleted": true, "id": bot.id })).into_response(),
-            Ok(false) => {
-                BotRouteError::NotFound(format!("there is no such bot: {not_found_id}"))
-                    .into_response()
-            }
+            Ok(false) => BotRouteError::NotFound(format!("there is no such bot: {not_found_id}"))
+                .into_response(),
             Err(err) => {
                 BotRouteError::Internal(format!("failed to delete bot '{}': {err}", bot.name))
                     .into_response()
