@@ -245,8 +245,8 @@ mod tests {
         candidate, check as check_for, lock, observation as observation_for, request,
         ScriptedModel, ScriptedOsCheck,
     };
-    use phoenix_desktop_types::ModelError;
     use crate::service::GroundingService;
+    use phoenix_desktop_types::ModelError;
 
     const SOURCE: Rect = Rect {
         x: 0,
