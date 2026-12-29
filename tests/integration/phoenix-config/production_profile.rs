@@ -3,8 +3,8 @@ use phoenix_config::Config;
 #[test]
 fn production_reference_profile_requires_identity_and_preserves_local_tool_boundaries() {
     let source = include_str!("../../../deploy/phoenix.production.toml");
-    let config: Config = toml::from_str(source)
-        .expect("the distributed profile must be valid Phoenix TOML");
+    let config: Config =
+        toml::from_str(source).expect("the distributed profile must be valid Phoenix TOML");
 
     assert!(config.auth.enabled);
     assert!(!config.auth.allow_registration);
