@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { fakeVisibilityHost } from "./visibility-poll-harness.mjs";
 
 const reactStub = {
   useState: (init) => [typeof init === "function" ? init() : init, () => {}],
@@ -46,28 +47,6 @@ function loadClock() {
   });
 }
 
-/** A minimal `document` with the exact listener registry. */
-function fakeDocument() {
-  const listeners = new Set();
-  return {
-    hidden: false,
-    addEventListener(type, listener) {
-      assert.equal(type, "visibilitychange");
-      listeners.add(listener);
-    },
-    removeEventListener(type, listener) {
-      assert.equal(type, "visibilitychange");
-      listeners.delete(listener);
-    },
-    emit() {
-      for (const listener of [...listeners]) listener();
-    },
-    listenerCount() {
-      return listeners.size;
-    },
-  };
-}
-
 function withBrowserGlobals(t, doc) {
   const previous = { document: globalThis.document, window: globalThis.window };
   globalThis.document = doc;
@@ -82,7 +61,7 @@ function withBrowserGlobals(t, doc) {
 
 test("one shared tick per second for every subscriber, none while hidden, immediate on show", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const doc = fakeDocument();
+  const doc = fakeVisibilityHost(assert);
   withBrowserGlobals(t, doc);
   const clock = loadClock();
   const first = [];
@@ -124,7 +103,7 @@ test("one shared tick per second for every subscriber, none while hidden, immedi
 
 test("a clock subscribed while hidden starts no interval until the window is shown", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const doc = fakeDocument();
+  const doc = fakeVisibilityHost(assert);
   doc.hidden = true;
   withBrowserGlobals(t, doc);
   const clock = loadClock();

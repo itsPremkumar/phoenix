@@ -9,18 +9,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { controllableHttpStubUrl, moduleUrl, stubUrl } from "../support/test-modules.mjs";
+import { createKanbanTestClient } from "../support/kanban-test-client.mjs";
 
-const httpUrl = controllableHttpStubUrl();
-const kanban = await import(
-  moduleUrl("kanban", {
-    stubs: {
-      "./http": httpUrl,
-      "./sse-channel": stubUrl("export function subscribeSseChannel() { return () => {}; }"),
-    },
-  }),
-);
-const { setHttpHandler } = await import(httpUrl);
+const { kanban, setHttpHandler } = await createKanbanTestClient();
 
 const component = readFileSync(
   new URL("../../src/components/sections/KanbanSection.tsx", import.meta.url),

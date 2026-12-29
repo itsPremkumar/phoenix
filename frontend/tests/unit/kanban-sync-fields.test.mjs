@@ -13,18 +13,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { controllableHttpStubUrl, moduleUrl, stubUrl } from "../support/test-modules.mjs";
+import { createKanbanTestClient, serverKanbanCard } from "../support/kanban-test-client.mjs";
 
-const httpUrl = controllableHttpStubUrl();
-const kanban = await import(
-  moduleUrl("kanban", {
-    stubs: {
-      "./http": httpUrl,
-      "./sse-channel": stubUrl("export function subscribeSseChannel() { return () => {}; }"),
-    },
-  }),
-);
-const { setHttpHandler } = await import(httpUrl);
+const { kanban, setHttpHandler } = await createKanbanTestClient();
 
 const component = readFileSync(
   new URL("../../src/components/sections/KanbanSection.tsx", import.meta.url),
@@ -38,34 +29,7 @@ const saveEditing = component.slice(
 const CARD_PATH = "/plugins/phoenix.kanban.core/v1/cards/card-1";
 const SYNC_PATH = "/plugins/phoenix.kanban.core/v1/sync";
 
-const serverCard = (over = {}) => ({
-  id: "card-1",
-  title: "A card",
-  description: null,
-  status: "todo",
-  column_id: "todo",
-  priority: "medium",
-  assignee: null,
-  project_id: null,
-  project_name: null,
-  dependencies: [],
-  files: [],
-  progress: null,
-  deadline: null,
-  blocked_reason: null,
-  evidence: null,
-  tests: null,
-  history: [],
-  attachments: [],
-  estimate_hours: null,
-  time_spent_seconds: 0,
-  work_sessions: [],
-  server_id: null,
-  company_id: null,
-  created_at: "2026-12-17T09:00:00Z",
-  updated_at: "2026-12-17T09:00:00Z",
-  ...over,
-});
+const serverCard = serverKanbanCard;
 
 /* ── Save task wiring ─────────────────────────────────────────────────────── */
 
@@ -80,11 +44,7 @@ test("Save task sends the deadline, progress and evidence edits to the update ro
     /progress: next\.progress/,
     "CardPatch accepts progress (null clears, a number sets it)",
   );
-  assert.match(
-    saveEditing,
-    /evidence: next\.evidence/,
-    "CardPatch accepts evidence",
-  );
+  assert.match(saveEditing, /evidence: next\.evidence/, "CardPatch accepts evidence");
 });
 
 test("Save task writes dependencies through their own route", () => {

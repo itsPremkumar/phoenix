@@ -14,17 +14,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import {
-  controllableHttpStubUrl,
-  moduleUrl,
-  stubUrl,
-} from "../support/test-modules.mjs";
+import { createKanbanTestClient } from "../support/kanban-test-client.mjs";
 
-const httpUrl = controllableHttpStubUrl();
-const sseUrl = stubUrl("export function subscribeSseChannel() { return () => {}; }");
-const kanban = await import(
-  moduleUrl("kanban", { stubs: { "./http": httpUrl, "./sse-channel": sseUrl } })
-);
+const { kanban } = await createKanbanTestClient();
 
 const component = readFileSync(
   new URL("../../src/components/sections/KanbanSection.tsx", import.meta.url),
@@ -57,11 +49,7 @@ const task = (over = {}) => ({
 /* ------------------------------------------------ 1. measured handshake */
 
 test("the live pill names its target and measures the attempt", () => {
-  const fresh = kanban.describeBoardStream(
-    "connecting",
-    0,
-    "the Default board's live stream",
-  );
+  const fresh = kanban.describeBoardStream("connecting", 0, "the Default board's live stream");
   assert.match(fresh.label, /Connecting/);
   assert.match(fresh.label, /0s/, "the attempt's age is visible, not implied");
   assert.equal(fresh.overdue, false);
@@ -81,19 +69,13 @@ test("before the first attempt the pill says Polling, not Connecting", () => {
 });
 
 test("the documented window turns Connecting into an honest not-connected state with retry", () => {
-  const justBefore = kanban.describeBoardStream(
-    "connecting",
-    kanban.LIVE_CONNECT_WINDOW_MS - 1,
-  );
+  const justBefore = kanban.describeBoardStream("connecting", kanban.LIVE_CONNECT_WINDOW_MS - 1);
   assert.equal(justBefore.overdue, false, "one millisecond early is still trying");
   assert.equal(justBefore.retry, false);
 
   // The helper reports offline between its own reconnect attempts; the
   // measurement must survive that, not reset to zero on every error.
-  const atWindow = kanban.describeBoardStream(
-    "offline",
-    kanban.LIVE_CONNECT_WINDOW_MS,
-  );
+  const atWindow = kanban.describeBoardStream("offline", kanban.LIVE_CONNECT_WINDOW_MS);
   assert.equal(atWindow.overdue, true);
   assert.equal(atWindow.retry, true, "a retry stays available");
   assert.doesNotMatch(atWindow.label, /Connecting/, "it stops claiming to connect");
@@ -169,7 +151,10 @@ test("dedupe keeps a server row and a local row that merely share a spelling", (
     { id: "half", serverId: null, title: "local half" },
     { id: "full", serverId: "TASK-9", title: "server half" },
   ]);
-  assert.deepEqual(out.map((row) => row.id), ["half", "full"]);
+  assert.deepEqual(
+    out.map((row) => row.id),
+    ["half", "full"],
+  );
 
   const unidentified = kanban.dedupeCardsByIdentity([{ id: "" }, { id: "" }]);
   assert.equal(
@@ -243,7 +228,13 @@ test("a move into Blocked keeps the requested stage so the reason completes it",
 
 test("one row per durable card, with neither source's facts thrown away", () => {
   const rows = [
-    task({ id: "co-a::TASK-1", cardId: "TASK-1", companyId: "co-a", boardId: "company:co-a", title: "" }),
+    task({
+      id: "co-a::TASK-1",
+      cardId: "TASK-1",
+      companyId: "co-a",
+      boardId: "company:co-a",
+      title: "",
+    }),
     task({ id: "co-b::TASK-1", cardId: "TASK-1", companyId: "co-b", title: "" }),
     task({ id: "TASK-1", cardId: "TASK-1", title: "parity title", result: "parity result" }),
     task({ id: "only-parity", cardId: "only-parity" }),

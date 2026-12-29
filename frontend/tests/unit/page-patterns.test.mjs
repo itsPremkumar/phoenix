@@ -14,12 +14,11 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import test from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
 
 import { findHexColorLiterals, findRawTailwindColors } from "../support/semantic-color-guard.mjs";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 
 const DIR = new URL("../../src/components/patterns/", import.meta.url);
 
@@ -60,7 +59,7 @@ const SLOTS = {
 };
 
 function read(name) {
-  return readFileSync(fileURLToPath(new URL(name, DIR)), "utf8");
+  return readFileSync(new URL(name, DIR), "utf8");
 }
 
 // ---------------------------------------------------------------------------
@@ -68,19 +67,7 @@ function read(name) {
 // the tab id -> aria-controls -> panel id/aria-labelledby chain is asserted on
 // the markup assistive technology actually receives, not on a regex alone.
 
-const require = createRequire(import.meta.url);
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-
-const transpile = (source, extra = {}) =>
-  ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      ...extra,
-    },
-  }).outputText;
-
-const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+const { resolveUrl, transpile, dataUrl } = createInlineTestModuleTools(import.meta.url);
 
 // A data: module cannot resolve bare or aliased specifiers, so PageTabs'
 // imports are rewired: react and the JSX runtime to the real ESM modules, and
@@ -91,9 +78,7 @@ const utilsUrl = dataUrl(
 );
 // PageTabs renders the shared tab pill from primitives/Tabs.
 const tabsUrl = dataUrl(
-  transpile(readFileSync(fileURLToPath(new URL("../primitives/Tabs.tsx", DIR)), "utf8"), {
-    jsx: ts.JsxEmit.ReactJSX,
-  })
+  transpile(read("../primitives/Tabs.tsx"), { jsx: ts.JsxEmit.ReactJSX })
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
     .replace(/from\s+"@\/lib\/utils"/, `from "${utilsUrl}"`)
     .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
@@ -157,7 +142,7 @@ test("PageHeader renders exactly one h1 and every title-block slot", () => {
 
 test("PageTabs is a roving WAI-ARIA tablist that never invents a zero count", () => {
   const source = read("PageTabs.tsx");
-  const primitives = readFileSync(fileURLToPath(new URL("../primitives/Tabs.tsx", DIR)), "utf8");
+  const primitives = read("../primitives/Tabs.tsx");
   assert.match(source, /role="tablist"/);
   assert.match(source, /TabTriggerList/, "the shared tab trigger owns tab markup");
   assert.match(source, /useRovingTabList/, "PageTabs wires the shared roving-tab behavior");

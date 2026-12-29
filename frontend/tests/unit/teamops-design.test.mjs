@@ -13,12 +13,13 @@
 // harnesses in this directory, with its imports pointed at real modules or
 // faithful stubs.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
+import { createKanbanModuleUrl } from "../support/kanban-test-client.mjs";
+import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import {
   controllableHttpStubUrl,
   initialLoadStubUrl,
@@ -40,7 +41,8 @@ const transpile = (src, extra = {}) =>
   ts.transpileModule(src, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, ...extra },
   }).outputText;
-const toUrl = (code) => `data:text/javascript;base64,${Buffer.from(code, "utf8").toString("base64")}`;
+const toUrl = (code) =>
+  `data:text/javascript;base64,${Buffer.from(code, "utf8").toString("base64")}`;
 const load = (code) => import(toUrl(code));
 
 /**
@@ -86,14 +88,14 @@ const httpUrl = controllableHttpStubUrl();
 const teamopsUrl = moduleUrl("teamops", {
   stubs: { "./http": httpUrl, "./api-envelope": moduleUrl("api-envelope") },
 });
-const sseUrl = toUrl("export function subscribeSseChannel() { return () => {}; }");
-const kanbanUrl = moduleUrl("kanban", { stubs: { "./http": httpUrl, "./sse-channel": sseUrl } });
+const kanbanUrl = createKanbanModuleUrl(httpUrl);
 const tasksUrl = moduleUrl("tasks", { stubs: { "./http": httpUrl } });
 const progressUrl = toUrl(transpile(read("../../src/lib/teamops-progress.ts")));
-const structureUrl = toUrl(rewriteLibImports(transpile(read("../../src/lib/swarm-structure-view.ts"))));
+const structureUrl = toUrl(
+  rewriteLibImports(transpile(read("../../src/lib/swarm-structure-view.ts"))),
+);
 const timeUrl = toUrl(transpile(read("../../src/lib/time.ts")));
 const scalarValueUrl = toUrl(transpile(read("../../src/lib/scalar-value.ts")));
-
 
 const inboxUrl = toUrl(`
 export const fetchRoster = async () => [];
@@ -116,7 +118,9 @@ export function Badge() { return null; }
 export function Field() { return null; }
 export function SkeletonList() { return null; }
 `);
-const confirmUrl = toUrl("export function ConfirmDialog() { return null; } export function PendingActionDialog() { return null; }");
+const confirmUrl = toUrl(
+  "export function ConfirmDialog() { return null; } export function PendingActionDialog() { return null; }",
+);
 // The visibility-aware poll is the shared lib helper; the section under test
 // imports the REAL module so the timer tests below exercise production code.
 const visibilityUrl = moduleUrl("visibility");
@@ -190,7 +194,10 @@ function rewrite(code) {
   ]) {
     code = code.replaceAll(from, to);
   }
-  return code.replace(/from "(@\/components\/teamops\/|\.\/)([^"]+)"/g, (_, _prefix, name) => `from "${localUrl(name)}"`);
+  return code.replace(
+    /from "(@\/components\/teamops\/|\.\/)([^"]+)"/g,
+    (_, _prefix, name) => `from "${localUrl(name)}"`,
+  );
 }
 const section = await load(rewrite(transpile(source, { jsx: ts.JsxEmit.ReactJSX })));
 
@@ -236,26 +243,48 @@ test("every Team Ops read and action is still imported and called", () => {
 test("the section renders no raw-JSON <pre> block", () => {
   const code = stripComments(source);
   assert.doesNotMatch(code, /<pre\b/, "a <pre> block is still rendered");
-  assert.doesNotMatch(code, /JSON\.stringify\([^)]*null, 2\)/, "pretty-printed JSON is still rendered");
+  assert.doesNotMatch(
+    code,
+    /JSON\.stringify\([^)]*null, 2\)/,
+    "pretty-printed JSON is still rendered",
+  );
 });
 
 /* ── 3. The emergency stop has three distinct states ──────────────────── */
 
 test("the emergency stop renders ENGAGED, OFF and UNKNOWN as different states", () => {
-  const engaged = section.killSwitchView({ active: true, detail: "", reason: "operator halt", paused_count: 3 });
+  const engaged = section.killSwitchView({
+    active: true,
+    detail: "",
+    reason: "operator halt",
+    paused_count: 3,
+  });
   const off = section.killSwitchView({ active: false, detail: "", reason: null, paused_count: 0 });
-  const unknown = section.killSwitchView({ active: null, detail: "", reason: null, paused_count: null });
+  const unknown = section.killSwitchView({
+    active: null,
+    detail: "",
+    reason: null,
+    paused_count: null,
+  });
   const unread = section.killSwitchView(null);
 
   assert.equal(engaged.label, "ENGAGED");
   assert.equal(off.label, "OFF");
   assert.equal(unknown.label, "UNKNOWN");
-  assert.equal(new Set([engaged.label, off.label, unknown.label]).size, 3, "the three states must be distinct");
+  assert.equal(
+    new Set([engaged.label, off.label, unknown.label]).size,
+    3,
+    "the three states must be distinct",
+  );
   assert.equal(unread.label, "UNKNOWN", "an unread stop is unknown, never off");
   assert.equal(unread.phase, "unknown");
   assert.match(engaged.note, /operator halt/, "the engaged state shows the reason");
   assert.match(unknown.note, /not off/i);
-  assert.doesNotMatch(unknown.badge, /agent-status-online/, "unknown must never wear the healthy badge");
+  assert.doesNotMatch(
+    unknown.badge,
+    /agent-status-online/,
+    "unknown must never wear the healthy badge",
+  );
   assert.doesNotMatch(unread.badge, /agent-status-online/);
 });
 
@@ -324,18 +353,35 @@ test("each card's failure or empty state keeps a retry path", () => {
 test("pause and both stop transitions are confirmed, never sent directly", () => {
   assert.match(consoleSource, /<PendingActionDialog/);
   assert.doesNotMatch(consoleSource, /window\.confirm/);
-  assert.doesNotMatch(consoleSource, /onClick=\{[^}]*setKillSwitch/, "the stop must not be wired straight to a click");
-  assert.doesNotMatch(consoleSource, /onClick=\{[^}]*pauseBot/, "pause must not be wired straight to a click");
+  assert.doesNotMatch(
+    consoleSource,
+    /onClick=\{[^}]*setKillSwitch/,
+    "the stop must not be wired straight to a click",
+  );
+  assert.doesNotMatch(
+    consoleSource,
+    /onClick=\{[^}]*pauseBot/,
+    "pause must not be wired straight to a click",
+  );
 
-  const askPause = consoleSource.slice(consoleSource.indexOf("const askPause"), consoleSource.indexOf("const resume ="));
+  const askPause = consoleSource.slice(
+    consoleSource.indexOf("const askPause"),
+    consoleSource.indexOf("const resume ="),
+  );
   assert.match(askPause, /setConfirm\(\{/);
   assert.match(askPause, /await pauseBot\(bot\.name, PAUSE_REASON\)/);
 
-  const askEngage = consoleSource.slice(consoleSource.indexOf("const askEngage"), consoleSource.indexOf("const askRelease"));
+  const askEngage = consoleSource.slice(
+    consoleSource.indexOf("const askEngage"),
+    consoleSource.indexOf("const askRelease"),
+  );
   assert.match(askEngage, /setConfirm\(\{/);
   assert.match(askEngage, /await setKillSwitch\(true, reason\)/);
 
-  const askRelease = consoleSource.slice(consoleSource.indexOf("const askRelease"), consoleSource.indexOf("const kill = killRead"));
+  const askRelease = consoleSource.slice(
+    consoleSource.indexOf("const askRelease"),
+    consoleSource.indexOf("const kill = killRead"),
+  );
   assert.match(askRelease, /setConfirm\(\{/);
   assert.match(askRelease, /await setKillSwitch\(false, RELEASE_REASON_DEFAULT\)/);
 });
@@ -375,7 +421,7 @@ test("the ops console contains no forbidden construct", () => {
 });
 
 test("the section adds none of the file-wide banned constructs", () => {
-  const code = stripComments(source + "\n" + consoleSource);
+  const code = stripComments(`${source}\n${consoleSource}`);
   // `eslint-disable` comments and a non-null assertion predate this change in
   // the workbench half; the ops region is checked strictly above.
   for (const [pattern, label] of FORBIDDEN) {

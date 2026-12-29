@@ -12,44 +12,24 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
+import { fakeVisibilityHost } from "./visibility-poll-harness.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const { followVisibility, pollWhileVisible } = await import(moduleUrl("visibility"));
 
-/**
- * A minimal `document` for the visibility-aware poller: the hidden flag plus
- * the exact listener registry, so a removal with a different reference would
- * leave the listener behind and show up in `listenerCount`.
- */
-function fakeVisibilityHost() {
-  const listeners = new Set();
-  return {
-    hidden: false,
-    addEventListener(type, listener) {
-      assert.equal(type, "visibilitychange");
-      listeners.add(listener);
-    },
-    removeEventListener(type, listener) {
-      assert.equal(type, "visibilitychange");
-      listeners.delete(listener);
-    },
-    emit() {
-      for (const listener of [...listeners]) listener();
-    },
-    listenerCount() {
-      return listeners.size;
-    },
-  };
-}
-
 test("polls every period while visible, none while hidden, once immediately on show", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const host = fakeVisibilityHost();
+  const host = fakeVisibilityHost(assert);
   let ticks = 0;
   const stop = followVisibility(
-    () => globalThis.setInterval(() => { ticks += 1; }, 1_000),
-    () => { ticks += 1; },
+    () =>
+      globalThis.setInterval(() => {
+        ticks += 1;
+      }, 1_000),
+    () => {
+      ticks += 1;
+    },
     host,
     globalThis,
   );
@@ -88,12 +68,17 @@ test("polls every period while visible, none while hidden, once immediately on s
 
 test("a tab hidden at mount starts no interval until it is shown", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const host = fakeVisibilityHost();
+  const host = fakeVisibilityHost(assert);
   host.hidden = true;
   let ticks = 0;
   const stop = followVisibility(
-    () => globalThis.setInterval(() => { ticks += 1; }, 1_000),
-    () => { ticks += 1; },
+    () =>
+      globalThis.setInterval(() => {
+        ticks += 1;
+      }, 1_000),
+    () => {
+      ticks += 1;
+    },
     host,
     globalThis,
   );
@@ -111,9 +96,12 @@ test("a tab hidden at mount starts no interval until it is shown", (t) => {
 
 test("a StrictMode replay leaves exactly one interval and one listener", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const host = fakeVisibilityHost();
+  const host = fakeVisibilityHost(assert);
   let ticks = 0;
-  const start = () => globalThis.setInterval(() => { ticks += 1; }, 1_000);
+  const start = () =>
+    globalThis.setInterval(() => {
+      ticks += 1;
+    }, 1_000);
 
   const stopFirst = followVisibility(start, () => {}, host, globalThis);
   stopFirst();
@@ -128,12 +116,16 @@ test("a StrictMode replay leaves exactly one interval and one listener", (t) => 
 
 test("pollWhileVisible performs its initial read and preserves hidden catch-up semantics", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const host = fakeVisibilityHost();
+  const host = fakeVisibilityHost(assert);
   let reads = 0;
   let refreshes = 0;
   const stop = pollWhileVisible(
-    () => { reads += 1; },
-    () => { refreshes += 1; },
+    () => {
+      reads += 1;
+    },
+    () => {
+      refreshes += 1;
+    },
     1_000,
     host,
     globalThis,
@@ -164,17 +156,35 @@ const SITES = [
   { file: "src/components/sections/ApexSection.tsx", cadences: ["30_000"], polls: 1 },
   { file: "src/components/sections/BotOpsSection.tsx", cadences: ["15_000"], polls: 1 },
   { file: "src/components/sections/DelegatedWorkPanel.tsx", cadences: ["5000"], polls: 1 },
-  { file: "src/components/sections/ExternalAlphaSection.tsx", cadences: ["10000"], polls: 1, immediatePolls: 1 },
+  {
+    file: "src/components/sections/ExternalAlphaSection.tsx",
+    cadences: ["10000"],
+    polls: 1,
+    immediatePolls: 1,
+  },
   { file: "src/components/sections/KanbanSection.tsx", cadences: ["12000"], polls: 1 },
   { file: "src/components/sections/MemorySection.tsx", cadences: ["5000"], polls: 1 },
-  { file: "src/components/sections/PeerNetworkSection.tsx", cadences: ["7000"], polls: 0, immediatePolls: 1 },
+  {
+    file: "src/components/sections/PeerNetworkSection.tsx",
+    cadences: ["7000"],
+    polls: 0,
+    immediatePolls: 1,
+  },
   { file: "src/components/sections/ProactiveSection.tsx", cadences: ["30_000"], polls: 1 },
-  { file: "src/components/sections/ProjectsSection.tsx", cadences: ["PROJECT_REFRESH_MS"], polls: 1 },
+  {
+    file: "src/components/sections/ProjectsSection.tsx",
+    cadences: ["PROJECT_REFRESH_MS"],
+    polls: 1,
+  },
   { file: "src/components/sections/ReliabilitySection.tsx", cadences: ["POLL_MS"], polls: 1 },
   { file: "src/components/sections/SystemMonitorSection.tsx", cadences: ["5000"], polls: 1 },
   { file: "src/components/sections/SystemSection.tsx", cadences: ["15000"], polls: 1 },
   { file: "src/components/sections/TeamOpsSection.tsx", cadences: ["3_000"], polls: 1 },
-  { file: "src/components/shell/NotificationsBell.tsx", cadences: ["POLL_MS", "TOAST_MS"], polls: 2 },
+  {
+    file: "src/components/shell/NotificationsBell.tsx",
+    cadences: ["POLL_MS", "TOAST_MS"],
+    polls: 2,
+  },
   { file: "src/components/bots/BotDetailView.tsx", cadences: ["10_000"], polls: 1 },
   { file: "src/components/messages/use-room-activity.ts", cadences: ["10000"], polls: 1 },
   { file: "src/components/messages/use-room-list.ts", cadences: ["10000"], polls: 1 },
@@ -241,12 +251,17 @@ for (const site of SITES) {
     const period = cadenceMs(site.file, cadence);
     test(`${site.file}: the ${cadence} (${period} ms) poll keeps its cadence, sleeps hidden, catches up on show`, (t) => {
       t.mock.timers.enable({ apis: ["setInterval"] });
-      const host = fakeVisibilityHost();
+      const host = fakeVisibilityHost(assert);
       let ticks = 0;
       let catchUps = 0;
       const stop = followVisibility(
-        () => globalThis.setInterval(() => { ticks += 1; }, period),
-        () => { catchUps += 1; },
+        () =>
+          globalThis.setInterval(() => {
+            ticks += 1;
+          }, period),
+        () => {
+          catchUps += 1;
+        },
         host,
         globalThis,
       );

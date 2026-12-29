@@ -25,22 +25,10 @@
 // 5. The presence fallback labelling itself, so it cannot be mistaken for the
 //    monitor's answer.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
-const transpile = (source, extra = {}) =>
-  ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      ...extra,
-    },
-  }).outputText;
-const dataUrl = (code) =>
-  `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+const { read, transpile, dataUrl } = createInlineTestModuleTools(import.meta.url);
 const load = (code) => import(dataUrl(code));
 
 /* ── the real modules, with only the transport stubbed ─────────────────────── */

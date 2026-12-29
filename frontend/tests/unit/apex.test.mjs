@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import { fileURLToPath, } from "node:url";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 /*
@@ -23,20 +20,7 @@ import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
  *     here rather than at runtime.
  */
 
-const _require = createRequire(import.meta.url);
-const _here = (relative) => fileURLToPath(new URL(relative, import.meta.url));
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
-const toDataUrl = (code) =>
-  `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
-const transpile = (source, extra = {}) =>
-  ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      ...extra,
-    },
-  }).outputText;
+const { read, dataUrl: toDataUrl, transpile } = createInlineTestModuleTools(import.meta.url);
 
 /* ── Recorded transport ────────────────────────────────────────────────── */
 
