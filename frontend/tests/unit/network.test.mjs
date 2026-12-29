@@ -19,37 +19,20 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { createHttpAnswerHarness } from "../support/http-answer-harness.mjs";
 import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
 /* ── The transport stub: one shared instance, so every caller sees the handler ── */
 
-const calls = [];
 const STUB_URL = controllableHttpStubUrl();
 
 const { CONNECTIVITY_STATES, toConnectivity, fetchConnectivity, recheckConnectivity, connectivityView } =
   await import(moduleUrl("network", { stubs: { "./http": STUB_URL } }));
 
 const { setHttpHandler } = await import(STUB_URL);
-
-/**
- * Record every call and answer with `answer`.
- *
- * The handler deliberately ignores the arguments the stub passes it and closes
- * over `answer` instead. Naming the handler's third parameter `payload` would
- * shadow this function's own parameter, so `serve(new Error(...))` would hand
- * the handler `undefined`, never throw, and the "a failed read rejects" test
- * would pass for the wrong reason — by resolving.
- */
-function serve(answer) {
-  calls.length = 0;
-  setHttpHandler((path, method) => {
-    calls.push({ path, method });
-    if (answer instanceof Error) throw answer;
-    return answer;
-  });
-}
+const { calls, serve } = createHttpAnswerHarness(setHttpHandler);
 
 /* ── Fixtures: the exact payloads the Gateway returns ────────────────────── */
 

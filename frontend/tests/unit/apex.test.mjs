@@ -146,6 +146,49 @@ const HEALTHY_STATUS = {
   },
 };
 
+function statusWithSession(sessionOverrides = {}) {
+  return {
+    schema: "alpha.apex.status.v1",
+    contract: { available: true, ...HEALTHY_CONTRACT },
+    fleet: { available: true, mode: "watch", admits_work: true },
+    sessions: {
+      available: true,
+      total: 1,
+      by_state: {},
+      active: 1,
+      terminal: 0,
+    },
+    session: {
+      available: true,
+      session_id: "apx-1",
+      objective: "obj",
+      state: "active",
+      profile: "autonomous",
+      contract_digest: "apxc-abc123",
+      mission_id: "",
+      contract_drift: false,
+      blocked_reason: "",
+      acceptance_criteria: [],
+      ...sessionOverrides,
+    },
+  };
+}
+
+function statusWithoutInvariants() {
+  return {
+    schema: "alpha.apex.status.v1",
+    contract: { available: true, ...HEALTHY_CONTRACT },
+    fleet: { available: true, mode: "run", admits_work: true },
+    sessions: {
+      available: true,
+      total: 0,
+      by_state: {},
+      active: 0,
+      terminal: 0,
+    },
+  };
+}
+
 /* ── Routes and verbs ──────────────────────────────────────────────────── */
 
 test("status reads /apex/status with no params when unfiltered", async () => {
@@ -574,18 +617,7 @@ test("acceptance history labels automatic and owner-submitted verifier provenanc
 
 test("a measured zero stays a real zero", async () => {
   record("GET /apex/status", {
-    body: {
-      schema: "alpha.apex.status.v1",
-      contract: { available: true, ...HEALTHY_CONTRACT },
-      fleet: { available: true, mode: "run", admits_work: true },
-      sessions: {
-        available: true,
-        total: 0,
-        by_state: {},
-        active: 0,
-        terminal: 0,
-      },
-    },
+    body: statusWithoutInvariants(),
   });
   const status = await apex.fetchApexStatus();
   assert.equal(status.sessions.total, 0);
@@ -626,18 +658,7 @@ test("invariant rows carry live:false and the reason when a site is absent", asy
 
 test("the invariant block is absent when the poll skipped it", async () => {
   record("GET /apex/status", {
-    body: {
-      schema: "alpha.apex.status.v1",
-      contract: { available: true, ...HEALTHY_CONTRACT },
-      fleet: { available: true, mode: "run", admits_work: true },
-      sessions: {
-        available: true,
-        total: 0,
-        by_state: {},
-        active: 0,
-        terminal: 0,
-      },
-    },
+    body: statusWithoutInvariants(),
   });
   const status = await apex.fetchApexStatus();
   assert.equal(status.invariants, undefined);
@@ -722,32 +743,9 @@ test("a session block with no cycle count reports null, never a measured zero", 
   // The key must carry the query string: the stub matches on the full path,
   // so a bare `GET /apex/status` here would fall through to whatever an
   // earlier test left behind and assert against *its* payload.
+  // The helper omits `cycle_count` here so absence remains distinct from zero.
   record("GET /apex/status?session_id=apx-1", {
-    body: {
-      schema: "alpha.apex.status.v1",
-      contract: { available: true, ...HEALTHY_CONTRACT },
-      fleet: { available: true, mode: "watch", admits_work: true },
-      sessions: {
-        available: true,
-        total: 1,
-        by_state: {},
-        active: 1,
-        terminal: 0,
-      },
-      session: {
-        available: true,
-        session_id: "apx-1",
-        objective: "obj",
-        state: "active",
-        profile: "autonomous",
-        contract_digest: "apxc-abc123",
-        mission_id: "",
-        contract_drift: false,
-        blocked_reason: "",
-        acceptance_criteria: [],
-        // no cycle_count
-      },
-    },
+    body: statusWithSession(),
   });
   const status = await apex.fetchApexStatus({ sessionId: "apx-1" });
   assert.equal(status.session.cycle_count, null);
@@ -756,31 +754,7 @@ test("a session block with no cycle count reports null, never a measured zero", 
   // And when it *is* reported it survives verbatim — null-preservation must
   // not become a mapper that always answers null.
   record("GET /apex/status?session_id=apx-1", {
-    body: {
-      schema: "alpha.apex.status.v1",
-      contract: { available: true, ...HEALTHY_CONTRACT },
-      fleet: { available: true, mode: "watch", admits_work: true },
-      sessions: {
-        available: true,
-        total: 1,
-        by_state: {},
-        active: 1,
-        terminal: 0,
-      },
-      session: {
-        available: true,
-        session_id: "apx-1",
-        objective: "obj",
-        state: "active",
-        profile: "autonomous",
-        contract_digest: "apxc-abc123",
-        mission_id: "",
-        contract_drift: false,
-        blocked_reason: "",
-        cycle_count: 3,
-        acceptance_criteria: [],
-      },
-    },
+    body: statusWithSession({ cycle_count: 3 }),
   });
   const counted = await apex.fetchApexStatus({ sessionId: "apx-1" });
   assert.equal(counted.session.cycle_count, 3);

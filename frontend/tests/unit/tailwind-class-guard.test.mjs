@@ -33,6 +33,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
+import { blankSourceComments } from "../support/source-comments.mjs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -98,24 +99,6 @@ function isBareUtility(token) {
   return !token.startsWith("[") && !token.startsWith("{") && !token.includes("[");
 }
 
-/**
- * Blank out comments, preserving line numbering.
- *
- * This fix documents the bad class it replaced ("`size-18` is not in
- * Tailwind's spacing scale"), so a sweep that read comments would fail on its
- * own explanation. Only real code is scanned.
- */
-function stripComments(source) {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
-    .split("\n")
-    .map((line) => {
-      const cut = line.indexOf("//");
-      return cut === -1 ? line : line.slice(0, cut);
-    })
-    .join("\n");
-}
-
 test("the spacing scale this guard checks matches the config's extensions", () => {
   // If someone adds a real `spacing` extension later, the hard-coded default
   // above becomes incomplete and this guard would start reporting false
@@ -131,7 +114,7 @@ test("the spacing scale this guard checks matches the config's extensions", () =
 test("no numeric spacing utility references a value the theme cannot produce", () => {
   const offenders = [];
   for (const file of tsxFiles(SRC_DIR)) {
-    const source = stripComments(readFileSync(file, "utf8"));
+    const source = blankSourceComments(readFileSync(file, "utf8"));
     for (const match of source.matchAll(/["'`]([^"'`]*\b(?:size|p|m|gap|w|h)-[0-9][^"'`]*)["'`]/g)) {
       for (const token of match[1].split(/\s+/)) {
         if (!token || !isBareUtility(token)) continue;
@@ -155,7 +138,7 @@ test("no numeric spacing utility references a value the theme cannot produce", (
 });
 
 test("the specific regression stays fixed: the landing hero is sized", () => {
-  const source = stripComments(
+  const source = blankSourceComments(
     readFileSync(join(SRC_DIR, "components/chat-shell/ChatShellLanding.tsx"), "utf8"),
   );
   assert.ok(

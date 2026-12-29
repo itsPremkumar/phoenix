@@ -2,6 +2,29 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { loadProjects } from "./projects-test-support.mjs";
+
+function readExpandedProjectPanels() {
+  const section = readFileSync(
+    new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url),
+    "utf8",
+  );
+  const detail = readFileSync(
+    new URL("../../src/components/projects/project-detail-panel.tsx", import.meta.url),
+    "utf8",
+  );
+  const staffing = readFileSync(
+    new URL("../../src/components/projects/project-staffing-panel.tsx", import.meta.url),
+    "utf8",
+  );
+  const combined = `${section}\n${staffing}\n${detail}`;
+  const expanded = combined.slice(
+    combined.indexOf("{open === p.id && ("),
+    combined.indexOf("<ProjectOverviewPanel"),
+  );
+
+  return { section, detail, expanded };
+}
+
 test("project creation sends the selected bot as an initial crew member", async () => {
   const { projects, calls } = loadProjects({
     send: async (path, method) => {
@@ -323,28 +346,10 @@ test("the roster sits behind the create form's settings disclosure", () => {
 });
 
 test("an opened project leads with its staff list and can be renamed", () => {
-  const section = readFileSync(
-    new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url),
-    "utf8",
-  );
-  const detail = readFileSync(
-    new URL("../../src/components/projects/project-detail-panel.tsx", import.meta.url),
-    "utf8",
-  );
-  const staffing = readFileSync(
-    new URL("../../src/components/projects/project-staffing-panel.tsx", import.meta.url),
-    "utf8",
-  );
-  // The expanded card now spans the section (the tab frame) and the detail panel
-  // modules (the tab bodies), so the pins below read the sources in render order.
-  const combined = `${section}\n${staffing}\n${detail}`;
+  const { section, detail, expanded } = readExpandedProjectPanels();
 
   // Staff first: opening a project is how you find out who is on it, and the
   // roster used to sit below the instructions block.
-  const expanded = combined.slice(
-    combined.indexOf("{open === p.id && ("),
-    combined.indexOf("<ProjectOverviewPanel"),
-  );
   assert.ok(expanded.indexOf("Staff &amp; agents") >= 0, "the expanded card names its staff block");
   assert.ok(
     expanded.indexOf("Staff &amp; agents") < expanded.indexOf("Project details"),
@@ -379,23 +384,7 @@ test("an opened project leads with its staff list and can be renamed", () => {
 });
 
 test("the add-agent roster shows only where adding an agent is the task", () => {
-  const section = readFileSync(
-    new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url),
-    "utf8",
-  );
-  const detail = readFileSync(
-    new URL("../../src/components/projects/project-detail-panel.tsx", import.meta.url),
-    "utf8",
-  );
-  const staffing = readFileSync(
-    new URL("../../src/components/projects/project-staffing-panel.tsx", import.meta.url),
-    "utf8",
-  );
-  const combined = `${section}\n${staffing}\n${detail}`;
-  const expanded = combined.slice(
-    combined.indexOf("{open === p.id && ("),
-    combined.indexOf("<ProjectOverviewPanel"),
-  );
+  const { section, expanded } = readExpandedProjectPanels();
 
   // The chips answer "who is on this project" and stay on screen. The roster
   // — every agent who is NOT on it — is a decision, so it sits behind an

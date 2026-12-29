@@ -20,33 +20,17 @@
 // node --test src/lib/*.test.mjs — no server, no browser, no DOM shim.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHttpAnswerHarness } from "../support/http-answer-harness.mjs";
 import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
 /* ── The transport stub ──────────────────────────────────────────────────── */
 
-const calls = [];
 const STUB_URL = controllableHttpStubUrl();
 const { toReliability, fetchReliability, verdictTone, matrixHeadline, formatSuccessRate } = await import(
   moduleUrl("reliability", { stubs: { "./http": STUB_URL } })
 );
 const { setHttpHandler } = await import(STUB_URL);
-
-/**
- * Record every call and answer with `answer`.
- *
- * The handler ignores the stub's own arguments and closes over `answer`
- * instead, so naming them here would shadow this function's parameters and
- * turn `serve(new Error(...))` into a resolution — the "a failed read rejects"
- * test would then pass for the wrong reason.
- */
-function serve(answer) {
-  calls.length = 0;
-  setHttpHandler((path, method) => {
-    calls.push({ path, method });
-    if (answer instanceof Error) throw answer;
-    return answer;
-  });
-}
+const { calls, serve } = createHttpAnswerHarness(setHttpHandler);
 
 /* ── Fixtures: the exact payloads the Gateway returns ────────────────────── */
 

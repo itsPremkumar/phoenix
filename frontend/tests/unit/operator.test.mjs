@@ -12,6 +12,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { blankSourceComments } from "../support/source-comments.mjs";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 const {
@@ -131,32 +132,6 @@ test("no component hardcodes the developer's initials as an operator identity", 
 });
 
 /**
- * Strip comments so a pin can target *code* rather than the prose that
- * documents the fix.
- *
- * This deliberately ignores comments, because the fix records the history of
- * the defect ("this defaulted to `"MK"`") and a pin that flagged its own
- * explanation would make that documentation undeletable.
- *
- * Handles all three comment forms this codebase uses: `/* ... *\/` blocks, the
- * JSX form `{/* ... *\/}`, and trailing `// ...`. Blanking preserves line
- * numbering so a failure still points at the right line.
- */
-function stripComments(source) {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
-    .split("\n")
-    .map((line) => {
-      // A `//` inside a string literal would confuse this, but the files under
-      // test are JSX/TSX with no `http://` outside comments or a quoted URL
-      // constant, and the check is a heuristic pin rather than a parser.
-      const cut = line.indexOf("//");
-      return cut === -1 ? line : line.slice(0, cut);
-    })
-    .join("\n");
-}
-
-/**
  * A prop may legitimately be passed a *literal* name string, so that alone is
  * not the defect. What must never appear is the specific developer's initials
  * this codebase shipped.
@@ -170,7 +145,7 @@ test("the developer's initials appear in no line of executable code", () => {
   ];
   const offenders = [];
   for (const file of rel) {
-    stripComments(read(file))
+    blankSourceComments(read(file))
       .split("\n")
       .forEach((line, i) => {
         if (/"MK"|'MK'|>MK<|\bMK\b/.test(line)) {
@@ -182,7 +157,7 @@ test("the developer's initials appear in no line of executable code", () => {
 });
 
 test("the comment stripper actually strips, so the pin above is not vacuous", () => {
-  // Guards the guard: if `stripComments` ever stopped removing comments, the
+  // Guards the guard: if `blankSourceComments` ever stopped removing comments, the
   // initials pin would either pass for the wrong reason or start failing on
   // its own documentation. This proves the two behaviours separately.
   const sample = [
@@ -192,10 +167,11 @@ test("the comment stripper actually strips, so the pin above is not vacuous", ()
     '   "MK" */',
     'const b = "MK";',
   ].join("\n");
-  const stripped = stripComments(sample);
+  const stripped = blankSourceComments(sample);
   assert.ok(!stripped.includes("MK //"), "trailing comment not stripped");
   assert.ok(!stripped.includes("jsx"), "JSX block comment not stripped");
   assert.ok(!stripped.includes('block'), "multi-line block comment not stripped");
+  assert.equal(stripped.split("\n").length, sample.split("\n").length, "line numbers must survive");
   // The real code line survives, which is what makes the pin meaningful.
   assert.ok(stripped.includes('const b = "MK";'), "code was stripped along with the comments");
 });

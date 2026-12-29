@@ -16,6 +16,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { managedSubagentRow as managedRow } from "../support/subagents-test-fixtures.mjs";
 import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
 const stubUrl = controllableHttpStubUrl();
@@ -24,31 +25,6 @@ const subagents = await import(
 );
 const catalogView = await import(moduleUrl("subagent-catalog-view"));
 const { setHttpHandler } = await import(stubUrl);
-
-/** One exact `subagent_json` row; a test overrides only the field it drives. */
-const managedRow = (over = {}) => ({
-  id: "msub_alpha",
-  subagent_id: "msub_alpha",
-  name: "worker-a",
-  role: "researcher",
-  objective: "Map the pricing pages",
-  status: "running",
-  parent_agent_id: "run-9",
-  contract: {
-    objective: "Map the pricing pages",
-    role: "researcher",
-    instructions: null,
-    timeout_seconds: 120,
-  },
-  bot_name: "scout",
-  parent_run_id: "run-9",
-  state: "active",
-  checkpoint: {},
-  result: {},
-  last_heartbeat_at: "2026-12-18T00:00:00Z",
-  created_at: "2026-12-17T00:00:00Z",
-  ...over,
-});
 
 const section = readFileSync(
   new URL(
