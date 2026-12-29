@@ -12,56 +12,10 @@
 // approach tests/support/test-modules.mjs uses for value modules - so the
 // grouping runs for real without a DOM.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { loadMentionPalette } from "../support/mention-palette-test-support.mjs";
 
-const dataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
-
-const jsxRuntime = dataUrl(`
-export const Fragment = Symbol("Fragment");
-export function jsx(type, props, key) { return { type, props, key }; }
-export function jsxs(type, props, key) { return { type, props, key }; }
-`);
-
-const lucide = dataUrl(`
-export const ArrowLeftRight = () => null;
-export const AtSign = () => null;
-export const Users = () => null;
-`);
-
-const source = readFileSync(new URL("../../src/lib/mention-palette.tsx", import.meta.url), "utf8")
-  .replace('from "lucide-react"', `from "${lucide}"`);
-
-const compiled = ts
-  .transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      jsx: ts.JsxEmit.ReactJSX,
-    },
-  })
-  .outputText.replace('from "react/jsx-runtime"', `from "${jsxRuntime}"`);
-
-const { mentionSections } = await import(dataUrl(compiled));
-
-/** One MentionRow; only the fields the grouping reads are varied. */
-const row = (overrides = {}) => ({
-  id: "bot:ada",
-  mode: "mention",
-  token: "@bot:ada",
-  title: "Ada",
-  subtitle: "Agent",
-  badge: "@ada",
-  avatar: "",
-  status: null,
-  resolves: ["ada"],
-  refusal: null,
-  ...overrides,
-});
-
-const everyone = (resolves) =>
-  row({ id: "everyone", mode: "everyone", token: "@everyone", title: "@everyone", badge: "everyone", resolves });
+const { mentionSections, row, everyone } = await loadMentionPalette(import.meta.url);
 
 test("no matching rows says so instead of rendering silence", () => {
   const sections = mentionSections([]);

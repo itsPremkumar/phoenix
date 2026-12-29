@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
 import { requireStub } from "../support/transitive-import-stubs.mjs";
+import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
 /**
  * Regression coverage for the audit-trail client.
@@ -20,29 +19,15 @@ import { requireStub } from "../support/transitive-import-stubs.mjs";
  *     (`after`, `limit`, `kind`, `recent`).
  */
 
-const compiled = ts.transpileModule(readFileSync(new URL("../../src/lib/audit.ts", import.meta.url), "utf8"), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText;
-
-function load(dependencies = {}) {
-  const exports = {};
-  new Function("exports", "require", "module", compiled)(
-    exports,
-    requireStub(dependencies),
-    { exports },
-  );
-  return exports;
-}
-
 const calls = [];
-const audit = load({
+const audit = instantiateCommonJsFile("../../src/lib/audit.ts", import.meta.url, requireStub({
   "./http": {
     get: async (path) => {
       calls.push(path);
       return { data: [], cursor: 0, latest: 0, schema_version: 1 };
     },
   },
-});
+}));
 
 const ROW = {
   seq: 42,

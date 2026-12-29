@@ -376,23 +376,27 @@ test("plugin rows display failed activation and dependency cause without a green
   assert.doesNotMatch(markup, />healthy</);
 });
 
+function activePluginInventory(healthReported) {
+  return {
+    health_reported: healthReported,
+    plugins: [{
+      id: "phoenix.example.active",
+      version: "1.0.0",
+      state: "active",
+      category: null,
+      dependencies: [],
+      capabilities: [],
+      requested_permissions: [],
+      granted_permissions: [],
+      failure_reason: null,
+      health: null,
+    }],
+  };
+}
+
 test("an active plugin without a health row is distinguished from an inactive plugin", () => {
   const markup = renderToStaticMarkup(createElement(PluginInventoryRows, {
-    inventory: {
-      health_reported: true,
-      plugins: [{
-        id: "phoenix.example.active",
-        version: "1.0.0",
-        state: "active",
-        category: null,
-        dependencies: [],
-        capabilities: [],
-        requested_permissions: [],
-        granted_permissions: [],
-        failure_reason: null,
-        health: null,
-      }],
-    },
+    inventory: activePluginInventory(true),
   }));
   assert.match(markup, /health not reported/);
   assert.doesNotMatch(markup, /health not applicable/);
@@ -400,21 +404,7 @@ test("an active plugin without a health row is distinguished from an inactive pl
 
 test("an unavailable health checker is not presented as a measured empty health result", () => {
   const markup = renderToStaticMarkup(createElement(PluginInventoryRows, {
-    inventory: {
-      health_reported: false,
-      plugins: [{
-        id: "phoenix.example.active",
-        version: "1.0.0",
-        state: "active",
-        category: null,
-        dependencies: [],
-        capabilities: [],
-        requested_permissions: [],
-        granted_permissions: [],
-        failure_reason: null,
-        health: null,
-      }],
-    },
+    inventory: activePluginInventory(false),
   }));
   assert.match(markup, /health unavailable/);
   assert.doesNotMatch(markup, /health not reported/);

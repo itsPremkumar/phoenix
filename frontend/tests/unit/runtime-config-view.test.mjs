@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
+import { createHttpHandlerHarness } from "../support/http-answer-harness.mjs";
 
 const httpUrl = controllableHttpStubUrl();
 const mod = await import(
@@ -19,14 +20,7 @@ const mod = await import(
 );
 const http = await import(httpUrl);
 
-const calls = [];
-function respond(handler) {
-  calls.length = 0;
-  http.setHttpHandler((path, method, payload, timeoutMs) => {
-    calls.push({ path, method, payload, timeoutMs });
-    return handler(path, method, payload);
-  });
-}
+const { calls, respond } = createHttpHandlerHarness(http.setHttpHandler);
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const section = read("../../src/components/sections/RuntimeConfigSection.tsx");

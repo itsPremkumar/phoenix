@@ -33,6 +33,14 @@ const runtimeStatus = {
   ],
 };
 
+const reconciliationDetails = [{
+  n1: "Phoenix uses SurrealDB",
+  n2: "Phoenix uses SQLite",
+  reason: "direct value contradiction",
+  first_id: "fact-new",
+  second_id: "fact-old",
+}];
+
 test("fetchMemoryStatus reads exactly GET /memory/status and maps the runtime contract", async () => {
   setHttpHandler((path, method) => {
     assert.equal(path, "/memory/status");
@@ -95,13 +103,7 @@ test("belief reconciliation maps conflict evidence and maintenance counts", asyn
       reconciled_count: 1,
       conflicts_detected_count: 1,
       conflicts_truncated: false,
-      details: [{
-        n1: "Phoenix uses SurrealDB",
-        n2: "Phoenix uses SQLite",
-        reason: "direct value contradiction",
-        first_id: "fact-new",
-        second_id: "fact-old",
-      }],
+      details: reconciliationDetails,
       expired_working: 1,
       cleared_working: 1,
       cancelled_intentions: 0,
@@ -113,13 +115,7 @@ test("belief reconciliation maps conflict evidence and maintenance counts", asyn
     reconciled_count: 1,
     conflicts_detected_count: 1,
     conflicts_truncated: false,
-    details: [{
-      n1: "Phoenix uses SurrealDB",
-      n2: "Phoenix uses SQLite",
-      reason: "direct value contradiction",
-      first_id: "fact-new",
-      second_id: "fact-old",
-    }],
+    details: reconciliationDetails,
     expired_working: 1,
     cleared_working: 1,
     cancelled_intentions: 0,

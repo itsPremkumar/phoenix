@@ -13,6 +13,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { findHexColorLiterals, findRawTailwindColors } from "../support/semantic-color-guard.mjs";
+import { blankSourceComments } from "../support/source-comments.mjs";
+import { assertNoTypeOrLintSuppressions } from "../support/source-policy.mjs";
 
 const DIR = new URL("../../src/components/primitives/", import.meta.url);
 
@@ -29,19 +31,7 @@ const COMPONENTS = [
 const FILES = [...COMPONENTS, "index.ts"];
 
 function read(name) {
-  return readFileSync(fileURLToPath(new URL(name, DIR)), "utf8");
-}
-
-/**
- * Blank out comments before class-name scanning.
- *
- * A comment explaining a rule legitimately names the thing it forbids
- * ("never `text-[10px]`"), and a sweep that read comments would fail on its own
- * documentation. Line numbering is not needed here, so the replacement is
- * simply empty.
- */
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+  return readFileSync(new URL(name, DIR), "utf8");
 }
 
 test("every primitive file exists and is exported from the barrel", () => {
@@ -82,7 +72,7 @@ test("every component marks its root element with data-slot", () => {
 test("primitives use agent semantic tokens, never a raw palette value", () => {
   const offenders = [];
   for (const name of FILES) {
-    const source = stripComments(read(name));
+    const source = blankSourceComments(read(name));
     for (const color of findRawTailwindColors(source)) offenders.push(`${name}: ${color}`);
     for (const color of findHexColorLiterals(source)) offenders.push(`${name}: ${color}`);
   }
@@ -92,7 +82,7 @@ test("primitives use agent semantic tokens, never a raw palette value", () => {
 test("primitives never use the 10px type size", () => {
   for (const name of FILES) {
     assert.doesNotMatch(
-      stripComments(read(name)),
+      blankSourceComments(read(name)),
       /text-\[10px\]/,
       `${name} must not use text-[10px]`,
     );
@@ -100,19 +90,7 @@ test("primitives never use the 10px type size", () => {
 });
 
 test("primitives never suppress the type checker or the linter", () => {
-  const banned = [
-    /@ts-ignore/,
-    /@ts-expect-error/,
-    /\bas\s+any\b/,
-    /\bas\s+unknown\s+as\b/,
-    /eslint-disable/,
-  ];
-  for (const name of FILES) {
-    const source = read(name);
-    for (const pattern of banned) {
-      assert.doesNotMatch(source, pattern, `${name} must not suppress diagnostics (${pattern})`);
-    }
-  }
+  assertNoTypeOrLintSuppressions(FILES, read);
 });
 
 test("primitives never block on window.confirm", () => {

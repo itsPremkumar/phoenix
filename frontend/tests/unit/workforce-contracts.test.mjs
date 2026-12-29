@@ -11,16 +11,10 @@
 // Pure Node test: transpiles the real http.ts + workforce.ts and rewires the
 // relative import to a data: URL stub - no server, no browser.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
-const transpile = (source) =>
-  ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText;
-const read = (url) => readFileSync(new URL(url, import.meta.url), "utf8");
+const { dataUrl: toDataUrl, read, transpile } = createInlineTestModuleTools(import.meta.url);
 
 /* ── Stub: http backed by a queue of canned answers ─────────────────────── */
 const httpStub = `

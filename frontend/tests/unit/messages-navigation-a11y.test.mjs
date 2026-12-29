@@ -20,20 +20,14 @@
 //
 // node --test tests/unit/messages-navigation-a11y.test.mjs
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import test from "node:test";
 import {
   assertForbiddenScanDetectsAll,
   assertNoForbiddenConstructs,
-  loadMessagesModules,
-  makeReader,
+  createMessagesTestContext,
 } from "./messages-test-support.mjs";
 
-const requireFromHere = createRequire(import.meta.url);
-const ts = requireFromHere("@typescript/typescript6");
-
-const read = makeReader(import.meta.url);
-const { modules: MODULES, moduleSource } = loadMessagesModules();
+const { ts, read, modules: MODULES, moduleSource } = createMessagesTestContext(import.meta.url);
 
 const SECTION = read("../../src/components/sections/MessagesSection.tsx");
 const _WORKSPACE = [SECTION, ...MODULES.map(([, source]) => source)].join("\n");

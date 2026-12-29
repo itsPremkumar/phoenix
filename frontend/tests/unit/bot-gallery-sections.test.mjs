@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
+import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
 /**
  * Section filing in the bot gallery.
@@ -12,10 +12,11 @@ import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mj
  * sentinel contract - the control value never becomes a stored name.
  */
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+const { read } = createInlineTestModuleTools(import.meta.url);
 
-const { NEW_SECTION_OPTION, namedSection, filedSections } = instantiateCommonJsSource(
-  read("../../src/components/bots/gallery-sections.ts"),
+const { NEW_SECTION_OPTION, namedSection, filedSections } = instantiateCommonJsFile(
+  "../../src/components/bots/gallery-sections.ts",
+  import.meta.url,
 );
 
 test("a typed section name is trimmed", () => {

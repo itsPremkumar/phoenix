@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
+import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
 /**
  * Hiding a bot is a view preference, not an empty roster. When every matching
@@ -10,10 +10,11 @@ import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mj
  * the only control was a toggle labelled "Hiding off" while it was showing them.
  */
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+const { read } = createInlineTestModuleTools(import.meta.url);
 
-const { hiddenOnlyMessage } = instantiateCommonJsSource(
-  read("../../src/components/bots/gallery-hidden.ts"),
+const { hiddenOnlyMessage } = instantiateCommonJsFile(
+  "../../src/components/bots/gallery-hidden.ts",
+  import.meta.url,
 );
 
 test("one hidden bot is named in the singular", () => {

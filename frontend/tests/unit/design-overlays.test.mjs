@@ -18,6 +18,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { findHexColorLiterals, findRawTailwindColors } from "../support/semantic-color-guard.mjs";
+import { blankSourceComments } from "../support/source-comments.mjs";
+import { assertNoTypeOrLintSuppressions } from "../support/source-policy.mjs";
 
 const DIR = new URL("../../src/components/primitives/overlays/", import.meta.url);
 const A11Y = new URL("../../src/lib/a11y.ts", import.meta.url);
@@ -28,16 +30,7 @@ const SHARED_MODAL = new URL(
 const FILES = ["Dialog.tsx", "ConfirmDialog.tsx", "Sheet.tsx"];
 
 function read(name) {
-  return readFileSync(fileURLToPath(new URL(name, DIR)), "utf8");
-}
-
-/**
- * Blank out comments before scanning for class names and banned constructs.
- * A comment explaining a rule legitimately names the thing it forbids, and a
- * sweep that read comments would fail on its own documentation.
- */
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+  return readFileSync(new URL(name, DIR), "utf8");
 }
 
 test("every overlay file exists and marks its root with data-slot", () => {
@@ -192,7 +185,7 @@ test("ConfirmDialog never clears an in-flight action from the open transition", 
 test("overlays use agent semantic tokens, never a raw palette value", () => {
   const offenders = [];
   for (const name of FILES) {
-    const source = stripComments(read(name));
+    const source = blankSourceComments(read(name));
     for (const color of findRawTailwindColors(source)) offenders.push(`${name}: ${color}`);
     for (const color of findHexColorLiterals(source)) offenders.push(`${name}: ${color}`);
   }
@@ -202,7 +195,7 @@ test("overlays use agent semantic tokens, never a raw palette value", () => {
 test("overlays never use the 10px type size", () => {
   for (const name of FILES) {
     assert.doesNotMatch(
-      stripComments(read(name)),
+      blankSourceComments(read(name)),
       /text-\[10px\]/,
       `${name} must not use text-[10px]`,
     );
@@ -210,26 +203,14 @@ test("overlays never use the 10px type size", () => {
 });
 
 test("overlays never suppress the type checker or the linter", () => {
-  const banned = [
-    /@ts-ignore/,
-    /@ts-expect-error/,
-    /\bas\s+any\b/,
-    /\bas\s+unknown\s+as\b/,
-    /eslint-disable/,
-  ];
-  for (const name of FILES) {
-    const source = read(name);
-    for (const pattern of banned) {
-      assert.doesNotMatch(source, pattern, `${name} must not suppress diagnostics (${pattern})`);
-    }
-  }
+  assertNoTypeOrLintSuppressions(FILES, read);
 });
 
 test("overlays never use a non-null assertion", () => {
   // `x!` is banned; `!x` (negation) and `!==` are not what this looks for.
   for (const name of FILES) {
     assert.doesNotMatch(
-      stripComments(read(name)),
+      blankSourceComments(read(name)),
       /[\w)\]]!(?!=)/,
       `${name} must narrow instead of asserting non-null`,
     );

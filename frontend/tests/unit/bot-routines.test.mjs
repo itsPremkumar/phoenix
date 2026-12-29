@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { requireStub, stubModuleExports } from "../support/transitive-import-stubs.mjs";
+import {
+  instantiateCommonJsFile,
+  requireStub,
+  stubModuleExports,
+} from "../support/transitive-import-stubs.mjs";
 
 /**
  * Regression coverage for the bot routines client.
@@ -18,18 +21,8 @@ import { requireStub, stubModuleExports } from "../support/transitive-import-stu
  * `null` — distinct from a list the server sent empty.
  */
 
-const compiled = ts.transpileModule(readFileSync(new URL("../../src/lib/bot-routines.ts", import.meta.url), "utf8"), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText;
-
 function load(dependencies = {}) {
-  const exports = {};
-  new Function("exports", "require", "module", compiled)(
-    exports,
-    requireStub(dependencies),
-    { exports },
-  );
-  return exports;
+  return instantiateCommonJsFile("../../src/lib/bot-routines.ts", import.meta.url, requireStub(dependencies));
 }
 
 const {

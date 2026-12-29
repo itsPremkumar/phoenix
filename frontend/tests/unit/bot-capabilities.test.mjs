@@ -4,6 +4,10 @@ import test from "node:test";
 import ts from "@typescript/typescript6";
 import { commonJsModule } from "../support/test-modules.mjs";
 import { requireStub, stubModuleExports } from "../support/transitive-import-stubs.mjs";
+import {
+  assertRecordedApiRequest as assertRequest,
+  createRecordedApiClient,
+} from "./recorded-api-client-support.mjs";
 
 /**
  * The capability scoping client: `GET`/`PUT /api/bots/{name}/capabilities`.
@@ -86,28 +90,8 @@ function fixture(
   respond,
   { baseUrl = "/api", cookie = "other=value; csrf_token=test_token-123" } = {},
 ) {
-  const calls = [];
-  // One client only: the module builds the real `createApiClient` around this
-  // stub, so CSRF/credentials come from production code and the error-body
-  // capture sits where it does at runtime.
-  const fetchImpl = async (url, init) => {
-    calls.push({ url, ...init });
-    return respond(url, init);
-  };
   const instance = loadCapabilitiesModule({ ...apiClient, GATEWAY_BASE: baseUrl });
-  return {
-    calls,
-    client: instance.createCapabilityClient({ baseUrl, getCookie: () => cookie, fetch: fetchImpl }),
-    module: instance,
-  };
-}
-
-function assertRequest(call, method, url) {
-  assert.equal(call.url, url);
-  assert.equal(call.method, method);
-  assert.equal(call.credentials, "include");
-  assert.equal(call.redirect, "error");
-  assert.equal(call.headers.get("X-CSRF-Token"), method === "GET" ? null : "test_token-123");
+  return createRecordedApiClient(instance, "createCapabilityClient", respond, { baseUrl, cookie });
 }
 
 const scopeEnvelope = (extra = {}) => ({

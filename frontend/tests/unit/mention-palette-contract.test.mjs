@@ -21,17 +21,19 @@
 // collaboration suites use).
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { loadMentionPalette } from "../support/mention-palette-test-support.mjs";
 import { createMentionAgent as agent } from "../support/mention-agent-fixture.mjs";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
 
 const dataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
+const { read } = createInlineTestModuleTools(import.meta.url);
 
 // ── the pure grammar module (no imports) ─────────────────────────────────────
 const grammarSource = ts.transpileModule(
-  readFileSync(new URL("../../src/lib/agent-mentions.ts", import.meta.url), "utf8"),
+  read("../../src/lib/agent-mentions.ts"),
   { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } },
 ).outputText;
 
@@ -40,49 +42,7 @@ const m = instantiateCommonJsSource(grammarSource, (dependency) => {
 });
 
 // ── the grouping module (.tsx: JSX runtime + icons stubbed as data URLs) ─────
-const jsxRuntime = dataUrl(`
-export const Fragment = Symbol("Fragment");
-export function jsx(type, props, key) { return { type, props, key }; }
-export function jsxs(type, props, key) { return { type, props, key }; }
-`);
-
-const lucide = dataUrl(`
-export const ArrowLeftRight = () => null;
-export const AtSign = () => null;
-export const Users = () => null;
-`);
-
-const paletteSource = readFileSync(
-  new URL("../../src/lib/mention-palette.tsx", import.meta.url),
-  "utf8",
-).replace('from "lucide-react"', `from "${lucide}"`);
-
-const paletteCompiled = ts
-  .transpileModule(paletteSource, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      jsx: ts.JsxEmit.ReactJSX,
-    },
-  })
-  .outputText.replace('from "react/jsx-runtime"', `from "${jsxRuntime}"`);
-
-const { mentionSections } = await import(dataUrl(paletteCompiled));
-
-/** One MentionRow; only the fields the grouping reads are varied. */
-const row = (overrides = {}) => ({
-  id: "bot:ada",
-  mode: "mention",
-  token: "@bot:ada",
-  title: "Ada",
-  subtitle: "Agent",
-  badge: "@ada",
-  avatar: "",
-  status: null,
-  resolves: ["ada"],
-  refusal: null,
-  ...overrides,
-});
+const { mentionSections, row } = await loadMentionPalette(import.meta.url);
 
 // ── 1. one row per bot per reason ────────────────────────────────────────────
 
@@ -227,10 +187,7 @@ test("a refused row is a disclosure, never an actionable option", () => {
 // ── wiring pins for the group composer (no DOM harness here) ────────────────
 
 test("the group composer wires the keyboard, aria and no-dead-row contract", () => {
-  const source = readFileSync(
-    new URL("../../src/components/groups/MentionComposer.tsx", import.meta.url),
-    "utf8",
-  );
+  const source = read("../../src/components/groups/MentionComposer.tsx");
   assert.match(source, /actionableMentionRows/, "refused rows are filtered from the options");
   assert.match(source, /activeMentionRow/, "the highlight is derived from the selected id");
   assert.match(source, /ArrowDown/);

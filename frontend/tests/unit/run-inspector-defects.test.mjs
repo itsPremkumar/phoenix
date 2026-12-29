@@ -34,7 +34,10 @@
 // the result — no dev server, no browser, no DOM shim.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { makeRunInspectorComponentHarness } from "./run-inspector-harness.mjs";
+import {
+  makeRunInspectorComponentHarness,
+  RUN_INSPECTOR_SUCCESS_BASE,
+} from "./run-inspector-harness.mjs";
 
 const {
   compile,
@@ -135,25 +138,8 @@ const renderView = (state) =>
 
 /** The real discrepancy: configured alias vs. the model that actually answered. */
 const ALIAS_RUN = {
-  run_id: "e528f5a6-2c82-4959-aafd-a73da0996468",
-  thread_id: "c10110de-79ae-4f88-8049-2b50c3436e82",
-  assistant_id: "lead_agent",
-  status: "success",
-  metadata: { alpha_trace_id: "4e22ce768efb4ba8853515995cb95341" },
+  ...RUN_INSPECTOR_SUCCESS_BASE,
   kwargs: { input: { messages: [{ role: "user", content: "hi" }] } },
-  created_at: "2026-09-28T15:07:39.158838+00:00",
-  updated_at: "2026-09-28T15:08:30.372347+00:00",
-  model: "alpha-free",
-  error: null,
-  total_input_tokens: 52992,
-  total_output_tokens: 252,
-  total_tokens: 53244,
-  llm_call_count: 2,
-  lead_agent_tokens: 53244,
-  subagent_tokens: 0,
-  middleware_tokens: 0,
-  message_count: 4,
-  stop_reason: null,
   token_usage_by_model: {
     "opencode-zen:space-bunny-free": {
       input_tokens: 52992,

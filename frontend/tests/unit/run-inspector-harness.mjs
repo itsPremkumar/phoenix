@@ -7,6 +7,62 @@ import {
 
 export { jsxRuntime, resolveUrl };
 
+/** Common identity and usage fields from the inspector's representative success run. */
+export const RUN_INSPECTOR_SUCCESS_BASE = {
+  run_id: "e528f5a6-2c82-4959-aafd-a73da0996468",
+  thread_id: "c10110de-79ae-4f88-8049-2b50c3436e82",
+  assistant_id: "lead_agent",
+  status: "success",
+  metadata: { alpha_trace_id: "4e22ce768efb4ba8853515995cb95341" },
+  created_at: "2026-09-28T15:07:39.158838+00:00",
+  updated_at: "2026-09-28T15:08:30.372347+00:00",
+  model: "alpha-free",
+  error: null,
+  total_input_tokens: 52992,
+  total_output_tokens: 252,
+  total_tokens: 53244,
+  llm_call_count: 2,
+  lead_agent_tokens: 53244,
+  subagent_tokens: 0,
+  middleware_tokens: 0,
+  message_count: 4,
+  stop_reason: null,
+};
+
+/** Canonical module specifiers for the inspector section's rendered tests. */
+function runInspectorSectionSpecifiers({
+  react = jsxRuntime.react,
+  lucide,
+  http,
+  time,
+  jsonPreview,
+  runs,
+  inspector,
+  picker,
+  contextWindow,
+  ui,
+  patterns,
+  toolPill,
+  timeline,
+}) {
+  return {
+    ...jsxRuntime,
+    react,
+    "lucide-react": lucide,
+    "@/lib/http": http,
+    "@/lib/time": time,
+    "@/lib/json-preview": jsonPreview,
+    "@/lib/runs": runs,
+    "@/lib/runs-inspector": inspector,
+    "@/lib/runs-inspector-picker": picker,
+    "@/lib/context-window": contextWindow,
+    "@/components/ui": ui,
+    "@/components/patterns": patterns,
+    "@/components/ToolPill": toolPill,
+    "./RunInspectorTimeline": timeline,
+  };
+}
+
 /** Temp-dir transpile harness used by the run-inspector unit suites. */
 export function makeHarness(baseUrl, outName) {
   return makeTranspiledModuleHarness(baseUrl, outName);
@@ -244,25 +300,27 @@ export async function makeRunInspectorComponentHarness(baseUrl, outName) {
       },
     }),
   );
+  const sectionSpecifiers = (react = jsxRuntime.react) =>
+    runInspectorSectionSpecifiers({
+      react,
+      lucide,
+      http: httpRef,
+      time: timeRef,
+      jsonPreview: jsonPreviewRef,
+      runs: runsRef,
+      inspector: inspectorRef,
+      picker: pickerRef,
+      contextWindow: contextWindowRef,
+      ui: uiRef,
+      patterns: patternsRef,
+      toolPill: toolPillRef,
+      timeline: timelineRef,
+    });
   const runInspectorSectionRef = emit(
     "RunInspectorSection",
     compile("../../src/components/sections/RunInspectorSection.tsx", {
       jsx: true,
-      specifiers: {
-        ...jsxRuntime,
-        "lucide-react": lucide,
-        "@/lib/http": httpRef,
-        "@/lib/time": timeRef,
-        "@/lib/json-preview": jsonPreviewRef,
-        "@/lib/runs": runsRef,
-        "@/lib/runs-inspector": inspectorRef,
-        "@/lib/runs-inspector-picker": pickerRef,
-        "@/lib/context-window": contextWindowRef,
-        "@/components/ui": uiRef,
-        "@/components/patterns": patternsRef,
-        "@/components/ToolPill": toolPillRef,
-        "./RunInspectorTimeline": timelineRef,
-      },
+      specifiers: sectionSpecifiers(),
     }),
   );
   const section = await loadFile("RunInspectorSection");
@@ -282,6 +340,7 @@ export async function makeRunInspectorComponentHarness(baseUrl, outName) {
     renderToStaticMarkup,
     resolveUrl,
     runInspectorSectionRef,
+    sectionSpecifiers,
     RunInspectorTimeline,
     timelineRef,
     createElement,

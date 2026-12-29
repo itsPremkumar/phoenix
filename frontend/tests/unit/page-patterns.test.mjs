@@ -19,6 +19,7 @@ import ts from "@typescript/typescript6";
 
 import { findHexColorLiterals, findRawTailwindColors } from "../support/semantic-color-guard.mjs";
 import { createInlineTestModuleTools } from "../support/test-modules.mjs";
+import { assertNoTypeOrLintSuppressions } from "../support/source-policy.mjs";
 
 const DIR = new URL("../../src/components/patterns/", import.meta.url);
 
@@ -334,19 +335,7 @@ test("patterns never use the 10px type size", () => {
 });
 
 test("patterns never suppress the type checker or the linter", () => {
-  const banned = [
-    /@ts-ignore/,
-    /@ts-expect-error/,
-    /\bas\s+any\b/,
-    /\bas\s+unknown\s+as\b/,
-    /eslint-disable/,
-  ];
-  for (const name of FILES) {
-    const source = read(name);
-    for (const pattern of banned) {
-      assert.doesNotMatch(source, pattern, `${name} must not suppress diagnostics (${pattern})`);
-    }
-  }
+  assertNoTypeOrLintSuppressions(FILES, read);
 });
 
 test("patterns never use a non-null assertion", () => {

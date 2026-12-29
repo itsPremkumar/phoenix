@@ -20,16 +20,10 @@
 // that is disabled by configuration renders as disabled with the reason, not as
 // idle/healthy."
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const transpile = (source) =>
-  ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText;
+const { dataUrl: toDataUrl, read, transpile } = createInlineTestModuleTools(import.meta.url);
 
 const httpStub = `
 export async function get(path) {

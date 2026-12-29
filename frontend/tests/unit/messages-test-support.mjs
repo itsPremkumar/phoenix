@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { MESSAGES_MODULES, moduleSource } from "./messages-test-helpers.mjs";
 
 export {
@@ -18,4 +19,15 @@ export function makeReader(metaUrl) {
 /** Return the shared, sorted snapshot of frontend/src/components/messages/. */
 export function loadMessagesModules() {
   return { modules: MESSAGES_MODULES, moduleSource };
+}
+
+/** Common compiler, reader, and source graph used by Messages contract tests. */
+export function createMessagesTestContext(metaUrl) {
+  const require = createRequire(metaUrl);
+  return {
+    ts: require("@typescript/typescript6"),
+    read: makeReader(metaUrl),
+    modules: MESSAGES_MODULES,
+    moduleSource,
+  };
 }

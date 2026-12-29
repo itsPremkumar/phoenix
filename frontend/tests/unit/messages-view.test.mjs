@@ -6,38 +6,25 @@
 // it.
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
+import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
+import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
-const requireFromHere = createRequire(import.meta.url);
-const ts = requireFromHere("@typescript/typescript6");
+const { read } = createInlineTestModuleTools(import.meta.url);
 
-const here = path.dirname(fileURLToPath(import.meta.url));
 // The derivation under test is the SHIPPED source, not a pinned copy: reading
 // `src/lib/messages-view.ts` keeps the dependency-free rule pointed at the
 // file the app actually runs.
-const src = fs.readFileSync(path.join(here, "..", "..", "src", "lib", "messages-view.ts"), "utf8");
-
-const compiled = ts.transpileModule(src, {
-  compilerOptions: {
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2022,
+const messageView = instantiateCommonJsFile(
+  "../../src/lib/messages-view.ts",
+  import.meta.url,
+  () => {
+    throw new Error("messages-view.ts must stay dependency-free");
   },
-}).outputText;
-
-const require = () => {
-  throw new Error("messages-view.ts must stay dependency-free");
-};
-const moduleShim = { exports: {} };
-new Function("require", "module", "exports", compiled)(
-  require,
-  moduleShim,
-  moduleShim.exports,
 );
 const { sectionConversations, hiddenSummary, unreadLabel, groupMessageRuns, isInboundToUser } =
-  moduleShim.exports;
+  messageView;
 
 const row = (id, kind, extra = {}) => ({
   id,
@@ -324,16 +311,15 @@ test("groupMessageRuns: run order follows transcript order", () => {
 
 // The Messages workspace is a shell plus its panel modules; these pins span
 // them, so they read the whole workspace.
-const MESSAGES_DIR = path.join(here, "../../src/components/messages");
+const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
 const section = [
-  fs.readFileSync(path.join(here, "../../src/components/sections/MessagesSection.tsx"), "utf8"),
-  ...fs
-    .readdirSync(MESSAGES_DIR)
+  read("../../src/components/sections/MessagesSection.tsx"),
+  ...readdirSync(fileURLToPath(MESSAGES_DIR))
     .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
     .sort()
-    .map((file) => fs.readFileSync(path.join(MESSAGES_DIR, file), "utf8")),
+    .map((file) => read(`../../src/components/messages/${file}`)),
 ].join("\n");
-const FILTER_BAR = fs.readFileSync(path.join(MESSAGES_DIR, "MessagesFilterBar.tsx"), "utf8");
+const FILTER_BAR = read("../../src/components/messages/MessagesFilterBar.tsx");
 
 test("the chips and the list count with the same predicate", () => {
   // Two copies of the filter rule is how a chip ends up claiming 4 over a list

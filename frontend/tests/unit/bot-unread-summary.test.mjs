@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 
 /**
  * The roster strip's unread total.
@@ -12,12 +11,7 @@ import ts from "@typescript/typescript6";
  * silently omitted every bot it could not measure.
  */
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const transpile = (source) =>
-  ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText;
-const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+const { read, dataUrl, transpile } = createInlineTestModuleTools(import.meta.url);
 
 const apiClientStub = `export async function apiFetch(){ throw new Error("raw transport"); }`;
 const envelopeUrl = dataUrl(transpile(read("../../src/lib/api-envelope.ts")));

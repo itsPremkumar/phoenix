@@ -13,3 +13,18 @@ export function createHttpAnswerHarness(setHttpHandler) {
 
   return { calls, serve };
 }
+
+/** Record full request arguments while a test supplies dynamic handler results. */
+export function createHttpHandlerHarness(setHttpHandler) {
+  const calls = [];
+
+  function respond(handler) {
+    calls.length = 0;
+    setHttpHandler((path, method, payload, timeoutMs) => {
+      calls.push({ path, method, payload, timeoutMs });
+      return handler(path, method, payload);
+    });
+  }
+
+  return { calls, respond };
+}

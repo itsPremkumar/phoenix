@@ -131,6 +131,12 @@ export function instantiateCommonJsSource(source, dependencies = {}) {
   return module.exports;
 }
 
+/** Read a repository-relative source file and instantiate it as CommonJS. */
+export function instantiateCommonJsFile(relative, baseUrl, dependencies = {}) {
+  const source = readFileSync(new URL(relative, baseUrl), "utf8");
+  return instantiateCommonJsSource(source, dependencies);
+}
+
 /**
  * A `require` implementation for CommonJS loaders: caller-supplied stubs win,
  * every other real lib import comes from this helper, and an unknown specifier

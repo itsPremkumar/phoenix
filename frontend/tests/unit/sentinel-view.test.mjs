@@ -21,6 +21,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 import { parseWorkspaceViewRegistry } from "../support/workspace-view-test-support.mjs";
+import { createHttpHandlerHarness } from "../support/http-answer-harness.mjs";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
@@ -46,14 +47,7 @@ export function failureText(err, options) {
 const sentinel = await import(moduleUrl("sentinel", { stubs: { "./http": httpUrl } }));
 const http = await import(httpUrl);
 
-const calls = [];
-function respond(handler) {
-  calls.length = 0;
-  http.setHttpHandler((path, method, payload, timeoutMs) => {
-    calls.push({ path, method, payload, timeoutMs });
-    return handler(path, method, payload);
-  });
-}
+const { calls, respond } = createHttpHandlerHarness(http.setHttpHandler);
 
 const { entryChunk, registryBlock, registryIds } = parseWorkspaceViewRegistry(viewIds);
 

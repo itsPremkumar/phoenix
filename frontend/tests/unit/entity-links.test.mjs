@@ -9,28 +9,19 @@
 //
 // node --test tests/unit/entity-links.test.mjs
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
+import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
 import { findRawTailwindColors } from "../support/semantic-color-guard.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-
-const transpile = (source) =>
-  ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
+const { read } = createInlineTestModuleTools(import.meta.url);
 
 /** Load a TS module with an explicit CommonJS require map. */
 function load(relative, requireMap = {}) {
-  const source = transpile(read(relative));
-  const exports = {};
-  const module = { exports };
-  new Function("exports", "module", "require", source)(exports, module, (id) => {
+  return instantiateCommonJsSource(read(relative), (id) => {
     if (Object.hasOwn(requireMap, id)) return requireMap[id];
     throw new Error(`unexpected require(${id}) while loading ${relative}`);
   });
-  return module.exports;
 }
 
 // workspace-view.ts imports lucide icons; the URL helpers under test never

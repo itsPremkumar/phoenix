@@ -16,7 +16,7 @@
 // The transport is stubbed; everything above it is the real code.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { makeRunInspectorComponentHarness } from "./run-inspector-harness.mjs";
+import { makeRunInspectorComponentHarness, RUN_INSPECTOR_SUCCESS_BASE } from "./run-inspector-harness.mjs";
 
 const {
   compile,
@@ -37,6 +37,7 @@ const {
   uiRef,
   toolPillRef,
   timelineRef,
+  sectionSpecifiers,
   RunInspectorSection,
   RunInspectorView,
   RunStatusPanel,
@@ -76,11 +77,7 @@ const BASE_STATE = {
 /* ── payloads recorded from this Gateway ────────────────────────────────────── */
 
 const SUCCESS_RUN = {
-  run_id: "e528f5a6-2c82-4959-aafd-a73da0996468",
-  thread_id: "c10110de-79ae-4f88-8049-2b50c3436e82",
-  assistant_id: "lead_agent",
-  status: "success",
-  metadata: { alpha_trace_id: "4e22ce768efb4ba8853515995cb95341" },
+  ...RUN_INSPECTOR_SUCCESS_BASE,
   kwargs: {
     input: {
       messages: [
@@ -90,19 +87,6 @@ const SUCCESS_RUN = {
     config: { configurable: { model_name: "alpha-free" } },
   },
   multitask_strategy: "reject",
-  created_at: "2026-09-28T15:07:39.158838+00:00",
-  updated_at: "2026-09-28T15:08:30.372347+00:00",
-  model: "alpha-free",
-  error: null,
-  total_input_tokens: 52992,
-  total_output_tokens: 252,
-  total_tokens: 53244,
-  llm_call_count: 2,
-  lead_agent_tokens: 53244,
-  subagent_tokens: 0,
-  middleware_tokens: 0,
-  message_count: 4,
-  stop_reason: null,
   token_usage_by_model: {
     "kilo:kilo-auto/free": { input_tokens: 52992, output_tokens: 252, total_tokens: 53244 },
   },
@@ -1867,22 +1851,7 @@ const _hookedComponentRef = emit(
   "RunInspectorSectionHooks",
   compile("../../src/components/sections/RunInspectorSection.tsx", {
     jsx: true,
-    specifiers: {
-      ...jsxRuntime,
-      react: hooksRef,
-      "lucide-react": lucide,
-      "@/lib/http": httpRef,
-      "@/lib/time": timeRef,
-      "@/lib/json-preview": jsonPreviewRef,
-      "@/lib/runs": runsRef,
-      "@/lib/runs-inspector": inspectorRef,
-      "@/lib/runs-inspector-picker": pickerRef,
-      "@/lib/context-window": contextWindowRef,
-      "@/components/ui": uiRef,
-      "@/components/patterns": patternsRef,
-      "@/components/ToolPill": toolPillRef,
-      "./RunInspectorTimeline": timelineRef,
-    },
+    specifiers: sectionSpecifiers(hooksRef),
   }),
 );
 

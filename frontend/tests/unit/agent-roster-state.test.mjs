@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
+import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
 /**
  * The agent roster sidebar's read states.
@@ -13,10 +13,11 @@ import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mj
  * the workspace shell documents.
  */
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+const { read } = createInlineTestModuleTools(import.meta.url);
 
-const { rosterReadState } = instantiateCommonJsSource(
-  read("../../src/components/agents/shared/roster-state.ts"),
+const { rosterReadState } = instantiateCommonJsFile(
+  "../../src/components/agents/shared/roster-state.ts",
+  import.meta.url,
 );
 
 const count = (snapshot) => snapshot.agents.length;

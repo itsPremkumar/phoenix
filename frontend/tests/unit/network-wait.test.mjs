@@ -46,6 +46,20 @@ function stub(handler) {
 const LOST = "2026-10-10T18:42:05+00:00";
 const BACK = "2026-10-10T18:47:27+00:00";
 
+function settledWait(resumedFromRunId) {
+  return {
+    wait_id: "w1",
+    state: "resumed",
+    reason: "connectivity_lost",
+    attempt: 1,
+    first_waited_at: LOST,
+    terminal_at: BACK,
+    next_attempt_at: null,
+    last_error: null,
+    resumed_from_run_id: resumedFromRunId,
+  };
+}
+
 function payload(over = {}) {
   return {
     reported: true,
@@ -220,19 +234,7 @@ test("a settled wait shows BOTH timestamps and the measured duration", () => {
   const mapped = toThreadNetworkWaits({
     reported: true,
     bounded: false,
-    waits: [
-      {
-        wait_id: "w1",
-        state: "resumed",
-        reason: "connectivity_lost",
-        attempt: 1,
-        first_waited_at: LOST,
-        terminal_at: BACK,
-        next_attempt_at: null,
-        last_error: null,
-        resumed_from_run_id: "r9",
-      },
-    ],
+    waits: [settledWait("r9")],
     open_wait: null,
     wait_seconds: null,
   });
@@ -253,19 +255,7 @@ test("a settled wait does NOT show a live counter — the server measured it", (
   const mapped = toThreadNetworkWaits({
     reported: true,
     bounded: false,
-    waits: [
-      {
-        wait_id: "w1",
-        state: "resumed",
-        reason: "connectivity_lost",
-        attempt: 1,
-        first_waited_at: LOST,
-        terminal_at: BACK,
-        next_attempt_at: null,
-        last_error: null,
-        resumed_from_run_id: null,
-      },
-    ],
+    waits: [settledWait(null)],
     open_wait: null,
   });
   const [bubble] = networkWaitTimeline(mapped, false, Date.parse(BACK) + 3_600_000);
