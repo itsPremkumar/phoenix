@@ -13,20 +13,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const OVERVIEW_SRC = read("../../src/components/sections/OverviewSection.tsx");
 const VIEW_SRC = read("../../src/lib/workspace-view.ts");
-
-function loadWorkspaceView() {
-  const source = ts.transpileModule(VIEW_SRC, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-  const exports = {};
-  new Function("exports", "module", "require", source)(exports, { exports }, () => ({}));
-  return exports;
-}
 
 /**
  * Execute OverviewSection.tsx with the registry real and every UI module
@@ -79,7 +71,7 @@ test("the overview derives its cards from the rail registry, not a local catalog
 });
 
 test("every registered view is reachable from the derived cards exactly once", () => {
-  const view = loadWorkspaceView();
+  const view = instantiateCommonJsSource(VIEW_SRC, { "lucide-react": {} });
   const overview = loadOverviewSection(view);
   const cards = overview.overviewGroups().flatMap((group) => group.cards);
   assert.deepEqual(
@@ -91,7 +83,7 @@ test("every registered view is reachable from the derived cards exactly once", (
 });
 
 test("cards that measure a live domain map to it", () => {
-  const view = loadWorkspaceView();
+  const view = instantiateCommonJsSource(VIEW_SRC, { "lucide-react": {} });
   const overview = loadOverviewSection(view);
   const domains = overview
     .overviewGroups()
@@ -112,7 +104,7 @@ test("cards that measure a live domain map to it", () => {
 });
 
 test("group headings render in RAIL_GROUPS order", () => {
-  const view = loadWorkspaceView();
+  const view = instantiateCommonJsSource(VIEW_SRC, { "lucide-react": {} });
   const overview = loadOverviewSection(view);
   assert.deepEqual(
     overview.overviewGroups().map((group) => group.id),
@@ -123,7 +115,7 @@ test("group headings render in RAIL_GROUPS order", () => {
 });
 
 test("a null domain count is 'not reported', never zero", () => {
-  const view = loadWorkspaceView();
+  const view = instantiateCommonJsSource(VIEW_SRC, { "lucide-react": {} });
   const overview = loadOverviewSection(view);
   assert.match(overview.overviewCountBadge(null, null, false).text, /not reported/);
   assert.match(overview.overviewCountBadge(null, "gateway said no", false).text, /not reported/);
@@ -150,7 +142,7 @@ test("a failed subsystem is named and a failed read offers retry", () => {
 });
 
 test("search filters by label, blurb and group and drops empty groups", () => {
-  const view = loadWorkspaceView();
+  const view = instantiateCommonJsSource(VIEW_SRC, { "lucide-react": {} });
   const overview = loadOverviewSection(view);
   const all = overview.overviewGroups();
   for (const needle of ["memory", "run", "channel", "Home"]) {

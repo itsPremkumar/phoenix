@@ -146,11 +146,11 @@ const HEALTHY_STATUS = {
   },
 };
 
-function statusWithSession(sessionOverrides = {}) {
+function statusWithSession({ fleetMode = "watch", ...sessionOverrides } = {}) {
   return {
     schema: "alpha.apex.status.v1",
     contract: { available: true, ...HEALTHY_CONTRACT },
-    fleet: { available: true, mode: "watch", admits_work: true },
+    fleet: { available: true, mode: fleetMode, admits_work: true },
     sessions: {
       available: true,
       total: 1,
@@ -702,31 +702,12 @@ test("missing policy sites are listed rather than implied absent", async () => {
 
 test("policy drift on a session is surfaced as a boolean, not guessed", async () => {
   record("GET /apex/status?session_id=apx-1", {
-    body: {
-      schema: "alpha.apex.status.v1",
-      contract: { available: true, ...HEALTHY_CONTRACT },
-      fleet: { available: true, mode: "run", admits_work: true },
-      sessions: {
-        available: true,
-        total: 1,
-        by_state: {},
-        active: 1,
-        terminal: 0,
-      },
-      session: {
-        available: true,
-        session_id: "apx-1",
-        objective: "obj",
-        state: "active",
-        profile: "autonomous",
-        contract_digest: "apxc-old",
-        mission_id: "",
-        contract_drift: true,
-        blocked_reason: "",
-        cycle_count: 2,
-        acceptance_criteria: [],
-      },
-    },
+    body: statusWithSession({
+      fleetMode: "run",
+      contract_digest: "apxc-old",
+      contract_drift: true,
+      cycle_count: 2,
+    }),
   });
   const status = await apex.fetchApexStatus({ sessionId: "apx-1" });
   assert.equal(status.session.available, true);
@@ -1503,6 +1484,13 @@ const APPROVALS_BODY = {
   ],
 };
 
+const DEGRADED_APPROVALS_BODY = {
+  available: false,
+  reason: "JSONDecodeError: approvals.json is not JSON",
+  count: null,
+  approvals: [],
+};
+
 test("approvals reads GET /apex/approvals and keeps pending separate from count", async () => {
   record("GET /apex/approvals", { body: APPROVALS_BODY });
   const list = await apex.fetchApexApprovals();
@@ -1529,12 +1517,7 @@ test("a degraded approval store keeps count and pending null instead of 0", asyn
   // "We could not look" and "nothing is pending" lead to opposite actions, so
   // the difference has to survive the mapping rather than defaulting to zero.
   record("GET /apex/approvals", {
-    body: {
-      available: false,
-      reason: "JSONDecodeError: approvals.json is not JSON",
-      count: null,
-      approvals: [],
-    },
+    body: DEGRADED_APPROVALS_BODY,
   });
   const list = await apex.fetchApexApprovals();
   assert.equal(list.available, false);
@@ -1601,12 +1584,7 @@ test("an unbounded approvals list is not reported as truncated", async () => {
 
 test("a degraded approvals read reports no bound rather than a zero bound", async () => {
   record("GET /apex/approvals", {
-    body: {
-      available: false,
-      reason: "JSONDecodeError: approvals.json is not JSON",
-      count: null,
-      approvals: [],
-    },
+    body: DEGRADED_APPROVALS_BODY,
   });
   const list = await apex.fetchApexApprovals();
   assert.equal(list.returned, null);

@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
@@ -27,15 +27,6 @@ const RETAINED_VIEW_IDS = [
   "intelligence", "execution-modes", "harness-lab", "proactive", "utilities",
   "runtime-config", "completion", "mods", "sentinel", "effects", "reliability",
 ];
-
-function loadWorkspaceView() {
-  const source = ts.transpileModule(VIEW_SRC, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-  const exports = {};
-  new Function("exports", "module", "require", source)(exports, { exports }, () => ({}));
-  return exports;
-}
 
 /** Registry entry chunks from the source: [{ id, chunk }] in source order. */
 function registryEntries() {
@@ -86,7 +77,7 @@ test("at least one registry entry is primary", () => {
 });
 
 test("the registry module exports isWorkspaceView, workspaceViewUrl and workspaceViewUrlFor", () => {
-  const view = loadWorkspaceView();
+  const view = instantiateCommonJsSource(VIEW_SRC, { "lucide-react": {} });
   for (const name of ["isWorkspaceView", "workspaceViewUrl", "workspaceViewUrlFor"]) {
     assert.equal(typeof view[name], "function", `workspace-view.ts must export ${name}`);
   }
