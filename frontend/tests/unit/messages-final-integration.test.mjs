@@ -18,20 +18,17 @@
 //
 // node --test tests/unit/messages-final-integration.test.mjs
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import test from "node:test";
 import {
-  FORBIDDEN_CONSTRUCT_PROBES,
-  forbiddenFindings,
+  assertForbiddenScanDetectsAll,
+  assertNoForbiddenConstructs,
+  compile,
   loadMessagesModules,
   makeReader,
 } from "./messages-test-support.mjs";
 
-const requireFromHere = createRequire(import.meta.url);
-const ts = requireFromHere("@typescript/typescript6");
-
 const read = makeReader(import.meta.url);
-const { moduleSource } = loadMessagesModules(import.meta.url);
+const { moduleSource } = loadMessagesModules();
 
 const SECTION = read("../../src/components/sections/MessagesSection.tsx");
 const MESSAGES_VIEW = read("../../src/lib/messages-view.ts");
@@ -47,33 +44,6 @@ const ROOM_HEADER = moduleSource("room-header.ts");
 const COMPOSER_RULES = moduleSource("composer.ts");
 
 /* -- load the shipped pure modules ---------------------------------------- */
-
-/**
- * Transpile one TS module to CommonJS and evaluate it with a require that only
- * resolves the modules it is allowed to depend on. A dependency the module
- * should not have throws, so an accidental import is a test failure rather
- * than a second implementation drifting beside this one.
- */
-function compile(source, dependencies = {}) {
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText;
-  const shim = { exports: {} };
-  const requireThatResolves = (name) => {
-    const dependency = dependencies[name];
-    if (dependency) return dependency;
-    throw new Error(`${name} must not be imported by this module`);
-  };
-  new Function("require", "module", "exports", compiled)(
-    requireThatResolves,
-    shim,
-    shim.exports,
-  );
-  return shim.exports;
-}
 
 const keymap = compile(KEYMAP);
 const view = compile(MESSAGES_VIEW);
@@ -120,10 +90,7 @@ test("Escape in a local widget dismisses it and keeps the composer draft", () =>
 test("Details opens Details and the member pill opens Members, even when open", () => {
   // The tab lives in the workspace model, so a request can change it while the
   // rail is already open; the rail renders it instead of a private default.
-  assert.match(
-    HOOK,
-    /const \[railTab, setRailTab\] = useState<ContextTabId>\("members"\);/,
-  );
+  assert.match(HOOK, /const \[railTab, setRailTab\] = useState<ContextTabId>\("members"\);/);
   assert.match(HOOK, /if \(tab\) setRailTab\(tab\);/);
   assert.match(
     RAIL,
@@ -210,10 +177,7 @@ test("the A2A section files by the same proof as the header badge", () => {
   }
 
   // The exact answers for the two rows that used to disagree.
-  assert.equal(
-    sectionKeyFor(inboxItem([{ sender: "ada", to: "bob" }])),
-    "agent-conversations",
-  );
+  assert.equal(sectionKeyFor(inboxItem([{ sender: "ada", to: "bob" }])), "agent-conversations");
   assert.equal(
     sectionKeyFor(inboxItem([{ sender: "ada", to: undefined }])),
     "direct",
@@ -261,11 +225,7 @@ test("the A2A chip still means the whole direct mailbox", () => {
     inboxItem([{ sender: "ada", to: undefined }], { id: "dm:unreported" }),
   ];
   for (const row of rows) {
-    assert.equal(
-      inbox.matchesInboxFilter(row, "a2a", ME),
-      true,
-      `${row.id} is a direct thread`,
-    );
+    assert.equal(inbox.matchesInboxFilter(row, "a2a", ME), true, `${row.id} is a direct thread`);
   }
   assert.equal(
     inbox.matchesInboxFilter(inboxItem([]), "a2a", ME),
@@ -299,17 +259,9 @@ const TOUCHED = [
 ];
 
 test("the fix wave adds no suppressed or unsafe construct", () => {
-  for (const [label, source] of TOUCHED) {
-    assert.deepEqual(forbiddenFindings(source), [], label);
-  }
+  assertNoForbiddenConstructs(TOUCHED);
 });
 
 test("the forbidden-construct scan detects each construct it forbids", () => {
-  for (const [label, probe] of Object.entries(FORBIDDEN_CONSTRUCT_PROBES)) {
-    assert.ok(
-      forbiddenFindings(probe).includes(label),
-      `the scan must detect ${label}`,
-    );
-  }
-  assert.deepEqual(forbiddenFindings("const value = 1;"), []);
+  assertForbiddenScanDetectsAll();
 });

@@ -14,11 +14,9 @@
 //
 // node --test tests/unit/chat-view-modules.test.mjs
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import test from "node:test";
-
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+import { assertNoForbiddenConstructs, read } from "./chat-test-helpers.mjs";
 
 const CHAT_VIEW = read("../../src/components/ChatView.tsx");
 
@@ -37,15 +35,11 @@ const MODULES = [
   ["WorkspaceNavHeader.tsx", ["export function WorkspaceNavHeader("]],
   [
     "history-archive.ts",
-    [
-      "export async function hideConfirmedEmptyDrafts(",
-      "export function startHistoryArchive(",
-    ],
+    ["export async function hideConfirmedEmptyDrafts(", "export function startHistoryArchive("],
   ],
 ];
 
-const moduleSource = (name) =>
-  read(`../../src/components/chat/${name}`);
+const moduleSource = (name) => read(`../../src/components/chat/${name}`);
 
 /** The text of the import statement that pulls from `specifier`. */
 function importStatement(source, specifier) {
@@ -53,36 +47,6 @@ function importStatement(source, specifier) {
   if (index < 0) return null;
   const start = source.lastIndexOf("import", index);
   return source.slice(start, index);
-}
-
-/** Blank out comments before class-name and banned-construct scanning. */
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
-}
-
-// The full Tailwind default palette, plus white/black, under every utility that
-// paints a colour. Agent tokens are not in this set (`agent` is not a family),
-// so any hit is a class that bypasses the semantic layer.
-const RAW_PALETTE =
-  /\b(?:bg|text|border|ring|ring-offset|divide|outline|fill|stroke|from|via|to|placeholder|accent|caret|decoration|shadow)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d{2,3})?\b|\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\b/;
-
-/**
- * A postfix non-null assertion: `bot!`, `rows![0]`, `value!;`, `value!()`.
- * The prefix logical NOT (`!bot`) and inequality (`!==`) do not match.
- */
-const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)(\s[]|$)/;
-
-function forbiddenFindings(source) {
-  const body = stripComments(source);
-  const findings = [
-    ["raw palette class", RAW_PALETTE.test(body)],
-    ["10px type", /text-\[10px\]/.test(body)],
-    ["window.confirm", /window\.confirm/.test(body)],
-    ["suppressed check", /@ts-ignore|@ts-expect-error|eslint-disable/.test(source)],
-    ["any cast", /\bas\s+any\b|\bas\s+unknown\s+as\b/.test(body)],
-    ["non-null assertion", NON_NULL_ASSERTION.test(body)],
-  ];
-  return findings.filter(([, hit]) => hit).map(([label]) => label);
 }
 
 /* -- 1. every module exists and exports what it owns ---------------------- */
@@ -128,7 +92,10 @@ test("ChatView no longer defines the moved code", () => {
     );
   }
   // The moved JSX no longer lives in the shell either.
-  assert.ok(!CHAT_VIEW.includes("<ChatInspector\n"), "ChatView must not render ChatInspector directly");
+  assert.ok(
+    !CHAT_VIEW.includes("<ChatInspector\n"),
+    "ChatView must not render ChatInspector directly",
+  );
   assert.ok(!CHAT_VIEW.includes("<footer"), "ChatView must not inline the composer footer");
   assert.ok(!CHAT_VIEW.includes("<header"), "ChatView must not inline the workspace nav header");
 });
@@ -137,7 +104,10 @@ test("ChatView no longer defines the moved code", () => {
 
 test("ChatView imports the modules and renders their components", () => {
   const expectedImports = [
-    ["@/components/chat/WorkspaceSections", ["WorkspaceSections", "RegistrySection", "SectionFallback"]],
+    [
+      "@/components/chat/WorkspaceSections",
+      ["WorkspaceSections", "RegistrySection", "SectionFallback"],
+    ],
     ["@/components/chat/ComposerFooter", ["ComposerFooter"]],
     ["@/components/chat/ChatInspectorColumn", ["ChatInspectorColumn"]],
     ["@/components/chat/WorkspaceNavHeader", ["WorkspaceNavHeader"]],
@@ -172,11 +142,7 @@ test("ChatView imports the modules and renders their components", () => {
     "ChatInspectorColumn",
     "WorkspaceNavHeader",
   ]) {
-    assert.match(
-      CHAT_VIEW,
-      new RegExp(`<${element}\\b`),
-      `ChatView must render <${element}>`,
-    );
+    assert.match(CHAT_VIEW, new RegExp(`<${element}\\b`), `ChatView must render <${element}>`);
   }
   assert.match(CHAT_VIEW, /\bhideConfirmedEmptyDrafts\(/, "ChatView must call the history filter");
   assert.match(CHAT_VIEW, /\bstartHistoryArchive\(/, "ChatView must call the background archiver");
@@ -262,12 +228,7 @@ function addedChatViewBlocks(source) {
 test("no forbidden construct in the new modules or the added ChatView blocks", () => {
   const scanned = [
     ...MODULES.map(([file]) => [`chat/${file}`, moduleSource(file)]),
-    ...addedChatViewBlocks(CHAT_VIEW).map(([label, block]) => [
-      `ChatView.tsx ${label}`,
-      block,
-    ]),
+    ...addedChatViewBlocks(CHAT_VIEW).map(([label, block]) => [`ChatView.tsx ${label}`, block]),
   ];
-  for (const [label, source] of scanned) {
-    assert.deepEqual(forbiddenFindings(source), [], `${label} carries a forbidden construct`);
-  }
+  assertNoForbiddenConstructs(scanned, (label) => `${label} carries a forbidden construct`);
 });

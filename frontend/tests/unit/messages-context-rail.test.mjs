@@ -16,8 +16,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
 import {
-  FORBIDDEN_CONSTRUCT_PROBES,
-  forbiddenFindings,
+  assertForbiddenScanDetectsAll,
+  assertNoForbiddenConstructs,
   loadMessagesModules,
   makeReader,
   stripComments,
@@ -27,7 +27,7 @@ const requireFromHere = createRequire(import.meta.url);
 const ts = requireFromHere("@typescript/typescript6");
 
 const read = makeReader(import.meta.url);
-const { modules: MODULES, moduleSource } = loadMessagesModules(import.meta.url);
+const { modules: MODULES, moduleSource } = loadMessagesModules();
 const WORKSPACE = [
   read("../../src/components/sections/MessagesSection.tsx"),
   ...MODULES.map(([, source]) => source),
@@ -76,13 +76,8 @@ new Function("require", "module", "exports", compiled)(
   moduleShim,
   moduleShim.exports,
 );
-const {
-  CONTEXT_RAIL_TABS,
-  contextPanelId,
-  contextTabId,
-  nextTabIndex,
-  railReadState,
-} = moduleShim.exports;
+const { CONTEXT_RAIL_TABS, contextPanelId, contextTabId, nextTabIndex, railReadState } =
+  moduleShim.exports;
 
 test("the rail has exactly five tabs in the locked order", () => {
   assert.deepEqual(
@@ -120,26 +115,11 @@ test("arrow keys wrap and Home/End jump to the ends", () => {
 });
 
 test("a failed read is an error, never an empty state", () => {
-  assert.equal(
-    railReadState({ error: "gateway answered 500", loading: false, count: 0 }),
-    "error",
-  );
-  assert.equal(
-    railReadState({ error: "gateway answered 500", loading: false, count: 4 }),
-    "error",
-  );
-  assert.equal(
-    railReadState({ error: null, loading: true, count: 0 }),
-    "loading",
-  );
-  assert.equal(
-    railReadState({ error: null, loading: false, count: 0 }),
-    "empty",
-  );
-  assert.equal(
-    railReadState({ error: null, loading: false, count: 2 }),
-    "ready",
-  );
+  assert.equal(railReadState({ error: "gateway answered 500", loading: false, count: 0 }), "error");
+  assert.equal(railReadState({ error: "gateway answered 500", loading: false, count: 4 }), "error");
+  assert.equal(railReadState({ error: null, loading: true, count: 0 }), "loading");
+  assert.equal(railReadState({ error: null, loading: false, count: 0 }), "empty");
+  assert.equal(railReadState({ error: null, loading: false, count: 2 }), "ready");
 });
 
 /* -- 1. the ARIA tab contract ---------------------------------------------- */
@@ -154,10 +134,7 @@ test("the tablist is a real horizontal ARIA tablist with roving tab stops", () =
   assert.match(RAIL, /aria-controls=\{contextPanelId\(tab\.id\)\}/);
   assert.match(RAIL, /aria-selected=\{selected\}/);
   assert.match(RAIL, /tabIndex=\{index === rovingIndex \? 0 : -1\}/);
-  assert.match(
-    RAIL,
-    /nextTabIndex\(selectedIndex, event\.key, CONTEXT_RAIL_TABS\.length\)/,
-  );
+  assert.match(RAIL, /nextTabIndex\(selectedIndex, event\.key, CONTEXT_RAIL_TABS\.length\)/);
 });
 
 test("every tab owns a labelled panel and only one is exposed at a time", () => {
@@ -168,13 +145,7 @@ test("every tab owns a labelled panel and only one is exposed at a time", () => 
   // A panel with no focusable content is itself the tab stop; one with
   // controls must not be, or Tab lands on the panel before its controls.
   assert.match(RAIL, /tabIndex=\{props\.focusable \? undefined : 0\}/);
-  for (const name of [
-    "MembersPanel",
-    "ActivityPanel",
-    "PollsPanel",
-    "FilesPanel",
-    "DetailsPane",
-  ]) {
+  for (const name of ["MembersPanel", "ActivityPanel", "PollsPanel", "FilesPanel", "DetailsPane"]) {
     assert.match(RAIL, new RegExp(`<${name}\\b`), name);
   }
 });
@@ -290,10 +261,7 @@ test("a failed read never renders as that tab's empty state", () => {
 /* -- 4. responsive shape --------------------------------------------------- */
 
 test("the rail is a column at lg+ and a Sheet below it", () => {
-  assert.match(
-    RAIL,
-    /import \{ Sheet \} from "@\/components\/primitives\/overlays\/Sheet";/,
-  );
+  assert.match(RAIL, /import \{ Sheet \} from "@\/components\/primitives\/overlays\/Sheet";/);
   assert.match(RAIL, /if \(!railWide\) \{/);
   assert.match(RAIL, /<Sheet[\s\S]*?onClose=\{onClose\}/);
   assert.match(RAIL, /<aside[\s\S]*?aria-label="Conversation details"/);
@@ -364,17 +332,9 @@ test("the rail renders no raw JSON <pre>", () => {
 });
 
 test("the new modules use semantic tokens and no suppressed or unsafe construct", () => {
-  for (const [label, source] of NEW_OR_MODIFIED) {
-    assert.deepEqual(forbiddenFindings(source), [], label);
-  }
+  assertNoForbiddenConstructs(NEW_OR_MODIFIED);
 });
 
 test("the forbidden-construct scan detects each construct it forbids", () => {
-  for (const [label, probe] of Object.entries(FORBIDDEN_CONSTRUCT_PROBES)) {
-    assert.ok(
-      forbiddenFindings(probe).includes(label),
-      `the scan must detect ${label}`,
-    );
-  }
-  assert.deepEqual(forbiddenFindings("const value = 1;"), []);
+  assertForbiddenScanDetectsAll();
 });

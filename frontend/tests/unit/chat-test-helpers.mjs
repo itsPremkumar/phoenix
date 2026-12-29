@@ -4,12 +4,13 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
 
-export const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+export {
+  assertNoForbiddenConstructs,
+  forbiddenFindings,
+  stripComments,
+} from "./forbidden-constructs.mjs";
 
-/** Comments quote the anti-patterns they explain; scan only real code. */
-export function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
-}
+export const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 /** The `const chatInspector = ( ... );` element in ChatView. */
 export function chatInspectorBlock(chat) {
@@ -18,40 +19,6 @@ export function chatInspectorBlock(chat) {
   const end = chat.indexOf("\n  );", start);
   assert.notEqual(end, -1, "the inspector element must be terminated");
   return chat.slice(start, end);
-}
-
-const COLOUR_PREFIXES = [
-  "bg", "text", "border", "ring", "ring-offset", "divide", "outline", "fill",
-  "stroke", "from", "via", "to", "placeholder", "accent", "caret", "decoration",
-  "shadow",
-];
-const COLOUR_FAMILIES = [
-  "slate", "gray", "zinc", "neutral", "stone", "red", "orange", "amber",
-  "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue",
-  "indigo", "violet", "purple", "fuchsia", "pink", "rose",
-];
-const RAW_PALETTE = new RegExp(
-  `\\b(?:${COLOUR_PREFIXES.join("|")})-(?:${COLOUR_FAMILIES.join("|")})(?:-\\d{2,3})?\\b|` +
-    `\\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\\b`,
-  "g",
-);
-
-export function forbiddenFindings(source) {
-  const body = stripComments(source);
-  const findings = [
-    ["raw palette class", [...body.matchAll(RAW_PALETTE)].map((match) => match[0])],
-    ["10px type", body.match(/text-\[10px\]/g) ?? []],
-    ["window.confirm", body.match(/window\.confirm/g) ?? []],
-    ["suppressed check", source.match(/@ts-ignore|@ts-expect-error|eslint-disable/g) ?? []],
-    ["any cast", body.match(/\bas\s+any\b|\bas\s+unknown\s+as\b/g) ?? []],
-    [
-      "non-null assertion",
-      [...body.matchAll(/[A-Za-z0-9_)\]]!(?=[.;,)(\s[]|$)/g)].map((match) => match[0]),
-    ],
-  ];
-  return findings
-    .filter(([, hits]) => hits.length > 0)
-    .map(([label, hits]) => `${label}: ${hits.join(", ")}`);
 }
 
 /**
@@ -83,7 +50,13 @@ export function createChatTsxLoader({ lucideNames }) {
         jsx: ts.JsxEmit.ReactJSX,
       },
     }).outputText;
-    const compiled = ts.createSourceFile("test-module.js", code, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+    const compiled = ts.createSourceFile(
+      "test-module.js",
+      code,
+      ts.ScriptTarget.ES2022,
+      true,
+      ts.ScriptKind.JS,
+    );
     const imports = compiled.statements.filter(
       (statement) =>
         ts.isImportDeclaration(statement) ||

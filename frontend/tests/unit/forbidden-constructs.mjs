@@ -20,6 +20,15 @@ export const RAW_PALETTE =
  */
 export const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)(\s[]|$)/;
 
+export const FORBIDDEN_CONSTRUCT_PROBES = {
+  "raw palette class": '<div className="bg-rose-500" />',
+  "10px type": '<span className="text-[10px]" />',
+  "window.confirm": 'window.confirm("go?")',
+  "suppressed check": "// @ts-ignore\nconst value = 1;",
+  "any cast": "const value = payload as any;",
+  "non-null assertion": "const name = bot!.name; const run = value!();",
+};
+
 /**
  * Every banned construct in `source`, by label.
  *
@@ -40,21 +49,20 @@ export function forbiddenFindings(source) {
   return findings.filter(([, hit]) => hit).map(([label]) => label);
 }
 
+/** Assert that named source snippets contain none of the shared forbidden constructs. */
+export function assertNoForbiddenConstructs(sources, describe = (label) => label) {
+  for (const [label, source] of sources) {
+    assert.deepEqual(forbiddenFindings(source), [], describe(label));
+  }
+}
+
 /**
  * Proves the scan bites instead of matching nothing. In particular the
  * suppression probe is a real comment, which is the only place a
  * `@ts-ignore` can work - so this fails if the scan reads stripped source.
  */
 export function assertForbiddenScanDetectsAll() {
-  const probes = {
-    "raw palette class": '<div className="bg-rose-500" />',
-    "10px type": '<span className="text-[10px]" />',
-    "window.confirm": 'window.confirm("go?")',
-    "suppressed check": "// @ts-ignore\nconst value = 1;",
-    "any cast": "const value = payload as any;",
-    "non-null assertion": "const name = bot!.name; const run = value!();",
-  };
-  for (const [label, probe] of Object.entries(probes)) {
+  for (const [label, probe] of Object.entries(FORBIDDEN_CONSTRUCT_PROBES)) {
     assert.ok(forbiddenFindings(probe).includes(label), `the scan must detect ${label}`);
   }
   assert.deepEqual(forbiddenFindings("const value = 1;"), [], "a clean source has no findings");

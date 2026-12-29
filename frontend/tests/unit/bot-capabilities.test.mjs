@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { commonJsModule } from "../support/test-modules.mjs";
 import { requireStub, stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 /**
@@ -14,12 +15,10 @@ import { requireStub, stubModuleExports } from "../support/transitive-import-stu
  * `[]`, `0` or `false`.
  */
 
-const compile = (name) =>
-  ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-
-function instantiate(source, { exports = {}, requireMap = {}, processEnv = {}, consoleSink = [], fetchImpl } = {}) {
+function instantiate(
+  source,
+  { exports = {}, requireMap = {}, processEnv = {}, consoleSink = [], fetchImpl } = {},
+) {
   new Function("exports", "require", "process", "console", "fetch", source)(
     exports,
     requireStub(requireMap),
@@ -33,12 +32,26 @@ function instantiate(source, { exports = {}, requireMap = {}, processEnv = {}, c
   return exports;
 }
 
-const apiClient = instantiate(compile("api-client"));
+const testGlobals = {
+  process: { env: {} },
+  console: { error: () => {} },
+  fetch: () => {
+    throw new Error("Raw fetch must not be used");
+  },
+};
+const apiClient = commonJsModule("api-client", { require: requireStub(), globals: testGlobals });
+
+const loadCapabilitiesModule = (client = apiClient) =>
+  commonJsModule("bot-capabilities", {
+    require: {
+      "./api-client": client,
+      "./api-envelope": stubModuleExports("./api-envelope"),
+    },
+    globals: testGlobals,
+  });
 
 /** Pure helpers and the class identity for this suite. */
-const module = instantiate(compile("bot-capabilities"), {
-  requireMap: { "./api-client": apiClient, "./api-envelope": stubModuleExports("./api-envelope") },
-});
+const module = loadCapabilitiesModule();
 
 /** Compile a component source the same CommonJS way, with its JSX runtime. */
 const compileComponent = (path) =>
@@ -69,7 +82,10 @@ const panel = instantiate(compileComponent("components/bots/CapabilityScopePanel
   },
 });
 
-function fixture(respond, { baseUrl = "/api", cookie = "other=value; csrf_token=test_token-123" } = {}) {
+function fixture(
+  respond,
+  { baseUrl = "/api", cookie = "other=value; csrf_token=test_token-123" } = {},
+) {
   const calls = [];
   // One client only: the module builds the real `createApiClient` around this
   // stub, so CSRF/credentials come from production code and the error-body
@@ -78,9 +94,7 @@ function fixture(respond, { baseUrl = "/api", cookie = "other=value; csrf_token=
     calls.push({ url, ...init });
     return respond(url, init);
   };
-  const instance = instantiate(compile("bot-capabilities"), {
-    requireMap: { "./api-client": { ...apiClient, GATEWAY_BASE: baseUrl }, "./api-envelope": stubModuleExports("./api-envelope") },
-  });
+  const instance = loadCapabilitiesModule({ ...apiClient, GATEWAY_BASE: baseUrl });
   return {
     calls,
     client: instance.createCapabilityClient({ baseUrl, getCookie: () => cookie, fetch: fetchImpl }),
@@ -102,7 +116,11 @@ const scopeEnvelope = (extra = {}) => ({
   effective_capabilities: ["observe", "reason"],
   denied_capabilities: [],
   demoted_capabilities: [],
-  last_rescope: { by: "server", reason: "Operator re-scope via the capability panel", previous: ["reason"] },
+  last_rescope: {
+    by: "server",
+    reason: "Operator re-scope via the capability panel",
+    previous: ["reason"],
+  },
   ceiling: {
     schema_version: 1,
     max_capability_rank: 50,
@@ -130,7 +148,8 @@ const scopeEnvelope = (extra = {}) => ({
   enforcement: {
     capabilities:
       "dispatch admission re-validates the live ceiling (authorized_bot); the grant gates work assignment",
-    toolsets: "declared only - routing/selection read it; no run-time tool filter is wired to it yet",
+    toolsets:
+      "declared only - routing/selection read it; no run-time tool filter is wired to it yet",
   },
   provenance: { capabilities: "roster profile, ceiling-narrowed" },
   ...extra,
@@ -247,7 +266,11 @@ test("absent fields map to null, never fabrications", async () => {
   assert.equal(scope.epoch, null);
   assert.equal(scope.version, null);
   assert.equal(scope.last_rescope, null);
-  assert.deepEqual(scope.known, [], "no catalog at all is [], which the editor renders as 'no catalog sent'");
+  assert.deepEqual(
+    scope.known,
+    [],
+    "no catalog at all is [], which the editor renders as 'no catalog sent'",
+  );
   assert.deepEqual(scope.enforcement, {});
   assert.equal(scope.change, null);
 });
@@ -273,7 +296,11 @@ test("a save answered with the route's profile summary is not read as a refusal"
   );
   const scope = await f.client.put("quill", ["observe", "reason"]);
   assert.equal(scope.bot, "bot_123", "the durable id is the identity the answer carries");
-  assert.deepEqual(scope.requested, ["observe", "reason"], "the stored grant is the answer's `capabilities`");
+  assert.deepEqual(
+    scope.requested,
+    ["observe", "reason"],
+    "the stored grant is the answer's `capabilities`",
+  );
   assert.equal(scope.change, null, "the summary carries no change record");
 });
 
@@ -324,7 +351,10 @@ test("a structured refusal arrives with every violation, and the class is the mo
   await assert.rejects(
     () => f.client.put("quill", ["observe", "process_exec"]),
     (err) => {
-      assert.ok(err instanceof f.module.CapabilityRefusalError, `expected CapabilityRefusalError, got ${err.name}`);
+      assert.ok(
+        err instanceof f.module.CapabilityRefusalError,
+        `expected CapabilityRefusalError, got ${err.name}`,
+      );
       assert.deepEqual(err.violations, refusalBody.detail.violations);
       assert.equal(err.message, "The re-scope of 'quill' was refused.");
       assert.equal(err.status, 422);
@@ -398,13 +428,19 @@ test("capabilityChangeLine answers the epoch question honestly", () => {
 // ── No side doors ──────────────────────────────────────────────────────────
 
 test("the detail view mounts the scoping panel inside the Capabilities section", () => {
-  const view = readFileSync(new URL("../../src/components/bots/BotDetailView.tsx", import.meta.url), "utf8");
+  const view = readFileSync(
+    new URL("../../src/components/bots/BotDetailView.tsx", import.meta.url),
+    "utf8",
+  );
   // The panel is deferred into its own chunk; the pin is the dynamic wiring.
   assert.match(
     view,
     /const CapabilityScopePanel = dynamic\(\s*\(\) => import\("\.\/CapabilityScopePanel"\)/,
   );
-  assert.match(view, /<CapabilityScopePanel[\s\S]*?state=\{bundle\?\.capabilities \?\? \{ state: "loading" \}\}/);
+  assert.match(
+    view,
+    /<CapabilityScopePanel[\s\S]*?state=\{bundle\?\.capabilities \?\? \{ state: "loading" \}\}/,
+  );
 });
 
 test("the generic PATCH editor marks capabilities and toolsets read-only", () => {
@@ -413,10 +449,17 @@ test("the generic PATCH editor marks capabilities and toolsets read-only", () =>
     const start = fields.indexOf(`key: "${key}"`);
     assert.ok(start >= 0, `expected a field spec for ${key}`);
     const block = fields.slice(start, start + 400);
-    assert.match(block, /readOnly: true/, `${key} must be marked readOnly - the PATCH route refuses it`);
+    assert.match(
+      block,
+      /readOnly: true/,
+      `${key} must be marked readOnly - the PATCH route refuses it`,
+    );
   }
 
-  const panel = readFileSync(new URL("../../src/components/chat-shell/BotDetailPanel.tsx", import.meta.url), "utf8");
+  const panel = readFileSync(
+    new URL("../../src/components/chat-shell/BotDetailPanel.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(panel, /const locked = disabled \|\| field\.readOnly === true/);
   assert.match(panel, /not editable here/);
 });

@@ -20,7 +20,7 @@ import test from "node:test";
 import {
   chatInspectorBlock,
   createChatTsxLoader,
-  forbiddenFindings,
+  assertNoForbiddenConstructs,
   read,
   stripComments,
 } from "./chat-test-helpers.mjs";
@@ -78,12 +78,12 @@ test("the chat layout matrix names every breakpoint the spec declares", async ()
     "the roster must fold below the 1024 drawer breakpoint, not at an unrelated width",
   );
   assert.match(sidebar, /max-lg:absolute/, "below 1024 the roster is an overlay sheet");
-  assert.match(sidebar, /max-lg:block/, "the sheet's dismissal backdrop shares the same breakpoint");
   assert.match(
     sidebar,
-    /max-md:fixed/,
-    "below 768 the roster rail becomes the bottom navigation",
+    /max-lg:block/,
+    "the sheet's dismissal backdrop shares the same breakpoint",
   );
+  assert.match(sidebar, /max-md:fixed/, "below 768 the roster rail becomes the bottom navigation");
   assert.match(
     stripComments(read(COMPOSER_FOOTER)),
     /max-md:pb-\[calc\(4rem\+env\(safe-area-inset-bottom\)\)\]/,
@@ -129,7 +129,11 @@ test("the inspector tabs are a real tablist with one selected tabpanel", async (
   assert.ok(panel, "the active panel must render");
   assert.match(panel[0], /role="tabpanel"/);
   assert.match(panel[0], /aria-labelledby="chat-inspector-tab-files"/);
-  assert.doesNotMatch(markup, /id="chat-inspector-panel-tasks"/, "inactive panels are not rendered");
+  assert.doesNotMatch(
+    markup,
+    /id="chat-inspector-panel-tasks"/,
+    "inactive panels are not rendered",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -172,9 +176,17 @@ test("the closed inspector mounts no focus trap and the sheet returns focus", ()
 
   // Sheet delegates shared overlay lifecycle to the common modal-shell hook.
   const sheetSource = stripComments(read(SHEET));
-  assert.match(sheetSource, /useModalShell\(open, onClose\)/, "the sheet must use the shared modal lifecycle");
+  assert.match(
+    sheetSource,
+    /useModalShell\(open, onClose\)/,
+    "the sheet must use the shared modal lifecycle",
+  );
   const modalShellSource = stripComments(read(MODAL_SHELL));
-  assert.match(modalShellSource, /useFocusTrap\(panelRef, open, onClose\)/, "the shared shell owns the focus trap");
+  assert.match(
+    modalShellSource,
+    /useFocusTrap\(panelRef, open, onClose\)/,
+    "the shared shell owns the focus trap",
+  );
   assert.match(modalShellSource, /useScrollLock\(open\)/, "the shared shell owns the scroll lock");
   assert.match(
     stripComments(read(A11Y)),
@@ -281,8 +293,16 @@ test("the trap and the body lock are stack-aware, not per-overlay", () => {
     /if \(!trapOwnership\.isTop\(token\)\) return;/,
     "a lower overlay must not answer Tab or Escape",
   );
-  assert.match(a11y, /scrollOwnership\.depth > 0/, "the lock is held until the last overlay closes");
-  assert.match(a11y, /export function hasOpenOverlay/, "the shortcut guard reads the shared ownership");
+  assert.match(
+    a11y,
+    /scrollOwnership\.depth > 0/,
+    "the lock is held until the last overlay closes",
+  );
+  assert.match(
+    a11y,
+    /export function hasOpenOverlay/,
+    "the shortcut guard reads the shared ownership",
+  );
 
   // Both global Ctrl+K listeners consult the shared guard and the top bar
   // yields to the palette host when the grouped shell mounts both.
@@ -364,7 +384,10 @@ test("touch targets grow to 44px on coarse pointers", () => {
 // ---------------------------------------------------------------------------
 
 test("every panel and control from C2, C3 and C5 is still reachable", () => {
-  const chat = stripComments(read(CHAT)) + stripComments(read(COMPOSER_FOOTER)) + stripComments(read(INSPECTOR_COLUMN));
+  const chat =
+    stripComments(read(CHAT)) +
+    stripComments(read(COMPOSER_FOOTER)) +
+    stripComments(read(INSPECTOR_COLUMN));
   for (const marker of [
     "<ChatHeader",
     "<ThreadSidebar",
@@ -399,7 +422,13 @@ test("every panel and control from C2, C3 and C5 is still reachable", () => {
     assert.ok(roster.includes(marker), `${marker} was lost from the roster`);
   }
   const sidebar = stripComments(read(SIDEBAR));
-  for (const marker of ["/> Backup", "/> Restore", "Open Settings", "Erase local history", "packageJson.version"]) {
+  for (const marker of [
+    "/> Backup",
+    "/> Restore",
+    "Open Settings",
+    "Erase local history",
+    "packageJson.version",
+  ]) {
     assert.ok(sidebar.includes(marker), `${marker} was lost from the sidebar frame`);
   }
 
@@ -419,9 +448,7 @@ test("no forbidden construct in the hardened modules", () => {
     // the scan is the collapsed navigation, the backdrop and the aside frame.
     ["ThreadSidebar.tsx touched blocks", touchedSidebarBlocks(read(SIDEBAR))],
   ];
-  for (const [name, source] of entries) {
-    assert.deepEqual(forbiddenFindings(source), [], `${name} introduces a forbidden construct`);
-  }
+  assertNoForbiddenConstructs(entries, (name) => `${name} introduces a forbidden construct`);
 });
 
 /**
@@ -469,8 +496,14 @@ function renderInspector(ChatInspector, activeTab) {
 
 const { moduleUrl } = createChatTsxLoader({
   lucideNames: [
-    "Brain", "FileText", "ListTodo", "MessageSquare", "SlidersHorizontal",
-    "X", "Loader2", "Bot",
+    "Brain",
+    "FileText",
+    "ListTodo",
+    "MessageSquare",
+    "SlidersHorizontal",
+    "X",
+    "Loader2",
+    "Bot",
   ],
 });
 

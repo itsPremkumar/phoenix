@@ -12,31 +12,28 @@
 //
 // node --test tests/unit/messages-search-mode.test.mjs
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
+import {
+  assertForbiddenScanDetectsAll,
+  assertNoForbiddenConstructs,
+  loadMessagesModules,
+  makeReader,
+} from "./messages-test-support.mjs";
 
 const requireFromHere = createRequire(import.meta.url);
 const ts = requireFromHere("@typescript/typescript6");
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+const read = makeReader(import.meta.url);
 
 const SECTION = read("../../src/components/sections/MessagesSection.tsx");
-const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
-const MODULES = readdirSync(MESSAGES_DIR)
-  .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
-  .sort()
-  .map((file) => [file, readFileSync(new URL(file, MESSAGES_DIR), "utf8")]);
-const moduleSource = (name) =>
-  MODULES.find(([file]) => file === name)?.[1] ?? "";
+const { modules: MODULES, moduleSource } = loadMessagesModules();
 const _WORKSPACE = [SECTION, ...MODULES.map(([, source]) => source)].join("\n");
 const SEARCH = moduleSource("search.ts");
 const PANEL = moduleSource("SearchResults.tsx");
 // The workspace hook and the list model it composes: the search mode moved to
 // use-room-list.ts, the jump request stayed in the workspace.
-const HOOK = ["useMessagesWorkspace.ts", "use-room-list.ts"]
-  .map(moduleSource)
-  .join("\n");
+const HOOK = ["useMessagesWorkspace.ts", "use-room-list.ts"].map(moduleSource).join("\n");
 const LIST = moduleSource("ConversationList.tsx");
 const TRANSCRIPT = moduleSource("RoomTranscript.tsx");
 const TIMINGS = read("../../src/lib/timings.ts");
@@ -58,13 +55,8 @@ new Function("require", "module", "exports", compiled)(
   moduleShim,
   moduleShim.exports,
 );
-const {
-  searchWorkspace,
-  searchState,
-  snippetAround,
-  targetIsOpen,
-  searchFailureReason,
-} = moduleShim.exports;
+const { searchWorkspace, searchState, snippetAround, targetIsOpen, searchFailureReason } =
+  moduleShim.exports;
 
 const message = (id, place, sender, content, target) => ({
   id,
@@ -164,8 +156,7 @@ test("a hit carries the matched excerpt, not the whole message", () => {
 
 test("selecting a message or room hit opens it and leaves the mode", () => {
   const messageHandler =
-    PANEL.match(/const openMessage = \(hit: MessageHit\) => \{([\s\S]*?)\n {2}\};/)?.[1] ??
-    "";
+    PANEL.match(/const openMessage = \(hit: MessageHit\) => \{([\s\S]*?)\n {2}\};/)?.[1] ?? "";
   assert.match(messageHandler, /requestJump\(target, hit\.id\)/);
   assert.match(messageHandler, /void openRoom\(target\.name\)/);
   assert.match(messageHandler, /openDm\(target\.peer, thread\?\.messages \?\? \[\]\)/);
@@ -174,8 +165,7 @@ test("selecting a message or room hit opens it and leaves the mode", () => {
   assert.match(messageHandler, /exitSearch\(\);/);
 
   const roomHandler =
-    PANEL.match(/const openRoomHit = \(hit: RoomHit\) => \{([\s\S]*?)\n {2}\};/)?.[1] ??
-    "";
+    PANEL.match(/const openRoomHit = \(hit: RoomHit\) => \{([\s\S]*?)\n {2}\};/)?.[1] ?? "";
   assert.match(roomHandler, /void openRoom\(hit\.name\)/);
   assert.match(roomHandler, /exitSearch\(\);/);
 });
@@ -184,10 +174,7 @@ test("selecting a message or room hit opens it and leaves the mode", () => {
 
 test("Escape in the search field clears the query and exits", () => {
   assert.match(HOOK, /const exitSearch = \(\) => setSearch\(""\);/);
-  assert.match(
-    HOOK,
-    /if \(e\.key === "Escape" && search\)[\s\S]{0,120}exitSearch\(\);/,
-  );
+  assert.match(HOOK, /if \(e\.key === "Escape" && search\)[\s\S]{0,120}exitSearch\(\);/);
   // Both search fields (the inbox one and the narrow-screen one) share it.
   assert.match(LIST, /onKeyDown=\{onSearchKeyDown\}/);
   assert.match(PANEL, /onKeyDown=\{onSearchKeyDown\}/);
@@ -234,10 +221,7 @@ test("a failed search renders the reason and a retry, never the no-match text", 
   assert.doesNotMatch(errorBranch, /No room or message matches/);
   assert.match(PANEL, /No room or message matches/);
   // The reason the panel reports is composed from the real read failures.
-  assert.match(
-    HOOK,
-    /const searchError = searchFailureReason\(\{[\s\S]{0,160}error,?\s*\}\)/,
-  );
+  assert.match(HOOK, /const searchError = searchFailureReason\(\{[\s\S]{0,160}error,?\s*\}\)/);
   assert.doesNotMatch(HOOK, /linkError|linkUnavailable/);
 });
 
@@ -292,8 +276,7 @@ test("search failures name the source that failed", () => {
 
 test("a message hit carries its id into the open conversation", () => {
   const handler =
-    PANEL.match(/const openMessage = \(hit: MessageHit\) => \{([\s\S]*?)\n {2}\};/)?.[1] ??
-    "";
+    PANEL.match(/const openMessage = \(hit: MessageHit\) => \{([\s\S]*?)\n {2}\};/)?.[1] ?? "";
   assert.match(handler, /requestJump\(target, hit\.id\)/);
   assert.match(
     HOOK,
@@ -301,18 +284,12 @@ test("a message hit carries its id into the open conversation", () => {
     "a jump clears the in-room filter that could hide the row, then records the target",
   );
   // The request is dropped when the open conversation is no longer its target.
-  assert.match(
-    HOOK,
-    /targetIsOpen\(jumpTarget\.target, sel\)\) setJumpTarget\(null\)/,
-  );
+  assert.match(HOOK, /targetIsOpen\(jumpTarget\.target, sel\)\) setJumpTarget\(null\)/);
 });
 
 test("the transcript reveals the target row, highlights it, and discloses a miss", () => {
   assert.match(TRANSCRIPT, /data-message-id=\{m\.id\}/);
-  assert.match(
-    TRANSCRIPT,
-    /row\.scrollIntoView\(\{ behavior: "smooth", block: "center" \}\)/,
-  );
+  assert.match(TRANSCRIPT, /row\.scrollIntoView\(\{ behavior: "smooth", block: "center" \}\)/);
   assert.match(TRANSCRIPT, /setFlash\(jumpTarget\.messageId\)/);
   assert.match(TRANSCRIPT, /setJumpMiss\(jumpTarget\.messageId\)/);
   assert.match(TRANSCRIPT, /data-message-jump-miss/);
@@ -335,57 +312,18 @@ test("the transcript reveals the target row, highlights it, and discloses a miss
 
 test("targetIsOpen accepts only the conversation the hit belongs to", () => {
   assert.equal(
-    targetIsOpen(
-      { kind: "group", name: "alpha" },
-      { kind: "group", name: "alpha" },
-    ),
+    targetIsOpen({ kind: "group", name: "alpha" }, { kind: "group", name: "alpha" }),
     true,
   );
   assert.equal(
-    targetIsOpen(
-      { kind: "group", name: "alpha" },
-      { kind: "group", name: "beta" },
-    ),
+    targetIsOpen({ kind: "group", name: "alpha" }, { kind: "group", name: "beta" }),
     false,
   );
-  assert.equal(
-    targetIsOpen({ kind: "dm", peer: "ada" }, { kind: "dm", peer: "ada" }),
-    true,
-  );
+  assert.equal(targetIsOpen({ kind: "dm", peer: "ada" }, { kind: "dm", peer: "ada" }), true);
   assert.equal(targetIsOpen({ kind: "group", name: "alpha" }, null), false);
 });
 
 /* -- house rules --------------------------------------------------------- */
-
-/** Blank out comments before class-name and banned-construct scanning. */
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
-}
-
-// The full Tailwind default palette, plus white/black, under every utility that
-// paints a colour. Agent tokens are not in this set (`agent` is not a family),
-// so any hit is a class that bypasses the semantic layer.
-const RAW_PALETTE =
-  /\b(?:bg|text|border|ring|ring-offset|divide|outline|fill|stroke|from|via|to|placeholder|accent|caret|decoration|shadow)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d{2,3})?\b|\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\b/;
-
-/**
- * A postfix non-null assertion: `bot!`, `rows![0]`, `value!;`, `value!()`.
- * The prefix logical NOT (`!bot`) and inequality (`!==`) do not match.
- */
-const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)(\s[]|$)/;
-
-function forbiddenFindings(source) {
-  const body = stripComments(source);
-  const findings = [
-    ["raw palette class", RAW_PALETTE.test(body)],
-    ["10px type", /text-\[10px\]/.test(body)],
-    ["window.confirm", /window\.confirm/.test(body)],
-    ["suppressed check", /@ts-ignore|@ts-expect-error|eslint-disable/.test(source)],
-    ["any cast", /\bas\s+any\b|\bas\s+unknown\s+as\b/.test(body)],
-    ["non-null assertion", NON_NULL_ASSERTION.test(body)],
-  ];
-  return findings.filter(([, hit]) => hit).map(([label]) => label);
-}
 
 const TOUCHED = [
   ["sections/MessagesSection.tsx", SECTION],
@@ -397,25 +335,9 @@ const TOUCHED = [
 ];
 
 test("the search mode adds no suppressed or unsafe construct", () => {
-  for (const [label, source] of TOUCHED) {
-    assert.deepEqual(forbiddenFindings(source), [], label);
-  }
+  assertNoForbiddenConstructs(TOUCHED);
 });
 
 test("the forbidden-construct scan detects each construct it forbids", () => {
-  const probes = {
-    "raw palette class": '<div className="bg-rose-500" />',
-    "10px type": '<span className="text-[10px]" />',
-    "window.confirm": 'window.confirm("go?")',
-    "suppressed check": "// @ts-ignore\nconst value = 1;",
-    "any cast": "const value = payload as any;",
-    "non-null assertion": "const name = bot!.name; const run = value!();",
-  };
-  for (const [label, probe] of Object.entries(probes)) {
-    assert.ok(
-      forbiddenFindings(probe).includes(label),
-      `the scan must detect ${label}`,
-    );
-  }
-  assert.deepEqual(forbiddenFindings("const value = 1;"), []);
+  assertForbiddenScanDetectsAll();
 });

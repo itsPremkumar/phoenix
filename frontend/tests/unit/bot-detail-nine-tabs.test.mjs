@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
-import { commonJsModule } from "../support/test-modules.mjs";
 import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
+import { createBotDetailTestSupport } from "./bot-detail-test-support.mjs";
 
 /**
  * Lane U1 - the nine-tab bot detail page (plan F6 / advanced plan 4.1).
@@ -17,36 +16,12 @@ import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
  *      DOM-less suite cannot render.
  */
 
-const read = (relative) => {
-  try {
-    return readFileSync(new URL(relative, import.meta.url), "utf8");
-  } catch {
-    return "";
-  }
-};
+const { botDetail, read } = createBotDetailTestSupport(import.meta.url);
 
 const requireStub = () => (specifier) => {
   if (specifier === "./api-envelope") return stubModuleExports("./api-envelope");
   throw new Error(`Unexpected dependency: ${specifier}`);
 };
-
-const botDetail = commonJsModule("bot-detail", {
-  require: {
-    "./api-envelope": stubModuleExports("./api-envelope"),
-    "./api-client": { apiFetch: async () => ({ json: async () => ({}) }) },
-    "./bots": { normalizeBot: (raw) => raw },
-    "./bot-working-status": {
-      fetchPauseState: async () => ({ ok: true, value: {} }),
-      normalizeWorkReport: (raw) => raw,
-      normalizeHealthOverview: (raw) => raw,
-      workRunsFor: () => [],
-    },
-    "./kanban": { listKanbanTasks: async () => [] },
-    "./bot-capabilities": { normalizeCapabilityScope: (raw) => raw },
-    "./bot-routines": { normalizeBotRoutines: (raw) => raw },
-  },
-  globals: { process: { env: {} }, console: { error: () => {} } },
-});
 
 const hubSections = (() => {
   const source = ts.transpileModule(read("../../src/components/bots/hub/agent-hub-sections.ts"), {
@@ -65,12 +40,25 @@ const skillsTab = read("../../src/components/bots/BotSkillsTab.tsx");
 const accessTab = read("../../src/components/bots/BotAccessTab.tsx");
 const sharedDetail = read("../../src/components/bots/detail-primitives.tsx");
 
-const NINE = ["overview", "chats", "work", "organization", "access", "memory", "skills", "learning", "settings"];
+const NINE = [
+  "overview",
+  "chats",
+  "work",
+  "organization",
+  "access",
+  "memory",
+  "skills",
+  "learning",
+  "settings",
+];
 
 /* ── Tab contract ───────────────────────────────────────────────────────── */
 
 test("the hub renders the nine tabs in the plan's order", () => {
-  assert.deepEqual(hubSections.HUB_TABS.map((tab) => tab.id), NINE);
+  assert.deepEqual(
+    hubSections.HUB_TABS.map((tab) => tab.id),
+    NINE,
+  );
 });
 
 test("every tab names its Gateway source", () => {
@@ -130,7 +118,14 @@ test("the memory scope read keeps the variant, key and origin verbatim", () => {
     bot: { id: "bot-1", name: "quill" },
     scope: { declared: "project:proj-7", key: "project:proj-7", source: "declared" },
     items: { data: [], count: 0, returned: 0, limit: 50, truncated: false },
-    facts: { data: [], returned: 0, limit: 50, truncated: false, count: null, count_basis: "not measured" },
+    facts: {
+      data: [],
+      returned: 0,
+      limit: 50,
+      truncated: false,
+      count: null,
+      count_basis: "not measured",
+    },
   });
   assert.equal(memory.declared, "project:proj-7");
   assert.equal(memory.key, "project:proj-7");
@@ -160,7 +155,9 @@ test("a sent-empty memory list stays distinct from an absent one", () => {
 test("facts keep their state and the server's own count basis", () => {
   const memory = botDetail.normalizeBotMemory({
     facts: {
-      data: [{ id: "f1", tier: "semantic", content: "likes tea", state: "supported", confidence: 0.8 }],
+      data: [
+        { id: "f1", tier: "semantic", content: "likes tea", state: "supported", confidence: 0.8 },
+      ],
       returned: 1,
       limit: 50,
       truncated: false,
@@ -192,7 +189,10 @@ test("recall keeps an absent hit list null and an unreported count null", () => 
   assert.equal(recall.hits, null);
   assert.equal(recall.count, null);
   assert.equal(recall.query, "tea");
-  const hits = botDetail.normalizeRecall({ hits: [{ id: "h1", tier: "semantic", content: "tea" }], count: 1 }, "tea");
+  const hits = botDetail.normalizeRecall(
+    { hits: [{ id: "h1", tier: "semantic", content: "tea" }], count: 1 },
+    "tea",
+  );
   assert.equal(hits.hits.length, 1);
   assert.equal(hits.count, 1);
 });
@@ -228,7 +228,10 @@ test("the channel roster reads the map shape and the array shape", () => {
 
 test("a channel without a binding is null, not an invented empty binding", () => {
   const roster = { name: "slack", enabled: true, status: "ok" };
-  assert.equal(botDetail.normalizeChannelBinding(roster, { channel: "slack", binding: null }), null);
+  assert.equal(
+    botDetail.normalizeChannelBinding(roster, { channel: "slack", binding: null }),
+    null,
+  );
   const binding = botDetail.normalizeChannelBinding(roster, {
     channel: "slack",
     binding: { channel: "slack", bot_id: "bot-1", allowed_users: [] },
@@ -245,7 +248,9 @@ test("a channel without a binding is null, not an invented empty binding", () =>
 /* ── Profile extras ───────────────────────────────────────────────────── */
 
 test("the profile extras read the record id and caps, never defaulting them", () => {
-  const extras = botDetail.normalizeRouteExtras({ data: { id: "bot-1", max_concurrency: 4, budget: { usd: 5 } } });
+  const extras = botDetail.normalizeRouteExtras({
+    data: { id: "bot-1", max_concurrency: 4, budget: { usd: 5 } },
+  });
   assert.equal(extras.id, "bot-1");
   assert.equal(extras.max_concurrency, 4);
   assert.deepEqual(extras.budget, { usd: 5 });
@@ -280,7 +285,10 @@ test("delete and archive confirm through ConfirmDialog, not an inline menu block
 test("the memory tab offers no dead control", () => {
   // Recall is disabled without a scope key or a query; clear is disabled for
   // an unknown or operator-owned scope, each with the reason in the title.
-  assert.match(memoryTab, /disabled=\{recalling \|\| !recallQuery\.trim\(\) \|\| scopeKey === null\}/);
+  assert.match(
+    memoryTab,
+    /disabled=\{recalling \|\| !recallQuery\.trim\(\) \|\| scopeKey === null\}/,
+  );
   assert.match(memoryTab, /disabled=\{!clearable\}/);
   assert.match(memoryTab, /The operator's workspace scope cannot be cleared/);
 });
@@ -313,7 +321,10 @@ test("the access tab names the sandbox's absence instead of showing an empty pol
   // A failed channel read stays a failure with its reason; it never becomes
   // an empty binding list.
   assert.match(accessTab, /state=\{sectionReadState\(channels\)\}/);
-  assert.match(sharedDetail, /if \(read\.state === "error"\) return \{ state: "error", reason: read\.reason \}/);
+  assert.match(
+    sharedDetail,
+    /if \(read\.state === "error"\) return \{ state: "error", reason: read\.reason \}/,
+  );
   assert.match(sharedDetail, /The gateway said:/);
   assert.match(accessTab, /value\.failures\.length > 0/);
 });

@@ -30,6 +30,11 @@ export function loadProjects(overrides = {}) {
       if (overrides.get) return overrides.get(path, calls.length);
       return {};
     },
+    async req(path, init) {
+      calls.push({ path, method: init?.method ?? "GET", signal: init?.signal });
+      if (overrides.req) return overrides.req(path, init, calls.length);
+      return {};
+    },
     async send(path, method, payload) {
       calls.push({ path, method, payload });
       if (overrides.send) return overrides.send(path, method, payload, calls.length);
@@ -41,7 +46,8 @@ export function loadProjects(overrides = {}) {
       return [];
     },
     pick(body, keys, fallback) {
-      for (const key of keys) if (body?.[key] !== undefined && body?.[key] !== null) return body[key];
+      for (const key of keys)
+        if (body?.[key] !== undefined && body?.[key] !== null) return body[key];
       return fallback;
     },
   };

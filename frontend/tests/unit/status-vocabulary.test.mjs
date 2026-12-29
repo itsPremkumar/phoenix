@@ -7,67 +7,43 @@
 // lib/status-vocabulary.ts: absent is "not reported"; known has a human name;
 // anything else is the server's own word, verbatim, in the neutral tone.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { createRenderHarness } from "./_render-harness.mjs";
 
-const require = createRequire(import.meta.url);
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const SRC = new URL("../../src/", import.meta.url);
-const read = (relative) => readFileSync(new URL(relative, SRC), "utf8");
-const transpile = (source, extra = {}) =>
-  ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      ...extra,
-    },
-  }).outputText;
-const dataUrl = (code) =>
-  `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+const { resolveUrl, read, transpile, toDataUrl: dataUrl } = createRenderHarness(import.meta.url);
 
 const utilsUrl = dataUrl(
   'export function cn(...inputs) { return inputs.flat(Infinity).filter((value) => typeof value === "string" && value).join(" "); }',
 );
-const vocabularyUrl = dataUrl(transpile(read("lib/status-vocabulary.ts")));
+const vocabularyUrl = dataUrl(transpile(read("../../src/lib/status-vocabulary.ts")));
 
 const agentsDotUrl = dataUrl(
-  transpile(read("components/agents/shared/StatusDot.tsx"), {
+  transpile(read("../../src/components/agents/shared/StatusDot.tsx"), {
     jsx: ts.JsxEmit.ReactJSX,
   })
     .replace(/from\s+"@\/lib\/utils"/, `from "${utilsUrl}"`)
     .replace(/from\s+"@\/lib\/status-vocabulary"/, `from "${vocabularyUrl}"`)
-    .replace(
-      /from\s+"react\/jsx-runtime"/,
-      `from "${resolveUrl("react/jsx-runtime")}"`,
-    ),
+    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
 );
 
 const badgeUrl = dataUrl(
-  transpile(read("components/primitives/Badge.tsx"), {
+  transpile(read("../../src/components/primitives/Badge.tsx"), {
     jsx: ts.JsxEmit.ReactJSX,
   })
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
     .replace(/from\s+"@\/lib\/utils"/, `from "${utilsUrl}"`)
-    .replace(
-      /from\s+"react\/jsx-runtime"/,
-      `from "${resolveUrl("react/jsx-runtime")}"`,
-    ),
+    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
 );
 
 const statusBadgeUrl = dataUrl(
-  transpile(read("components/primitives/StatusBadge.tsx"), {
+  transpile(read("../../src/components/primitives/StatusBadge.tsx"), {
     jsx: ts.JsxEmit.ReactJSX,
   })
     .replace(/from\s+"@\/lib\/utils"/, `from "${utilsUrl}"`)
     .replace(/from\s+"\.\/Badge"/, `from "${badgeUrl}"`)
     .replace(/from\s+"@\/lib\/status-vocabulary"/, `from "${vocabularyUrl}"`)
-    .replace(
-      /from\s+"react\/jsx-runtime"/,
-      `from "${resolveUrl("react/jsx-runtime")}"`,
-    ),
+    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
 );
 
 const vocabulary = await import(vocabularyUrl);

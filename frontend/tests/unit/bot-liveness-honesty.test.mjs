@@ -21,27 +21,12 @@
 // 5. The strip itself, rendered through react-dom/server, prints no green
 //    healthy cell, no 1.00 and no "responsive" claim for that fleet.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { createRenderHarness } from "./_render-harness.mjs";
 
-const require = createRequire(import.meta.url);
-const resolveUrl = (specifier) =>
-  require("node:url").pathToFileURL(require.resolve(specifier)).href;
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
-const transpile = (source, extra = {}) =>
-  ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      ...extra,
-    },
-  }).outputText;
-const dataUrl = (code) =>
-  `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+const { resolveUrl, read, transpile, toDataUrl: dataUrl } = createRenderHarness(import.meta.url);
 const load = (code) => import(dataUrl(code));
 
 /* ── the real modules, with only the transport stubbed ─────────────────────── */
@@ -97,9 +82,7 @@ test("a healthy word with no heartbeat is idle, not healthy", () => {
 });
 
 test("thirteen null-heartbeat bots are thirteen idle rows and zero healthy", () => {
-  const rows = Array.from({ length: 13 }, (_, index) =>
-    row({ bot_name: `bot${index}` }),
-  );
+  const rows = Array.from({ length: 13 }, (_, index) => row({ bot_name: `bot${index}` }));
   const counts = status.healthCountsFromRows(rows);
   assert.equal(counts.total, 13);
   assert.equal(counts.healthy, 0, "nothing answered, so nothing is healthy");
@@ -148,17 +131,13 @@ test("the idle verdict names the task it cannot prove is running", () => {
 
 /* ── 4. The strip, rendered ─────────────────────────────────────────────── */
 
+const statTileCode = transpile(read("../../src/components/bots/StatTile.tsx"), {
+  jsx: ts.JsxEmit.ReactJSX,
+}).replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`);
 
-
-const statTileCode = transpile(
-  read("../../src/components/bots/StatTile.tsx"),
-  { jsx: ts.JsxEmit.ReactJSX },
-).replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`);
-
-const stripCode = transpile(
-  read("../../src/components/bots/BotLivenessStrip.tsx"),
-  { jsx: ts.JsxEmit.ReactJSX },
-)
+const stripCode = transpile(read("../../src/components/bots/BotLivenessStrip.tsx"), {
+  jsx: ts.JsxEmit.ReactJSX,
+})
   .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
   .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
   .replace(/from\s+"lucide-react"/, `from "${lucideUrl}"`)
@@ -172,8 +151,7 @@ const stripCode = transpile(
 const strip = await load(stripCode);
 const { createElement } = await import(resolveUrl("react"));
 const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
-const renderStrip = (props) =>
-  renderToStaticMarkup(createElement(strip.BotLivenessStrip, props));
+const renderStrip = (props) => renderToStaticMarkup(createElement(strip.BotLivenessStrip, props));
 
 const overview = (over = {}) => ({
   summary: {
@@ -219,10 +197,7 @@ test("the strip counts from the rows, so a stale summary cannot contradict them"
     state: "ok",
     overview: overview({
       // A summary that still claims a perfect fleet beside two honest rows.
-      bots: [
-        row({ bot_name: "fresh", seconds_since_heartbeat: 5 }),
-        row({ bot_name: "silent" }),
-      ],
+      bots: [row({ bot_name: "fresh", seconds_since_heartbeat: 5 }), row({ bot_name: "silent" })],
     }),
   });
   assert.match(
@@ -278,7 +253,11 @@ test("rows the grid has no cell for are disclosed, never dropped", () => {
       ],
     }),
   });
-  assert.match(markup, /data-unshown-states/, "the line must exist when rows land outside the grid");
+  assert.match(
+    markup,
+    /data-unshown-states/,
+    "the line must exist when rows land outside the grid",
+  );
   assert.match(markup, /1 paused/);
   assert.match(markup, /1 suspended/);
   assert.match(markup, /1 archived/);

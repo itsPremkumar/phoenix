@@ -18,7 +18,6 @@ import {
   MESSAGES_SECTION,
   MESSAGES_VIEW,
   compile,
-  forbiddenFindings,
   moduleSource,
 } from "./messages-test-helpers.mjs";
 import { installMessagesHouseRuleTests } from "./messages-house-rules.mjs";
@@ -140,10 +139,7 @@ test("the open room is named once: the breadcrumb carries ancestors only", () =>
   // the rooms that contain it, so the open name is filtered out of the chain
   // (the ancestors read can include it) and the deepest ancestor is the
   // breadcrumb's current step.
-  assert.match(
-    HEADER,
-    /crumbs\.filter\(\(crumb\) => crumb\.name !== openRoomName\)/,
-  );
+  assert.match(HEADER, /crumbs\.filter\(\(crumb\) => crumb\.name !== openRoomName\)/);
   assert.match(HEADER, /chain=\{ancestorCrumbs\.slice\(0, -1\)\}/);
   assert.match(HEADER, /current=\{ancestorCrumbs\.at\(-1\)\?\.name \?\? ""\}/);
   assert.doesNotMatch(
@@ -195,36 +191,20 @@ test("an A2A observer is told they are observing; a participant is not", () => {
 /* -- 3. the composer diet ------------------------------------------------ */
 
 test("the default row is exactly message, mention, attach and send", () => {
-  assert.deepEqual([...composerRules.COMPOSER_CORE_ROW], [
-    "message",
-    "mention",
-    "attach",
-    "send",
-  ]);
-  const row =
-    COMPOSER.split('data-composer-row="core"')[1]?.split("</div>")[0] ?? "";
-  const actions = [...row.matchAll(/data-composer-action="([^"]+)"/g)].map(
-    (match) => match[1],
-  );
+  assert.deepEqual([...composerRules.COMPOSER_CORE_ROW], ["message", "mention", "attach", "send"]);
+  const row = COMPOSER.split('data-composer-row="core"')[1]?.split("</div>")[0] ?? "";
+  const actions = [...row.matchAll(/data-composer-action="([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(actions, ["message", "mention", "attach", "send"]);
 });
 
 test("context bindings and advanced tools are one level down", () => {
   // Attach context owns the project/company bindings and the details rail.
-  assert.deepEqual([...composerRules.COMPOSER_ATTACH_ACTIONS], [
-    "project",
-    "company",
-    "details",
-  ]);
+  assert.deepEqual([...composerRules.COMPOSER_ATTACH_ACTIONS], ["project", "company", "details"]);
   // Overflow owns the message type and every room tool the old mode row had.
-  assert.deepEqual([...composerRules.COMPOSER_OVERFLOW_ACTIONS], [
-    "kind",
-    "stream",
-    "broadcast",
-    "open",
-    "escalate",
-    "export",
-  ]);
+  assert.deepEqual(
+    [...composerRules.COMPOSER_OVERFLOW_ACTIONS],
+    ["kind", "stream", "broadcast", "open", "escalate", "export"],
+  );
   assert.match(COMPOSER, /data-composer-menu="attach"/);
   assert.match(COMPOSER, /data-composer-menu="overflow"/);
   for (const action of composerRules.COMPOSER_ATTACH_ACTIONS) {
@@ -320,10 +300,7 @@ test("every composer and header action survived the diet", () => {
     );
   }
   for (const control of RETAINED_COMPOSER_CONTROLS) {
-    assert.ok(
-      composerCode.includes(control),
-      `${control} must still be wired in the composer`,
-    );
+    assert.ok(composerCode.includes(control), `${control} must still be wired in the composer`);
   }
   const headerCode = HEADER.replace(/\s+/g, " ");
   for (const text of RETAINED_HEADER_TEXT) {
@@ -333,10 +310,7 @@ test("every composer and header action survived the diet", () => {
     );
   }
   for (const control of RETAINED_HEADER_CONTROLS) {
-    assert.ok(
-      headerCode.includes(control),
-      `${control} must still be wired in the room header`,
-    );
+    assert.ok(headerCode.includes(control), `${control} must still be wired in the room header`);
   }
   // Actions owned by neighbouring panels stay reachable in the workspace.
   for (const elsewhere of ["Pinned to this room", "Close conversation", "Search chats…"]) {
@@ -358,8 +332,7 @@ const NEW_OR_MODIFIED = [
   ["sections/MessagesSection.tsx", SECTION],
 ];
 
-installMessagesHouseRuleTests(test, assert, {
-  forbiddenFindings,
+installMessagesHouseRuleTests(test, {
   modules: NEW_OR_MODIFIED,
   label: "the header and composer add no suppressed or unsafe construct",
 });

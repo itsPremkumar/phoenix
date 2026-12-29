@@ -8,47 +8,30 @@
 // imports point at the installed React and a no-op a11y stub, and the markup
 // is asserted directly.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { createRenderHarness } from "./_render-harness.mjs";
 
-const require = createRequire(import.meta.url);
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+const { resolveUrl, read, toDataUrl, transpile, reactRewrites } = createRenderHarness(
+  import.meta.url,
+);
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Field and SkeletonList do not call the a11y hooks; the import only has to
-// resolve.
-const a11yUrl = dataUrl("export function useFocusTrap() {} export function useScrollLock() {}");
-// ui.tsx renders the shared tab pill from primitives/Tabs; Field and
-// SkeletonList never touch it, so the import only has to resolve.
-const tabsUrl = dataUrl(
-  "export const TAB_FOCUS = ''; export const TAB_DISABLED = ''; export function TabCount(props) { return props.count; }",
+const ui = await import(
+  toDataUrl(
+    reactRewrites(transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })),
+  )
 );
-
-const uiCode = ts
-  .transpileModule(read("../../src/components/ui.tsx"), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      jsx: ts.JsxEmit.ReactJSX,
-    },
-  })
-  .outputText.replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-  .replace(/from\s+"@\/lib\/a11y"/, `from "${a11yUrl}"`)
-  .replace(/from\s+"\.\/primitives\/Tabs"/, `from "${tabsUrl}"`)
-  .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`);
-
-const ui = await import(dataUrl(uiCode));
 const { createElement: h } = await import(resolveUrl("react"));
 const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
 
 test("Field labels a single control with htmlFor and describes it with the hint", () => {
   const markup = renderToStaticMarkup(
-    h(ui.Field, { label: "Project name", hint: "Required." }, h("input", { defaultValue: "Atlas" })),
+    h(
+      ui.Field,
+      { label: "Project name", hint: "Required." },
+      h("input", { defaultValue: "Atlas" }),
+    ),
   );
 
   const label = markup.match(/<label\b([^>]*)>(.*?)<\/label>/);
@@ -63,7 +46,11 @@ test("Field labels a single control with htmlFor and describes it with the hint"
 
   const input = markup.match(/<input\b([^>]*)\/?>/);
   assert.ok(input, "the control must render");
-  assert.match(input[1], new RegExp(`\\bid="${escapeRegExp(controlId)}"`), "the control carries the id the label names");
+  assert.match(
+    input[1],
+    new RegExp(`\\bid="${escapeRegExp(controlId)}"`),
+    "the control carries the id the label names",
+  );
 
   const hintId = markup.match(/<span\b[^>]*\bid="([^"]+)"[^>]*>Required\.<\/span>/)?.[1];
   assert.ok(hintId, "the hint must render as a sibling with its own id");
@@ -76,7 +63,11 @@ test("Field labels a single control with htmlFor and describes it with the hint"
 
 test("Field keeps a caller's own aria-describedby and adds the hint to it", () => {
   const markup = renderToStaticMarkup(
-    h(ui.Field, { label: "Name", hint: "Short." }, h("input", { "aria-describedby": "format-note" })),
+    h(
+      ui.Field,
+      { label: "Name", hint: "Short." },
+      h("input", { "aria-describedby": "format-note" }),
+    ),
   );
   const describedBy = markup.match(/aria-describedby="([^"]+)"/)?.[1];
   assert.ok(describedBy, "the control must keep a description");
@@ -116,7 +107,11 @@ test("SkeletonList announces what is loading instead of pulsing silently", () =>
   assert.match(markup, /aria-busy="true"/);
   assert.match(markup, /Reading conversations/, "the region names what is being read");
   assert.match(markup, /data-loading-what="conversations"/);
-  assert.equal(markup.match(/animate-pulse/g)?.length, 2, "the requested number of rows still renders");
+  assert.equal(
+    markup.match(/animate-pulse/g)?.length,
+    2,
+    "the requested number of rows still renders",
+  );
 });
 
 test("SkeletonList defaults to a named read rather than silence", () => {

@@ -10,25 +10,13 @@
 //
 // node --test tests/unit/messages-ux-fixes.test.mjs
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import test from "node:test";
+import { compile, loadMessagesModules, makeReader } from "./messages-test-support.mjs";
 
-const requireFromHere = createRequire(import.meta.url);
-const ts = requireFromHere("@typescript/typescript6");
-
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-
-const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
-const MODULES = readdirSync(MESSAGES_DIR)
-  .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
-  .sort()
-  .map((file) => [file, readFileSync(new URL(file, MESSAGES_DIR), "utf8")]);
-const moduleSource = (name) =>
-  MODULES.find(([file]) => file === name)?.[1] ?? "";
+const read = makeReader(import.meta.url);
+const { moduleSource } = loadMessagesModules();
 
 const MESSAGES_VIEW = read("../../src/lib/messages-view.ts");
-const HOOK = moduleSource("useMessagesWorkspace.ts");
 const SSE = moduleSource("use-room-sse.ts");
 const ROOM_LIST = moduleSource("use-room-list.ts");
 const LIST = moduleSource("ConversationList.tsx");
@@ -40,33 +28,6 @@ const COMPOSER = moduleSource("MessageComposer.tsx");
 const FLOATING_MENU_SHARED = read("../../src/components/floatingMenuShared.ts");
 
 /* -- load the shipped pure modules ---------------------------------------- */
-
-/**
- * Transpile one TS module to CommonJS and evaluate it with a require that only
- * resolves the modules it is allowed to depend on. A dependency the module
- * should not have throws, so an accidental import is a test failure rather
- * than a second implementation drifting beside this one.
- */
-function compile(source, dependencies = {}) {
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText;
-  const shim = { exports: {} };
-  const requireThatResolves = (name) => {
-    const dependency = dependencies[name];
-    if (dependency) return dependency;
-    throw new Error(`${name} must not be imported by this module`);
-  };
-  new Function("require", "module", "exports", compiled)(
-    requireThatResolves,
-    shim,
-    shim.exports,
-  );
-  return shim.exports;
-}
 
 const view = compile(MESSAGES_VIEW);
 const headerRules = compile(moduleSource("room-header.ts"), {
@@ -204,10 +165,7 @@ test("the close-view control is named honestly in the header and the rail", () =
 test("the header's more-actions menu closes on outside click and Escape", () => {
   assert.match(HEADER, /ref=\{menuRef\}/);
   assert.match(HEADER, /useDismissMenu\(menuOpen, menuRef, \(\) => setMenuOpen\(false\)\)/);
-  assert.match(
-    FLOATING_MENU_SHARED,
-    /document\.addEventListener\("pointerdown", onPointerDown\)/,
-  );
+  assert.match(FLOATING_MENU_SHARED, /document\.addEventListener\("pointerdown", onPointerDown\)/);
   assert.match(
     FLOATING_MENU_SHARED,
     /document\.removeEventListener\("pointerdown", onPointerDown\)/,
@@ -222,11 +180,11 @@ test("the header's more-actions menu closes on outside click and Escape", () => 
 
 test("the composer menus close on outside click and Escape", () => {
   assert.match(COMPOSER, /ref=\{composerCardRef\}/);
-  assert.match(COMPOSER, /useDismissMenu\(menu !== null, composerCardRef, \(\) => setMenu\(null\)\)/);
   assert.match(
-    FLOATING_MENU_SHARED,
-    /document\.addEventListener\("pointerdown", onPointerDown\)/,
+    COMPOSER,
+    /useDismissMenu\(menu !== null, composerCardRef, \(\) => setMenu\(null\)\)/,
   );
+  assert.match(FLOATING_MENU_SHARED, /document\.addEventListener\("pointerdown", onPointerDown\)/);
   assert.match(
     FLOATING_MENU_SHARED,
     /document\.removeEventListener\("pointerdown", onPointerDown\)/,

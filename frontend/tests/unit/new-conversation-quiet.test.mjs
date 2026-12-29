@@ -26,12 +26,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { assertNoForbiddenConstructs } from "./forbidden-constructs.mjs";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 const { CHAT_MODES, chatModesByGroup } = await import(moduleUrl("chat-modes"));
 
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const landing = read("../../src/components/chat-shell/ChatShellLanding.tsx");
 const chat = read("../../src/components/ChatView.tsx");
@@ -54,10 +54,6 @@ const between = (source, start, end) => {
   assert.notEqual(to, -1, `expected ${JSON.stringify(end)} after it`);
   return source.slice(from, to + end.length);
 };
-
-/** Source with comments stripped, so prose about a removed construct is not a hit. */
-const stripComments = (source) =>
-  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 
 // ---------------------------------------------------------------------------
 // 1. Quiet at rest: no swarm send, no standalone subagent dropdown
@@ -104,7 +100,11 @@ test("voice buttons are absent while the engine is unavailable", () => {
 });
 
 test("voice stays reachable when the engine is available", () => {
-  assert.match(voice, /<VoiceControls \{\.\.\.props\} \/>/, "the full control set renders when available");
+  assert.match(
+    voice,
+    /<VoiceControls \{\.\.\.props\} \/>/,
+    "the full control set renders when available",
+  );
   assert.match(voice, /<fieldset/);
   assert.match(voice, /<legend className="sr-only">Voice input<\/legend>/);
   // A failed read is not "unavailable": the controls stay and disclose the reason.
@@ -144,10 +144,7 @@ test("activating a starter seeds the composer draft without sending it", () => {
 
 test("every control hidden from the landing is still reachable one level down", () => {
   // Every mode: the sheet maps the catalog itself, so completeness is structural.
-  assert.equal(
-    chatModesByGroup().flatMap((section) => section.modes).length,
-    CHAT_MODES.length,
-  );
+  assert.equal(chatModesByGroup().flatMap((section) => section.modes).length, CHAT_MODES.length);
   assert.match(modes, /chatModesByGroup\(\)/);
   assert.match(modes, /section\.modes\.map/);
 
@@ -179,45 +176,11 @@ test("every control hidden from the landing is still reachable one level down", 
 // 5. No forbidden construct in the new/modified files
 // ---------------------------------------------------------------------------
 
-const COLOUR_PREFIXES = [
-  "bg", "text", "border", "ring", "ring-offset", "divide", "outline", "fill",
-  "stroke", "from", "via", "to", "placeholder", "accent", "caret", "decoration",
-  "shadow",
-];
-const COLOUR_FAMILIES = [
-  "slate", "gray", "zinc", "neutral", "stone", "red", "orange", "amber",
-  "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue",
-  "indigo", "violet", "purple", "fuchsia", "pink", "rose",
-];
-const RAW_PALETTE = new RegExp(
-  `\\b(?:${COLOUR_PREFIXES.join("|")})-(?:${COLOUR_FAMILIES.join("|")})(?:-\\d{2,3})?\\b|` +
-    `\\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\\b`,
-  "g",
-);
-
-function forbiddenFindings(source) {
-  const body = stripComments(source);
-  const findings = [
-    ["raw palette class", [...body.matchAll(RAW_PALETTE)].map((m) => m[0])],
-    ["10px type", body.match(/text-\[10px\]/g) ?? []],
-    ["window.confirm", body.match(/window\.confirm/g) ?? []],
-    ["suppressed check", source.match(/@ts-ignore|@ts-expect-error|eslint-disable/g) ?? []],
-    ["any cast", body.match(/\bas\s+any\b|\bas\s+unknown\s+as\b/g) ?? []],
-    [
-      "non-null assertion",
-      [...body.matchAll(/[A-Za-z0-9_)\]]!(?=[.;,)(\s[]|$)/g)].map((m) => m[0]),
-    ],
-  ];
-  return findings.filter(([, hits]) => hits.length > 0).map(([label, hits]) => `${label}: ${hits.join(", ")}`);
-}
-
 test("no forbidden construct in the landing or the new ChatView starter wiring", () => {
   const entries = [
     ["ChatShellLanding.tsx", landing],
     ["ChatView.tsx handlePickStarter", between(chat, "const handlePickStarter", "};")],
     ["ChatView.tsx <ChatShellEmptyState>", between(chat, "<ChatShellEmptyState", "/>")],
   ];
-  for (const [name, source] of entries) {
-    assert.deepEqual(forbiddenFindings(source), [], `${name} introduces a forbidden construct`);
-  }
+  assertNoForbiddenConstructs(entries, (name) => `${name} introduces a forbidden construct`);
 });

@@ -15,156 +15,44 @@
 //
 // The transport is stubbed; everything above it is the real code.
 import assert from "node:assert/strict";
-import { lucideReactUrl as lucide } from "../support/lucide-entry.mjs";
 import test from "node:test";
-import {
-  A11Y_STUB,
-  HTTP_STUB,
+import { makeRunInspectorComponentHarness } from "./run-inspector-harness.mjs";
+
+const {
+  compile,
+  emit,
+  loadFile,
+  httpRef,
+  setHttpHandler,
+  setHttpFailure,
+  route,
+  runsRef,
+  inspectorRef,
+  inspector,
+  pickerRef,
+  contextWindowRef,
+  timeRef,
+  jsonPreviewRef,
+  patternsRef,
+  uiRef,
+  toolPillRef,
+  timelineRef,
+  RunInspectorSection,
+  RunInspectorView,
+  RunStatusPanel,
+  ToolCallsPanel,
+  WorkspacePanel,
+  DeliveryPanel,
+  RunInspectorTimeline,
+  createElement,
+  renderToStaticMarkup,
   jsxRuntime,
-  makeHarness,
-  makeRoute,
-  PATTERNS_STUB,
-  resolveUrl,
-  TABS_STUB,
-} from "./run-inspector-harness.mjs";
-
-const { compile, emit, loadFile } = makeHarness(import.meta.url, "alpha-run-inspector-test");
-
-/* ?"??"? the stubbed transport ?"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"? */
-
-const httpRef = emit("http", HTTP_STUB);
-const { setHttpHandler, setHttpFailure } = await loadFile("http");
-const route = makeRoute(setHttpHandler);
-
-/* ── the real modules, above the stub ──────────────────────────────────────── */
-
-const sseLinesRef = emit("sse-lines", compile("../../src/lib/sse-lines.ts"));
-const sseRef = emit(
-  "sse-reducer",
-  compile("../../src/lib/sse-reducer.ts", { specifiers: { "./sse-lines": sseLinesRef } }),
-);
-const runUsageRef = emit("run-usage", compile("../../src/lib/run-usage.ts"));
-const runsRef = emit("runs", compile("../../src/lib/runs.ts", { specifiers: { "./http": httpRef, "./run-usage": runUsageRef } }));
-const inspectorRef = emit(
-  "runs-inspector",
-  compile("../../src/lib/runs-inspector.ts", { specifiers: { "./http": httpRef, "./runs": runsRef, "./run-usage": runUsageRef, "./sse-reducer": sseRef } })
-);
-const inspector = await loadFile("runs-inspector");
-
-/* ── the real component, rendered ──────────────────────────────────────────── */
-
-// jsxRuntime provided by harness
-
-// The status → icon/colour tables now live in their own lib module. Emit it as
-// a sibling so the rewritten import resolves as a real file, like every other
-// dependency in this graph; its own lucide import is pointed at the same bundle.
-const uiCatalogRef = emit("ui-catalog", compile("../../src/lib/ui-catalog.ts", { specifiers: { "lucide-react": lucide } }));
-const timeRef = emit("time", compile("../../src/lib/time.ts"));
-const jsonPreviewRef = emit("json-preview", compile("../../src/lib/json-preview.ts"));
-// ToolPill renders wire values through the canonical display-string reader.
-const apiEnvelopeRef = emit("api-envelope", compile("../../src/lib/api-envelope.ts"));
-// UI primitives import browser focus/scroll helpers (no-op for server render).
-const a11yRef = emit("a11y", A11Y_STUB);
-
-// ui.tsx renders the shared tab pill from primitives/Tabs.
-const tabsRef = emit("tabs", TABS_STUB);
-// The inspector now opens with the shared page patterns from the
-// `@/components/patterns` barrel. The real patterns have their own behaviour
-// suite (`page-patterns.test.mjs`); this stub renders the slots the inspector
-// passes (header title/actions, the tablist and its items, the four boundary
-// states) so the markup assertions below can still see them.
-const patternsRef = emit(
-  "patterns",
-  `
-const el = (type, props) => ({ $$typeof: Symbol.for("react.transitional.element"), type, key: null, ref: null, props, _owner: null });
-export function PageHeader(props) {
-  return el("header", { "data-stub": "page-header", children: [props.title, props.description, props.badge, props.actions, props.tabs] });
-}
-export function PageTabs(props) {
-  return el("div", {
-    role: "tablist",
-    "aria-label": props["aria-label"],
-    "data-items": props.items.map((item) => item.label).join("|"),
-    "data-value": props.value,
-    children: props.items.map((item) => el("button", { key: item.id, type: "button", role: "tab", "aria-selected": item.id === props.value, children: item.label })),
-  });
-}
-export function StateBoundary(props) {
-  if (props.error !== null && props.error !== undefined) return el("div", { role: "alert", "data-state": "error", children: props.error });
-  if (props.loading) return el("div", { "data-state": "loading", "aria-busy": "true", children: props.skeleton ?? null });
-  if (props.empty) return el("div", { "data-state": "empty", children: props.emptyState ?? null });
-  return el("div", { "data-state": "ready", children: props.children });
-}
-`
-);
-const uiRef = emit("ui", compile("../../src/components/ui.tsx", { jsx: true, specifiers: { ...jsxRuntime, "@/lib/a11y": a11yRef, "./primitives/Tabs": tabsRef } }));
-const toolPillRef = emit(
-  "ToolPill",
-  compile("../../src/components/ToolPill.tsx", { jsx: true, specifiers: { ...jsxRuntime, "lucide-react": lucide, "@/lib/ui-catalog": uiCatalogRef, "@/lib/api-envelope": apiEnvelopeRef } })
-);
-// The picker filter and the timeline filter each own a pure client module, and
-// the timeline also moved into its own component so it can own its controls.
-const pickerRef = emit(
-  "runs-inspector-picker",
-  compile("../../src/lib/runs-inspector-picker.ts", { specifiers: { "./runs-inspector": inspectorRef, "./runs": runsRef } })
-);
-const timelineModuleRef = emit(
-  "runs-inspector-timeline",
-  compile("../../src/lib/runs-inspector-timeline.ts", { specifiers: { "./runs-inspector": inspectorRef, "./runs": runsRef } })
-);
-const timelineRef = emit(
-  "RunInspectorTimeline",
-  compile("../../src/components/sections/RunInspectorTimeline.tsx", {
-    jsx: true,
-    specifiers: {
-      ...jsxRuntime,
-      "lucide-react": lucide,
-      "@/lib/http": httpRef,
-      "@/lib/time": timeRef,
-      "@/lib/json-preview": jsonPreviewRef,
-      "@/lib/runs": runsRef,
-      "@/lib/runs-inspector": inspectorRef,
-      "@/lib/runs-inspector-timeline": timelineModuleRef,
-      "@/components/ui": uiRef,
-    },
-  })
-);
-// The context-window bands are a pure derivation over the run payload, but the
-// module still reads `get` from the transport, so it needs the same stub the
-// rest of the graph gets. Without this entry the section's `@/lib/context-window`
-// specifier reaches Node unresolved and dies as package `@/lib` before any
-// assertion runs — a harness gap, not a defect in the section.
-const contextWindowRef = emit("context-window", compile("../../src/lib/context-window.ts", { specifiers: { "./http": httpRef } }));
-const _componentRef = emit(
-  "RunInspectorSection",
-  compile("../../src/components/sections/RunInspectorSection.tsx", {
-    jsx: true,
-    specifiers: {
-      ...jsxRuntime,
-      "lucide-react": lucide,
-      "@/lib/http": httpRef,
-      "@/lib/time": timeRef,
-      "@/lib/json-preview": jsonPreviewRef,
-      "@/lib/runs": runsRef,
-      "@/lib/runs-inspector": inspectorRef,
-      "@/lib/runs-inspector-picker": pickerRef,
-      "@/lib/context-window": contextWindowRef,
-      "@/components/ui": uiRef,
-      "@/components/patterns": patternsRef,
-      "@/components/ToolPill": toolPillRef,
-      "./RunInspectorTimeline": timelineRef,
-    },
-  })
-);
-const { RunInspectorSection, RunInspectorView, RunStatusPanel, ToolCallsPanel, WorkspacePanel, DeliveryPanel } =
-  await loadFile("RunInspectorSection");
-const { RunInspectorTimeline } = await loadFile("RunInspectorTimeline");
-const { createElement } = await import(jsxRuntime.react);
-const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
-
-
+  lucide,
+} = await makeRunInspectorComponentHarness(import.meta.url, "alpha-run-inspector-test");
 function renderView(state) {
-  return renderToStaticMarkup(createElement(RunInspectorView, { state, onSelect() {}, onReload() {} }));
+  return renderToStaticMarkup(
+    createElement(RunInspectorView, { state, onSelect() {}, onReload() {} }),
+  );
 }
 
 const BASE_STATE = {
@@ -194,7 +82,11 @@ const SUCCESS_RUN = {
   status: "success",
   metadata: { alpha_trace_id: "4e22ce768efb4ba8853515995cb95341" },
   kwargs: {
-    input: { messages: [{ role: "user", content: "Use the bash tool to run `echo alpha-inspector-probe`" }] },
+    input: {
+      messages: [
+        { role: "user", content: "Use the bash tool to run `echo alpha-inspector-probe`" },
+      ],
+    },
     config: { configurable: { model_name: "alpha-free" } },
   },
   multitask_strategy: "reject",
@@ -211,7 +103,9 @@ const SUCCESS_RUN = {
   middleware_tokens: 0,
   message_count: 4,
   stop_reason: null,
-  token_usage_by_model: { "kilo:kilo-auto/free": { input_tokens: 52992, output_tokens: 252, total_tokens: 53244 } },
+  token_usage_by_model: {
+    "kilo:kilo-auto/free": { input_tokens: 52992, output_tokens: 252, total_tokens: 53244 },
+  },
 };
 
 const FAILED_RUN = {
@@ -220,12 +114,18 @@ const FAILED_RUN = {
   assistant_id: null,
   status: "error",
   metadata: { alpha_trace_id: "e600c19c50174d1b88047a0bb38422c8" },
-  kwargs: { input: { messages: [{ role: "user", content: "What is 17 * 23? Reply with only the number." }] }, config: null },
+  kwargs: {
+    input: {
+      messages: [{ role: "user", content: "What is 17 * 23? Reply with only the number." }],
+    },
+    config: null,
+  },
   multitask_strategy: "reject",
   created_at: "2026-09-28T14:53:29.158838+00:00",
   updated_at: "2026-09-28T14:53:35.789943+00:00",
   model: "union-alpha",
-  error: "Error code: 401 - Failed to authenticate request with Clerk\nAutomatic recovery will not replay a non-transient model failure (generic).",
+  error:
+    "Error code: 401 - Failed to authenticate request with Clerk\nAutomatic recovery will not replay a non-transient model failure (generic).",
   total_input_tokens: 0,
   total_output_tokens: 0,
   total_tokens: 0,
@@ -240,12 +140,47 @@ const FAILED_RUN = {
 
 /** The failed run's own `run.end` event, whose metadata contradicts the record. */
 const FAILED_RUN_EVENTS = [
-  { seq: 1, event_type: "run.start", category: "trace", content: null, metadata: { caller: "lead_agent", model_name: "union-alpha" }, created_at: "2026-09-28T14:53:31.035441+00:00" },
-  { seq: 2, event_type: "llm.human.input", category: "message", content: { content: "What is 17 * 23? Reply with only the number.", type: "human" }, metadata: { caller: "lead_agent" }, created_at: "2026-09-28T14:53:31.456069+00:00" },
-  { seq: 3, event_type: "llm.error", category: "trace", content: { error: "401 unauthorized" }, metadata: {}, created_at: "2026-09-28T14:53:31.852597+00:00" },
+  {
+    seq: 1,
+    event_type: "run.start",
+    category: "trace",
+    content: null,
+    metadata: { caller: "lead_agent", model_name: "union-alpha" },
+    created_at: "2026-09-28T14:53:31.035441+00:00",
+  },
+  {
+    seq: 2,
+    event_type: "llm.human.input",
+    category: "message",
+    content: { content: "What is 17 * 23? Reply with only the number.", type: "human" },
+    metadata: { caller: "lead_agent" },
+    created_at: "2026-09-28T14:53:31.456069+00:00",
+  },
+  {
+    seq: 3,
+    event_type: "llm.error",
+    category: "trace",
+    content: { error: "401 unauthorized" },
+    metadata: {},
+    created_at: "2026-09-28T14:53:31.852597+00:00",
+  },
   // The graph finished, so the event says success. The run did not succeed.
-  { seq: 4, event_type: "run.end", category: "outputs", content: null, metadata: { status: "success" }, created_at: "2026-09-28T14:53:32.786802+00:00" },
-  { seq: 5, event_type: "run.delivery", category: "outputs", content: null, metadata: {}, created_at: "2026-09-28T14:53:32.841115+00:00" },
+  {
+    seq: 4,
+    event_type: "run.end",
+    category: "outputs",
+    content: null,
+    metadata: { status: "success" },
+    created_at: "2026-09-28T14:53:32.786802+00:00",
+  },
+  {
+    seq: 5,
+    event_type: "run.delivery",
+    category: "outputs",
+    content: null,
+    metadata: {},
+    created_at: "2026-09-28T14:53:32.841115+00:00",
+  },
 ];
 
 const TOOL_MESSAGES = [
@@ -253,7 +188,11 @@ const TOOL_MESSAGES = [
     seq: 2,
     event_type: "llm.human.input",
     category: "message",
-    content: { content: "Use the bash tool to run echo alpha-inspector-probe", type: "human", id: "f2ec__user" },
+    content: {
+      content: "Use the bash tool to run echo alpha-inspector-probe",
+      type: "human",
+      id: "f2ec__user",
+    },
     metadata: { caller: "lead_agent" },
     created_at: "2026-09-28T15:07:41.777571+00:00",
   },
@@ -266,7 +205,14 @@ const TOOL_MESSAGES = [
       type: "ai",
       id: "lc_run--01a0",
       response_metadata: { model_name: "kilo:kilo-auto/free", latency_ms: 12456.9 },
-      tool_calls: [{ name: "python_repl", args: { code: "print('alpha-inspector-probe')" }, id: "90c3a830", type: "tool_call" }],
+      tool_calls: [
+        {
+          name: "python_repl",
+          args: { code: "print('alpha-inspector-probe')" },
+          id: "90c3a830",
+          type: "tool_call",
+        },
+      ],
     },
     metadata: { caller: "lead_agent", llm_call_index: 1 },
     created_at: "2026-09-28T15:07:54.278320+00:00",
@@ -290,7 +236,13 @@ const TOOL_MESSAGES = [
     seq: 5,
     event_type: "llm.ai.response",
     category: "message",
-    content: { content: "It printed alpha-inspector-probe.", type: "ai", id: "lc_run--01a1", response_metadata: { model_name: "kilo:kilo-auto/free" }, tool_calls: [] },
+    content: {
+      content: "It printed alpha-inspector-probe.",
+      type: "ai",
+      id: "lc_run--01a1",
+      response_metadata: { model_name: "kilo:kilo-auto/free" },
+      tool_calls: [],
+    },
     metadata: { caller: "lead_agent" },
     created_at: "2026-09-28T15:08:00.695018+00:00",
   },
@@ -302,7 +254,19 @@ const CONFLICTED_MESSAGES = [
     seq: 5,
     event_type: "llm.ai.response",
     category: "message",
-    content: { content: "", type: "ai", id: "ai-2", tool_calls: [{ name: "read_file", args: { path: "/mnt/user-data/outputs/missing.txt" }, id: "call-read", type: "tool_call" }] },
+    content: {
+      content: "",
+      type: "ai",
+      id: "ai-2",
+      tool_calls: [
+        {
+          name: "read_file",
+          args: { path: "/mnt/user-data/outputs/missing.txt" },
+          id: "call-read",
+          type: "tool_call",
+        },
+      ],
+    },
     metadata: { caller: "lead_agent" },
     created_at: "2026-09-28T15:10:05.000000+00:00",
   },
@@ -326,7 +290,14 @@ const CONFLICTED_MESSAGES = [
 ];
 
 const DELIVERY_EVENTS = [
-  { seq: 12, event_type: "workspace_changes", category: "workspace", content: "1 file changed +1 -0", metadata: {}, created_at: "2026-09-28T15:10:41.110189+00:00" },
+  {
+    seq: 12,
+    event_type: "workspace_changes",
+    category: "workspace",
+    content: "1 file changed +1 -0",
+    metadata: {},
+    created_at: "2026-09-28T15:10:41.110189+00:00",
+  },
   {
     seq: 13,
     event_type: "run.delivery",
@@ -335,7 +306,10 @@ const DELIVERY_EVENTS = [
       presented: 1,
       paths: ["/mnt/user-data/outputs/inspector-demo.md"],
       by_tool: { present_files: ["/mnt/user-data/outputs/inspector-demo.md"] },
-      verification: { source: "outputs_changed", requirement: "present_files_matches_produced_output" },
+      verification: {
+        source: "outputs_changed",
+        requirement: "present_files_matches_produced_output",
+      },
       produced_paths: ["/mnt/user-data/outputs/inspector-demo.md"],
       presented_paths: ["/mnt/user-data/outputs/inspector-demo.md"],
       matched_paths: ["/mnt/user-data/outputs/inspector-demo.md"],
@@ -350,7 +324,15 @@ const DELIVERY_EVENTS = [
 const WORKSPACE_AVAILABLE = {
   available: true,
   version: 1,
-  summary: { created: 1, modified: 0, deleted: 0, symlink_created: 0, additions: 1, deletions: 0, truncated: false },
+  summary: {
+    created: 1,
+    modified: 0,
+    deleted: 0,
+    symlink_created: 0,
+    additions: 1,
+    deletions: 0,
+    truncated: false,
+  },
   files: [
     {
       path: "/mnt/user-data/outputs/inspector-demo.md",
@@ -370,7 +352,21 @@ const WORKSPACE_AVAILABLE = {
   limits: { max_files: 200 },
 };
 
-const WORKSPACE_UNAVAILABLE = { available: false, version: 1, summary: { created: 0, modified: 0, deleted: 0, symlink_created: 0, additions: 0, deletions: 0, truncated: false }, files: [], limits: {} };
+const WORKSPACE_UNAVAILABLE = {
+  available: false,
+  version: 1,
+  summary: {
+    created: 0,
+    modified: 0,
+    deleted: 0,
+    symlink_created: 0,
+    additions: 0,
+    deletions: 0,
+    truncated: false,
+  },
+  files: [],
+  limits: {},
+};
 
 const THREAD_USAGE = {
   thread_id: "c10110de-79ae-4f88-8049-2b50c3436e82",
@@ -389,7 +385,11 @@ test("each panel issues exactly one documented GET, with no invented query", asy
   const calls = route({
     "/runs/page?limit=50&offset=0": { data: [SUCCESS_RUN], total: 1, offset: 0, limit: 50 },
     "/runs/r-1": SUCCESS_RUN,
-    "/runs/r-1/verification": { status: "unverified", reason: "unsupported criteria", report: null },
+    "/runs/r-1/verification": {
+      status: "unverified",
+      reason: "unsupported criteria",
+      report: null,
+    },
     "/runs/r-1/messages?limit=100&after_seq=0": { data: TOOL_MESSAGES, has_more: false },
     "/runs/r-1/events?limit=500": TOOL_MESSAGES,
     "/runs/r-1/workspace-changes": WORKSPACE_AVAILABLE,
@@ -419,7 +419,10 @@ test("each panel issues exactly one documented GET, with no invented query", asy
 });
 
 test("thread and run ids are encoded into the path, never interpolated raw", async () => {
-  const calls = route({ "/runs/r%201": SUCCESS_RUN, "/messages?limit=100&after_seq=0": { data: [], has_more: false } });
+  const calls = route({
+    "/runs/r%201": SUCCESS_RUN,
+    "/messages?limit=100&after_seq=0": { data: [], has_more: false },
+  });
   await inspector.fetchRunRecord("t 1/../x", "r 1");
   await inspector.fetchRunTranscript("t 1/../x", "r 1");
   assert.deepEqual(calls, [
@@ -440,7 +443,9 @@ test("a successful run record maps its prompt, model, tokens and per-model split
   assert.equal(record.trace_id, "4e22ce768efb4ba8853515995cb95341");
   assert.equal(record.total_tokens, 53244);
   assert.equal(record.message_count, 4);
-  assert.deepEqual(record.input, [{ role: "user", text: "Use the bash tool to run `echo alpha-inspector-probe`" }]);
+  assert.deepEqual(record.input, [
+    { role: "user", text: "Use the bash tool to run `echo alpha-inspector-probe`" },
+  ]);
   assert.equal(record.input_readable, true);
   assert.deepEqual(record.token_usage_by_model, [
     { model: "kilo:kilo-auto/free", input: 52992, output: 252, total: 53244 },
@@ -454,9 +459,24 @@ test("automatic readback verification maps its measured provenance for the inspe
       reason: null,
       report: {
         evaluator: "run_tool_readback",
-        criteria: [{ criterion: 'Read the file back and verify it contains exactly "expected marker".', verdict: "met", evidence: "write_file and later read_file succeeded", evaluated: true, holds: true }],
+        criteria: [
+          {
+            criterion: 'Read the file back and verify it contains exactly "expected marker".',
+            verdict: "met",
+            evidence: "write_file and later read_file succeeded",
+            evaluated: true,
+            holds: true,
+          },
+        ],
       },
-      history: [{ attempt_id: "attempt-1", measured_at: "2026-10-16T10:00:00Z", status: "verified", reason: null }],
+      history: [
+        {
+          attempt_id: "attempt-1",
+          measured_at: "2026-10-16T10:00:00Z",
+          status: "verified",
+          reason: null,
+        },
+      ],
     },
   });
   const result = await inspector.fetchRunVerification("t-1", "r-1");
@@ -464,7 +484,14 @@ test("automatic readback verification maps its measured provenance for the inspe
   assert.equal(result.evaluator, "run_tool_readback");
   assert.equal(result.criteria?.[0]?.verdict, "met");
   assert.match(result.criteria?.[0]?.evidence ?? "", /read_file succeeded/);
-  assert.deepEqual(result.history, [{ attemptId: "attempt-1", measuredAt: "2026-10-16T10:00:00Z", status: "verified", reason: null }]);
+  assert.deepEqual(result.history, [
+    {
+      attemptId: "attempt-1",
+      measuredAt: "2026-10-16T10:00:00Z",
+      status: "verified",
+      reason: null,
+    },
+  ]);
 });
 
 test("the Rust API's verification envelope maps its boolean verdict", async () => {
@@ -500,8 +527,18 @@ test("an explicit acceptance recheck uses the POST endpoint and returns append-o
       attempt_id: "attempt-2",
       measured_at: "2026-10-16T10:02:00Z",
       history: [
-        { attempt_id: null, measured_at: "2026-10-16T10:00:00Z", status: "unverified", reason: "Initial" },
-        { attempt_id: "attempt-2", measured_at: "2026-10-16T10:02:00Z", status: "verified", reason: null },
+        {
+          attempt_id: null,
+          measured_at: "2026-10-16T10:00:00Z",
+          status: "unverified",
+          reason: "Initial",
+        },
+        {
+          attempt_id: "attempt-2",
+          measured_at: "2026-10-16T10:02:00Z",
+          status: "verified",
+          reason: null,
+        },
       ],
     },
   });
@@ -524,7 +561,7 @@ test("a failed run keeps its own error, stop reason and real zero token counts",
   assert.equal(record.token_usage_by_model, null);
 });
 
-test("an unreported field is null, never 0, \"\" or false", async () => {
+test('an unreported field is null, never 0, "" or false', async () => {
   route({ "/runs/r-1": { run_id: "r-1" } });
   const record = await inspector.fetchRunRecord("t-1", "r-1");
   for (const key of [
@@ -557,7 +594,11 @@ test("an unknown status string is preserved verbatim and never snapped to a know
     const record = await inspector.fetchRunRecord("t-1", "r-1");
     assert.equal(record.status, status, `${status} must survive the mapping untouched`);
     assert.equal(inspector.isTerminalSuccess(record.status), status === "success");
-    assert.equal(inspector.isActive(record.status), false, `${status} is not one of the active statuses`);
+    assert.equal(
+      inspector.isActive(record.status),
+      false,
+      `${status} is not one of the active statuses`,
+    );
     assert.equal(inspector.terminalStatusLabel(record.status), status);
   }
   // A missing status is unknown — never mapped to `running`, never to success.
@@ -584,13 +625,14 @@ test("the transcript maps the prompt, the tool call and the final answer in orde
   route({ "/messages?limit=100&after_seq=0": { data: TOOL_MESSAGES, has_more: false } });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   assert.equal(transcript.complete, true);
-  assert.deepEqual(transcript.entries.map((e) => e.eventType), [
-    "llm.human.input",
-    "llm.ai.response",
-    "llm.tool.result",
-    "llm.ai.response",
-  ]);
-  assert.deepEqual(transcript.entries.map((e) => e.kind), ["prompt", "answer", "tool_result", "answer"]);
+  assert.deepEqual(
+    transcript.entries.map((e) => e.eventType),
+    ["llm.human.input", "llm.ai.response", "llm.tool.result", "llm.ai.response"],
+  );
+  assert.deepEqual(
+    transcript.entries.map((e) => e.kind),
+    ["prompt", "answer", "tool_result", "answer"],
+  );
   assert.equal(transcript.entries[0].text, "Use the bash tool to run echo alpha-inspector-probe");
   assert.equal(transcript.entries[0].caller, "lead_agent");
   assert.equal(transcript.entries[1].model, "kilo:kilo-auto/free");
@@ -635,7 +677,8 @@ test("the transcript walk reads the whole run, not the newest page's tail", asyn
     const url = new URL(path, "http://stub");
     const raw = url.searchParams.get("after_seq");
     const after = raw === null ? null : Number(raw);
-    const rows = after === null ? all.slice(-100) : all.filter((row) => row.seq > after).slice(0, 100);
+    const rows =
+      after === null ? all.slice(-100) : all.filter((row) => row.seq > after).slice(0, 100);
     const last = rows[rows.length - 1]?.seq ?? after ?? 0;
     return { data: rows, has_more: all.some((row) => row.seq > last) };
   });
@@ -662,7 +705,10 @@ test("a hidden row is counted, never rendered", async () => {
   route({
     "/messages?limit=100&after_seq=0": {
       data: [
-        { ...TOOL_MESSAGES[0], content: { ...TOOL_MESSAGES[0].content, additional_kwargs: { hide_from_ui: true } } },
+        {
+          ...TOOL_MESSAGES[0],
+          content: { ...TOOL_MESSAGES[0].content, additional_kwargs: { hide_from_ui: true } },
+        },
         TOOL_MESSAGES[4],
       ],
       has_more: false,
@@ -677,10 +723,14 @@ test("a hidden row is counted, never rendered", async () => {
 test("the message count follows has_more, and reports a bounded read as partial", async () => {
   // One page, and the server says there is nothing after it: a real total.
   route({ "/messages?limit=200&after_seq=0": { data: TOOL_MESSAGES, has_more: false } });
-  assert.deepEqual(await inspector.fetchRunMessageCount("t-1", "r-1"), { count: 4, partial: false });
+  assert.deepEqual(await inspector.fetchRunMessageCount("t-1", "r-1"), {
+    count: 4,
+    partial: false,
+  });
 
   // Two pages: the walk must follow the cursor rather than reporting 200.
-  const page = (from, n) => Array.from({ length: n }, (_, i) => ({ ...TOOL_MESSAGES[0], seq: from + i }));
+  const page = (from, n) =>
+    Array.from({ length: n }, (_, i) => ({ ...TOOL_MESSAGES[0], seq: from + i }));
   const calls = [];
   setHttpHandler((path) => {
     calls.push(path);
@@ -707,11 +757,17 @@ test("the message count follows has_more, and reports a bounded read as partial"
 
   // A malformed envelope is a failure, not a count of zero.
   route({ "/messages?limit=200&after_seq=0": { data: "nope", has_more: false } });
-  await assert.rejects(() => inspector.fetchRunMessageCount("t-1", "r-1"), /unreadable message page/);
+  await assert.rejects(
+    () => inspector.fetchRunMessageCount("t-1", "r-1"),
+    /unreadable message page/,
+  );
 
   // No rows at all is the server's real answer, and it is complete.
   route({ "/messages?limit=200&after_seq=0": { data: [], has_more: false } });
-  assert.deepEqual(await inspector.fetchRunMessageCount("t-1", "r-1"), { count: 0, partial: false });
+  assert.deepEqual(await inspector.fetchRunMessageCount("t-1", "r-1"), {
+    count: 0,
+    partial: false,
+  });
 });
 
 /* ══ 4. Tool calls: name, args, result, resolved status ═════════════════════ */
@@ -738,7 +794,9 @@ test("a tool call carries its name, arguments, result and resolved status", asyn
 });
 
 test("a call with no result at all is unknown — never success, never failure", async () => {
-  route({ "/messages?limit=100&after_seq=0": { data: TOOL_MESSAGES.slice(0, 2), has_more: false } });
+  route({
+    "/messages?limit=100&after_seq=0": { data: TOOL_MESSAGES.slice(0, 2), has_more: false },
+  });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   const { calls } = inspector.toolCallsFrom(transcript);
   assert.equal(calls.length, 1);
@@ -747,10 +805,14 @@ test("a call with no result at all is unknown — never success, never failure",
   assert.equal(calls[0].resultText, null);
 
   const markup = renderToStaticMarkup(
-    createElement(ToolCallsPanel, { calls, unattributedCount: 0, error: null })
+    createElement(ToolCallsPanel, { calls, unattributedCount: 0, error: null }),
   );
   assert.match(markup, /no result reported/);
-  assert.doesNotMatch(markup, /text-emerald-500/, "an unanswered call must not wear the success colour");
+  assert.doesNotMatch(
+    markup,
+    /text-emerald-500/,
+    "an unanswered call must not wear the success colour",
+  );
   assert.doesNotMatch(markup, />completed</, "an unanswered call must not be labelled completed");
 });
 
@@ -759,14 +821,24 @@ test("a result whose journalled status conflicts with its own output says so, an
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   const { calls } = inspector.toolCallsFrom(transcript);
   const [call] = calls;
-  assert.equal(call.status, "completed", "the run's own journalled verdict is preserved, not overridden");
+  assert.equal(
+    call.status,
+    "completed",
+    "the run's own journalled verdict is preserved, not overridden",
+  );
   assert.equal(call.statusVerbatim, "success");
   assert.equal(call.statusConflictsOutput, true);
 
-  const markup = renderToStaticMarkup(createElement(ToolCallsPanel, { calls, unattributedCount: 0, error: null }));
+  const markup = renderToStaticMarkup(
+    createElement(ToolCallsPanel, { calls, unattributedCount: 0, error: null }),
+  );
   assert.match(markup, /status conflicts with its own output/);
   assert.match(markup, /Error: File not found/);
-  assert.doesNotMatch(markup, /text-emerald-500/, "a contested status must not be painted as a clean success");
+  assert.doesNotMatch(
+    markup,
+    /text-emerald-500/,
+    "a contested status must not be painted as a clean success",
+  );
   // The run's own status string is still shown, verbatim (React escapes the
   // quotes in a text child, so assert on the label and the word).
   assert.match(markup, /run recorded status/);
@@ -776,7 +848,12 @@ test("a result whose journalled status conflicts with its own output says so, an
 test("a result that cannot be attributed to a call is listed, not dropped", async () => {
   route({
     "/messages?limit=100&after_seq=0": {
-      data: [{ ...TOOL_MESSAGES[2], content: { ...TOOL_MESSAGES[2].content, tool_call_id: "no-such-call" } }],
+      data: [
+        {
+          ...TOOL_MESSAGES[2],
+          content: { ...TOOL_MESSAGES[2].content, tool_call_id: "no-such-call" },
+        },
+      ],
       has_more: false,
     },
   });
@@ -799,7 +876,9 @@ test("a tool result with no name and no id is reported as unreported, not blank"
   const { calls } = inspector.toolCallsFrom(transcript);
   assert.equal(calls[0].name, null);
   assert.equal(calls[0].id, null);
-  const markup = renderToStaticMarkup(createElement(ToolCallsPanel, { calls, unattributedCount: 1, error: null }));
+  const markup = renderToStaticMarkup(
+    createElement(ToolCallsPanel, { calls, unattributedCount: 1, error: null }),
+  );
   assert.match(markup, /name not reported/);
   assert.match(markup, /call id: not reported/);
 });
@@ -807,9 +886,21 @@ test("a tool result with no name and no id is reported as unreported, not blank"
 test("an artifact on a result row reaches the artifact list", () => {
   const calls = [
     {
-      id: "c1", name: "write_file", args: {}, argsText: "{}", callSeq: 3, callAt: null, caller: "lead_agent",
-      status: "completed", statusVerbatim: "success", resultText: "OK", resultSeq: 4, resultAt: null,
-      unattributed: false, statusConflictsOutput: false, artifact: { path: "/mnt/user-data/outputs/a.md", bytes: 16 },
+      id: "c1",
+      name: "write_file",
+      args: {},
+      argsText: "{}",
+      callSeq: 3,
+      callAt: null,
+      caller: "lead_agent",
+      status: "completed",
+      statusVerbatim: "success",
+      resultText: "OK",
+      resultSeq: 4,
+      resultAt: null,
+      unattributed: false,
+      statusConflictsOutput: false,
+      artifact: { path: "/mnt/user-data/outputs/a.md", bytes: 16 },
     },
   ];
   const artifacts = inspector.artifactsFrom(calls);
@@ -825,37 +916,62 @@ test("every category is read and the type and timestamp are the server's own", a
   route({ "/events?limit=500": FAILED_RUN_EVENTS });
   const timeline = await inspector.fetchRunTimeline("t-1", "r-1");
   assert.equal(timeline.complete, true);
-  assert.deepEqual(timeline.events.map((e) => e.eventType), [
-    "run.start",
-    "llm.human.input",
-    "llm.error",
-    "run.end",
-    "run.delivery",
-  ]);
-  assert.deepEqual(timeline.events.map((e) => e.category), ["trace", "message", "trace", "outputs", "outputs"]);
+  assert.deepEqual(
+    timeline.events.map((e) => e.eventType),
+    ["run.start", "llm.human.input", "llm.error", "run.end", "run.delivery"],
+  );
+  assert.deepEqual(
+    timeline.events.map((e) => e.category),
+    ["trace", "message", "trace", "outputs", "outputs"],
+  );
   assert.equal(timeline.events[0].createdAt, "2026-09-28T14:53:31.035441+00:00");
-  assert.deepEqual(timeline.events.map((e) => e.severity), ["info", "info", "error", "info", "info"]);
+  assert.deepEqual(
+    timeline.events.map((e) => e.severity),
+    ["info", "info", "error", "info", "info"],
+  );
 });
 
 test("an unreported event timestamp stays null and renders as unknown", async () => {
   route({
-    "/events?limit=500": [{ seq: null, event_type: "run.start", category: "trace", content: null, metadata: {}, created_at: null }],
+    "/events?limit=500": [
+      {
+        seq: null,
+        event_type: "run.start",
+        category: "trace",
+        content: null,
+        metadata: {},
+        created_at: null,
+      },
+    ],
   });
   const timeline = await inspector.fetchRunTimeline("t-1", "r-1");
   assert.equal(timeline.events[0].seq, null);
   assert.equal(timeline.events[0].createdAt, null);
-  const markup = renderToStaticMarkup(createElement(RunInspectorTimeline, { timeline, error: null }));
+  const markup = renderToStaticMarkup(
+    createElement(RunInspectorTimeline, { timeline, error: null }),
+  );
   assert.match(markup, /time not reported|--:--/);
   assert.doesNotMatch(markup, /1970/, "a missing time must not be painted as the epoch");
 });
 
 test("an event type this client has never seen is rendered verbatim", async () => {
   route({
-    "/events?limit=500": [{ seq: 9, event_type: "middleware:quantum_annealer", category: "middleware", content: null, metadata: {}, created_at: "2026-09-28T15:10:41.000000+00:00" }],
+    "/events?limit=500": [
+      {
+        seq: 9,
+        event_type: "middleware:quantum_annealer",
+        category: "middleware",
+        content: null,
+        metadata: {},
+        created_at: "2026-09-28T15:10:41.000000+00:00",
+      },
+    ],
   });
   const timeline = await inspector.fetchRunTimeline("t-1", "r-1");
   assert.equal(timeline.events[0].eventType, "middleware:quantum_annealer");
-  const markup = renderToStaticMarkup(createElement(RunInspectorTimeline, { timeline, error: null }));
+  const markup = renderToStaticMarkup(
+    createElement(RunInspectorTimeline, { timeline, error: null }),
+  );
   assert.match(markup, /middleware:quantum_annealer/);
 });
 
@@ -880,8 +996,16 @@ test("an unavailable comparison is not a measurement of zero changes", async () 
   const markup = renderToStaticMarkup(createElement(WorkspacePanel, { changes, error: null }));
   assert.match(markup, /not available for this run/);
   assert.match(markup, /could not compare/);
-  assert.doesNotMatch(markup, /no file changes/, "an unavailable comparison must not read as 'no files changed'");
-  assert.doesNotMatch(markup, />0<\/div>/, "the unavailable report's zeros must not be painted as counts");
+  assert.doesNotMatch(
+    markup,
+    /no file changes/,
+    "an unavailable comparison must not read as 'no files changed'",
+  );
+  assert.doesNotMatch(
+    markup,
+    />0<\/div>/,
+    "the unavailable report's zeros must not be painted as counts",
+  );
 });
 
 test("a file whose diff the Gateway withheld says why, instead of showing nothing", async () => {
@@ -910,12 +1034,20 @@ test("a workspace-changes count with no file list is kept as a count, not an emp
   const changes = await inspector.fetchWorkspaceChangesForRun("t-1", "r-1");
   assert.equal(changes.changeCount, 3);
   assert.equal(changes.files.length, 0, "no file was named, so none is invented");
-  assert.equal(changes.available, null, "the server did not say whether a comparison was available");
+  assert.equal(
+    changes.available,
+    null,
+    "the server did not say whether a comparison was available",
+  );
   assert.equal(inspector.workspaceChangeCount(changes), 3);
 
   const markup = renderToStaticMarkup(createElement(WorkspacePanel, { changes, error: null }));
   assert.match(markup, /no summary object/);
-  assert.doesNotMatch(markup, /recorded no file changes/, "a bare count must not be rendered as an empty comparison");
+  assert.doesNotMatch(
+    markup,
+    /recorded no file changes/,
+    "a bare count must not be rendered as an empty comparison",
+  );
 });
 
 test("workspaceChangeCount is a measurement only when the comparison was available", async () => {
@@ -928,7 +1060,7 @@ test("workspaceChangeCount is a measurement only when the comparison was availab
   assert.equal(
     inspector.workspaceChangeCount(unavailable),
     null,
-    "an unavailable comparison must not become a count of 0 files changed"
+    "an unavailable comparison must not become a count of 0 files changed",
   );
 
   // A real measured zero - available, compared, nothing changed - stays 0.
@@ -936,7 +1068,15 @@ test("workspaceChangeCount is a measurement only when the comparison was availab
     "/workspace-changes": {
       ...WORKSPACE_AVAILABLE,
       files: [],
-      summary: { created: 0, modified: 0, deleted: 0, symlink_created: 0, additions: 0, deletions: 0, truncated: false },
+      summary: {
+        created: 0,
+        modified: 0,
+        deleted: 0,
+        symlink_created: 0,
+        additions: 0,
+        deletions: 0,
+        truncated: false,
+      },
     },
   });
   const compared = await inspector.fetchWorkspaceChangesForRun("t-1", "r-1");
@@ -944,7 +1084,10 @@ test("workspaceChangeCount is a measurement only when the comparison was availab
   assert.equal(inspector.workspaceChangeCount(compared), 0);
 
   route({ "/workspace-changes": WORKSPACE_AVAILABLE });
-  assert.equal(inspector.workspaceChangeCount(await inspector.fetchWorkspaceChangesForRun("t-1", "r-1")), 1);
+  assert.equal(
+    inspector.workspaceChangeCount(await inspector.fetchWorkspaceChangesForRun("t-1", "r-1")),
+    1,
+  );
 
   // No `available` field at all: unknown, not zero.
   route({ "/workspace-changes": { version: 1, files: [] } });
@@ -968,7 +1111,13 @@ test("the delivery receipt is read from the run's own event and labelled as deli
   assert.deepEqual(receipt.byTool, { present_files: ["/mnt/user-data/outputs/inspector-demo.md"] });
 
   const markup = renderToStaticMarkup(
-    createElement(DeliveryPanel, { receipt, manifest: { fileCount: 1 }, artifacts: [], timelineError: null, error: null })
+    createElement(DeliveryPanel, {
+      receipt,
+      manifest: { fileCount: 1 },
+      artifacts: [],
+      timelineError: null,
+      error: null,
+    }),
   );
   assert.match(markup, /delivered artifacts/i);
   assert.match(markup, /inspector-demo\.md/);
@@ -983,7 +1132,13 @@ test("a run with no delivery event reports the server's absence, not a failure",
   const timeline = await inspector.fetchRunTimeline("t-1", "r-1");
   assert.equal(inspector.deliveryFrom(timeline), null);
   const markup = renderToStaticMarkup(
-    createElement(DeliveryPanel, { receipt: null, manifest: null, artifacts: [], timelineError: null, error: null })
+    createElement(DeliveryPanel, {
+      receipt: null,
+      manifest: null,
+      artifacts: [],
+      timelineError: null,
+      error: null,
+    }),
   );
   assert.match(markup, /no delivery event for this run/);
 });
@@ -997,16 +1152,28 @@ test("thread context usage maps its own fields and keeps an absent one null", as
   assert.equal(usage.totalRuns, 1);
   // The payload carries no derived pressure reading, so `pressure` stays null:
   // an unreported band is unknown, never a named one.
-  assert.deepEqual(usage.contextUsage, { tokenCount: 1204, maxContextTokens: 262144, percentage: 0.5, pressure: null });
+  assert.deepEqual(usage.contextUsage, {
+    tokenCount: 1204,
+    maxContextTokens: 262144,
+    percentage: 0.5,
+    pressure: null,
+  });
 
   route({
     "/token-usage": {
       ...THREAD_USAGE,
-      context_usage: { ...THREAD_USAGE.context_usage, pressure: { band: "critical", used: 0.91, limit: 262144 } },
+      context_usage: {
+        ...THREAD_USAGE.context_usage,
+        pressure: { band: "critical", used: 0.91, limit: 262144 },
+      },
     },
   });
   const pressured = await inspector.fetchThreadTokenUsage("t-1");
-  assert.equal(pressured.contextUsage.pressure.band, "critical", "a reported band is carried through verbatim");
+  assert.equal(
+    pressured.contextUsage.pressure.band,
+    "critical",
+    "a reported band is carried through verbatim",
+  );
 
   route({ "/token-usage": { thread_id: "t-1", total_tokens: 0 } });
   const bare = await inspector.fetchThreadTokenUsage("t-1");
@@ -1017,7 +1184,14 @@ test("thread context usage maps its own fields and keeps an absent one null", as
 
 test("thread token usage maps the Rust API's run sums without inventing context", async () => {
   route({
-    "/token-usage": { thread_id: "t-1", runs: 4, tokens_in: 100, tokens_out: 25, cost_micros: 7, steps: 9 },
+    "/token-usage": {
+      thread_id: "t-1",
+      runs: 4,
+      tokens_in: 100,
+      tokens_out: 25,
+      cost_micros: 7,
+      steps: 9,
+    },
   });
   const usage = await inspector.fetchThreadTokenUsage("t-1");
   assert.equal(usage.threadId, "t-1");
@@ -1025,7 +1199,11 @@ test("thread token usage maps the Rust API's run sums without inventing context"
   assert.equal(usage.totalInputTokens, 100);
   assert.equal(usage.totalOutputTokens, 25);
   assert.equal(usage.totalTokens, 125, "the total is the sum of the two reported counts");
-  assert.equal(usage.contextUsage, null, "the route reports no context measurement, so none is invented");
+  assert.equal(
+    usage.contextUsage,
+    null,
+    "the route reports no context measurement, so none is invented",
+  );
 });
 
 test("an unreported percentage is unknown, not 0%", () => {
@@ -1039,12 +1217,30 @@ test("an unreported percentage is unknown, not 0%", () => {
 
 test("a 500 rejects with the server's reason instead of resolving to an empty list", async () => {
   setHttpFailure(500, "run event store is unavailable");
-  await assert.rejects(() => inspector.fetchRunTimeline("t-1", "r-1"), /run event store is unavailable/);
-  await assert.rejects(() => inspector.fetchRunTranscript("t-1", "r-1"), /run event store is unavailable/);
-  await assert.rejects(() => inspector.fetchWorkspaceChangesForRun("t-1", "r-1"), /run event store is unavailable/);
-  await assert.rejects(() => inspector.fetchArtifactArchiveManifest("t-1", "r-1"), /run event store is unavailable/);
-  await assert.rejects(() => inspector.fetchRunRecord("t-1", "r-1"), /run event store is unavailable/);
-  await assert.rejects(() => inspector.fetchThreadTokenUsage("t-1"), /run event store is unavailable/);
+  await assert.rejects(
+    () => inspector.fetchRunTimeline("t-1", "r-1"),
+    /run event store is unavailable/,
+  );
+  await assert.rejects(
+    () => inspector.fetchRunTranscript("t-1", "r-1"),
+    /run event store is unavailable/,
+  );
+  await assert.rejects(
+    () => inspector.fetchWorkspaceChangesForRun("t-1", "r-1"),
+    /run event store is unavailable/,
+  );
+  await assert.rejects(
+    () => inspector.fetchArtifactArchiveManifest("t-1", "r-1"),
+    /run event store is unavailable/,
+  );
+  await assert.rejects(
+    () => inspector.fetchRunRecord("t-1", "r-1"),
+    /run event store is unavailable/,
+  );
+  await assert.rejects(
+    () => inspector.fetchThreadTokenUsage("t-1"),
+    /run event store is unavailable/,
+  );
   await assert.rejects(() => inspector.fetchRunPage("t-1"), /run event store is unavailable/);
 });
 
@@ -1066,7 +1262,14 @@ test("a 429 on the run list does not read as 'no runs'", async () => {
 });
 
 test("an empty run list from a healthy server is reported as the server's answer", async () => {
-  const markup = renderView({ ...BASE_STATE, selectedRunId: null, showPicker: true, runs: [], runsError: null, runsComplete: true });
+  const markup = renderView({
+    ...BASE_STATE,
+    selectedRunId: null,
+    showPicker: true,
+    runs: [],
+    runsError: null,
+    runsComplete: true,
+  });
   assert.match(markup, /reported no runs for this conversation/);
   assert.match(markup, /not a failed read/);
 });
@@ -1104,7 +1307,9 @@ test("the run page maps the store's row names and reads the server's total", asy
 
 test("fetchRecentRuns stops at its cap and says the list is not complete", async () => {
   const rows = (from, n) =>
-    Array.from({ length: n }, (_, i) => inspector.toRunRecord({ run_id: `r-${from + i}`, status: "success" }));
+    Array.from({ length: n }, (_, i) =>
+      inspector.toRunRecord({ run_id: `r-${from + i}`, status: "success" }),
+    );
   const calls = [];
   setHttpHandler((path) => {
     calls.push(path);
@@ -1119,15 +1324,35 @@ test("fetchRecentRuns stops at its cap and says the list is not complete", async
     "/threads/t-1/runs/page?limit=50&offset=50",
   ]);
   assert.equal(result.runs.length, 100);
-  assert.equal(result.complete, false, "the server reported 120 runs, so 100 is not the whole history");
+  assert.equal(
+    result.complete,
+    false,
+    "the server reported 120 runs, so 100 is not the whole history",
+  );
 });
 
 test("fetchOlderRuns locates its cursor in the offset list, and refuses a partial one", async () => {
   const newestFirst = [
-    inspector.toRunRecord({ run_id: "r-old-4", status: "success", created_at: "2026-01-04T00:00:00+00:00" }),
-    inspector.toRunRecord({ run_id: "r-old-3", status: "success", created_at: "2026-01-03T00:00:00+00:00" }),
-    inspector.toRunRecord({ run_id: "r-old-2", status: "success", created_at: "2026-01-02T00:00:00+00:00" }),
-    inspector.toRunRecord({ run_id: "r-old-1", status: "success", created_at: "2026-01-01T00:00:00+00:00" }),
+    inspector.toRunRecord({
+      run_id: "r-old-4",
+      status: "success",
+      created_at: "2026-01-04T00:00:00+00:00",
+    }),
+    inspector.toRunRecord({
+      run_id: "r-old-3",
+      status: "success",
+      created_at: "2026-01-03T00:00:00+00:00",
+    }),
+    inspector.toRunRecord({
+      run_id: "r-old-2",
+      status: "success",
+      created_at: "2026-01-02T00:00:00+00:00",
+    }),
+    inspector.toRunRecord({
+      run_id: "r-old-1",
+      status: "success",
+      created_at: "2026-01-01T00:00:00+00:00",
+    }),
   ];
   // The route pages by offset over a newest-first list, so the cursor row is
   // located first and the page after it is read.
@@ -1167,7 +1392,7 @@ test("fetchOlderRuns refuses to answer 'no older runs' when its cursor is gone",
   });
   await assert.rejects(
     () => inspector.fetchOlderRuns("t-1", "2026-01-02T00:00:00+00:00", "r-deleted"),
-    /no longer in the Gateway's run list/
+    /no longer in the Gateway's run list/,
   );
 });
 
@@ -1196,14 +1421,18 @@ test("one failed panel degrades only itself and shows the server's reason", asyn
   assert.match(markup, /Use the bash tool to run echo alpha-inspector-probe/);
   assert.match(markup, /python_repl/);
   assert.match(markup, /delivery receipt lives on its event stream, which could not be read/);
-  assert.doesNotMatch(markup, /Event timeline \(\d+\)/, "a failed timeline must not render a count");
+  assert.doesNotMatch(
+    markup,
+    /Event timeline \(\d+\)/,
+    "a failed timeline must not render a count",
+  );
 });
 
 test("a 409 from the archive endpoint surfaces its reason, not '0 artifacts'", async () => {
   setHttpFailure(409, "This response has no verified artifact delivery");
   await assert.rejects(
     () => inspector.fetchArtifactArchiveManifest("t-1", "r-1"),
-    /This response has no verified artifact delivery/
+    /This response has no verified artifact delivery/,
   );
 
   const markup = renderToStaticMarkup(
@@ -1213,7 +1442,7 @@ test("a 409 from the archive endpoint surfaces its reason, not '0 artifacts'", a
       artifacts: [],
       timelineError: null,
       error: "Request failed (HTTP 409). This response has no verified artifact delivery",
-    })
+    }),
   );
   assert.match(markup, /archive manifest could not be read/);
   assert.match(markup, /no verified artifact delivery/);
@@ -1226,9 +1455,15 @@ test("a malformed envelope is a failure, not an empty list", async () => {
   route({ "/messages?limit=100&after_seq=0": { data: "not-a-list", has_more: false } });
   await assert.rejects(() => inspector.fetchRunTranscript("t-1", "r-1"), /unreadable message page/);
   route({ "/workspace-changes": "nope" });
-  await assert.rejects(() => inspector.fetchWorkspaceChangesForRun("t-1", "r-1"), /unreadable workspace-change report/);
+  await assert.rejects(
+    () => inspector.fetchWorkspaceChangesForRun("t-1", "r-1"),
+    /unreadable workspace-change report/,
+  );
   route({ "/token-usage": 42 });
-  await assert.rejects(() => inspector.fetchThreadTokenUsage("t-1"), /unreadable token-usage report/);
+  await assert.rejects(
+    () => inspector.fetchThreadTokenUsage("t-1"),
+    /unreadable token-usage report/,
+  );
 });
 
 /* ══ 10. The terminal status, rendered ══════════════════════════════════════ */
@@ -1257,12 +1492,20 @@ test("a completed run is labelled completed and never verified", () => {
 test("a still-active run says so, and a missing status says it is unknown", () => {
   for (const status of ["running", "pending", "queued", "in_progress"]) {
     const markup = renderToStaticMarkup(
-      createElement(RunStatusPanel, { record: inspector.toRunRecord({ run_id: "r-1", status }), error: null })
+      createElement(RunStatusPanel, {
+        record: inspector.toRunRecord({ run_id: "r-1", status }),
+        error: null,
+      }),
     );
     assert.match(markup, /still reports this run as active/);
     assert.doesNotMatch(markup, /Completed is not the same as verified/);
   }
-  const unknown = renderToStaticMarkup(createElement(RunStatusPanel, { record: inspector.toRunRecord({ run_id: "r-1" }), error: null }));
+  const unknown = renderToStaticMarkup(
+    createElement(RunStatusPanel, {
+      record: inspector.toRunRecord({ run_id: "r-1" }),
+      error: null,
+    }),
+  );
   assert.match(unknown, /did not report a status/);
   assert.match(unknown, /status not reported/);
   assert.doesNotMatch(unknown, /still reports this run as active/);
@@ -1271,7 +1514,10 @@ test("a still-active run says so, and a missing status says it is unknown", () =
 
 test("a missing model reads as not reported, not as a default model", () => {
   const markup = renderToStaticMarkup(
-    createElement(RunStatusPanel, { record: inspector.toRunRecord({ run_id: "r-1", status: "success" }), error: null })
+    createElement(RunStatusPanel, {
+      record: inspector.toRunRecord({ run_id: "r-1", status: "success" }),
+      error: null,
+    }),
   );
   // TWO model tiles, because `run.model` and the model that actually served the
   // run are different facts. This test used to pin the single misleading label
@@ -1280,11 +1526,15 @@ test("a missing model reads as not reported, not as a default model", () => {
   assert.match(markup, /model the run was configured with/);
   assert.match(markup, /model that actually served this run/);
   assert.match(markup, /not reported/);
-  assert.doesNotMatch(markup, /alpha-free|union-alpha/, "no model may be invented for a run that reported none");
+  assert.doesNotMatch(
+    markup,
+    /alpha-free|union-alpha/,
+    "no model may be invented for a run that reported none",
+  );
   assert.doesNotMatch(
     markup,
     /model that served the run/,
-    "the alias must not be labelled as the model that served the run"
+    "the alias must not be labelled as the model that served the run",
   );
 });
 
@@ -1314,8 +1564,23 @@ test("the run inspector displays measured acceptance and evidence", () => {
       status: "verified",
       reason: null,
       evaluator: "run_tool_readback",
-      criteria: [{ criterion: "Read the file back", verdict: "met", evidence: "read_file returned the exact written text", evaluated: true, holds: true }],
-      history: [{ attemptId: "attempt-visible", measuredAt: "2026-10-16T10:00:00Z", status: "verified", reason: "evidence measured" }],
+      criteria: [
+        {
+          criterion: "Read the file back",
+          verdict: "met",
+          evidence: "read_file returned the exact written text",
+          evaluated: true,
+          holds: true,
+        },
+      ],
+      history: [
+        {
+          attemptId: "attempt-visible",
+          measuredAt: "2026-10-16T10:00:00Z",
+          status: "verified",
+          reason: "evidence measured",
+        },
+      ],
     },
   });
   assert.match(markup, /Acceptance verification/);
@@ -1423,8 +1688,18 @@ test("the picker marks an active run as active and shows a foreign status verbat
     showPicker: true,
     selectedRunId: null,
     runs: [
-      inspector.toRunRecord({ run_id: "r-live", status: "running", model: "m", total_tokens: null }),
-      inspector.toRunRecord({ run_id: "r-weird", status: "quiesced_by_operator", model: "m", total_tokens: null }),
+      inspector.toRunRecord({
+        run_id: "r-live",
+        status: "running",
+        model: "m",
+        total_tokens: null,
+      }),
+      inspector.toRunRecord({
+        run_id: "r-weird",
+        status: "quiesced_by_operator",
+        model: "m",
+        total_tokens: null,
+      }),
     ],
     runsComplete: false,
   });
@@ -1460,10 +1735,23 @@ test("the run inspector groups its panels into labelled tabs", () => {
   const markup = renderView({ ...BASE_STATE, record: inspector.toRunRecord(SUCCESS_RUN) });
   assert.match(markup, /role="tablist"/);
   assert.match(markup, /aria-label="Run inspector views"/);
-  assert.match(markup, /data-items="Overview\|Conversation\|Timeline\|Workspace &amp; delivery\|Usage"/);
+  assert.match(
+    markup,
+    /data-items="Overview\|Conversation\|Timeline\|Workspace &amp; delivery\|Usage"/,
+  );
   assert.match(markup, /data-value="overview"/);
-  for (const label of ["Overview", "Conversation", "Timeline", "Workspace &amp; delivery", "Usage"]) {
-    assert.match(markup, new RegExp(`role="tabpanel" aria-label="${label}"`), `missing the ${label} tabpanel`);
+  for (const label of [
+    "Overview",
+    "Conversation",
+    "Timeline",
+    "Workspace &amp; delivery",
+    "Usage",
+  ]) {
+    assert.match(
+      markup,
+      new RegExp(`role="tabpanel" aria-label="${label}"`),
+      `missing the ${label} tabpanel`,
+    );
   }
   // Every panel stays mounted, so a tab switch loses no read or expanded row;
   // only the selected one is exposed.
@@ -1572,7 +1860,7 @@ export async function rerender(render, props) {
 }
 
 export default { createElement };
-`
+`,
 );
 
 const _hookedComponentRef = emit(
@@ -1595,7 +1883,7 @@ const _hookedComponentRef = emit(
       "@/components/ToolPill": toolPillRef,
       "./RunInspectorTimeline": timelineRef,
     },
-  })
+  }),
 );
 
 test("the embedded inspector re-selects when its host picks another run", async () => {
@@ -1624,7 +1912,7 @@ test("the embedded inspector re-selects when its host picks another run", async 
   await hooks.mount(HookedSection, { threadId: "t-1", runId: "r-1", showPicker: false });
   assert.ok(
     requests.some((request) => request.includes("/runs/r-1")),
-    "the host's first run is read"
+    "the host's first run is read",
   );
   requests.length = 0;
 
@@ -1634,7 +1922,7 @@ test("the embedded inspector re-selects when its host picks another run", async 
   await hooks.rerender(HookedSection, { threadId: "t-1", runId: "r-2", showPicker: false });
   assert.ok(
     requests.some((request) => request.includes("/runs/r-2")),
-    "the host's new selection must be read, not the first run again"
+    "the host's new selection must be read, not the first run again",
   );
 });
 
@@ -1645,12 +1933,20 @@ test("the embedded inspector renders no second page header and no nested scrolle
   // page already owns the h1 and the scroll region. The embedded render used to
   // repeat both: two h1 page headers and a scroller inside a scroller.
   const embedded = renderToStaticMarkup(
-    createElement(RunInspectorSection, { threadId: "t-1", runId: "r-1", showPicker: false })
+    createElement(RunInspectorSection, { threadId: "t-1", runId: "r-1", showPicker: false }),
   );
   assert.doesNotMatch(embedded, /data-stub="page-header"/, "the host page owns the page header");
-  assert.doesNotMatch(embedded, /workspace-section flex-1 min-h-0 overflow-y-auto/, "the host page owns the scroll container");
+  assert.doesNotMatch(
+    embedded,
+    /workspace-section flex-1 min-h-0 overflow-y-auto/,
+    "the host page owns the scroll container",
+  );
   assert.match(embedded, /Run inspector/, "the embedded region is still named");
-  assert.match(embedded, /<h2[^>]*>Run inspector<\/h2>/, "it is a section heading, not a second h1");
+  assert.match(
+    embedded,
+    /<h2[^>]*>Run inspector<\/h2>/,
+    "it is a section heading, not a second h1",
+  );
 
   // The standalone workspace view keeps its own page chrome.
   const standalone = renderToStaticMarkup(createElement(RunInspectorSection, { threadId: "t-1" }));
@@ -1660,7 +1956,7 @@ test("the embedded inspector renders no second page header and no nested scrolle
 
 test("the embedded inspector with no conversation also skips the page chrome", () => {
   const embedded = renderToStaticMarkup(
-    createElement(RunInspectorSection, { threadId: null, showPicker: false })
+    createElement(RunInspectorSection, { threadId: null, showPicker: false }),
   );
   assert.doesNotMatch(embedded, /data-stub="page-header"/);
   assert.doesNotMatch(embedded, /workspace-section/);

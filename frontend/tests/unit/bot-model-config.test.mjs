@@ -1,34 +1,25 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { commonJsModule } from "../support/test-modules.mjs";
 import { requireStub } from "../support/transitive-import-stubs.mjs";
 
 /**
  * The real shared client is loaded so this suite pins the actual CSRF,
  * credentials and redirect behaviour, not a stand-in for it.
  */
-const compile = (name) =>
-  ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
+const testGlobals = {
+  process: { env: {} },
+  console: { error: () => {} },
+  fetch: () => {
+    throw new Error("Raw fetch must not be used");
+  },
+};
+const apiClient = commonJsModule("api-client", { require: requireStub(), globals: testGlobals });
 
-function instantiate(source, { exports = {}, requireMap = {}, processEnv = {}, consoleSink = [], fetchImpl } = {}) {
-  new Function("exports", "require", "process", "console", "fetch", source)(
-    exports,
-    requireStub(requireMap),
-    { env: processEnv },
-    { error: (...args) => consoleSink.push(args) },
-    fetchImpl || (() => {
-      throw new Error("Raw fetch must not be used");
-    }),
-  );
-  return exports;
-}
-
-const apiClient = instantiate(compile("api-client"));
-
-function fixture(respond, { baseUrl = "/api", cookie = "other=value; csrf_token=test_token-123" } = {}) {
+function fixture(
+  respond,
+  { baseUrl = "/api", cookie = "other=value; csrf_token=test_token-123" } = {},
+) {
   const calls = [];
   // One client only: the module builds the real `createApiClient` around this
   // stub, so CSRF/credentials come from production code and the error-body
@@ -38,8 +29,9 @@ function fixture(respond, { baseUrl = "/api", cookie = "other=value; csrf_token=
     calls.push({ url, ...init });
     return respond(url, init);
   };
-  const module = instantiate(compile("bot-model-config"), {
-    requireMap: { "./api-client": { ...apiClient, GATEWAY_BASE: baseUrl } },
+  const module = commonJsModule("bot-model-config", {
+    require: { "./api-client": { ...apiClient, GATEWAY_BASE: baseUrl } },
+    globals: testGlobals,
   });
   return {
     calls,
@@ -100,7 +92,10 @@ test("every route, verb and CSRF header matches the Gateway contract", async () 
 
   await f.client.preview("reviewer", { primary: "cheap" }, { bot_model: "local-model" });
   assertRequest(f.calls[3], "POST", "/api/bots/reviewer/model-config/preview");
-  assert.deepEqual(JSON.parse(f.calls[3].body), { config: { primary: "cheap" }, bot_model: "local-model" });
+  assert.deepEqual(JSON.parse(f.calls[3].body), {
+    config: { primary: "cheap" },
+    bot_model: "local-model",
+  });
 
   // Names are encoded, never interpolated raw.
   await f.client.get("a/b");
@@ -152,7 +147,10 @@ test("an empty known_models list stays an empty list (no declared models)", asyn
 
 test("a malformed 200 is rejected rather than rendered as a valid plan", async () => {
   const broken = fixture(() => Response.json({ name: "reviewer" }));
-  await assert.rejects(broken.client.get("reviewer"), /without a resolved plan|unreadable response/);
+  await assert.rejects(
+    broken.client.get("reviewer"),
+    /without a resolved plan|unreadable response/,
+  );
 
   const notAnObject = fixture(() => Response.json("ok"));
   await assert.rejects(notAnObject.client.get("reviewer"), /unreadable response/);
@@ -162,23 +160,33 @@ test("a malformed 200 is rejected rather than rendered as a valid plan", async (
 
 test("a 422 surfaces every server issue instead of a bare status", async () => {
   const issues = [
-    { code: "unknown_model", field: "model_config.primary", message: "ghost is not declared in models[]", severity: "error" },
-    { code: "secret_key", field: "model_config.sampling.api_key", message: "credential-shaped key", severity: "error" },
+    {
+      code: "unknown_model",
+      field: "model_config.primary",
+      message: "ghost is not declared in models[]",
+      severity: "error",
+    },
+    {
+      code: "secret_key",
+      field: "model_config.sampling.api_key",
+      message: "credential-shaped key",
+      severity: "error",
+    },
   ];
   const f = fixture(() =>
-    Response.json({ detail: { message: "The model configuration is invalid.", issues } }, { status: 422 }),
+    Response.json(
+      { detail: { message: "The model configuration is invalid.", issues } },
+      { status: 422 },
+    ),
   );
 
-  await assert.rejects(
-    f.client.put("reviewer", { primary: "ghost" }),
-    (err) => {
-      assert.equal(err.name, "ModelConfigValidationError");
-      assert.equal(err.status, 422);
-      assert.match(err.message, /The model configuration is invalid\./);
-      assert.deepEqual(err.issues, issues);
-      return true;
-    },
-  );
+  await assert.rejects(f.client.put("reviewer", { primary: "ghost" }), (err) => {
+    assert.equal(err.name, "ModelConfigValidationError");
+    assert.equal(err.status, 422);
+    assert.match(err.message, /The model configuration is invalid\./);
+    assert.deepEqual(err.issues, issues);
+    return true;
+  });
 });
 
 test("the captured error body does not leak into a later successful call", async () => {
@@ -187,7 +195,14 @@ test("the captured error body does not leak into a later successful call", async
     if (first) {
       first = false;
       return Response.json(
-        { detail: { message: "invalid", issues: [{ code: "x", field: "model_config.primary", message: "no", severity: "error" }] } },
+        {
+          detail: {
+            message: "invalid",
+            issues: [
+              { code: "x", field: "model_config.primary", message: "no", severity: "error" },
+            ],
+          },
+        },
         { status: 422 },
       );
     }
@@ -286,8 +301,20 @@ test("configToDraft round-trips the canonical server form", () => {
     primary: "flagship",
     fallbacks: ["cheap", "local-model"],
     sampling: { temperature: 0.2, stream: false, note: "keep me" },
-    counsel: { enabled: true, members: ["cheap", "flagship"], rounds: 2, quorum: 2, effort: "high" },
-    mixture: { enabled: true, references: ["cheap"], aggregator: "flagship", strategy: "sequential", max_workers: 3 },
+    counsel: {
+      enabled: true,
+      members: ["cheap", "flagship"],
+      rounds: 2,
+      quorum: 2,
+      effort: "high",
+    },
+    mixture: {
+      enabled: true,
+      references: ["cheap"],
+      aggregator: "flagship",
+      strategy: "sequential",
+      max_workers: 3,
+    },
   };
   const draft = module.configToDraft(config);
   assert.deepEqual(module.draftToConfig(draft), config);
@@ -326,7 +353,14 @@ test("an edit to a known section still writes back the preserved keys", () => {
 
 test("configToDraft tolerates junk so a broken block can still be opened and fixed", () => {
   const { module } = fixture(() => Response.json(planEnvelope()));
-  for (const junk of [null, undefined, "primary", 42, ["primary"], { primary: 7, fallbacks: "cheap", counsel: "x", mixture: [] }]) {
+  for (const junk of [
+    null,
+    undefined,
+    "primary",
+    42,
+    ["primary"],
+    { primary: 7, fallbacks: "cheap", counsel: "x", mixture: [] },
+  ]) {
     const draft = module.configToDraft(junk);
     assert.equal(draft.primary, "");
     assert.deepEqual(draft.fallbacks, []);

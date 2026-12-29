@@ -20,6 +20,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
 import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
+import { httpStub } from "./message-client-test-support.mjs";
 
 const compiled = new Map(
   ["inbox", "comm", "group-activity", "api-envelope", "stable-hash"].map((name) => [
@@ -34,46 +35,6 @@ const stableHash = {};
 new Function("exports", "require", compiled.get("stable-hash"))(stableHash, (dependency) => {
   throw new Error(`Unexpected stable-hash dependency: ${dependency}`);
 });
-
-class FakeApiError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
-/** Shared `./http` stub: records `METHOD path` plus bodies, answers from `responder`. */
-function httpStub(calls, bodies, responder) {
-  return {
-    __esModule: true,
-    ApiError: FakeApiError,
-    errMsg: (e) => (e?.message) || "failed",
-    get: async (path) => {
-      calls.push(`GET ${path}`);
-      return responder(path, undefined);
-    },
-    send: async (path, method, payload) => {
-      calls.push(`${method} ${path}`);
-      bodies.push(payload);
-      return responder(path, payload);
-    },
-    asList: (body, keys) => {
-      if (Array.isArray(body)) return body;
-      for (const k of keys) {
-        if (body && typeof body === "object" && Array.isArray(body[k])) return body[k];
-      }
-      return [];
-    },
-    pick: (obj, keys, fallback) => {
-      if (obj && typeof obj === "object") {
-        for (const k of keys) {
-          if (obj[k] !== undefined && obj[k] !== null) return obj[k];
-        }
-      }
-      return fallback;
-    },
-  };
-}
 
 /** `inbox` over a stubbed `./http`. */
 function inboxClient(responder) {
@@ -104,10 +65,13 @@ function commClient({ roster, inboxRows }) {
     throw new Error(`Unexpected dependency: ${dependency}`);
   });
   const groupActivity = {};
-  new Function("exports", "require", compiled.get("group-activity"))(groupActivity, (dependency) => {
-    if (dependency === "./api-envelope") return envelope;
-    throw new Error(`Unexpected dependency: ${dependency}`);
-  });
+  new Function("exports", "require", compiled.get("group-activity"))(
+    groupActivity,
+    (dependency) => {
+      if (dependency === "./api-envelope") return envelope;
+      throw new Error(`Unexpected dependency: ${dependency}`);
+    },
+  );
   const inbox = {
     __esModule: true,
     fetchRoster: async () => roster,
@@ -121,7 +85,8 @@ function commClient({ roster, inboxRows }) {
       if (dependency === "./group-activity") return groupActivity;
       if (dependency === "./http") return httpStub([], [], () => ({}));
       if (dependency === "./group-rooms") return { listGroupRooms: async () => [] };
-      if (dependency === "./preferences") return { listReadCursors: async () => ({}), saveReadCursor: async () => {} };
+      if (dependency === "./preferences")
+        return { listReadCursors: async () => ({}), saveReadCursor: async () => {} };
       if (dependency === "./sse-channel") return { subscribeSseChannel: () => () => {} };
       if (dependency === "./api-envelope") return envelope;
       if (dependency === "./stable-hash") return stableHash;
@@ -154,7 +119,9 @@ test("fetchInbox carries the mailbox row's kind through verbatim", async () => {
   // The read must never consume: the poll re-reads this inbox every 10s and
   // the route's default would mark rows read and return only unread, so the
   // thread would vanish after a single cycle (same rule as protocols.ts).
-  assert.deepEqual(calls, ["GET /threads/t1/agent-messages/inbox?agent_name=operator&mark_as_read=false"]);
+  assert.deepEqual(calls, [
+    "GET /threads/t1/agent-messages/inbox?agent_name=operator&mark_as_read=false",
+  ]);
   assert.equal(row.kind, "decision");
   assert.equal(row.createdAt, "2026-01-01T10:00:00+00:00");
 });
@@ -193,9 +160,33 @@ test("sendAgentMessage without an explicit kind posts the server's default", asy
 
 test("a DM thread carries each row's own kind, not one hardcoded value", async () => {
   const rows = [
-    { id: "m1", from: "operator", to: "architect", content: "take the flaky suite", kind: "task_assignment", read: false, createdAt: "2026-01-01T10:00:00+00:00" },
-    { id: "m2", from: "architect", to: "operator", content: "suite is green", kind: "result", read: true, createdAt: "2026-01-01T10:05:00+00:00" },
-    { id: "m3", from: "operator", to: "architect", content: "seeing red again", kind: "warning", read: true, createdAt: "2026-01-01T10:07:00+00:00" },
+    {
+      id: "m1",
+      from: "operator",
+      to: "architect",
+      content: "take the flaky suite",
+      kind: "task_assignment",
+      read: false,
+      createdAt: "2026-01-01T10:00:00+00:00",
+    },
+    {
+      id: "m2",
+      from: "architect",
+      to: "operator",
+      content: "suite is green",
+      kind: "result",
+      read: true,
+      createdAt: "2026-01-01T10:05:00+00:00",
+    },
+    {
+      id: "m3",
+      from: "operator",
+      to: "architect",
+      content: "seeing red again",
+      kind: "warning",
+      read: true,
+      createdAt: "2026-01-01T10:07:00+00:00",
+    },
   ];
   const { comm } = commClient({
     roster: [{ name: "architect", role: "lead", status: "idle" }],

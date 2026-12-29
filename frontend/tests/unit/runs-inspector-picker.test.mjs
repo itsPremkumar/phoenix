@@ -18,77 +18,14 @@
 // The transport is stubbed; the mapper, the filter and the hash helpers above
 // it are the real code.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { makeRunInspectorDataHarness, NO_REQUEST_HTTP_STUB } from "./run-inspector-harness.mjs";
 
-const _require = createRequire(import.meta.url);
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-
-/**
- * Transpiled modules are written to a temp directory and imported as real
- * files, not as nested `data:` URLs, and relative specifiers are rewritten to
- * sibling files so Node resolves the graph exactly as it would for the app.
- */
-const OUT_DIR = join(tmpdir(), `alpha-run-picker-test-${process.pid}`);
-mkdirSync(OUT_DIR, { recursive: true });
-
-function compile(relative, { jsx = false, specifiers = {} } = {}) {
-  let code = ts.transpileModule(read(relative), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: jsx ? ts.JsxEmit.ReactJSX : undefined },
-  }).outputText;
-  for (const [from, to] of Object.entries(specifiers)) {
-    code = code.replace(new RegExp(`(from\\s+)"${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`, "g"), `$1"${to}"`);
-  }
-  return code;
-}
-
-function emit(name, code) {
-  writeFileSync(join(OUT_DIR, `${name}.mjs`), code, "utf8");
-  // Absolute file URL: a relative `../../src/lib/...` only resolves when the OS
-  // temp dir happens to sit two levels below `frontend/`.
-  return pathToFileURL(join(OUT_DIR, `${name}.mjs`)).href;
-}
-const loadFile = (name) => import(pathToFileURL(join(OUT_DIR, `${name}.mjs`)).href);
-
-/* ── the stubbed transport ─────────────────────────────────────────────────── */
-
-// Only `toRunRecord` is exercised here, so nothing below this line issues a
-// request; the stub exists because the real client module imports it.
-const httpStub = `
-export function setHttpHandler() {}
-export async function get(path) { throw new Error("the picker filter makes no request, but " + path + " was fetched"); }
-export async function send(path) { throw new Error("the picker filter makes no request, but " + path + " was sent"); }
-export class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } }
-export function errMsg(err) { return err instanceof Error ? err.message : "Something went wrong."; }
-export function pick(obj, keys, fallback) { return fallback; }
-export function asList(body) { return Array.isArray(body) ? body : []; }
-export const DEFAULT_TIMEOUT_MS = 60000;
-export const GATEWAY_BASE = "/api";
-`;
-const httpRef = emit("http", httpStub);
-
-/* ── the real modules, above the stub ──────────────────────────────────────── */
-
-const sseLinesRef = emit("sse-lines", compile("../../src/lib/sse-lines.ts"));
-const sseRef = emit(
-  "sse-reducer",
-  compile("../../src/lib/sse-reducer.ts", { specifiers: { "./sse-lines": sseLinesRef } }),
+const { inspector, picker } = await makeRunInspectorDataHarness(
+  import.meta.url,
+  "alpha-run-picker-test",
+  NO_REQUEST_HTTP_STUB,
 );
-const runUsageRef = emit("run-usage", compile("../../src/lib/run-usage.ts"));
-const runsRef = emit("runs", compile("../../src/lib/runs.ts", { specifiers: { "./http": httpRef, "./run-usage": runUsageRef } }));
-const inspectorRef = emit(
-  "runs-inspector",
-  compile("../../src/lib/runs-inspector.ts", { specifiers: { "./http": httpRef, "./runs": runsRef, "./run-usage": runUsageRef, "./sse-reducer": sseRef } })
-);
-const inspector = await loadFile("runs-inspector");
-emit("runs-inspector-picker", compile("../../src/lib/runs-inspector-picker.ts", { specifiers: { "./runs-inspector": inspectorRef } }));
-const picker = await loadFile("runs-inspector-picker");
-
 /* ── run rows built from payloads this Gateway actually returns ────────────── */
 
 const SUCCESS_RUN = {
@@ -97,7 +34,13 @@ const SUCCESS_RUN = {
   assistant_id: "lead_agent",
   status: "success",
   metadata: { alpha_trace_id: "4e22ce768efb4ba8853515995cb95341" },
-  kwargs: { input: { messages: [{ role: "user", content: "Use the bash tool to run `echo alpha-inspector-probe`" }] } },
+  kwargs: {
+    input: {
+      messages: [
+        { role: "user", content: "Use the bash tool to run `echo alpha-inspector-probe`" },
+      ],
+    },
+  },
   multitask_strategy: "reject",
   created_at: "2026-09-28T15:07:39.158838+00:00",
   updated_at: "2026-09-28T15:08:30.372347+00:00",
@@ -113,12 +56,18 @@ const FAILED_RUN = {
   thread_id: "653d0320-8809-4368-8bac-3e6f87e304d6",
   assistant_id: null,
   status: "error",
-  kwargs: { input: { messages: [{ role: "user", content: "What is 17 * 23? Reply with only the number." }] }, config: null },
+  kwargs: {
+    input: {
+      messages: [{ role: "user", content: "What is 17 * 23? Reply with only the number." }],
+    },
+    config: null,
+  },
   multitask_strategy: "reject",
   created_at: "2026-09-28T14:53:29.158838+00:00",
   updated_at: "2026-09-28T14:53:35.789943+00:00",
   model: "union-alpha",
-  error: "Error code: 401 - Failed to authenticate request with Clerk\nAutomatic recovery will not replay a non-transient model failure (generic).",
+  error:
+    "Error code: 401 - Failed to authenticate request with Clerk\nAutomatic recovery will not replay a non-transient model failure (generic).",
   total_tokens: 0,
   message_count: 1,
   stop_reason: "recovery_blocked",
@@ -172,7 +121,11 @@ const ids = (runs) => runs.map((run) => run.run_id);
 test("an empty or whitespace-only query returns every row, unaltered", () => {
   for (const query of ["", " ", "\t\n  "]) {
     const filtered = picker.filterRuns(RUNS, query);
-    assert.equal(filtered.length, RUNS.length, `query ${JSON.stringify(query)} must not hide a row`);
+    assert.equal(
+      filtered.length,
+      RUNS.length,
+      `query ${JSON.stringify(query)} must not hide a row`,
+    );
     assert.deepEqual(ids(filtered), ids(RUNS));
     // The very same array, not a copy of it: no filter was applied, so the
     // picker is still showing exactly what the Gateway sent.
@@ -182,7 +135,10 @@ test("an empty or whitespace-only query returns every row, unaltered", () => {
 
 test("a query is matched case-insensitively, with surrounding space ignored", () => {
   assert.deepEqual(ids(picker.filterRuns(RUNS, "  SUCCESS  ")), [SUCCESS_RUN.run_id]);
-  assert.deepEqual(ids(picker.filterRuns(RUNS, "UnIoN-AlPhA")), [FAILED_RUN.run_id, ACTIVE_RUN.run_id]);
+  assert.deepEqual(ids(picker.filterRuns(RUNS, "UnIoN-AlPhA")), [
+    FAILED_RUN.run_id,
+    ACTIVE_RUN.run_id,
+  ]);
 });
 
 /* ══ 2. The four fields, and only the four fields ═══════════════════════════ */
@@ -241,13 +197,21 @@ test("'the filter matched nothing' is distinguishable from 'the server reported 
   // The filter's own empty answer…
   const missed = picker.applyRunFilter(RUNS, "no-such-run-anywhere");
   assert.deepEqual(missed.runs, []);
-  assert.equal(missed.filtered, true, "a non-empty query that matched nothing must be marked as a filter result");
+  assert.equal(
+    missed.filtered,
+    true,
+    "a non-empty query that matched nothing must be marked as a filter result",
+  );
   assert.equal(missed.query, "no-such-run-anywhere");
 
   // …and the server's empty answer, which the filter did not cause.
   const serverEmpty = picker.applyRunFilter([], "");
   assert.deepEqual(serverEmpty.runs, []);
-  assert.equal(serverEmpty.filtered, false, "an empty list with no query is the server's answer, not a filter result");
+  assert.equal(
+    serverEmpty.filtered,
+    false,
+    "an empty list with no query is the server's answer, not a filter result",
+  );
   assert.equal(serverEmpty.query, "");
 
   // A filter that did not empty the list is also not a filter result in the
@@ -257,7 +221,11 @@ test("'the filter matched nothing' is distinguishable from 'the server reported 
   assert.equal(unfiltered.runs.length, RUNS.length);
   // The whole point: the same `runs: []` array, two different flags.
   assert.deepEqual(missed.runs, serverEmpty.runs);
-  assert.notEqual(missed.filtered, serverEmpty.filtered, "the two empty states must not share one flag value");
+  assert.notEqual(
+    missed.filtered,
+    serverEmpty.filtered,
+    "the two empty states must not share one flag value",
+  );
 });
 
 test("a filter that keeps some rows is marked as a filter result and counts them", () => {
@@ -280,13 +248,30 @@ test("a run with no status, model or error is filterable by its id and crashes o
   assert.deepEqual(ids(picker.filterRuns(RUNS, bare.run_id)), [bare.run_id]);
   // The absent fields match nothing — and, critically, they are not the string
   // "null", so a query for that word cannot sweep up every unreported run.
-  for (const query of ["null", "undefined", "not reported", "none", "alpha", "error", "success", "running"]) {
-    assert.equal(picker.runMatchesQuery(bare, query), false, `"${query}" must not match an unreported field`);
+  for (const query of [
+    "null",
+    "undefined",
+    "not reported",
+    "none",
+    "alpha",
+    "error",
+    "success",
+    "running",
+  ]) {
+    assert.equal(
+      picker.runMatchesQuery(bare, query),
+      false,
+      `"${query}" must not match an unreported field`,
+    );
   }
   // A query no run in the list answers to comes back empty rather than
   // returning the unreported run as a consolation prize.
   for (const query of ["null", "undefined", "not reported", "none"]) {
-    assert.deepEqual(picker.filterRuns(RUNS, query), [], `"${query}" must not reach the unreported run`);
+    assert.deepEqual(
+      picker.filterRuns(RUNS, query),
+      [],
+      `"${query}" must not reach the unreported run`,
+    );
   }
   // The other four rows are untouched by any of it.
   assert.deepEqual(ids(picker.filterRuns(RUNS, "")), ids(RUNS));
@@ -295,8 +280,14 @@ test("a run with no status, model or error is filterable by its id and crashes o
 /* ══ 5. The permalink ══════════════════════════════════════════════════════ */
 
 test("a permalink round-trips through the hash it writes", () => {
-  const hash = picker.runInspectorHash("c10110de-79ae-4f88-8049-2b50c3436e82", "e528f5a6-2c82-4959-aafd-a73da0996468");
-  assert.equal(hash, "#run-inspector/c10110de-79ae-4f88-8049-2b50c3436e82/e528f5a6-2c82-4959-aafd-a73da0996468");
+  const hash = picker.runInspectorHash(
+    "c10110de-79ae-4f88-8049-2b50c3436e82",
+    "e528f5a6-2c82-4959-aafd-a73da0996468",
+  );
+  assert.equal(
+    hash,
+    "#run-inspector/c10110de-79ae-4f88-8049-2b50c3436e82/e528f5a6-2c82-4959-aafd-a73da0996468",
+  );
   assert.deepEqual(picker.parseRunInspectorHash(hash), {
     threadId: "c10110de-79ae-4f88-8049-2b50c3436e82",
     runId: "e528f5a6-2c82-4959-aafd-a73da0996468",
@@ -305,7 +296,7 @@ test("a permalink round-trips through the hash it writes", () => {
   assert.deepEqual(
     picker.parseRunInspectorHash(hash.slice(1)),
     picker.parseRunInspectorHash(hash),
-    "a hash read from location.hash must parse the same as the one we wrote"
+    "a hash read from location.hash must parse the same as the one we wrote",
   );
 });
 
@@ -313,7 +304,10 @@ test("a permalink names the conversation it belongs to, so a foreign one is dete
   // The thread id is carried, not discarded: a link for another conversation
   // must be recognisable as such, because opening it here would read a run
   // that does not belong to the conversation on screen.
-  const foreign = picker.runInspectorHash("653d0320-8809-4368-8bac-3e6f87e304d6", FAILED_RUN.run_id);
+  const foreign = picker.runInspectorHash(
+    "653d0320-8809-4368-8bac-3e6f87e304d6",
+    FAILED_RUN.run_id,
+  );
   assert.deepEqual(picker.parseRunInspectorHash(foreign), {
     threadId: "653d0320-8809-4368-8bac-3e6f87e304d6",
     runId: FAILED_RUN.run_id,
@@ -334,7 +328,11 @@ test("a hash that names no run parses as null, never as a guess", () => {
     `#run-inspector/c10110de-79ae-4f88-8049-2b50c3436e82/%zz`,
     `#run-inspector/%zz/${FAILED_RUN.run_id}`,
   ]) {
-    assert.equal(picker.parseRunInspectorHash(hash), null, `${JSON.stringify(hash)} must name no run`);
+    assert.equal(
+      picker.parseRunInspectorHash(hash),
+      null,
+      `${JSON.stringify(hash)} must name no run`,
+    );
   }
 });
 
@@ -344,18 +342,28 @@ test("the permalink replaces whatever hash the page already had", () => {
   assert.equal(link, "http://127.0.0.1:2026/?q=runs#run-inspector/t-1/r-1");
   // Copying twice must not stack two fragments into something unparseable.
   assert.equal(picker.runPermalink(link, "t-1", "r-1"), link);
-  assert.deepEqual(picker.parseRunInspectorHash(link.split("#")[1]), { threadId: "t-1", runId: "r-1" });
+  assert.deepEqual(picker.parseRunInspectorHash(link.split("#")[1]), {
+    threadId: "t-1",
+    runId: "r-1",
+  });
 });
 
 test("ids that are not URL-safe survive the round trip", () => {
   const link = picker.runPermalink("http://127.0.0.1:2026/", "thread/one two", "run?#1");
-  assert.deepEqual(picker.parseRunInspectorHash(link.split("#")[1]), { threadId: "thread/one two", runId: "run?#1" });
+  assert.deepEqual(picker.parseRunInspectorHash(link.split("#")[1]), {
+    threadId: "thread/one two",
+    runId: "run?#1",
+  });
 });
 
 test("the picker filter adds no request of its own", () => {
   // `get`/`send` in the stub above throw by design. Everything asserted in
   // this file ran without one, which is the pin: the filter is a view over
   // rows already in memory, not a second query the Gateway never answered.
-  assert.equal(inspector.toRunRecord(SUCCESS_RUN).total_tokens, 53244, "the real mapper still reads the real payload");
+  assert.equal(
+    inspector.toRunRecord(SUCCESS_RUN).total_tokens,
+    53244,
+    "the real mapper still reads the real payload",
+  );
   assert.equal(picker.filterRuns(RUNS, "alpha-free").length, 1);
 });

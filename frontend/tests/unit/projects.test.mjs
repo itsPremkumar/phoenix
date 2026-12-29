@@ -1,84 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
-
-const source = readFileSync(new URL("../../src/lib/projects.ts", import.meta.url), "utf8");
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText;
-
-// projects.ts now imports seed-driven templates from a generated module. Load
-// the real generated file so this suite exercises the same data as production.
-const templateSource = readFileSync(
-  new URL("../../src/lib/generated/project-templates.ts", import.meta.url),
-  "utf8",
-);
-const templateCompiled = ts.transpileModule(templateSource, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText;
-const templateExports = {};
-new Function("exports", "require", templateCompiled)(templateExports, (dependency) => {
-  throw new Error(`unexpected dependency in generated template module: ${dependency}`);
-});
-
-function loadProjects(overrides = {}) {
-  const calls = [];
-  const exports = {};
-  const http = {
-    async get(path) {
-      calls.push({ path, method: "GET" });
-      if (overrides.get) return overrides.get(path, calls.length);
-      return {};
-    },
-    async req(path, init) {
-      calls.push({ path, method: init?.method ?? "GET", signal: init?.signal });
-      if (overrides.req) return overrides.req(path, init, calls.length);
-      return {};
-    },
-    async send(path, method, payload) {
-      calls.push({ path, method, payload });
-      if (overrides.send) return overrides.send(path, method, payload, calls.length);
-      return {};
-    },
-    asList(body, keys) {
-      if (Array.isArray(body)) return body;
-      for (const key of keys) if (Array.isArray(body?.[key])) return body[key];
-      return [];
-    },
-    pick(body, keys, fallback) {
-      for (const key of keys) if (body?.[key] !== undefined && body?.[key] !== null) return body[key];
-      return fallback;
-    },
-  };
-  const hub = {
-    async projectRooms(projectId) {
-      calls.push({ path: `hub:projectRooms:${projectId}`, method: "HUB" });
-      if (overrides.projectRooms) return overrides.projectRooms(projectId);
-      return { rooms: [], count: 0 };
-    },
-  };
-  const comm = {
-    async roomMessageCount(name) {
-      calls.push({ path: `comm:roomMessageCount:${name}`, method: "COMM" });
-      if (overrides.roomMessageCount) return overrides.roomMessageCount(name);
-      return 0;
-    },
-  };
-  new Function("exports", "require", compiled)(exports, (dependency) => {
-    if (dependency === "./generated/project-templates") return templateExports;
-    if (dependency === "./project-hub") return hub;
-    if (dependency === "./comm") return comm;
-    if (dependency === "./api-envelope" || dependency === "./project-thread-pagination") {
-      return stubModuleExports(dependency);
-    }
-    assert.equal(dependency, "./http");
-    return http;
-  });
-  return { projects: exports, calls };
-}
-
+import { loadProjects } from "./projects-test-support.mjs";
 test("project creation sends the selected bot as an initial crew member", async () => {
   const { projects, calls } = loadProjects({
     send: async (path, method) => {
@@ -189,17 +112,24 @@ test("project team clients use the real presence, attach, and detach routes", as
   });
 
   assert.deepEqual(await projects.listProjectAgents("project/1"), [member]);
-  await projects.attachProjectAgents("project/1", [
-    { name: "bob", role: "reviewer" },
-    { name: "carol", role: "worker" },
-  ], "reviewer");
+  await projects.attachProjectAgents(
+    "project/1",
+    [
+      { name: "bob", role: "reviewer" },
+      { name: "carol", role: "worker" },
+    ],
+    "reviewer",
+  );
   await projects.detachProjectAgent("project/1", "bob/name");
 
-  assert.deepEqual(calls.map(({ path, method }) => [path, method]), [
-    ["/projects/project%2F1/presence", "GET"],
-    ["/projects/project%2F1/agents", "POST"],
-    ["/projects/project%2F1/agents/bob%2Fname", "DELETE"],
-  ]);
+  assert.deepEqual(
+    calls.map(({ path, method }) => [path, method]),
+    [
+      ["/projects/project%2F1/presence", "GET"],
+      ["/projects/project%2F1/agents", "POST"],
+      ["/projects/project%2F1/agents/bob%2Fname", "DELETE"],
+    ],
+  );
   assert.deepEqual(calls[1].payload, {
     agents: [
       { name: "bob", role: "reviewer" },
@@ -266,7 +196,10 @@ test("a project conversation without an id rejects instead of getting a syntheti
 });
 
 test("project pagination that does not advance stops instead of looping forever", async () => {
-  const stuck = Array.from({ length: 500 }, (_, index) => ({ thread_id: `t-${index}`, display_name: "x" }));
+  const stuck = Array.from({ length: 500 }, (_, index) => ({
+    thread_id: `t-${index}`,
+    display_name: "x",
+  }));
   const { projects } = loadProjects({ get: async () => stuck });
   await assert.rejects(projects.projectThreads("project/1"), /did not advance/);
 });
@@ -280,7 +213,9 @@ test("a project team row without a bot name is rejected, not rendered as an unre
 
 test("presence rows keep the server's own status string and null out absent optionals", async () => {
   const { projects } = loadProjects({
-    get: async () => ({ members: [{ bot_name: "alice", status: "draining", role_in_project: "lead" }] }),
+    get: async () => ({
+      members: [{ bot_name: "alice", status: "draining", role_in_project: "lead" }],
+    }),
   });
   const [member] = await projects.listProjectAgents("project/1");
   assert.equal(member.status, "draining");
@@ -301,26 +236,42 @@ test("a membership change is only reported as successful once the roster confirm
   );
 
   // Server accepted the detach but the bot is still listed → not a success.
-  roster = [{ bot_name: "alice", status: "active" }, { bot_name: "bob", status: "active" }];
+  roster = [
+    { bot_name: "alice", status: "active" },
+    { bot_name: "bob", status: "active" },
+  ];
   await assert.rejects(
     projects.confirmProjectAgents("project/1", ["bob"], false),
     /still lists bob/,
   );
 
   // Confirmed states pass.
-  roster = [{ bot_name: "alice", status: "active" }, { bot_name: "bob", status: "active" }];
+  roster = [
+    { bot_name: "alice", status: "active" },
+    { bot_name: "bob", status: "active" },
+  ];
   assert.equal((await projects.confirmProjectAgents("project/1", ["bob"], true)).length, 2);
   roster = [{ bot_name: "alice", status: "active" }];
   assert.equal((await projects.confirmProjectAgents("project/1", ["bob"], false)).length, 1);
 });
 
 test("a failed membership re-read reports the failure instead of a stale roster", async () => {
-  const { projects } = loadProjects({ get: async () => { throw new Error("gateway unavailable"); } });
-  await assert.rejects(projects.confirmProjectAgents("project/1", ["bob"], true), /gateway unavailable/);
+  const { projects } = loadProjects({
+    get: async () => {
+      throw new Error("gateway unavailable");
+    },
+  });
+  await assert.rejects(
+    projects.confirmProjectAgents("project/1", ["bob"], true),
+    /gateway unavailable/,
+  );
 });
 
 test("the Projects view confirms membership and re-reads the parent's thread list", () => {
-  const section = readFileSync(new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url), "utf8");
+  const section = readFileSync(
+    new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url),
+    "utf8",
+  );
   // The success notice is only reached through a confirmed roster read.
   assert.match(section, /confirmProjectAgents\(projectId, names, true\)/);
   assert.match(section, /confirmProjectAgents\(projectId, \[botName\], false\)/);
@@ -338,26 +289,52 @@ test("the Projects view confirms membership and re-reads the parent's thread lis
 // ------------------------------------------------------------- create/edit surface
 
 test("the roster sits behind the create form's settings disclosure", () => {
-  const section = readFileSync(new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url), "utf8");
+  const section = readFileSync(
+    new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url),
+    "utf8",
+  );
 
   // Creating is one field; the roster, template and instructions are gated.
-  assert.match(section, /\{createSettingsOpen && \(/, "the advanced block must be gated on the disclosure");
-  const create = section.slice(section.indexOf("Create project session"), section.indexOf("{createSettingsOpen && ("));
-  assert.match(create, /aria-label="New project name"/, "the name field is reachable without opening anything");
+  assert.match(
+    section,
+    /\{createSettingsOpen && \(/,
+    "the advanced block must be gated on the disclosure",
+  );
+  const create = section.slice(
+    section.indexOf("Create project session"),
+    section.indexOf("{createSettingsOpen && ("),
+  );
+  assert.match(
+    create,
+    /aria-label="New project name"/,
+    "the name field is reachable without opening anything",
+  );
   assert.match(create, /creatingProject \? "Creating…" : "Create"/, "Create sits beside the name");
   // What is hidden is still announced: a staged crew cannot become invisible.
   assert.match(create, /agent\$\{draftBots\.length === 1 \? "" : "s"\} staged/);
   assert.match(create, /name only — nothing staged/);
   // The whole roster must be searchable, and "Select shown" stages exactly the
   // rows the search currently displays — never the roster behind it.
-  assert.match(section, /const staffRows = \(bots: ProjectBot\[\], query: string, selected: string\[\]\)/);
+  assert.match(
+    section,
+    /const staffRows = \(bots: ProjectBot\[\], query: string, selected: string\[\]\)/,
+  );
   assert.match(section, /staffRows\(props\.bots, draftBotQuery, draftBots\)/);
 });
 
 test("an opened project leads with its staff list and can be renamed", () => {
-  const section = readFileSync(new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url), "utf8");
-  const detail = readFileSync(new URL("../../src/components/projects/project-detail-panel.tsx", import.meta.url), "utf8");
-  const staffing = readFileSync(new URL("../../src/components/projects/project-staffing-panel.tsx", import.meta.url), "utf8");
+  const section = readFileSync(
+    new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url),
+    "utf8",
+  );
+  const detail = readFileSync(
+    new URL("../../src/components/projects/project-detail-panel.tsx", import.meta.url),
+    "utf8",
+  );
+  const staffing = readFileSync(
+    new URL("../../src/components/projects/project-staffing-panel.tsx", import.meta.url),
+    "utf8",
+  );
   // The expanded card now spans the section (the tab frame) and the detail panel
   // modules (the tab bodies), so the pins below read the sources in render order.
   const combined = `${section}\n${staffing}\n${detail}`;
@@ -390,7 +367,7 @@ test("an opened project leads with its staff list and can be renamed", () => {
   );
   const save = detail.slice(detail.indexOf("updateProject(p.id, {"), detail.indexOf("Cancel"));
   assert.match(save, /updateProject\(p\.id, \{\s*name: editing\.name\.trim\(\) \|\| p\.name,/);
-  assert.match(save, /instructions: editing\.instructions/,);
+  assert.match(save, /instructions: editing\.instructions/);
   // A blank name would silently rename the project to nothing, so it is refused
   // locally rather than discovered as a 422.
   assert.match(save, /disabled=\{!editing\.name\.trim\(\)/);
@@ -441,7 +418,7 @@ test("the add-agent roster shows only where adding an agent is the task", () => 
   assert.match(gated, /type="checkbox"/, "the agent checkboxes live inside the gate");
   assert.match(gated, /New bot role/, "the role field belongs to adding, so it lives there too");
   assert.ok(
-    expanded.indexOf("type=\"checkbox\"") > expanded.indexOf("{addAgentOpen && ("),
+    expanded.indexOf('type="checkbox"') > expanded.indexOf("{addAgentOpen && ("),
     "no agent checkbox may render while the roster is closed",
   );
 
@@ -471,7 +448,13 @@ test("project conversations map the bound bot and message count honestly", async
   const { projects } = loadProjects({
     get: async () => ({
       data: [
-        { id: "t1", title: "One", bot_name: "coder", message_count: 4, updated_at: "2026-01-02T00:00:00Z" },
+        {
+          id: "t1",
+          title: "One",
+          bot_name: "coder",
+          message_count: 4,
+          updated_at: "2026-01-02T00:00:00Z",
+        },
         { id: "t2", title: "Two", bot_name: "  ", message_count: 0 },
         { id: "t3", title: "Three" },
       ],

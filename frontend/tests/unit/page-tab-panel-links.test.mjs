@@ -7,25 +7,11 @@
 // first consumers - one id base threaded through the strip and every panel -
 // and the Agent Hub strip's adoption of the shared TabItem/TabCount contract.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { createRenderHarness } from "./_render-harness.mjs";
 
-const require = createRequire(import.meta.url);
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-
-const transpile = (source, extra = {}) =>
-  ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      ...extra,
-    },
-  }).outputText;
-const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+const { resolveUrl, read, transpile, toDataUrl: dataUrl } = createRenderHarness(import.meta.url);
 
 // ── The pages that render their own panels ────────────────────────────────
 
@@ -86,36 +72,61 @@ for (const view of PANEL_VIEWS) {
       assert.match(sectionShell, /const tabsBaseId = useId\(\);/);
     }
     if (source.includes("<PageTabs")) {
-      assert.match(source, /<PageTabs\b[\s\S]*?id=\{tabsBaseId\}/, "the strip and the panels share the base");
+      assert.match(
+        source,
+        /<PageTabs\b[\s\S]*?id=\{tabsBaseId\}/,
+        "the strip and the panels share the base",
+      );
       assert.match(source, /getPanelId=\{\(tabId\) => pageTabIds\(tabsBaseId, tabId\)\.panel\}/);
     } else if (source.includes("<SectionPageTabs")) {
       assert.match(source, /<SectionPageTabs\b[\s\S]*?baseId=\{tabsBaseId\}/);
-      assert.match(sectionTabs, /getPanelId=\{\(tabId\) => pageTabIds\(props\.baseId, tabId\)\.panel\}/);
+      assert.match(
+        sectionTabs,
+        /getPanelId=\{\(tabId\) => pageTabIds\(props\.baseId, tabId\)\.panel\}/,
+      );
     } else {
       assert.match(source, /<SectionShell\b[\s\S]*?tabsBaseId=\{tabsBaseId\}/);
       assert.match(sectionShell, /<PageTabs\b[\s\S]*?id=\{props\.tabsBaseId\}/);
-      assert.match(sectionShell, /getPanelId=\{\(tabId\) => pageTabIds\(props\.tabsBaseId, tabId\)\.panel\}/);
+      assert.match(
+        sectionShell,
+        /getPanelId=\{\(tabId\) => pageTabIds\(props\.tabsBaseId, tabId\)\.panel\}/,
+      );
     }
 
-    assert.match(source, /import\s*\{[^}]*SectionTabPanel(?:s)?[^}]*\}\s*from\s*"\.\/section-tabs"/);
+    assert.match(
+      source,
+      /import\s*\{[^}]*SectionTabPanel(?:s)?[^}]*\}\s*from\s*"\.\/section-tabs"/,
+    );
     const panelStart = source.indexOf("const tabsBaseId = useId();");
     const panelArea = source.slice(panelStart >= 0 ? panelStart : source.indexOf("<SectionShell"));
     const panelIds = [
       ...[...panelArea.matchAll(/<SectionTabPanel\b[^>]*\bid="([^"]+)"/g)].map((match) => match[1]),
-      ...[...panelArea.matchAll(/\bid:\s*"([^"]+)"(?:\s+as const)?\s*,\s*(?:children|title):/g)].map((match) => match[1]),
+      ...[
+        ...panelArea.matchAll(/\bid:\s*"([^"]+)"(?:\s+as const)?\s*,\s*(?:children|title):/g),
+      ].map((match) => match[1]),
     ];
-    assert.deepEqual(panelIds.sort(), [...view.ids].sort(), `${view.name} renders every declared tab panel once`);
+    assert.deepEqual(
+      panelIds.sort(),
+      [...view.ids].sort(),
+      `${view.name} renders every declared tab panel once`,
+    );
   });
 }
 
 test("the shared tab panel derives its accessible ids from the same base", () => {
   assert.match(sectionTabs, /import\s*\{ PageTabs, pageTabIds \} from "@\/components\/patterns"/);
-  assert.match(sectionTabs, /<SectionTabPanel key=\{item\.id\} id=\{item\.id\} active=\{props\.activeId === item\.id\} baseId=\{props\.baseId\}>/);
+  assert.match(
+    sectionTabs,
+    /<SectionTabPanel key=\{item\.id\} id=\{item\.id\} active=\{props\.activeId === item\.id\} baseId=\{props\.baseId\}>/,
+  );
   assert.match(panelFrame, /const ids = pageTabIds\(props\.baseId, props\.id\);/);
   assert.match(panelFrame, /id=\{ids\.panel\}/);
   assert.match(panelFrame, /labelledBy=\{ids\.tab\}/);
   assert.match(panelFrame, /aria-labelledby=\{props\.labelledBy\}/);
-  assert.doesNotMatch(panelFrame.slice(panelFrame.indexOf("export function SectionTabPanelById")), /aria-label=/);
+  assert.doesNotMatch(
+    panelFrame.slice(panelFrame.indexOf("export function SectionTabPanelById")),
+    /aria-label=/,
+  );
 });
 
 // ── The inner Connect strip links its inline panels ───────────────────────
@@ -136,8 +147,16 @@ test("PeerConnectPanel threads one id base through its strip and both panels", (
   );
   for (const id of ["share", "join"]) {
     assert.match(source, new RegExp(`const ${id}Ids = pageTabIds\\(tabsBaseId, "${id}"\\);`));
-    assert.match(source, new RegExp(`id=\\{${id}Ids\\.panel\\}`), `${id} panel is the element the tab controls`);
-    assert.match(source, new RegExp(`aria-labelledby=\\{${id}Ids\\.tab\\}`), `${id} panel is named by its tab`);
+    assert.match(
+      source,
+      new RegExp(`id=\\{${id}Ids\\.panel\\}`),
+      `${id} panel is the element the tab controls`,
+    );
+    assert.match(
+      source,
+      new RegExp(`aria-labelledby=\\{${id}Ids\\.tab\\}`),
+      `${id} panel is named by its tab`,
+    );
   }
 });
 
@@ -169,17 +188,12 @@ const { createElement: h } = await import(resolveUrl("react"));
 const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
 
 const renderTabs = (props) =>
-  renderToStaticMarkup(
-    h(AgentHubTabs, { value: "overview", onChange: () => {}, ...props }),
-  );
-const buttons = (markup) => [
-  ...markup.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g),
-].map((match) => match[0]);
+  renderToStaticMarkup(h(AgentHubTabs, { value: "overview", onChange: () => {}, ...props }));
+const buttons = (markup) =>
+  [...markup.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)].map((match) => match[0]);
 
 test("AgentHubTabs renders the shared count pill, including a measured zero", () => {
-  const [overview, chats, work] = buttons(
-    renderTabs({ counts: { chats: 0, work: 2 } }),
-  );
+  const [overview, chats, work] = buttons(renderTabs({ counts: { chats: 0, work: 2 } }));
   assert.doesNotMatch(overview, /tab-count/, "no count supplied, no pill");
   assert.match(chats, /data-slot="tab-count"[^>]*>0</, "zero is a real count, not an absent one");
   assert.match(work, /data-slot="tab-count"[^>]*>2</);
@@ -194,7 +208,11 @@ test("AgentHubTabs tabs carry the shared focus ring and a disabled state", () =>
       ],
     }),
   );
-  assert.match(overview, /focus-visible:ring-agent-line-focus/, "every tab shows the shared focus ring");
+  assert.match(
+    overview,
+    /focus-visible:ring-agent-line-focus/,
+    "every tab shows the shared focus ring",
+  );
   assert.match(chats, /disabled=""/, "a disabled tab is a real disabled control");
   assert.match(chats, /disabled:opacity-50/, "and reads as unavailable");
   assert.match(overview, /tabindex="0"/, "the roving stop stays on a reachable tab");

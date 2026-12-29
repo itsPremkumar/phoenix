@@ -13,40 +13,18 @@
 // pointed at the installed packages, and the a11y hooks are no-ops because
 // these primitives never call them.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { createRenderHarness } from "./_render-harness.mjs";
 
-const require = createRequire(import.meta.url);
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
-
-// Only `useFocusTrap`/`useScrollLock` are imported from a11y, and neither is
-// called while rendering ErrorBox or Notice.
-const a11yUrl = dataUrl("export function useFocusTrap() {} export function useScrollLock() {}");
-// ui.tsx renders the shared tab pill from primitives/Tabs; neither ErrorBox
-// nor Notice touches it, so the import only has to resolve.
-const tabsUrl = dataUrl(
-  "export const TAB_FOCUS = ''; export const TAB_DISABLED = ''; export function TabCount(props) { return props.count; }",
+const { resolveUrl, read, toDataUrl, transpile, reactRewrites } = createRenderHarness(
+  import.meta.url,
 );
-
-const uiCode = ts
-  .transpileModule(read("../../src/components/ui.tsx"), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      jsx: ts.JsxEmit.ReactJSX,
-    },
-  })
-  .outputText.replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-  .replace(/from\s+"@\/lib\/a11y"/, `from "${a11yUrl}"`)
-  .replace(/from\s+"\.\/primitives\/Tabs"/, `from "${tabsUrl}"`)
-  .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`);
-
-const ui = await import(dataUrl(uiCode));
+const ui = await import(
+  toDataUrl(
+    reactRewrites(transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })),
+  )
+);
 const { createElement: h } = await import(resolveUrl("react"));
 const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
 
@@ -73,7 +51,11 @@ test("Notice defaults to neutral, never to the success green", () => {
 test("Notice still renders success, warn and neutral when asked for each", () => {
   for (const tone of ["success", "warn", "neutral"]) {
     const markup = renderToStaticMarkup(h(ui.Notice, { message: "x", tone }));
-    assert.match(markup, new RegExp(`data-notice-tone="${tone}"`), `tone=${tone} must render its own state`);
+    assert.match(
+      markup,
+      new RegExp(`data-notice-tone="${tone}"`),
+      `tone=${tone} must render its own state`,
+    );
   }
   assert.match(
     renderToStaticMarkup(h(ui.Notice, { message: "x", tone: "success" })),

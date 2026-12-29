@@ -20,22 +20,20 @@
 //
 // node --test tests/unit/messages-navigation-a11y.test.mjs
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
+import {
+  assertForbiddenScanDetectsAll,
+  assertNoForbiddenConstructs,
+  loadMessagesModules,
+  makeReader,
+} from "./messages-test-support.mjs";
 
 const requireFromHere = createRequire(import.meta.url);
 const ts = requireFromHere("@typescript/typescript6");
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-
-const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
-const MODULES = readdirSync(MESSAGES_DIR)
-  .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
-  .sort()
-  .map((file) => [file, readFileSync(new URL(file, MESSAGES_DIR), "utf8")]);
-const moduleSource = (name) =>
-  MODULES.find(([file]) => file === name)?.[1] ?? "";
+const read = makeReader(import.meta.url);
+const { modules: MODULES, moduleSource } = loadMessagesModules();
 
 const SECTION = read("../../src/components/sections/MessagesSection.tsx");
 const _WORKSPACE = [SECTION, ...MODULES.map(([, source]) => source)].join("\n");
@@ -56,9 +54,7 @@ const SHARED = moduleSource("shared.tsx");
 const SEARCH = moduleSource("SearchResults.tsx");
 // The workspace hook and the list model it composes: the openConversation
 // opener moved to use-room-list.ts, the shortcut map stayed in the workspace.
-const HOOK = ["useMessagesWorkspace.ts", "use-room-list.ts"]
-  .map(moduleSource)
-  .join("\n");
+const HOOK = ["useMessagesWorkspace.ts", "use-room-list.ts"].map(moduleSource).join("\n");
 
 /** Evaluate one dependency-free module exactly as shipped. */
 function loadModule(source, name) {
@@ -72,11 +68,7 @@ function loadModule(source, name) {
   const requireThatThrows = () => {
     throw new Error(`components/messages/${name} must stay dependency-free`);
   };
-  new Function("require", "module", "exports", compiled)(
-    requireThatThrows,
-    shim,
-    shim.exports,
-  );
+  new Function("require", "module", "exports", compiled)(requireThatThrows, shim, shim.exports);
   return shim.exports;
 }
 
@@ -133,10 +125,7 @@ test("/ is ignored while typing in a field", () => {
     },
   ]) {
     assert.equal(keymap.isEditableFocus(focus), true, JSON.stringify(focus));
-    assert.equal(
-      keymap.resolveShortcut({ key: "/" }, { ...NO_CONTEXT, inEditable: true }),
-      null,
-    );
+    assert.equal(keymap.resolveShortcut({ key: "/" }, { ...NO_CONTEXT, inEditable: true }), null);
     assert.equal(
       keymap.resolveShortcut(
         { key: "ArrowDown", altKey: true },
@@ -150,10 +139,7 @@ test("/ is ignored while typing in a field", () => {
   assert.equal(keymap.isEditableFocus(null), false);
   // Ctrl/Cmd+K is the one chord that still works from a field.
   assert.equal(
-    keymap.resolveShortcut(
-      { key: "k", ctrlKey: true },
-      { ...NO_CONTEXT, inEditable: true },
-    ),
+    keymap.resolveShortcut({ key: "k", ctrlKey: true }, { ...NO_CONTEXT, inEditable: true }),
     "open-room-switcher",
   );
 });
@@ -225,10 +211,7 @@ test("the workspace installs the map once, as a dispatcher", () => {
   assert.match(HOOK, /case "clear-composer":/);
   assert.match(HOOK, /case "show-shortcut-help":/);
   // One window listener owns the map - no scattered per-chord handlers.
-  assert.equal(
-    (HOOK.match(/window\.addEventListener\("keydown"/g) ?? []).length,
-    1,
-  );
+  assert.equal((HOOK.match(/window\.addEventListener\("keydown"/g) ?? []).length, 1);
 });
 
 /* -- 2. the room switcher palette ----------------------------------------- */
@@ -258,8 +241,14 @@ const CONVS = [
 
 test("the palette lists rooms and threads, and narrows by query", () => {
   const all = palette.paletteGroups(CONVS, "");
-  assert.deepEqual(all.rooms.map((entry) => entry.id), ["group:alpha"]);
-  assert.deepEqual(all.threads.map((entry) => entry.id), ["dm:ada"]);
+  assert.deepEqual(
+    all.rooms.map((entry) => entry.id),
+    ["group:alpha"],
+  );
+  assert.deepEqual(
+    all.threads.map((entry) => entry.id),
+    ["dm:ada"],
+  );
   assert.deepEqual(
     palette.flattenPalette(all).map((entry) => entry.id),
     ["group:alpha", "dm:ada"],
@@ -298,7 +287,10 @@ test("one openConversation routes a room and a thread", () => {
   // External/link routing is gone from Messages: one opener, local rows only.
   assert.doesNotMatch(HOOK, /phoenix-link|PhoenixLink|openLink|conv\.origin/);
   assert.match(HOOK, /if \(conv\.kind === "group"\) \{/);
-  assert.match(HOOK, /openDm\(conv\.title, dms\.find\(\(d\) => d\.id === conv\.id\)\?\.messages \?\? \[\]\)/);
+  assert.match(
+    HOOK,
+    /openDm\(conv\.title, dms\.find\(\(d\) => d\.id === conv\.id\)\?\.messages \?\? \[\]\)/,
+  );
   // The row, the palette and Alt+Arrow all go through it.
   assert.match(LIST, /openConversation\(c\)/);
   assert.match(SWITCHER, /openConversation\(/);
@@ -419,7 +411,8 @@ test("the named controls reach 44px on coarse pointers", () => {
   // Rail tabs.
   assert.match(RAIL, COARSE_HIT);
   // Composer controls: mention, attach, send and the overflow.
-  const composerHits = (COMPOSER.match(/\[@media\(pointer:coarse\)\]:min-(?:h|w)-11/g) ?? []).length;
+  const composerHits = (COMPOSER.match(/\[@media\(pointer:coarse\)\]:min-(?:h|w)-11/g) ?? [])
+    .length;
   assert.ok(composerHits >= 4, `composer controls (found ${composerHits})`);
 });
 
@@ -479,10 +472,7 @@ test("the inbox sheet renders its own copy of the list (Critical 1)", () => {
     "the flag is meaningless outside the list-sheet layout",
   );
   // The wiring: the sheet passes the flag, and the pinned master call stays.
-  assert.match(
-    LIST,
-    /inboxCopyVisible\(\{ inSheet, listIsSheet, listSheetOpen \}\)/,
-  );
+  assert.match(LIST, /inboxCopyVisible\(\{ inSheet, listIsSheet, listSheetOpen \}\)/);
   assert.match(SECTION, /<ConversationList model=\{model\} inSheet \/>/);
   assert.match(SECTION, /list=\{<ConversationList model=\{model\} \/>\}/);
 });
@@ -523,43 +513,16 @@ test("Alt+Arrow does not also move roving focus (Important 3)", () => {
 
 test("the active palette option is scrolled into view (Important 4)", () => {
   assert.match(SWITCHER, /useActivePaletteOption\(/);
-  assert.match(PALETTE_SHELL, /document\.getElementById\(activeId\)\?\.scrollIntoView\(\{ block: "nearest" \}\)/);
+  assert.match(
+    PALETTE_SHELL,
+    /document\.getElementById\(activeId\)\?\.scrollIntoView\(\{ block: "nearest" \}\)/,
+  );
 });
 
 /* -- 7. house rules ------------------------------------------------------- */
 
-/** Blank out comments before class-name and banned-construct scanning. */
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
-}
-
-// The full Tailwind default palette, plus white/black, under every utility that
-// paints a colour. Agent tokens are not in this set (`agent` is not a family),
-// so any hit is a class that bypasses the semantic layer.
-const RAW_PALETTE =
-  /\b(?:bg|text|border|ring|ring-offset|divide|outline|fill|stroke|from|via|to|placeholder|accent|caret|decoration|shadow)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d{2,3})?\b|\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\b/;
-
-/**
- * A postfix non-null assertion: `bot!`, `rows![0]`, `value!;`, `value!()`.
- * The prefix logical NOT (`!bot`) and inequality (`!==`) do not match.
- */
-const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)(\s[]|$)/;
-
-function forbiddenFindings(source) {
-  const body = stripComments(source);
-  const findings = [
-    ["raw palette class", RAW_PALETTE.test(body)],
-    ["10px type", /text-\[10px\]/.test(body)],
-    ["window.confirm", /window\.confirm/.test(body)],
-    ["suppressed check", /@ts-ignore|@ts-expect-error|eslint-disable/.test(source)],
-    ["any cast", /\bas\s+any\b|\bas\s+unknown\s+as\b/.test(body)],
-    ["non-null assertion", NON_NULL_ASSERTION.test(body)],
-  ];
-  return findings.filter(([, hit]) => hit).map(([label]) => label);
-}
-
 test("the M7 files add no suppressed or unsafe construct", () => {
-  for (const [label, source] of [
+  assertNoForbiddenConstructs([
     ["sections/MessagesSection.tsx", SECTION],
     ["keymap.ts", KEYMAP],
     ["layout.ts", LAYOUT],
@@ -574,25 +537,9 @@ test("the M7 files add no suppressed or unsafe construct", () => {
     ["SearchResults.tsx", SEARCH],
     ["shared.tsx", SHARED],
     ["useMessagesWorkspace.ts", HOOK],
-  ]) {
-    assert.deepEqual(forbiddenFindings(source), [], label);
-  }
+  ]);
 });
 
 test("the forbidden-construct scan detects each construct it forbids", () => {
-  const probes = {
-    "raw palette class": '<div className="bg-rose-500" />',
-    "10px type": '<span className="text-[10px]" />',
-    "window.confirm": 'window.confirm("go?")',
-    "suppressed check": "// @ts-ignore\nconst value = 1;",
-    "any cast": "const value = payload as any;",
-    "non-null assertion": "const name = bot!.name; const run = value!();",
-  };
-  for (const [label, probe] of Object.entries(probes)) {
-    assert.ok(
-      forbiddenFindings(probe).includes(label),
-      `the scan must detect ${label}`,
-    );
-  }
-  assert.deepEqual(forbiddenFindings("const value = 1;"), []);
+  assertForbiddenScanDetectsAll();
 });

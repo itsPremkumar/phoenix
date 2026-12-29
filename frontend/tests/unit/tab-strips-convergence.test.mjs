@@ -8,40 +8,25 @@
 // contract: one pill, one focus treatment, disabled tabs skipped by the
 // keyboard, and `aria-controls` emitted only when the consumer renders a panel.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { createRenderHarness } from "./_render-harness.mjs";
 
-const require = createRequire(import.meta.url);
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const SRC = new URL("../../src/", import.meta.url);
-const read = (relative) => readFileSync(new URL(relative, SRC), "utf8");
-const transpile = (source, extra = {}) =>
-  ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      ...extra,
-    },
-  }).outputText;
-const dataUrl = (code) =>
-  `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+const { resolveUrl, read, transpile, toDataUrl: dataUrl } = createRenderHarness(import.meta.url);
 
 const utilsUrl = dataUrl(
   'export function cn(...inputs) { return inputs.flat(Infinity).filter((value) => typeof value === "string" && value).join(" "); }',
 );
 
 const tabsUrl = dataUrl(
-  transpile(read("components/primitives/Tabs.tsx"), { jsx: ts.JsxEmit.ReactJSX })
+  transpile(read("../../src/components/primitives/Tabs.tsx"), { jsx: ts.JsxEmit.ReactJSX })
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
     .replace(/from\s+"@\/lib\/utils"/, `from "${utilsUrl}"`)
     .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
 );
 
 const pageTabsUrl = dataUrl(
-  transpile(read("components/patterns/PageTabs.tsx"), {
+  transpile(read("../../src/components/patterns/PageTabs.tsx"), {
     jsx: ts.JsxEmit.ReactJSX,
   })
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
@@ -52,11 +37,9 @@ const pageTabsUrl = dataUrl(
 
 // ui.tsx imports browser focus/scroll hooks; this test only renders markup, so
 // explicit no-op hooks keep the alias resolvable from inside a data: module.
-const a11yUrl = dataUrl(
-  "export function useFocusTrap() {} export function useScrollLock() {}",
-);
+const a11yUrl = dataUrl("export function useFocusTrap() {} export function useScrollLock() {}");
 const uiUrl = dataUrl(
-  transpile(read("components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })
+  transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
     .replace(/from\s+"@\/lib\/a11y"/, `from "${a11yUrl}"`)
     .replace(/from\s+"\.\/primitives\/Tabs"/, `from "${tabsUrl}"`)
@@ -70,9 +53,8 @@ const { createElement: h } = await import(resolveUrl("react"));
 const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
 
 const render = (element) => renderToStaticMarkup(element);
-const buttons = (markup) => [
-  ...markup.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g),
-].map((match) => match[0]);
+const buttons = (markup) =>
+  [...markup.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)].map((match) => match[0]);
 
 // ── The shared pill ─────────────────────────────────────────────────────────
 
@@ -102,7 +84,11 @@ test("Tabs renders the shared pill, a focus ring and a disabled tab", () => {
   );
   const [overview, runs, archived] = buttons(markup);
   assert.match(runs, /data-slot="tab-count"[^>]*>3</, "the count comes from the shared pill");
-  assert.match(overview, /focus-visible:ring-agent-line-focus/, "every tab shows a visible focus ring");
+  assert.match(
+    overview,
+    /focus-visible:ring-agent-line-focus/,
+    "every tab shows a visible focus ring",
+  );
   assert.match(archived, /disabled=""/, "a disabled tab is a real disabled control");
   assert.match(archived, /disabled:opacity-50/, "and reads as unavailable");
 });
@@ -145,9 +131,18 @@ const pageItems = [
 
 test("PageTabs keeps its id contract but only links to panels that exist", () => {
   const bare = render(
-    h(PageTabs, { items: pageItems, value: "overview", onChange: () => {}, "aria-label": "Domains" }),
+    h(PageTabs, {
+      items: pageItems,
+      value: "overview",
+      onChange: () => {},
+      "aria-label": "Domains",
+    }),
   );
-  assert.doesNotMatch(bare, /aria-controls=/, "no consumer renders these panels, so none are promised");
+  assert.doesNotMatch(
+    bare,
+    /aria-controls=/,
+    "no consumer renders these panels, so none are promised",
+  );
   assert.match(bare, /\bid="/, "tabs are still addressable");
 
   const linked = render(
@@ -167,7 +162,12 @@ test("PageTabs keeps its id contract but only links to panels that exist", () =>
 
 test("PageTabs renders a zero count and no pill for a null count", () => {
   const markup = render(
-    h(PageTabs, { items: pageItems, value: "overview", onChange: () => {}, "aria-label": "Domains" }),
+    h(PageTabs, {
+      items: pageItems,
+      value: "overview",
+      onChange: () => {},
+      "aria-label": "Domains",
+    }),
   );
   const [overview, members, archived] = buttons(markup);
   assert.doesNotMatch(overview, /tab-count/, "a tab with no count renders no pill");

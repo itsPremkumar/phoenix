@@ -13,9 +13,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  MESSAGES_MODULES,
   compile as compileTsx,
-  forbiddenFindings,
   moduleSource,
   read,
   stripComments,
@@ -23,7 +21,6 @@ import {
 } from "./messages-test-helpers.mjs";
 import { installMessagesHouseRuleTests } from "./messages-house-rules.mjs";
 
-const MODULES = MESSAGES_MODULES;
 // The workspace hook and the hooks it composes: a source pin follows the code
 // it pins when a block moves into one of the extracted hooks.
 const WORKSPACE = [
@@ -146,11 +143,7 @@ test("every existing status maps to the one presence vocabulary", () => {
 
 test("the roster headline counts only working presence", () => {
   assert.equal(
-    presence.busySummary([
-      { state: "online" },
-      { state: "busy" },
-      { state: "idle" },
-    ]),
+    presence.busySummary([{ state: "online" }, { state: "busy" }, { state: "idle" }]),
     "2 of 3 working now",
   );
   assert.equal(presence.busySummary([{ state: null }]), "no member state reported");
@@ -195,11 +188,7 @@ test("a positive count derives its attention kind and label once", () => {
 /* -- 4. the surfaces consume the resolvers -------------------------------- */
 
 test("the inbox row, the room header and the rail use one identity resolver", () => {
-  for (const surface of [
-    "ConversationList.tsx",
-    "RoomHeader.tsx",
-    "MemberRow.tsx",
-  ]) {
+  for (const surface of ["ConversationList.tsx", "RoomHeader.tsx", "MemberRow.tsx"]) {
     assert.match(
       moduleSource(surface),
       /resolveIdentity\(/,
@@ -232,10 +221,7 @@ test("the duplicates the resolvers replace are gone", () => {
     stripComments(moduleSource("roster.ts")),
     /e\.state === "busy" \|\| e\.state === "online"/,
   );
-  assert.doesNotMatch(
-    stripComments(WORKSPACE),
-    /m\.state === "busy" \|\| m\.state === "online"/,
-  );
+  assert.doesNotMatch(stripComments(WORKSPACE), /m\.state === "busy" \|\| m\.state === "online"/);
   // The unread claim is the resolver's, not an inline `> 0`.
   assert.doesNotMatch(
     stripComments(moduleSource("inbox.ts")),
@@ -266,9 +252,7 @@ const NEW_OR_MODIFIED = [
   "useMessagesWorkspace.ts",
 ].map((name) => [name, moduleSource(name)]);
 
-installMessagesHouseRuleTests(test, assert, {
-  forbiddenFindings,
+installMessagesHouseRuleTests(test, {
   modules: NEW_OR_MODIFIED,
-  label:
-    "the new modules use semantic tokens and no suppressed or unsafe construct",
+  label: "the new modules use semantic tokens and no suppressed or unsafe construct",
 });

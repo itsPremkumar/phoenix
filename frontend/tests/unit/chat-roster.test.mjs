@@ -23,7 +23,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import {
   createChatTsxLoader,
-  forbiddenFindings,
+  assertNoForbiddenConstructs,
   read,
   stripComments,
 } from "./chat-test-helpers.mjs";
@@ -172,7 +172,11 @@ test("selecting a conversation dismisses the roster only while it is an overlay"
   // The rows received the wrapper, not the raw prop.
   assert.match(sidebar, /<ChatRoster[\s\S]*?onSelectThread=\{selectThread\}/);
   assert.match(sidebar, /<ChatShell[\s\S]*?onSelectThread=\{selectThread\}/);
-  assert.doesNotMatch(sidebar, /onSelectThread=\{onSelectThread\}/, "no row may bypass the dismiss");
+  assert.doesNotMatch(
+    sidebar,
+    /onSelectThread=\{onSelectThread\}/,
+    "no row may bypass the dismiss",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -234,9 +238,7 @@ test("no forbidden construct in the new roster or the modified blocks", () => {
     ["ThreadSidebar.tsx <ChatRoster>", rosterBlock(read(SIDEBAR))],
     ["ChatView.tsx <ThreadSidebar>", threadSidebarBlock(read(CHAT))],
   ];
-  for (const [name, source] of entries) {
-    assert.deepEqual(forbiddenFindings(source), [], `${name} introduces a forbidden construct`);
-  }
+  assertNoForbiddenConstructs(entries, (name) => `${name} introduces a forbidden construct`);
 });
 
 // ---------------------------------------------------------------------------
@@ -297,9 +299,7 @@ const BASE_PROPS = {
 function renderRoster(ChatRoster, overrides) {
   const React = reactModule();
   const { renderToStaticMarkup } = reactDomServerModule();
-  return renderToStaticMarkup(
-    React.createElement(ChatRoster, { ...BASE_PROPS, ...overrides }),
-  );
+  return renderToStaticMarkup(React.createElement(ChatRoster, { ...BASE_PROPS, ...overrides }));
 }
 
 const require = createRequire(import.meta.url);

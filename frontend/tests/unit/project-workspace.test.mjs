@@ -14,71 +14,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
+import { loadProjects } from "./projects-test-support.mjs";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
-
-const source = read("../../src/lib/projects.ts");
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText;
-
-const templateSource = read("../../src/lib/generated/project-templates.ts");
-const templateCompiled = ts.transpileModule(templateSource, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText;
-const templateExports = {};
-new Function("exports", "require", templateCompiled)(templateExports, (dependency) => {
-  throw new Error(`unexpected dependency in generated template module: ${dependency}`);
-});
-
-function loadProjects(overrides = {}) {
-  const calls = [];
-  const exports = {};
-  const http = {
-    async get(path) {
-      calls.push({ path, method: "GET" });
-      if (overrides.get) return overrides.get(path, calls.length);
-      return {};
-    },
-    async send(path, method, payload) {
-      calls.push({ path, method, payload });
-      if (overrides.send) return overrides.send(path, method, payload, calls.length);
-      return {};
-    },
-    asList(body, keys) {
-      if (Array.isArray(body)) return body;
-      for (const key of keys) if (Array.isArray(body?.[key])) return body[key];
-      return [];
-    },
-    pick(body, keys, fallback) {
-      for (const key of keys) if (body?.[key] !== undefined && body?.[key] !== null) return body[key];
-      return fallback;
-    },
-  };
-  const hub = {
-    async projectRooms() {
-      return { rooms: [], count: 0 };
-    },
-  };
-  const comm = {
-    async roomMessageCount() {
-      return 0;
-    },
-  };
-  const envelope = stubModuleExports("./api-envelope");
-  new Function("exports", "require", compiled)(exports, (dependency) => {
-    if (dependency === "./api-envelope") return envelope;
-    if (dependency === "./generated/project-templates") return templateExports;
-    if (dependency === "./project-hub") return hub;
-    if (dependency === "./comm") return comm;
-    if (dependency === "./project-thread-pagination") return stubModuleExports("./project-thread-pagination");
-    assert.equal(dependency, "./http");
-    return http;
-  });
-  return { projects: exports, calls };
-}
 
 /** The source between two unique markers, asserting both exist in order. */
 function between(text, start, end) {
@@ -120,9 +58,17 @@ const detailPanel = read("../../src/components/projects/project-detail-panel.tsx
 test("the project detail starts a conversation already bound to the project", () => {
   assert.match(section, /Start conversation/);
   const start = between(section, "const startProjectConversation", "const shareExistingThread");
-  assert.match(start, /projectWorkspaceFolder\(project\)/, "the folder comes from the project itself");
+  assert.match(
+    start,
+    /projectWorkspaceFolder\(project\)/,
+    "the folder comes from the project itself",
+  );
   assert.match(start, /createThread\(title, \{/);
-  assert.match(start, /workspace: folder/, "the thread carries the project folder as its workspace");
+  assert.match(
+    start,
+    /workspace: folder/,
+    "the thread carries the project folder as its workspace",
+  );
   assert.match(start, /props\.onOpenThread\(threadId\)/, "the created conversation is opened");
   // A project without a folder leads to the setter instead of a silent refusal.
   assert.match(start, /setDetailTab\("overview"\)/);
@@ -134,14 +80,26 @@ test("a project without a folder is repaired inline, with a one-click default", 
   const repair = between(section, "const setDefaultProjectFolder", "const selectedProject");
   assert.match(repair, /ensureProjectFolder\(project\.id\)/);
   const save = between(section, "const saveProjectFolder", "const setDefaultProjectFolder");
-  assert.match(save, /validateWorkspacePath\(folder\)/, "the jail path is validated before it is stored");
+  assert.match(
+    save,
+    /validateWorkspacePath\(folder\)/,
+    "the jail path is validated before it is stored",
+  );
   assert.match(save, /updateProject\(project\.id, \{ folder \}\)/);
 });
 
 test("sharing a conversation with the crew posts a summary without mentioning a bot", () => {
-  const share = between(section, "const shareConversationWithCrew", "const startProjectConversation");
+  const share = between(
+    section,
+    "const shareConversationWithCrew",
+    "const startProjectConversation",
+  );
   assert.match(share, /postToRoom\(/);
-  assert.match(share, /thread \$\{threadId\.slice\(0, 8\)\}/, "the thread is identifiable in the room");
+  assert.match(
+    share,
+    /thread \$\{threadId\.slice\(0, 8\)\}/,
+    "the thread is identifiable in the room",
+  );
   // No @mention in the posted text: the room route queues bot turns only for
   // explicit mentions, so sharing cannot spend model tokens.
   const post = between(share, "await postToRoom(", ");");

@@ -14,7 +14,7 @@ import test from "node:test";
 import {
   MESSAGES_MODULES,
   MESSAGES_SECTION,
-  forbiddenFindings,
+  assertNoForbiddenConstructs,
   moduleSource,
 } from "./messages-test-helpers.mjs";
 import { assertForbiddenScanDetectsAll } from "./forbidden-constructs.mjs";
@@ -27,10 +27,7 @@ const TYPES = moduleSource("types.ts");
 // modules. A pin that used to read the section reads this instead.
 const WORKSPACE = [SECTION, ...MODULES.map(([, source]) => source)].join("\n");
 
-const TOUCHED = [
-  ["sections/MessagesSection.tsx", SECTION],
-  ...MODULES,
-];
+const TOUCHED = [["sections/MessagesSection.tsx", SECTION], ...MODULES];
 
 /** Every name imported from `moduleName` anywhere in `source`. */
 function importedNames(source, moduleName) {
@@ -140,9 +137,7 @@ test("the public export MessagesSection remains", () => {
 });
 
 test("the split adds no suppressed or unsafe construct", () => {
-  for (const [label, source] of TOUCHED) {
-    assert.deepEqual(forbiddenFindings(source), [], label);
-  }
+  assertNoForbiddenConstructs(TOUCHED);
 });
 
 test("the forbidden-construct scan detects each construct it forbids", () => {

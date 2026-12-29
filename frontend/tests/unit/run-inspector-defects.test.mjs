@@ -33,98 +33,44 @@
 // local `typescript`, rewrites bare specifiers to real module files and loads
 // the result — no dev server, no browser, no DOM shim.
 import assert from "node:assert/strict";
-import { lucideReactUrl as lucide } from "../support/lucide-entry.mjs";
 import test from "node:test";
-import {
-  A11Y_STUB,
-  HTTP_STUB,
+import { makeRunInspectorComponentHarness } from "./run-inspector-harness.mjs";
+
+const {
+  compile,
+  emit,
+  loadFile,
+  httpRef,
+  setHttpHandler,
+  setHttpFailure,
+  route,
+  runsRef,
+  inspectorRef,
+  inspector,
+  timeRef,
+  patternsRef,
+  uiRef,
+  RunInspectorView,
+  RunStatusPanel,
+  ToolCallsPanel,
+  DelegationPanel,
+  WorkspacePanel,
+  TokenPanel,
+  DeliveryPanel,
+  RunInspectorTimeline,
+  createElement,
+  renderToStaticMarkup,
   jsxRuntime,
-  makeHarness,
-  makeRoute,
-  PATTERNS_STUB,
-  resolveUrl,
-  TABS_STUB,
-} from "./run-inspector-harness.mjs";
+  lucide,
+} = await makeRunInspectorComponentHarness(import.meta.url, "alpha-run-inspector-defects");
 
-const { compile, emit, loadFile } = makeHarness(import.meta.url, "alpha-run-inspector-defects");
-
-/* ?"??"? the stubbed transport ?"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"??"? */
-
-const httpRef = emit("http", HTTP_STUB);
-const { setHttpHandler, setHttpFailure } = await loadFile("http");
-const route = makeRoute(setHttpHandler);
-
-/* ── the real modules, above the stub ──────────────────────────────────────── */
-
-const sseLinesRef = emit("sse-lines", compile("../../src/lib/sse-lines.ts"));
-const sseRef = emit(
-  "sse-reducer",
-  compile("../../src/lib/sse-reducer.ts", { specifiers: { "./sse-lines": sseLinesRef } }),
-);
-const runUsageRef = emit("run-usage", compile("../../src/lib/run-usage.ts"));
-const runsRef = emit("runs", compile("../../src/lib/runs.ts", { specifiers: { "./http": httpRef, "./run-usage": runUsageRef } }));
-const inspectorRef = emit(
-  "runs-inspector",
-  compile("../../src/lib/runs-inspector.ts", { specifiers: { "./http": httpRef, "./runs": runsRef, "./run-usage": runUsageRef, "./sse-reducer": sseRef } })
-);
-const inspector = await loadFile("runs-inspector");
-
-// jsxRuntime provided by harness
-
-// The status → icon/colour tables now live in their own lib module. Emit it as
-// a sibling so the rewritten import resolves as a real file, like every other
-// dependency in this graph; its own lucide import is pointed at the same bundle.
-const uiCatalogRef = emit("ui-catalog", compile("../../src/lib/ui-catalog.ts", { specifiers: { "lucide-react": lucide } }));
-const timeRef = emit("time", compile("../../src/lib/time.ts"));
-const jsonPreviewRef = emit("json-preview", compile("../../src/lib/json-preview.ts"));
-// ToolPill renders wire values through the canonical display-string reader.
-const apiEnvelopeRef = emit("api-envelope", compile("../../src/lib/api-envelope.ts"));
-// UI primitives import browser focus/scroll helpers (no-op for server render).
-const a11yRef = emit("a11y", A11Y_STUB);
-
-// ui.tsx renders the shared tab pill from primitives/Tabs.
-const tabsRef = emit("tabs", TABS_STUB);
-// The inspector now opens with the shared page patterns from the
-// `@/components/patterns` barrel. See harness for the stub shape.
-const patternsRef = emit("patterns", PATTERNS_STUB);
-const uiRef = emit("ui", compile("../../src/components/ui.tsx", { jsx: true, specifiers: { ...jsxRuntime, "@/lib/a11y": a11yRef, "./primitives/Tabs": tabsRef } }));
-const toolPillRef = emit(
-  "ToolPill",
-  compile("../../src/components/ToolPill.tsx", { jsx: true, specifiers: { ...jsxRuntime, "lucide-react": lucide, "@/lib/ui-catalog": uiCatalogRef, "@/lib/api-envelope": apiEnvelopeRef } })
-);
-const pickerRef = emit(
-  "runs-inspector-picker",
-  compile("../../src/lib/runs-inspector-picker.ts", { specifiers: { "./runs-inspector": inspectorRef, "./runs": runsRef } })
-);
-const timelineModuleRef = emit(
-  "runs-inspector-timeline",
-  compile("../../src/lib/runs-inspector-timeline.ts", { specifiers: { "./runs-inspector": inspectorRef, "./runs": runsRef } })
-);
-const timelineRef = emit(
-  "RunInspectorTimeline",
-  compile("../../src/components/sections/RunInspectorTimeline.tsx", {
-    jsx: true,
-    specifiers: {
-      ...jsxRuntime,
-      "lucide-react": lucide,
-      "@/lib/http": httpRef,
-      "@/lib/time": timeRef,
-      "@/lib/json-preview": jsonPreviewRef,
-      "@/lib/runs": runsRef,
-      "@/lib/runs-inspector": inspectorRef,
-      "@/lib/runs-inspector-timeline": timelineModuleRef,
-      "@/components/ui": uiRef,
-    },
-  })
-);
 /**
  * Stand-ins for the three run-scoped surfaces `RunsSection` mounts.
  *
  * They own their own transports and their own contracts; the defects this
  * suite pins in the run list are in the list's own markup and state machine,
- * so these exist only to keep the render focused and deterministic. They are
- * NOT a copy of anything: each returns a plain function component that renders
- * a fixed marker element, and no assertion in this file depends on it.
+ * so these exist only to keep the render focused and deterministic. Each
+ * returns a fixed marker element, and no assertion here depends on it.
  */
 const runsSectionStubsRef = emit(
   "RunsSectionStubs",
@@ -135,15 +81,8 @@ const marker = (name) => function Stub() {
 export const RunInspectorSection = marker("RunInspectorSection");
 export const RunUsagePanel = marker("RunUsagePanel");
 export const RunReplayControls = marker("RunReplayControls");
-`
+`,
 );
-
-// The context-window bands are a pure derivation over the run payload, but the
-// module still reads `get` from the transport, so it needs the same stub the
-// rest of the graph gets. Without this entry the section's `@/lib/context-window`
-// specifier reaches Node unresolved and dies as package `@/lib` before any
-// assertion runs — a harness gap, not a defect in the section.
-const contextWindowRef = emit("context-window", compile("../../src/lib/context-window.ts", { specifiers: { "./http": httpRef } }));
 const sectionTabsRef = emit(
   "section-tabs",
   `export function pickSectionTab(items, id) { return items.find((item) => item.id === id)?.id ?? null; } export function SectionTabPanel(props) { return props.children; } export function SectionPageTabs() { return null; }`,
@@ -154,42 +93,6 @@ const sectionHelpersRef = emit(
     specifiers: { "@/lib/http": httpRef, "./section-tabs": sectionTabsRef },
   }),
 );
-
-const _componentRef = emit(
-  "RunInspectorSection",
-  compile("../../src/components/sections/RunInspectorSection.tsx", {
-    jsx: true,
-    specifiers: {
-      ...jsxRuntime,
-      "lucide-react": lucide,
-      "@/lib/http": httpRef,
-      "@/lib/time": timeRef,
-      "@/lib/json-preview": jsonPreviewRef,
-      "@/lib/runs": runsRef,
-      "@/lib/runs-inspector": inspectorRef,
-      "@/lib/runs-inspector-picker": pickerRef,
-      "@/lib/context-window": contextWindowRef,
-      "@/components/ui": uiRef,
-      "@/components/patterns": patternsRef,
-      "@/components/ToolPill": toolPillRef,
-      "./RunInspectorTimeline": timelineRef,
-    },
-  })
-);
-const {
-  RunInspectorView,
-  RunStatusPanel,
-  ToolCallsPanel,
-  DelegationPanel,
-  WorkspacePanel,
-  TokenPanel,
-  DeliveryPanel,
-} = await loadFile("RunInspectorSection");
-const { RunInspectorTimeline } = await loadFile("RunInspectorTimeline");
-const { createElement } = await import(jsxRuntime.react);
-const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
-
-
 const BASE_STATE = {
   threadId: "t-1",
   runs: [],
@@ -225,7 +128,7 @@ const renderView = (state) =>
       onCopyLink() {},
       onLoadOlder() {},
       canLoadOlder: false,
-    })
+    }),
   );
 
 /* ── payloads shaped like this Gateway's real responses ─────────────────────── */
@@ -251,7 +154,13 @@ const ALIAS_RUN = {
   middleware_tokens: 0,
   message_count: 4,
   stop_reason: null,
-  token_usage_by_model: { "opencode-zen:space-bunny-free": { input_tokens: 52992, output_tokens: 252, total_tokens: 53244 } },
+  token_usage_by_model: {
+    "opencode-zen:space-bunny-free": {
+      input_tokens: 52992,
+      output_tokens: 252,
+      total_tokens: 53244,
+    },
+  },
 };
 
 /**
@@ -271,7 +180,14 @@ const FAILED_BASH_MESSAGES = [
       type: "ai",
       id: "ai-1",
       response_metadata: { model_name: "opencode-zen:space-bunny-free" },
-      tool_calls: [{ name: "bash", args: { command: "grep -q needle haystack.txt" }, id: "call-bash", type: "tool_call" }],
+      tool_calls: [
+        {
+          name: "bash",
+          args: { command: "grep -q needle haystack.txt" },
+          id: "call-bash",
+          type: "tool_call",
+        },
+      ],
     },
     metadata: { caller: "lead_agent" },
     created_at: "2026-09-28T15:07:54.278320+00:00",
@@ -297,7 +213,10 @@ const FAILED_BASH_MESSAGES = [
 /** The same command, exit 0. A successful shell run must stay a success. */
 const OK_BASH_MESSAGES = [
   FAILED_BASH_MESSAGES[0],
-  { ...FAILED_BASH_MESSAGES[1], content: { ...FAILED_BASH_MESSAGES[1].content, content: "Exit Code: 0" } },
+  {
+    ...FAILED_BASH_MESSAGES[1],
+    content: { ...FAILED_BASH_MESSAGES[1].content, content: "Exit Code: 0" },
+  },
 ];
 
 /**
@@ -372,7 +291,9 @@ const THREAD_STATE = {
 /* ══ 1. The model that actually served the run ═══════════════════════════════ */
 
 test("the serving model is read from response_metadata, not from run.model", async () => {
-  route({ "/runs/r-1/messages?limit=100&after_seq=0": { data: FAILED_BASH_MESSAGES, has_more: false } });
+  route({
+    "/runs/r-1/messages?limit=100&after_seq=0": { data: FAILED_BASH_MESSAGES, has_more: false },
+  });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
 
   // `run.model` is the CONFIGURED name. It is not the provider's name.
@@ -385,7 +306,9 @@ test("the serving model is read from response_metadata, not from run.model", asy
 });
 
 test("the status panel names the alias and the serving model as two separate facts", async () => {
-  route({ "/runs/r-1/messages?limit=100&after_seq=0": { data: FAILED_BASH_MESSAGES, has_more: false } });
+  route({
+    "/runs/r-1/messages?limit=100&after_seq=0": { data: FAILED_BASH_MESSAGES, has_more: false },
+  });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   const record = inspector.toRunRecord(ALIAS_RUN);
   const markup = renderToStaticMarkup(
@@ -394,7 +317,7 @@ test("the status panel names the alias and the serving model as two separate fac
       error: null,
       serving: inspector.servingModelsFrom(transcript, record.model),
       failure: null,
-    })
+    }),
   );
 
   // The serving model IS on screen…
@@ -405,7 +328,7 @@ test("the status panel names the alias and the serving model as two separate fac
   assert.doesNotMatch(
     markup,
     /model that served the run/,
-    "the alias must not be labelled as the model that served the run"
+    "the alias must not be labelled as the model that served the run",
   );
   assert.match(markup, /model that actually served this run/);
   // The two are explained, so the difference reads as information not noise.
@@ -414,7 +337,11 @@ test("the status panel names the alias and the serving model as two separate fac
 
 test("a run with no model_name reports the serving model as unknown, not as the alias", () => {
   const report = inspector.servingModelsFrom(null, "alpha-free");
-  assert.equal(report.models, null, "no response named a model, which is not the same as naming the alias");
+  assert.equal(
+    report.models,
+    null,
+    "no response named a model, which is not the same as naming the alias",
+  );
   assert.equal(report.differsFromRecord, false, "nothing was compared, so nothing differs");
 
   const markup = renderToStaticMarkup(
@@ -423,7 +350,7 @@ test("a run with no model_name reports the serving model as unknown, not as the 
       error: null,
       serving: report,
       failure: null,
-    })
+    }),
   );
   assert.match(markup, /model that actually served this run/);
   assert.match(markup, /not reported/);
@@ -449,7 +376,9 @@ test("a run that fell back across two providers reports both, not the first one"
 /* ══ 2. A failed tool call must not wear the success colour ══════════════════ */
 
 test("a nonzero shell exit is caught even when the body opens with ordinary stdout", async () => {
-  route({ "/runs/r-1/messages?limit=100&after_seq=0": { data: FAILED_BASH_MESSAGES, has_more: false } });
+  route({
+    "/runs/r-1/messages?limit=100&after_seq=0": { data: FAILED_BASH_MESSAGES, has_more: false },
+  });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   const { calls } = inspector.toolCallsFrom(transcript);
   const [call] = calls;
@@ -465,14 +394,20 @@ test("a nonzero shell exit is caught even when the body opens with ordinary stdo
 });
 
 test("a failed bash renders as contested, never as a green completed check", async () => {
-  route({ "/runs/r-1/messages?limit=100&after_seq=0": { data: FAILED_BASH_MESSAGES, has_more: false } });
+  route({
+    "/runs/r-1/messages?limit=100&after_seq=0": { data: FAILED_BASH_MESSAGES, has_more: false },
+  });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   const { calls } = inspector.toolCallsFrom(transcript);
   const markup = renderToStaticMarkup(
-    createElement(ToolCallsPanel, { calls, unattributedCount: 0, error: null })
+    createElement(ToolCallsPanel, { calls, unattributedCount: 0, error: null }),
   );
   assert.match(markup, /status conflicts with its own output/);
-  assert.doesNotMatch(markup, /text-emerald-500/, "a contested call must not wear the success colour");
+  assert.doesNotMatch(
+    markup,
+    /text-emerald-500/,
+    "a contested call must not wear the success colour",
+  );
   // The run's own evidence is quoted, not paraphrased into a verdict.
   assert.match(markup, /Exit Code: 1/);
   // And the run's own recorded status is still shown verbatim.
@@ -480,13 +415,15 @@ test("a failed bash renders as contested, never as a green completed check", asy
 });
 
 test("a zero shell exit stays a clean success", async () => {
-  route({ "/runs/r-1/messages?limit=100&after_seq=0": { data: OK_BASH_MESSAGES, has_more: false } });
+  route({
+    "/runs/r-1/messages?limit=100&after_seq=0": { data: OK_BASH_MESSAGES, has_more: false },
+  });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   const { calls } = inspector.toolCallsFrom(transcript);
   assert.equal(calls[0].shellExitCode, null, "Exit Code: 0 is a success, not a failure signal");
   assert.equal(calls[0].statusConflictsOutput, false);
   const markup = renderToStaticMarkup(
-    createElement(ToolCallsPanel, { calls, unattributedCount: 0, error: null })
+    createElement(ToolCallsPanel, { calls, unattributedCount: 0, error: null }),
   );
   assert.doesNotMatch(markup, /status conflicts with its own output/);
 });
@@ -520,7 +457,13 @@ test("a read_file error with no shell marker is still caught, and still claims n
         content: "",
         type: "ai",
         id: "ai-2",
-        tool_calls: [{ name: "read_file", args: { path: "/mnt/user-data/outputs/missing.txt" }, id: "call-read" }],
+        tool_calls: [
+          {
+            name: "read_file",
+            args: { path: "/mnt/user-data/outputs/missing.txt" },
+            id: "call-read",
+          },
+        ],
       },
       metadata: { caller: "lead_agent" },
       created_at: "2026-09-28T15:10:05.000000+00:00",
@@ -546,7 +489,11 @@ test("a read_file error with no shell marker is still caught, and still claims n
   const { calls } = inspector.toolCallsFrom(transcript);
   assert.equal(calls[0].shellExitCode, null, "there is no shell marker here, and none is invented");
   assert.equal(calls[0].statusConflictsOutput, true);
-  assert.equal(calls[0].status, "completed", "the run's journalled verdict is preserved, not overridden");
+  assert.equal(
+    calls[0].status,
+    "completed",
+    "the run's journalled verdict is preserved, not overridden",
+  );
 });
 
 /* ══ 3. A recursion limit is not an exhausted budget ═════════════════════════ */
@@ -574,7 +521,7 @@ test("the panel shows the budget claim beside the exception that actually stoppe
       error: null,
       serving: inspector.servingModelsFrom(null, null),
       failure: inspector.runFailureFrom(timeline),
-    })
+    }),
   );
 
   // The code is shown…
@@ -641,7 +588,7 @@ test("a delegation tagged to another run is not shown under this one", () => {
   const { delegations, unattributed } = inspector.delegationsForRun(ledger, "r-1");
   assert.deepEqual(
     delegations.map((entry) => entry.id),
-    ["a", "c"]
+    ["a", "c"],
   );
   assert.equal(unattributed, 0);
 });
@@ -655,7 +602,7 @@ test("an untagged legacy delegation is counted, never attributed to the open run
   assert.deepEqual(
     delegations.map((entry) => entry.id),
     ["a"],
-    "an untagged entry must not be folded into whichever run is open"
+    "an untagged entry must not be folded into whichever run is open",
   );
   assert.equal(unattributed, 1);
 });
@@ -672,7 +619,7 @@ test("a thread with no delegations channel is unknown, not a run that delegated 
       streamEventCount: 0,
       error: null,
       loading: false,
-    })
+    }),
   );
   assert.match(markup, /carried no/);
   assert.match(markup, /not the same as a run that delegated nothing/);
@@ -680,7 +627,10 @@ test("a thread with no delegations channel is unknown, not a run that delegated 
 
 test("a ledger read that fails is an error, never an empty delegation list", async () => {
   setHttpFailure(500, "thread state store is unavailable");
-  await assert.rejects(() => inspector.fetchThreadDelegations("t-1"), /thread state store is unavailable/);
+  await assert.rejects(
+    () => inspector.fetchThreadDelegations("t-1"),
+    /thread state store is unavailable/,
+  );
   const markup = renderToStaticMarkup(
     createElement(DelegationPanel, {
       delegations: [],
@@ -689,12 +639,16 @@ test("a ledger read that fails is an error, never an empty delegation list", asy
       streamEventCount: null,
       error: "Request failed (HTTP 500). thread state store is unavailable",
       loading: false,
-    })
+    }),
   );
   assert.match(markup, /could not be read/);
   assert.match(markup, /thread state store is unavailable/);
   assert.match(markup, /unknown rather than none/);
-  assert.doesNotMatch(markup, />Subagent delegation \(\d+\)/, "a failed read must not print a count");
+  assert.doesNotMatch(
+    markup,
+    />Subagent delegation \(\d+\)/,
+    "a failed read must not print a count",
+  );
 });
 
 test("a run that delegated with zero subagent events still shows the delegation", async () => {
@@ -731,7 +685,7 @@ test("a run that delegated with zero subagent events still shows the delegation"
       streamEventCount: 0,
       error: null,
       loading: false,
-    })
+    }),
   );
   assert.match(markup, /Research the failing test/);
   assert.match(markup, /general-purpose/);
@@ -760,11 +714,15 @@ test("a failed delegation is not painted as a completed one", () => {
       streamEventCount: 3,
       error: null,
       loading: false,
-    })
+    }),
   );
   assert.match(markup, />failed</);
   assert.match(markup, /stopped: turn_capped/);
-  assert.doesNotMatch(markup, /text-emerald-500/, "a failed delegation must not wear the success colour");
+  assert.doesNotMatch(
+    markup,
+    /text-emerald-500/,
+    "a failed delegation must not wear the success colour",
+  );
   // A missing result brief is named as missing, not read as success.
   assert.match(markup, /no result brief/);
   assert.match(markup, /not a statement that the work succeeded/);
@@ -799,7 +757,7 @@ test("no stat tile prints a bare dash that could be zero, unknown, or N/A", () =
       error: null,
       serving: { models: null, differsFromRecord: false },
       failure: null,
-    })
+    }),
   );
   // The assertion is on the VALUE SLOT (`>—<`), not on the whole panel: an em
   // dash inside explanatory prose is punctuation, a bare one in a value slot
@@ -819,7 +777,7 @@ test("a measured zero stays a real zero and is distinguishable from an absent va
     message_count: 0,
   });
   const markup = renderToStaticMarkup(
-    createElement(TokenPanel, { record, usage: null, error: null })
+    createElement(TokenPanel, { record, usage: null, error: null }),
   );
   assert.match(markup, />0</, "a measured zero is a value, not an absence");
   // The "not reported" wording belongs only to the fields that are absent.
@@ -829,7 +787,7 @@ test("a measured zero stays a real zero and is distinguishable from an absent va
 test("every stat tile carries a title and an aria-label naming the value", () => {
   const record = inspector.toRunRecord(ALIAS_RUN);
   const markup = renderToStaticMarkup(
-    createElement(TokenPanel, { record, usage: null, error: null })
+    createElement(TokenPanel, { record, usage: null, error: null }),
   );
   // The abbreviated "53.2k" is only checkable against a bill if the exact figure
   // is reachable, so the exact number and its unit live in the tooltip.
@@ -841,7 +799,7 @@ test("every stat tile carries a title and an aria-label naming the value", () =>
   assert.match(
     markup,
     /zero here does not mean the run delegated nothing/,
-    "0 subagent tokens must not read as a claim about delegation"
+    "0 subagent tokens must not read as a claim about delegation",
   );
 });
 
@@ -862,7 +820,7 @@ test("an icon-only control is never left unlabelled", () => {
     complete: true,
   };
   const markup = renderToStaticMarkup(
-    createElement(RunInspectorTimeline, { timeline, error: null })
+    createElement(RunInspectorTimeline, { timeline, error: null }),
   );
   // The severity badge names its own source: it is this client's classification,
   // not a severity the Gateway published.
@@ -878,12 +836,14 @@ test("a failed request surfaces the server's reason; an empty one says so", () =
     createElement(RunInspectorTimeline, {
       timeline: null,
       error: "Request failed (HTTP 429). rate limit exceeded, retry in 30s",
-    })
+    }),
   );
   assert.match(failed, /rate limit exceeded, retry in 30s/);
   assert.doesNotMatch(failed, /Event timeline \(\d+\)/, "a failed read prints no count");
 
-  const empty = renderToStaticMarkup(createElement(RunInspectorTimeline, { timeline: { events: [], complete: true }, error: null }));
+  const empty = renderToStaticMarkup(
+    createElement(RunInspectorTimeline, { timeline: { events: [], complete: true }, error: null }),
+  );
   assert.match(empty, /reported no persisted events/);
   assert.match(empty, /not a failed read/);
 });
@@ -895,11 +855,19 @@ test("a workspace summary the Gateway declined to send never renders as six bare
         available: true,
         version: 1,
         // A comparison the Gateway sent with every count absent.
-        summary: { created: null, modified: null, deleted: null, symlinkCreated: null, additions: null, deletions: null, truncated: false },
+        summary: {
+          created: null,
+          modified: null,
+          deleted: null,
+          symlinkCreated: null,
+          additions: null,
+          deletions: null,
+          truncated: false,
+        },
         files: [],
       },
       error: null,
-    })
+    }),
   );
   assert.doesNotMatch(markup, />—/, "an absent count must not print the bare unknown glyph");
   assert.match(markup, /not reported/);
@@ -913,9 +881,17 @@ test("a per-model bucket with absent counts names which one, not a bare dash", (
   const record = inspector.toRunRecord({
     run_id: "r-1",
     status: "success",
-    token_usage_by_model: { "opencode-zen:space-bunny-free": { input_tokens: null, output_tokens: null, total_tokens: null } },
+    token_usage_by_model: {
+      "opencode-zen:space-bunny-free": {
+        input_tokens: null,
+        output_tokens: null,
+        total_tokens: null,
+      },
+    },
   });
-  const markup = renderToStaticMarkup(createElement(TokenPanel, { record, usage: null, error: null }));
+  const markup = renderToStaticMarkup(
+    createElement(TokenPanel, { record, usage: null, error: null }),
+  );
   assert.doesNotMatch(markup, />—/, "no slot in the split may print the bare unknown glyph");
   assert.match(markup, /input not reported/);
   assert.match(markup, /output not reported/);
@@ -952,7 +928,7 @@ const _runsSectionRef = emit(
       "./RunUsagePanel": runsSectionStubsRef,
       "./RunReplayControls": runsSectionStubsRef,
     },
-  })
+  }),
 );
 const { RunListCard, runListStatusTone } = await loadFile("RunsSection");
 
@@ -1025,7 +1001,7 @@ const renderCard = (index, { selected = false, cancelling = false } = {}) =>
       cancelling,
       onSelect() {},
       onCancel() {},
-    })
+    }),
   );
 
 /** Depth-first search of a React element tree for the first match. */
@@ -1113,7 +1089,7 @@ test("the configured model is not presented as the model that served the run", (
   assert.doesNotMatch(
     markup,
     /model that served the run/,
-    "the configured alias must not be labelled as the provider that answered"
+    "the configured alias must not be labelled as the provider that answered",
   );
 });
 
@@ -1125,7 +1101,11 @@ test("the stop control disables while its request is in flight", () => {
   // carries `disabled:opacity-40`, which is a style hook and not a state.
   assert.doesNotMatch(idle, /<button[^>]*\sdisabled=""/, "an idle stop control is enabled");
   const busy = renderCard(LIVE, { cancelling: true });
-  assert.match(busy, /<button[^>]*\sdisabled=""/, "the control must disable while the request is in flight");
+  assert.match(
+    busy,
+    /<button[^>]*\sdisabled=""/,
+    "the control must disable while the request is in flight",
+  );
   assert.match(busy, /Stopping…/);
   assert.match(busy, /The cancellation request is in flight/);
   // A finished run carries no stop control at all.
@@ -1201,9 +1181,13 @@ test("the delivery receipt is not labelled a verification of the run", () => {
       artifacts: [],
       timelineError: null,
       error: null,
-    })
+    }),
   );
   assert.match(markup, /not a verdict on the answer and not a verification of the run/);
-  assert.doesNotMatch(markup, />verified against</, "the receipt's own field must not read as a run verdict");
+  assert.doesNotMatch(
+    markup,
+    />verified against</,
+    "the receipt's own field must not read as a run verdict",
+  );
   assert.match(markup, /how that check was made/);
 });

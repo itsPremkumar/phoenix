@@ -11,40 +11,13 @@
 //
 // node --test tests/unit/messages-system-notice.test.mjs
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import test from "node:test";
+import { compile, loadMessagesModules } from "./messages-test-support.mjs";
 
-const requireFromHere = createRequire(import.meta.url);
-const ts = requireFromHere("@typescript/typescript6");
-
-const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
-const MODULES = readdirSync(MESSAGES_DIR)
-  .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
-  .sort()
-  .map((file) => [file, readFileSync(new URL(file, MESSAGES_DIR), "utf8")]);
-const moduleSource = (name) =>
-  MODULES.find(([file]) => file === name)?.[1] ?? "";
-
+const { moduleSource } = loadMessagesModules();
 const NOTICE_RULES = moduleSource("system-notice.ts");
 const TRANSCRIPT = moduleSource("RoomTranscript.tsx");
-
-const compiled = ts.transpileModule(NOTICE_RULES, {
-  compilerOptions: {
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2022,
-  },
-}).outputText;
-const moduleShim = { exports: {} };
-const requireThatThrows = () => {
-  throw new Error("system-notice.ts must stay dependency-free");
-};
-new Function("require", "module", "exports", compiled)(
-  requireThatThrows,
-  moduleShim,
-  moduleShim.exports,
-);
-const { isSystemNotice } = moduleShim.exports;
+const { isSystemNotice } = compile(NOTICE_RULES);
 
 test("the host's own kinds are notices, participant messages are not", () => {
   assert.equal(isSystemNotice({ kind: "system_ack" }), true);
@@ -90,10 +63,7 @@ test("the notice carries no message action toolbar", () => {
     "setDeletingMsg",
     "onCopy",
   ]) {
-    assert.ok(
-      !noticeBranch.includes(action),
-      `${action} must not be offered for a system notice`,
-    );
+    assert.ok(!noticeBranch.includes(action), `${action} must not be offered for a system notice`);
   }
 });
 

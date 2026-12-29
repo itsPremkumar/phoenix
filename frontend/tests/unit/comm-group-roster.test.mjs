@@ -16,9 +16,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { FakeApiError, httpStub } from "./message-client-test-support.mjs";
 
 const compiled = new Map(
-  ["comm", "http", "api-client", "inbox", "group-activity", "group-rooms", "api-envelope", "stable-hash"].map((name) => [
+  [
+    "comm",
+    "http",
+    "api-client",
+    "inbox",
+    "group-activity",
+    "group-rooms",
+    "api-envelope",
+    "stable-hash",
+  ].map((name) => [
     name,
     ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -40,13 +50,6 @@ const stableHash = {};
 new Function("exports", "require", compiled.get("stable-hash"))(stableHash, (dependency) => {
   throw new Error(`Unexpected stable-hash dependency: ${dependency}`);
 });
-class FakeApiError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
 /**
  * `comm` over a stubbed `http`. The stub records `METHOD path` per call and
  * answers from `responder`, so a test asserts the wire shape rather than only
@@ -55,35 +58,7 @@ class FakeApiError extends Error {
 function client(responder) {
   const calls = [];
   const bodies = [];
-  const http = {
-    __esModule: true,
-    ApiError: FakeApiError,
-    errMsg: (e) => (e?.message) || "failed",
-    get: async (path) => {
-      calls.push(`GET ${path}`);
-      return responder(path, undefined);
-    },
-    send: async (path, method, payload) => {
-      calls.push(`${method} ${path}`);
-      bodies.push(payload);
-      return responder(path, payload);
-    },
-    asList: (body, keys) => {
-      if (Array.isArray(body)) return body;
-      for (const k of keys) {
-        if (body && typeof body === "object" && Array.isArray(body[k])) return body[k];
-      }
-      return [];
-    },
-    pick: (obj, keys, fallback) => {
-      if (obj && typeof obj === "object") {
-        for (const k of keys) {
-          if (obj[k] !== undefined && obj[k] !== null) return obj[k];
-        }
-      }
-      return fallback;
-    },
-  };
+  const http = httpStub(calls, bodies, responder);
   const groupRooms = {};
   new Function("exports", "require", compiled.get("group-rooms"))(groupRooms, (dependency) => {
     if (dependency === "./http") return http;
@@ -97,7 +72,11 @@ function client(responder) {
       if (dependency === "./http") return http;
       if (dependency === "./group-rooms") return groupRooms;
       if (dependency === "./inbox") {
-        return { fetchRoster: async () => [], fetchInbox: async () => [], registerRosterAgent: async () => {} };
+        return {
+          fetchRoster: async () => [],
+          fetchInbox: async () => [],
+          registerRosterAgent: async () => {},
+        };
       }
       // `./group-activity` is a pure derivation module with no transport of its
       // own, so the real implementation is safe to load here. Stubbing it would
@@ -138,8 +117,22 @@ test("listRoomMembers reads the room's own membership route", async () => {
   const { comm, calls } = client(() => ({
     room: "sprint-room",
     members: [
-      { name: "architect", state: "busy", source: "company_attendance", activity_at: "2026-01-01T00:00:00+00:00", detail: "working on run_1", role: "Architect" },
-      { name: "coder", state: "idle", source: "bot_registry", activity_at: null, detail: "no recent activity", role: "Engineer" },
+      {
+        name: "architect",
+        state: "busy",
+        source: "company_attendance",
+        activity_at: "2026-01-01T00:00:00+00:00",
+        detail: "working on run_1",
+        role: "Architect",
+      },
+      {
+        name: "coder",
+        state: "idle",
+        source: "bot_registry",
+        activity_at: null,
+        detail: "no recent activity",
+        role: "Engineer",
+      },
     ],
     count: 2,
   }));
@@ -157,7 +150,9 @@ test("listRoomMembers reads the room's own membership route", async () => {
 
 test("a member with no measured state stays null rather than becoming online", async () => {
   const { comm } = client(() => ({
-    members: [{ name: "ghost", state: "mystery", source: "bot_registry", detail: "status not reported" }],
+    members: [
+      { name: "ghost", state: "mystery", source: "bot_registry", detail: "status not reported" },
+    ],
   }));
   const [member] = await comm.listRoomMembers("r");
   // "mystery" is not one of the server's declared states, so the client keeps
@@ -167,7 +162,9 @@ test("a member with no measured state stays null rather than becoming online", a
 });
 
 test("an unread activity stamp is null, never the current time", async () => {
-  const { comm } = client(() => ({ members: [{ name: "coder", state: "idle", activity_at: null }] }));
+  const { comm } = client(() => ({
+    members: [{ name: "coder", state: "idle", activity_at: null }],
+  }));
   const [member] = await comm.listRoomMembers("r");
   assert.equal(member.activityAt, null);
 });
@@ -198,7 +195,10 @@ test("rollCall reads the liveness ledger, not the markdown digest", async () => 
 test("rollCall over the old digest envelope finds no agents, not a crash", async () => {
   // The digest route is markdown prose. It must map to zero rows rather than
   // inventing members from its keys.
-  const { comm } = client(() => ({ org_id: "org-default", roll_call_digest: "## Roll call\n- coder: present" }));
+  const { comm } = client(() => ({
+    org_id: "org-default",
+    roll_call_digest: "## Roll call\n- coder: present",
+  }));
   assert.deepEqual(await comm.rollCall(), []);
 });
 
@@ -217,7 +217,10 @@ test("deleteRoomMessage deletes the exact message route", async () => {
 });
 
 test("reactToRoomMessage posts the actor and returns the server's map", async () => {
-  const { comm, calls, bodies } = client(() => ({ message_id: "msg_1", reactions: { "👍": ["operator"] } }));
+  const { comm, calls, bodies } = client(() => ({
+    message_id: "msg_1",
+    reactions: { "👍": ["operator"] },
+  }));
 
   const reactions = await comm.reactToRoomMessage("sprint-room", "msg_1", "operator", "👍");
   assert.deepEqual(calls, ["POST /groups/sprint-room/messages/msg_1/reactions"]);
@@ -234,7 +237,10 @@ test("a malformed reaction envelope resolves to no reactions rather than throwin
 });
 
 test("forwardRoomMessage names the target room explicitly", async () => {
-  const { comm, calls, bodies } = client(() => ({ message: { id: "msg_2" }, to_group: "test-board" }));
+  const { comm, calls, bodies } = client(() => ({
+    message: { id: "msg_2" },
+    to_group: "test-board",
+  }));
   await comm.forwardRoomMessage("sprint-room", "msg_1", "test-board", "operator");
   assert.deepEqual(calls, ["POST /groups/sprint-room/messages/msg_1/forward"]);
   assert.equal(bodies[0].to_group, "test-board");
@@ -286,7 +292,9 @@ test("a message row maps its reply, forward, edit and reaction fields", async ()
 });
 
 test("a row with no optional fields maps them to null, not to empty strings", async () => {
-  const { comm } = client(() => ({ room: { name: "r", members: [], messages: [{ id: "m1", sender: "s", content: "c" }] } }));
+  const { comm } = client(() => ({
+    room: { name: "r", members: [], messages: [{ id: "m1", sender: "s", content: "c" }] },
+  }));
   const [m] = (await comm.getRoom("r")).messages;
   assert.equal(m.replyTo, null);
   assert.equal(m.forwardedFrom, null);
@@ -328,7 +336,11 @@ test("pin state maps from the server's boolean, never from a local default", asy
 
 test("a deleted message keeps its id so replies still resolve", async () => {
   const { comm } = client(() => ({
-    room: { name: "r", members: [], messages: [{ id: "m2", sender: "s", content: "", deleted: true }] },
+    room: {
+      name: "r",
+      members: [],
+      messages: [{ id: "m2", sender: "s", content: "", deleted: true }],
+    },
   }));
   const [m] = (await comm.getRoom("r")).messages;
   assert.equal(m.id, "m2");
@@ -337,7 +349,11 @@ test("a deleted message keeps its id so replies still resolve", async () => {
 
 test("an unrecognised message kind is preserved verbatim", async () => {
   const { comm } = client(() => ({
-    room: { name: "r", members: [], messages: [{ id: "m3", sender: "s", content: "c", intent: "future_kind" }] },
+    room: {
+      name: "r",
+      members: [],
+      messages: [{ id: "m3", sender: "s", content: "c", intent: "future_kind" }],
+    },
   }));
   const [m] = (await comm.getRoom("r")).messages;
   assert.equal(m.kind, "future_kind");
@@ -367,9 +383,24 @@ test("the composer offers `decision`, the kind the verdict path posts", () => {
 // `VALID_INTENTS` order. Thirteen of these were once the whole client list,
 // which silently withheld the five harness-native intents from the picker.
 const KINDS = [
-  "discussion", "proposal", "vote", "action", "pass", "card_update",
-  "question", "answer", "request", "status", "handoff", "decision",
-  "blocker", "warning", "approval_request", "escalation", "task_assignment", "task_completion",
+  "discussion",
+  "proposal",
+  "vote",
+  "action",
+  "pass",
+  "card_update",
+  "question",
+  "answer",
+  "request",
+  "status",
+  "handoff",
+  "decision",
+  "blocker",
+  "warning",
+  "approval_request",
+  "escalation",
+  "task_assignment",
+  "task_completion",
 ];
 
 test("the reaction palette is a small bounded vocabulary", () => {

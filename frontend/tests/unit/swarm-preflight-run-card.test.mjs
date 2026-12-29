@@ -23,10 +23,12 @@ import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { assertNoForbiddenConstructs } from "./forbidden-constructs.mjs";
 import { moduleUrl, stubUrl } from "../support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);
-const resolveUrl = (specifier) => require("node:url").pathToFileURL(require.resolve(specifier)).href;
+const resolveUrl = (specifier) =>
+  require("node:url").pathToFileURL(require.resolve(specifier)).href;
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 
@@ -53,7 +55,6 @@ const between = (source, start, end) => {
 };
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 
 // The shipped components use the automatic JSX transform (tsconfig
 // `jsx: react-jsx`), so their JSX compiles to `react/jsx-runtime` calls. The
@@ -240,14 +241,14 @@ test("ChatView mounts the full board only through the card's disclosure", () => 
     /\{swarmBoardOpen && \( <SwarmRunBoard swarmId=\{pinnedSwarmId \?\? undefined\} onOpenTeamOps=\{/,
     "the board is behind the disclosure, still pinned to this chat's swarm",
   );
-  assert.equal(
-    (source.match(/<SwarmRunBoard /g) ?? []).length,
-    1,
-    "exactly one board mount",
-  );
+  assert.equal((source.match(/<SwarmRunBoard /g) ?? []).length, 1, "exactly one board mount");
   const dock = between(chat, "<SwarmRunCard", "<Composer");
   assert.match(dock, /<SwarmRunBoard/, "the board lives in the docked card");
-  assert.doesNotMatch(dock, /showList/, "chat stays pinned-only; the owner-wide list is Team Ops' opt-in");
+  assert.doesNotMatch(
+    dock,
+    /showList/,
+    "chat stays pinned-only; the owner-wide list is Team Ops' opt-in",
+  );
   assert.match(
     flat(dock),
     /<SwarmRunCard swarmId=\{pinnedSwarmId\} boardOpen=\{swarmBoardOpen\} onToggleBoard=\{/,
@@ -259,45 +260,11 @@ test("ChatView mounts the full board only through the card's disclosure", () => 
 // No forbidden construct in the new/modified files
 // ---------------------------------------------------------------------------
 
-const COLOUR_PREFIXES = [
-  "bg", "text", "border", "ring", "ring-offset", "divide", "outline", "fill",
-  "stroke", "from", "via", "to", "placeholder", "accent", "caret", "decoration",
-  "shadow",
-];
-const COLOUR_FAMILIES = [
-  "slate", "gray", "zinc", "neutral", "stone", "red", "orange", "amber",
-  "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue",
-  "indigo", "violet", "purple", "fuchsia", "pink", "rose",
-];
-const RAW_PALETTE = new RegExp(
-  `\\b(?:${COLOUR_PREFIXES.join("|")})-(?:${COLOUR_FAMILIES.join("|")})(?:-\\d{2,3})?\\b|` +
-    `\\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\\b`,
-  "g",
-);
-
-function forbiddenFindings(source) {
-  const body = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
-  const findings = [
-    ["raw palette class", [...body.matchAll(RAW_PALETTE)].map((m) => m[0])],
-    ["10px type", body.match(/text-\[10px\]/g) ?? []],
-    ["window.confirm", body.match(/window\.confirm/g) ?? []],
-    ["suppressed check", source.match(/@ts-ignore|@ts-expect-error|eslint-disable/g) ?? []],
-    ["any cast", body.match(/\bas\s+any\b|\bas\s+unknown\s+as\b/g) ?? []],
-    [
-      "non-null assertion",
-      [...body.matchAll(/[A-Za-z0-9_)\]]!(?=[.;,)(\s[]|$)/g)].map((m) => m[0]),
-    ],
-  ];
-  return findings.filter(([, hits]) => hits.length > 0).map(([label, hits]) => `${label}: ${hits.join(", ")}`);
-}
-
 test("no forbidden construct in the new swarm dock files", () => {
   const entries = [
     ["SwarmPreflight.tsx", read("../../src/components/chat/swarm/SwarmPreflight.tsx")],
     ["SwarmRunCard.tsx", read("../../src/components/chat/swarm/SwarmRunCard.tsx")],
     ["ChatView.tsx swarm dock", between(chat, "<SwarmRunCard", "<Composer")],
   ];
-  for (const [name, source] of entries) {
-    assert.deepEqual(forbiddenFindings(source), [], `${name} introduces a forbidden construct`);
-  }
+  assertNoForbiddenConstructs(entries, (name) => `${name} introduces a forbidden construct`);
 });

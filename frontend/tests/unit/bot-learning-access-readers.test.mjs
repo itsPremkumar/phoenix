@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-
-import { commonJsModule } from "../support/test-modules.mjs";
-import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
+import { createBotDetailTestSupport } from "./bot-detail-test-support.mjs";
 
 /**
  * Lane P1 - the Learning and Access tabs with real data
@@ -19,31 +16,7 @@ import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
  *      set/clear controls that surface the server's typed refusal.
  */
 
-const read = (relative) => {
-  try {
-    return readFileSync(new URL(relative, import.meta.url), "utf8");
-  } catch {
-    return "";
-  }
-};
-
-const botDetail = commonJsModule("bot-detail", {
-  require: {
-    "./api-envelope": stubModuleExports("./api-envelope"),
-    "./api-client": { apiFetch: async () => ({ json: async () => ({}) }) },
-    "./bots": { normalizeBot: (raw) => raw },
-    "./bot-working-status": {
-      fetchPauseState: async () => ({ ok: true, value: {} }),
-      normalizeWorkReport: (raw) => raw,
-      normalizeHealthOverview: (raw) => raw,
-      workRunsFor: () => [],
-    },
-    "./kanban": { listKanbanTasks: async () => [] },
-    "./bot-capabilities": { normalizeCapabilityScope: (raw) => raw },
-    "./bot-routines": { normalizeBotRoutines: (raw) => raw },
-  },
-  globals: { process: { env: {} }, console: { error: () => {} } },
-});
+const { botDetail, read } = createBotDetailTestSupport(import.meta.url);
 
 const learningTab = read("../../src/components/bots/BotLearningTab.tsx");
 const accessTab = read("../../src/components/bots/BotAccessTab.tsx");
@@ -93,7 +66,9 @@ test("an absent learning list stays null and a sent-empty one is []", () => {
 });
 
 test("a state this build has never heard of survives verbatim", () => {
-  const page = botDetail.normalizeLearningProposals({ proposals: [{ id: "p1", state: "quarantined" }] });
+  const page = botDetail.normalizeLearningProposals({
+    proposals: [{ id: "p1", state: "quarantined" }],
+  });
   assert.equal(page.proposals[0].state, "quarantined");
   assert.equal(page.proposals[0].evaluation, null, "no evaluation is not an empty verdict");
 });
@@ -102,8 +77,25 @@ test("the timeline keeps promoted and rolled-back outcomes with their rows", () 
   const page = botDetail.normalizeLearningTimeline({
     bot_id: "bot-1",
     timeline: [
-      { bot_id: "bot-1", actor: "operator", at: "2026-12-20T00:00:00Z", state: "promoted", outcome: "revision 1 of 'triage' is active", proposal_id: "proposal-1", skill: "triage", revision: 1 },
-      { bot_id: "bot-1", actor: "operator", at: "2026-12-20T01:00:00Z", state: "rolled_back", outcome: "revision 1 restored as revision 2", skill: "triage", revision: 2 },
+      {
+        bot_id: "bot-1",
+        actor: "operator",
+        at: "2026-12-20T00:00:00Z",
+        state: "promoted",
+        outcome: "revision 1 of 'triage' is active",
+        proposal_id: "proposal-1",
+        skill: "triage",
+        revision: 1,
+      },
+      {
+        bot_id: "bot-1",
+        actor: "operator",
+        at: "2026-12-20T01:00:00Z",
+        state: "rolled_back",
+        outcome: "revision 1 restored as revision 2",
+        skill: "triage",
+        revision: 2,
+      },
     ],
     count: 2,
   });
@@ -120,8 +112,24 @@ test("the ledger maps active versions from active + active_body and keeps rolled
     bot_id: "bot-1",
     proposals: [],
     revisions: [
-      { id: "revision-1", bot_id: "bot-1", name: "triage", version: 1, body: "v1", proposal_id: "proposal-1", rolled_back_from: null },
-      { id: "revision-2", bot_id: "bot-1", name: "triage", version: 2, body: "v1 again", proposal_id: "rollback-of-1", rolled_back_from: 1 },
+      {
+        id: "revision-1",
+        bot_id: "bot-1",
+        name: "triage",
+        version: 1,
+        body: "v1",
+        proposal_id: "proposal-1",
+        rolled_back_from: null,
+      },
+      {
+        id: "revision-2",
+        bot_id: "bot-1",
+        name: "triage",
+        version: 2,
+        body: "v1 again",
+        proposal_id: "rollback-of-1",
+        rolled_back_from: 1,
+      },
     ],
     active: { triage: 2 },
     active_body: { triage: "v1 again", docs: "docs body" },
@@ -131,7 +139,11 @@ test("the ledger maps active versions from active + active_body and keeps rolled
     { skill: "docs", version: null, body: "docs body" },
     { skill: "triage", version: 2, body: "v1 again" },
   ]);
-  assert.equal(ledger.revisions[1].rolled_back_from, 1, "a rollback revision says which revision it restored");
+  assert.equal(
+    ledger.revisions[1].rolled_back_from,
+    1,
+    "a rollback revision says which revision it restored",
+  );
   assert.equal(ledger.revisions[0].rolled_back_from, null, "an explicit null stays null");
 });
 
@@ -142,7 +154,13 @@ test("the ledger distinguishes an empty partition from an unread one", () => {
   assert.equal(absent.active, null);
   assert.equal(absent.timeline, null);
 
-  const empty = botDetail.normalizeLearningLedger({ proposals: [], revisions: [], active: {}, active_body: {}, timeline: [] });
+  const empty = botDetail.normalizeLearningLedger({
+    proposals: [],
+    revisions: [],
+    active: {},
+    active_body: {},
+    timeline: [],
+  });
   assert.deepEqual(empty.proposals, []);
   assert.deepEqual(empty.revisions, []);
   assert.deepEqual(empty.active, []);
@@ -186,7 +204,11 @@ test("the provider-key read keeps the reference and never a secret", () => {
   assert.equal(key.configured, true);
   assert.equal(key.reference.provider, "openai");
   assert.equal(key.reference.key_ref, "prod-openai");
-  assert.deepEqual(Object.keys(key.reference).sort(), ["key_ref", "provider"], "the reference carries no secret field");
+  assert.deepEqual(
+    Object.keys(key.reference).sort(),
+    ["key_ref", "provider"],
+    "the reference carries no secret field",
+  );
   assert.equal(key.resolvable, false, "a false resolvability is preserved, not folded into null");
   assert.equal(key.secret_store_available, true);
   assert.equal(key.secret_store_repository, "provider_keys");
@@ -241,7 +263,10 @@ test("a failed learning read is a failure with a retry, never an empty ledger", 
   assert.match(learningTab, /state=\{sectionReadState\(proposals\.read\)\}/);
   assert.match(learningTab, /state=\{sectionReadState\(timeline\.read\)\}/);
   assert.match(learningTab, /state=\{sectionReadState\(ledger\.read\)\}/);
-  assert.match(sharedDetail, /if \(read\.state === "error"\) return \{ state: "error", reason: read\.reason \}/);
+  assert.match(
+    sharedDetail,
+    /if \(read\.state === "error"\) return \{ state: "error", reason: read\.reason \}/,
+  );
   assert.match(learningTab, /onClick=\{\(\) => proposals\.reload\(\)\}/);
   assert.match(learningTab, /onClick=\{\(\) => timeline\.reload\(\)\}/);
   assert.match(learningTab, /onClick=\{\(\) => ledger\.reload\(\)\}/);
@@ -255,7 +280,11 @@ test("counts equal the rows or are marked as a cap", () => {
 test("promote calls the server and paints its refusal, never a fake success", () => {
   assert.match(learningTab, /await promoteBotLearningProposal\(botId, proposalId\)/);
   assert.match(learningTab, /setFailure\(typedFailure\(err\)\)/);
-  assert.doesNotMatch(learningTab, /state: "promoted"/, "the panel never writes a promotion the server did not answer");
+  assert.doesNotMatch(
+    learningTab,
+    /state: "promoted"/,
+    "the panel never writes a promotion the server did not answer",
+  );
   // The refusal is the server's typed text, rendered verbatim - not a
   // locally-invented sentence and not a success.
   assert.match(learningTab, /failure\.message/, "the server's typed refusal is rendered");

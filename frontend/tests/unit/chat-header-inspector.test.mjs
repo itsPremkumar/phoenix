@@ -21,7 +21,7 @@ import test from "node:test";
 import {
   chatInspectorBlock,
   createChatTsxLoader,
-  forbiddenFindings,
+  assertNoForbiddenConstructs,
   read,
   stripComments,
 } from "./chat-test-helpers.mjs";
@@ -115,11 +115,19 @@ test("the header renders identity and actions only, never the tab row", () => {
 
   const chat = stripComments(read(CHAT));
   assert.match(chat, /<ChatHeader\b/, "ChatView renders the extracted header");
-  assert.doesNotMatch(chat, /<ProjectContextHeader\b/, "the old tab-row header is no longer rendered");
+  assert.doesNotMatch(
+    chat,
+    /<ProjectContextHeader\b/,
+    "the old tab-row header is no longer rendered",
+  );
 
   const inspector = stripComments(read(INSPECTOR));
   for (const label of ["Conversation", "Files", "Tasks", "Knowledge", "Agent"]) {
-    assert.match(inspector, new RegExp(`label: "${label}"`), `the ${label} tab is in the inspector`);
+    assert.match(
+      inspector,
+      new RegExp(`label: "${label}"`),
+      `the ${label} tab is in the inspector`,
+    );
   }
 });
 
@@ -130,16 +138,31 @@ test("the header renders identity and actions only, never the tab row", () => {
 test("below xl the inspector is a sheet and its toggle is reachable", () => {
   const source = stripComments(read(INSPECTOR));
   assert.match(source, /\(min-width: 1280px\)/, "the one wide-layout breakpoint must be declared");
-  assert.match(source, /export function useWideInspectorLayout/, "the breakpoint is a shared signal");
+  assert.match(
+    source,
+    /export function useWideInspectorLayout/,
+    "the breakpoint is a shared signal",
+  );
   assert.match(source, /hidden xl:flex/, "the wide layout is the column");
-  assert.match(source, /if \(!wide\)\s*\{[\s\S]*?<Sheet\b/, "the narrow layout is the shared sheet");
+  assert.match(
+    source,
+    /if \(!wide\)\s*\{[\s\S]*?<Sheet\b/,
+    "the narrow layout is the shared sheet",
+  );
   const wiring = stripComments(read(INSPECTOR_WIRING));
-  assert.match(wiring, /useWideInspectorLayout\(\)/, "the shell reads the same signal as the inspector");
+  assert.match(
+    wiring,
+    /useWideInspectorLayout\(\)/,
+    "the shell reads the same signal as the inspector",
+  );
 
   const header = stripComments(read(HEADER));
   const marker = header.indexOf("data-inspector-toggle");
   assert.notEqual(marker, -1, "the header owns the inspector toggle");
-  const toggle = header.slice(header.lastIndexOf("<button", marker), header.indexOf("</button>", marker));
+  const toggle = header.slice(
+    header.lastIndexOf("<button", marker),
+    header.indexOf("</button>", marker),
+  );
   assert.match(toggle, /aria-expanded=\{inspectorOpen\}/);
   assert.match(toggle, /onClick=\{onToggleInspector\}/);
   assert.doesNotMatch(toggle, /\bhidden\b/, "the toggle must stay reachable at every width");
@@ -207,8 +230,16 @@ test("workspace auto-open reveals the inspector only in the wide layout", async 
   // marks a selection as automatic - without this wiring the helper could be
   // right while the app still opened the sheet.
   const wiring = stripComments(read(INSPECTOR_WIRING));
-  assert.match(wiring, /inspectorSurfaceVisible\(\{/, "the shell decides through the tested helper");
-  assert.match(wiring, /setWorkspaceAutoOpened\(true\)/, "the content effect marks its selection as automatic");
+  assert.match(
+    wiring,
+    /inspectorSurfaceVisible\(\{/,
+    "the shell decides through the tested helper",
+  );
+  assert.match(
+    wiring,
+    /setWorkspaceAutoOpened\(true\)/,
+    "the content effect marks its selection as automatic",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -217,16 +248,17 @@ test("workspace auto-open reveals the inspector only in the wide layout", async 
 
 test("no forbidden construct in the new modules or the added ChatView blocks", () => {
   const chat = read(CHAT);
-  const headerBlock = chat.slice(chat.indexOf("<ChatHeader"), chat.indexOf("/>", chat.indexOf("<ChatHeader")) + 2);
+  const headerBlock = chat.slice(
+    chat.indexOf("<ChatHeader"),
+    chat.indexOf("/>", chat.indexOf("<ChatHeader")) + 2,
+  );
   const entries = [
     ["ChatHeader.tsx", read(HEADER)],
     ["ChatInspector.tsx", read(INSPECTOR)],
     ["ChatView.tsx <ChatHeader>", headerBlock],
     ["ChatView.tsx chatInspector", chatInspectorBlock(chat)],
   ];
-  for (const [name, source] of entries) {
-    assert.deepEqual(forbiddenFindings(source), [], `${name} introduces a forbidden construct`);
-  }
+  assertNoForbiddenConstructs(entries, (name) => `${name} introduces a forbidden construct`);
 });
 
 // ---------------------------------------------------------------------------
@@ -261,11 +293,16 @@ test("a failed panel read still shows its reason, never an empty success", async
   assert.doesNotMatch(markup, /data-panel="conversation"/, "inactive panels are not rendered");
 });
 
-
 const { moduleUrl, packageUrl } = createChatTsxLoader({
   lucideNames: [
-    "Brain", "FileText", "ListTodo", "MessageSquare", "SlidersHorizontal",
-    "X", "Loader2", "Bot",
+    "Brain",
+    "FileText",
+    "ListTodo",
+    "MessageSquare",
+    "SlidersHorizontal",
+    "X",
+    "Loader2",
+    "Bot",
   ],
 });
 

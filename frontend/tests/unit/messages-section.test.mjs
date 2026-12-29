@@ -15,20 +15,23 @@
 //
 // node --test tests/unit/messages-section.test.mjs
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
+import {
+  assertForbiddenScanDetectsAll,
+  forbiddenFindings,
+  loadMessagesModules,
+  makeReader,
+  stripComments,
+} from "./messages-test-support.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+const read = makeReader(import.meta.url);
 
 // The Messages workspace is a shell plus its panel modules; these pins span
 // them, so they read the whole workspace rather than any one file.
-const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
+const { modules: MESSAGES_MODULES } = loadMessagesModules();
 const MESSAGES_SRC = [
   read("../../src/components/sections/MessagesSection.tsx"),
-  ...readdirSync(MESSAGES_DIR)
-    .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
-    .sort()
-    .map((file) => readFileSync(new URL(file, MESSAGES_DIR), "utf8")),
+  ...MESSAGES_MODULES.map(([, source]) => source),
 ].join("\n");
 // The deep-link chain is split across three files; the test reads the two it
 // does not own to prove the whole path still lines up.
@@ -39,54 +42,27 @@ const CHAT_VIEW_SRC = [
 ].join("\n");
 const WORKSPACE_VIEW_SRC = read("../../src/lib/workspace-view.ts");
 
-/** Blank out comments before class-name and banned-construct scanning. */
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
-}
-
-// The full Tailwind default palette, plus white/black, under every utility that
-// paints a colour. Agent tokens are not in this set (`agent` is not a family),
-// so any hit is a class that bypasses the semantic layer.
-const RAW_PALETTE =
-  /\b(?:bg|text|border|ring|ring-offset|divide|outline|fill|stroke|from|via|to|placeholder|accent|caret|decoration|shadow)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d{2,3})?\b|\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\b/;
-
-/**
- * A postfix non-null assertion: `bot!`, `rows![0]`, `value!;`, `value!()`.
- * The prefix logical NOT (`!bot`) and inequality (`!==`) do not match.
- */
-const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)(\s[]|$)/;
-
-/**
- * Every banned construct in `source`, by label.
- *
- * Suppressions (`@ts-ignore`, `@ts-expect-error`, `eslint-disable`) only take
- * effect inside comments, so that check reads the RAW source - stripping the
- * comments first would make the assertion unable to ever fail. The class-name
- * and cast checks use the comment-stripped body, because a comment that
- * explains a rule legitimately names the thing it forbids.
- */
-function forbiddenFindings(source) {
-  const body = stripComments(source);
-  const findings = [
-    ["raw palette class", RAW_PALETTE.test(body)],
-    ["10px type", /text-\[10px\]/.test(body)],
-    ["window.confirm", /window\.confirm/.test(body)],
-    ["suppressed check", /@ts-ignore|@ts-expect-error|eslint-disable/.test(source)],
-    ["any cast", /\bas\s+any\b|\bas\s+unknown\s+as\b/.test(body)],
-    ["non-null assertion", NON_NULL_ASSERTION.test(body)],
-  ];
-  return findings.filter(([, hit]) => hit).map(([label]) => label);
-}
-
 /* ── Page shell ─────────────────────────────────────────────────────────── */
 
 test("the page is built from the shared PageHeader and MasterDetail patterns", () => {
   const importStatement =
     MESSAGES_SRC.match(/import\s*\{[^}]*\}\s*from\s*"@\/components\/patterns"/s)?.[0] ?? "";
   assert.match(importStatement, /\bPageHeader\b/, "PageHeader comes from @/components/patterns");
-  assert.match(importStatement, /\bMasterDetail\b/, "MasterDetail comes from @/components/patterns");
-  assert.match(MESSAGES_SRC, /<PageHeader[\s\S]*?title="Messages"/, "the page opens with the Messages header");
-  assert.match(MESSAGES_SRC, /<MasterDetail[\s\S]*?listLabel="Conversations"/, "the master list is labelled");
+  assert.match(
+    importStatement,
+    /\bMasterDetail\b/,
+    "MasterDetail comes from @/components/patterns",
+  );
+  assert.match(
+    MESSAGES_SRC,
+    /<PageHeader[\s\S]*?title="Messages"/,
+    "the page opens with the Messages header",
+  );
+  assert.match(
+    MESSAGES_SRC,
+    /<MasterDetail[\s\S]*?listLabel="Conversations"/,
+    "the master list is labelled",
+  );
   assert.match(MESSAGES_SRC, /empty=\{(?!\s*\})/, "the empty slot is supplied, not left blank");
 });
 
@@ -329,8 +305,7 @@ test("the details overlay owns the whole detail slot on narrow screens", () => {
   // open, so the overlay's containing block is the full-width detail slot. An
   // offset left over from the old three-column layout would leave the chat
   // visible and interactive beside a pane that covers only the right part.
-  const aside =
-    MESSAGES_SRC.match(/<aside[\s\S]*?aria-label="Conversation details"/)?.[0] ?? "";
+  const aside = MESSAGES_SRC.match(/<aside[\s\S]*?aria-label="Conversation details"/)?.[0] ?? "";
   assert.ok(aside, "the details pane is still an aside");
   assert.match(aside, /max-lg:inset-0/, "the overlay is anchored to all four edges");
   assert.doesNotMatch(
@@ -345,20 +320,5 @@ test("the migrated file uses semantic tokens and no suppressed or unsafe constru
 });
 
 test("the forbidden-construct scan detects each construct it forbids", () => {
-  // Proves the scan bites instead of matching nothing: in particular, the
-  // suppression probe is a real comment, which is the only place a
-  // `@ts-ignore` can work - so this test fails if the scan ever goes back to
-  // reading the stripped source.
-  const probes = {
-    "raw palette class": '<div className="bg-rose-500" />',
-    "10px type": '<span className="text-[10px]" />',
-    "window.confirm": 'window.confirm("go?")',
-    "suppressed check": "// @ts-ignore\nconst value = 1;",
-    "any cast": "const value = payload as any;",
-    "non-null assertion": "const name = bot!.name; const run = value!();",
-  };
-  for (const [label, probe] of Object.entries(probes)) {
-    assert.ok(forbiddenFindings(probe).includes(label), `the scan must detect ${label}`);
-  }
-  assert.deepEqual(forbiddenFindings("const value = 1;"), [], "a clean source has no findings");
+  assertForbiddenScanDetectsAll();
 });
