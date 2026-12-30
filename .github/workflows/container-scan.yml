@@ -23,19 +23,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Read configured tool versions
-        id: versions
-        uses: ./.github/actions/read-tool-versions
-
-      - name: Read configured endpoint settings
-        id: endpoints
-        uses: ./.github/actions/read-endpoint-settings
+      - name: Read configured container build settings
+        id: build-settings
+        uses: ./.github/actions/read-container-build-settings
 
       - name: Build the production image locally (do not push)
         env:
-          BUN_VERSION: ${{ steps.versions.outputs.bun }}
-          RUST_VERSION: ${{ steps.versions.outputs.rust }}
-          PHOENIX_PORT: ${{ steps.endpoints.outputs.phoenix_port }}
+          BUN_VERSION: ${{ steps.build-settings.outputs.bun_version }}
+          RUST_VERSION: ${{ steps.build-settings.outputs.rust_version }}
+          PHOENIX_PORT: ${{ steps.build-settings.outputs.phoenix_port }}
         run: |
           docker build --pull \
             --build-arg "BUN_VERSION=${BUN_VERSION}" \

@@ -1,0 +1,24 @@
+name: Read configured container build settings
+description: Expose pinned tool versions and endpoint settings for production image builds
+outputs:
+  bun_version:
+    description: Pinned Bun version
+    value: ${{ steps.versions.outputs.bun }}
+  rust_version:
+    description: Pinned Rust toolchain version
+    value: ${{ steps.versions.outputs.rust }}
+  phoenix_port:
+    description: Configured Phoenix API port
+    value: ${{ steps.endpoints.outputs.phoenix_port }}
+  surreal_endpoint:
+    description: Configured SurrealDB WebSocket endpoint
+    value: ${{ steps.endpoints.outputs.surreal_endpoint }}
+runs:
+  using: composite
+  steps:
+    - name: Read configured tool versions
+      id: versions
+      uses: ./.github/actions/read-tool-versions
+    - name: Read configured endpoint settings
+      id: endpoints
+      uses: ./.github/actions/read-endpoint-settings
