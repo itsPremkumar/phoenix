@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { copy, evalSuitePaths, tempRoot } from "./test-support.mjs";
+import { copy, evalSuitePaths, tempRoot, usageCostAccumulationOutcome } from "./test-support.mjs";
 import { runCase } from "./run.mjs";
 import { validateCase } from "./schema.mjs";
 
@@ -200,18 +200,7 @@ test("harness reports FAIL, never PASS, when a case's graders are removed", (t) 
   const source = CASES.find(({ caseObject }) => caseObject.id === "UNIT-001-usage-cost-accumulation");
   assert.ok(source, "UNIT-001 is required for the no-unconditional-pass probe");
 
-  const goodInput = {
-    mixed: {
-      self: { reported_cost_usd: 0.1, estimated_cost_usd: null },
-      other: { reported_cost_usd: null, estimated_cost_usd: 0.05 },
-      result: { reported_cost_usd: 0.15, estimated_cost_usd: null },
-    },
-    both_absent: {
-      self: { reported_cost_usd: null, estimated_cost_usd: null },
-      other: { reported_cost_usd: null, estimated_cost_usd: null },
-      result: { reported_cost_usd: null, estimated_cost_usd: null },
-    },
-  };
+  const goodInput = usageCostAccumulationOutcome();
   const common = { caseId: "UNIT-001-usage-cost-accumulation", mode: "replay", casesDir, cassettesDir, reportsDir, env: {} };
   const probe = copy(source.caseObject);
   const writeProbe = () =>

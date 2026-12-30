@@ -3,28 +3,12 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { copy, evalSuitePaths, tempRoot } from "./test-support.mjs";
+import { copy, evalSuitePaths, tempRoot, usageCostAccumulationOutcome } from "./test-support.mjs";
 import { evaluateAssertion, runCase } from "./run.mjs";
 
 const { harnessDir: HERE, casesDir: CASES_DIR } = evalSuitePaths(import.meta.url);
 const RUNNER = path.join(HERE, "run.mjs");
 const CASE_ID = "UNIT-001-usage-cost-accumulation";
-
-// Observed outcome of Usage::accumulate for the two scenarios in the case.
-function goodInput() {
-  return {
-    mixed: {
-      self: { reported_cost_usd: 0.1, estimated_cost_usd: null },
-      other: { reported_cost_usd: null, estimated_cost_usd: 0.05 },
-      result: { reported_cost_usd: 0.15, estimated_cost_usd: null },
-    },
-    both_absent: {
-      self: { reported_cost_usd: null, estimated_cost_usd: null },
-      other: { reported_cost_usd: null, estimated_cost_usd: null },
-      result: { reported_cost_usd: null, estimated_cost_usd: null },
-    },
-  };
-}
 
 function run(options) {
   return runCase({ caseId: CASE_ID, casesDir: CASES_DIR, ...options });
@@ -34,7 +18,7 @@ test("replay PASSES UNIT-001 with the correct fixture input and writes a report"
   const root = tempRoot(t, "phoenix-agent-evals-");
   const result = run({
     mode: "replay",
-    input: goodInput(),
+    input: usageCostAccumulationOutcome(),
     cassettesDir: path.join(root, "cassettes"),
     reportsDir: path.join(root, "reports"),
     env: { ...process.env, PHOENIX_MODEL_PIN: "test-pin-from-env" },
@@ -57,7 +41,7 @@ test("replay PASSES UNIT-001 with the correct fixture input and writes a report"
 
 test("replay FAILS UNIT-001 when the observed cost is wrong", (t) => {
   const root = tempRoot(t, "phoenix-agent-evals-");
-  const wrong = goodInput();
+  const wrong = usageCostAccumulationOutcome();
   wrong.mixed.result.reported_cost_usd = 0.99;
   const result = run({
     mode: "replay",
@@ -100,8 +84,8 @@ test("the CLI prints one verdict line and exits 0 on PASS, 1 on FAIL", (t) => {
   const root = tempRoot(t, "phoenix-agent-evals-");
   const goodPath = path.join(root, "good-input.json");
   const badPath = path.join(root, "bad-input.json");
-  fs.writeFileSync(goodPath, JSON.stringify(goodInput()));
-  const wrong = goodInput();
+  fs.writeFileSync(goodPath, JSON.stringify(usageCostAccumulationOutcome()));
+  const wrong = usageCostAccumulationOutcome();
   wrong.both_absent.result.reported_cost_usd = 0;
   fs.writeFileSync(badPath, JSON.stringify(wrong));
   const reportsDir = path.join(root, "reports");

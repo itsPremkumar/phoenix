@@ -13,6 +13,21 @@ export function evalSuitePaths(metaUrl) {
   return { harnessDir, evalRoot, casesDir, unitPath };
 }
 
+export function usageCostAccumulationOutcome() {
+  return {
+    mixed: {
+      self: { reported_cost_usd: 0.1, estimated_cost_usd: null },
+      other: { reported_cost_usd: null, estimated_cost_usd: 0.05 },
+      result: { reported_cost_usd: 0.15, estimated_cost_usd: null },
+    },
+    both_absent: {
+      self: { reported_cost_usd: null, estimated_cost_usd: null },
+      other: { reported_cost_usd: null, estimated_cost_usd: null },
+      result: { reported_cost_usd: null, estimated_cost_usd: null },
+    },
+  };
+}
+
 export function readJson(file) {
   return JSON.parse(fs.readFileSync(file, "utf8"));
 }
