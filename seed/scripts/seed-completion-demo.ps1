@@ -71,6 +71,36 @@ function New-DemoScope {
     return $true
 }
 
+function Get-DemoFileCompletionPayload {
+    param([string]$ManifestGateId)
+    return @{
+        tasks = @(
+            @{ task_id = "task-doc"; title = "Verify documentation"; objective = "Prove the README exists."; state = "waiting" },
+            @{ task_id = "task-manifest"; title = "Verify the manifest"; objective = "Prove the workspace manifest is intact."; state = "waiting" }
+        )
+        gates = @(
+            @{
+                gate_id = "gate-doc"
+                title = "README exists"
+                task_id = "task-doc"
+                check_ref = "file.exists"
+                parameters = @{ path = "README.md" }
+                expectation = @{ min_bytes = 10 }
+                required = $true
+            },
+            @{
+                gate_id = $ManifestGateId
+                title = "Workspace table present"
+                task_id = "task-manifest"
+                check_ref = "file.exists"
+                parameters = @{ path = "Cargo.toml" }
+                expectation = @{ required_markers = @("[workspace]") }
+                required = $true
+            }
+        )
+    }
+}
+
 Write-Host "Seeding completion demo data at $PhoenixUrl" -ForegroundColor Cyan
 
 $health = Invoke-Api -Method GET -Path "/api/completion/health"
@@ -276,6 +306,8 @@ if ($releaseScope -and $releaseScope.scope.status -in @("planning", "draft")) {
 # ---------------------------------------------------------------------------
 # 2. A scope taken all the way through finalization.
 # ---------------------------------------------------------------------------
+$parityManifestGateId = "gate-workspace"
+$parityItems = Get-DemoFileCompletionPayload -ManifestGateId $parityManifestGateId
 $parity = @{
     scope_id = "scope-demo-parity"
     title = "Prove Alpha parity on the ledger"
@@ -296,33 +328,11 @@ $parity = @{
             observable = "Cargo.toml contains [workspace]"
             mandatory = $true
             task_id = "task-manifest"
-            gate_ids = @("gate-workspace")
+            gate_ids = @($parityManifestGateId)
         }
     )
-    tasks = @(
-        @{ task_id = "task-doc"; title = "Verify documentation"; objective = "Prove the README exists."; state = "waiting" },
-        @{ task_id = "task-manifest"; title = "Verify the manifest"; objective = "Prove the workspace manifest is intact."; state = "waiting" }
-    )
-    gates = @(
-        @{
-            gate_id = "gate-doc"
-            title = "README exists"
-            task_id = "task-doc"
-            check_ref = "file.exists"
-            parameters = @{ path = "README.md" }
-            expectation = @{ min_bytes = 10 }
-            required = $true
-        },
-        @{
-            gate_id = "gate-workspace"
-            title = "Workspace table present"
-            task_id = "task-manifest"
-            check_ref = "file.exists"
-            parameters = @{ path = "Cargo.toml" }
-            expectation = @{ required_markers = @("[workspace]") }
-            required = $true
-        }
-    )
+    tasks = $parityItems.tasks
+    gates = $parityItems.gates
 }
 
 New-DemoScope -ScopeId "scope-demo-parity" -Body $parity | Out-Null
@@ -343,6 +353,8 @@ if ($parityScope -and $parityScope.scope.status -notin @("complete", "partial", 
 # ---------------------------------------------------------------------------
 # 3. A scope that reaches a complete final report.
 # ---------------------------------------------------------------------------
+$completeManifestGateId = "gate-manifest"
+$completeItems = Get-DemoFileCompletionPayload -ManifestGateId $completeManifestGateId
 $complete = @{
     scope_id = "scope-demo-green"
     title = "A scope that closes cleanly"
@@ -363,33 +375,11 @@ $complete = @{
             observable = "Cargo.toml contains [workspace]"
             mandatory = $true
             task_id = "task-manifest"
-            gate_ids = @("gate-manifest")
+            gate_ids = @($completeManifestGateId)
         }
     )
-    tasks = @(
-        @{ task_id = "task-doc"; title = "Verify documentation"; objective = "Prove the README exists."; state = "waiting" },
-        @{ task_id = "task-manifest"; title = "Verify the manifest"; objective = "Prove the workspace manifest is intact."; state = "waiting" }
-    )
-    gates = @(
-        @{
-            gate_id = "gate-doc"
-            title = "README exists"
-            task_id = "task-doc"
-            check_ref = "file.exists"
-            parameters = @{ path = "README.md" }
-            expectation = @{ min_bytes = 10 }
-            required = $true
-        },
-        @{
-            gate_id = "gate-manifest"
-            title = "Workspace table present"
-            task_id = "task-manifest"
-            check_ref = "file.exists"
-            parameters = @{ path = "Cargo.toml" }
-            expectation = @{ required_markers = @("[workspace]") }
-            required = $true
-        }
-    )
+    tasks = $completeItems.tasks
+    gates = $completeItems.gates
 }
 
 New-DemoScope -ScopeId "scope-demo-green" -Body $complete | Out-Null
