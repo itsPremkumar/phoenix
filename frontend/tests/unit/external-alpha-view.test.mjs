@@ -8,11 +8,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { requireStub } from "../support/transitive-import-stubs.mjs";
+import { createReadOnlyRouteHttpStub } from "../support/http-answer-harness.mjs";
+import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const nav = read("../../src/components/NavTabs.tsx");
 const views = read("../../src/lib/workspace-view.ts");
@@ -300,38 +299,9 @@ test("the trace row renders the kernel event envelope", () => {
 
 /** Load external-alpha.ts with a per-URL `get` stub; any other URL throws. */
 function loadClient(routes) {
-  const source = ts.transpileModule(read("../../src/lib/external-alpha.ts"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-  const http = {
-    get: async (url) => {
-      if (Object.hasOwn(routes, url)) return routes[url];
-      throw new Error(`unexpected GET ${url}`);
-    },
-    send: async () => {
-      throw new Error("send must not be used");
-    },
-    asList: (body, keys) => {
-      if (Array.isArray(body)) return body;
-      for (const key of keys) {
-        if (body && typeof body === "object" && Array.isArray(body[key])) return body[key];
-      }
-      return [];
-    },
-    pick: (obj, keys, fallback) => {
-      if (obj && typeof obj === "object") {
-        for (const key of keys) if (obj[key] !== undefined && obj[key] !== null) return obj[key];
-      }
-      return fallback;
-    },
-  };
-  const exports = {};
-  new Function("exports", "module", "require", source)(
-    exports,
-    { exports },
-    requireStub({ "./http": http }),
-  );
-  return exports;
+  return instantiateCommonJsFile("../../src/lib/external-alpha.ts", import.meta.url, {
+    "./http": createReadOnlyRouteHttpStub(routes),
+  });
 }
 
 test("searchTranscripts maps hits and surfaces the server's scan", async () => {

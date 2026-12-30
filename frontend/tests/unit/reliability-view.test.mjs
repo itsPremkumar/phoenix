@@ -17,16 +17,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   assertWorkspaceSectionPagePatterns,
-  loadWorkspaceViewTestSources,
-  parseWorkspaceViewRegistry,
+  assertWorkspaceSectionRegistration,
+  loadWorkspaceSectionTestContext,
 } from "../support/workspace-view-test-support.mjs";
 
-const { chatView, navTabs, read, sectionLoaders, viewIds } = loadWorkspaceViewTestSources(
-  import.meta.url,
-);
+const { chatView, navTabs, registryBlock, registryIds, entryChunk, read, sectionLoaders, section } =
+  loadWorkspaceSectionTestContext(
+    import.meta.url,
+    "../../src/components/sections/ReliabilitySection.tsx",
+  );
 
-const { entryChunk, registryBlock, registryIds } = parseWorkspaceViewRegistry(viewIds);
-const section = read("../../src/components/sections/ReliabilitySection.tsx");
 const panel = read("../../src/components/sections/SectionTabPanel.tsx");
 const client = read("../../src/lib/reliability.ts");
 
@@ -57,15 +57,13 @@ test("the section is lazy-imported and rendered for its view id", () => {
   // server tree on hydration. Both are on-demand loads. ChatView still wraps
   // every registry loader in `dynamic(...)`; the loader itself now lives in
   // the section registry, and this no-prop view renders via the generic branch.
-  assert.match(
+  assertWorkspaceSectionRegistration({
+    chatView,
+    componentName: "ReliabilitySection",
     sectionLoaders,
-    /import\("@\/components\/sections\/ReliabilitySection"\)\.then\(\(m\) => \(\{ default: m\.ReliabilitySection \}\)\)/,
-  );
-  assert.match(chatView, /VIEW_REGISTRY/);
-  assert.match(chatView, /SECTION_LOADERS\[entry\.id\]/);
-  assert.match(chatView, /dynamic\(load/);
-  assert.match(chatView, /SECTION_COMPONENTS\[view\]/);
-  assert.match(chatView, /<RegistrySection id=\{view\} \/>/);
+    usesRegistryLoader: true,
+    viewId: "reliability",
+  });
 });
 
 test("the page opens with PageHeader and groups its domains in PageTabs", () => {

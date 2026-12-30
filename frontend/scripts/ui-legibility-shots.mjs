@@ -23,6 +23,7 @@ import ts from "@typescript/typescript6";
 // URLs, which is exactly what this harness needs and must not re-implement.
 import { lucideReactUrl } from "../tests/support/lucide-entry.mjs";
 import { moduleUrl } from "../tests/support/test-modules.mjs";
+import { createLegibilityProbes } from "./ui-legibility-fixtures.mjs";
 
 const require = createRequire(import.meta.url);
 const here = (rel) => fileURLToPath(new URL(rel, import.meta.url));
@@ -118,23 +119,7 @@ const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
 
 /* ── fixtures: the payloads the live Gateway returned ───────────────────── */
 
-const PROBES = [
-  { key: "gateway", label: "Gateway", blurb: "Core API answering", ok: true, detail: "online", ms: 4 },
-  { key: "memory", label: "Memory", blurb: "Facts the agent remembers", ok: true, detail: "5 facts", ms: 7 },
-  { key: "skills", label: "Skills", blurb: "Toggleable abilities", ok: true, detail: "24 skills", ms: 5 },
-  { key: "scheduled", label: "Scheduler", blurb: "Recurring background work", ok: true, detail: "0 schedules", ms: 6 },
-  { key: "channels", label: "Chat channels", blurb: "Telegram / Slack / Discord…", ok: true, detail: "none connected", ms: 9 },
-  { key: "mcp", label: "App connections (MCP)", blurb: "External tool servers", ok: true, detail: "5 servers", ms: 8 },
-  { key: "watchdog", label: "Safety watchdog", blurb: "Worker health + self-heal", ok: true, detail: "watching", ms: 3 },
-  {
-    key: "company",
-    label: "Autonomous company",
-    blurb: "Owner-scoped Company OS directory",
-    ok: true,
-    detail: "1 active · 1 total",
-    ms: 11,
-  },
-];
+const PROBES = createLegibilityProbes();
 
 const HOST = {
   ram: { total_mb: 5996.1, used_mb: 5028.6, available_mb: 967.5, free_mb: 967.5, percent: 83.9 },

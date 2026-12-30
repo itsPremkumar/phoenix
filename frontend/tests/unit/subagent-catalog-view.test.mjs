@@ -17,12 +17,10 @@
 //
 // Pure Node (node --test src/lib/*.test.mjs): no server, no DOM, no renderer.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { moduleUrl } from "../support/test-modules.mjs";
+import { createInlineTestModuleTools, moduleUrl } from "../support/test-modules.mjs";
 
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+const { read } = createInlineTestModuleTools(import.meta.url);
 
 // `subagents` is imported for the `SubagentDef` type only, so the shared
 // loader's transpile elides it; a real value import would resolve against a
@@ -88,10 +86,7 @@ test("null and [] are different facts about the same field", () => {
   // server sends `None` for an unconstrained definition and `[]` only when a
   // caller explicitly asked for nothing. Collapsing them would make an
   // unrestricted subagent look like a disabled one.
-  assert.notEqual(
-    listView(null, "allowlist").state,
-    listView([], "allowlist").state,
-  );
+  assert.notEqual(listView(null, "allowlist").state, listView([], "allowlist").state);
 });
 
 test("a populated list reports its count in words, not as a bare number", () => {
@@ -102,10 +97,7 @@ test("a populated list reports its count in words, not as a bare number", () => 
 });
 
 test("a single-entry list is not pluralised", () => {
-  assert.match(
-    listView(["read_file"], "allowlist").summary,
-    /1 allowlist entry\./,
-  );
+  assert.match(listView(["read_file"], "allowlist").summary, /1 allowlist entry\./);
 });
 
 test("an empty skills list says empty rather than unreported", () => {
@@ -168,10 +160,7 @@ test("enabled and disabled carry the server's own verdict", () => {
 
 test("every enabled state carries a reason the badge has no room for", () => {
   for (const v of [enabledView(true), enabledView(false), enabledView(null)]) {
-    assert.ok(
-      v.reason.length > 20,
-      "a badge alone cannot say why it is that colour",
-    );
+    assert.ok(v.reason.length > 20, "a badge alone cannot say why it is that colour");
   }
 });
 
@@ -242,9 +231,7 @@ test("the override note always explains the omission rule", () => {
 // ---------------------------------------------------------------------------
 
 test("display_name wins when the server sent one, and the row says which it used", () => {
-  const v = titleOf(
-    full({ name: "code-reviewer", displayName: "Code Reviewer" }),
-  );
+  const v = titleOf(full({ name: "code-reviewer", displayName: "Code Reviewer" }));
   assert.equal(v.title, "Code Reviewer");
   assert.equal(v.fromDisplayName, true);
 });
@@ -278,11 +265,7 @@ test("an unknown source renders verbatim and claims to be unrecognised", () => {
 
 test("the three server sources are named and toned", () => {
   for (const s of ["builtin", "config", "managed"]) {
-    assert.equal(
-      isKnownSource(s),
-      true,
-      `${s} is declared in SubagentResponse`,
-    );
+    assert.equal(isKnownSource(s), true, `${s} is declared in SubagentResponse`);
     assert.ok(sourceMeta(s).label.length > 0);
   }
   assert.notEqual(sourceMeta("builtin").tone, sourceMeta("managed").tone);
@@ -316,10 +299,7 @@ test("an unrecognised source is grouped last so it stays visible", () => {
 });
 
 test("items within a group are name-sorted", () => {
-  const groups = groupBySource([
-    full({ name: "zebra" }),
-    full({ name: "apple" }),
-  ]);
+  const groups = groupBySource([full({ name: "zebra" }), full({ name: "apple" })]);
   assert.deepEqual(
     groups[0].items.map((i) => i.name),
     ["apple", "zebra"],
@@ -371,9 +351,7 @@ test("an explicitly empty allowlist's row says no tools", () => {
 test("an unreported allowlist's row says unreported, not all tools", () => {
   // Both map to `null` at the client boundary, so the row is where a guess
   // would surface. `all tools` is a capability claim; unreported is not.
-  const line = rowCapabilityLine(
-    full({ tools: null, skills: null, maxTurns: null }),
-  );
+  const line = rowCapabilityLine(full({ tools: null, skills: null, maxTurns: null }));
   assert.match(line, /turns unreported/);
 });
 
@@ -409,10 +387,7 @@ test("the catalog panel renders every field, not a name and a badge", () => {
   // `display_name` is reached through `titleOf`, which is what decides between
   // the display name and the name — so the pin is on the derivation, not on a
   // literal the markup has no reason to spell.
-  assert.ok(
-    section.includes("titleOf(def)"),
-    "display_name must reach the header",
-  );
+  assert.ok(section.includes("titleOf(def)"), "display_name must reach the header");
 });
 
 test("titleOf really does read display_name, so the pin above cannot go stale", () => {
@@ -442,9 +417,5 @@ test("no field is rendered twice — the sentences live in the view module", () 
     section.indexOf("function BatchesBlock"),
   );
   const handRolled = panel.match(/[A-Za-z]* ?not reported(?!["'`])/g) ?? [];
-  assert.deepEqual(
-    handRolled,
-    [],
-    "the catalog panel must not hand-roll its own absence phrasing",
-  );
+  assert.deepEqual(handRolled, [], "the catalog panel must not hand-roll its own absence phrasing");
 });

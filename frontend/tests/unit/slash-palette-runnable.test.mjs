@@ -10,11 +10,10 @@
 // Each test names the payload that would make the plausible wrong word appear.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { moduleUrl } from "../support/test-modules.mjs";
+import { createInlineTestModuleTools, moduleUrl } from "../support/test-modules.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+const { read } = createInlineTestModuleTools(import.meta.url);
 
 const { splitRunnableRows, runnableHeadline } = await import(moduleUrl("slash-command-palette"));
 
@@ -31,7 +30,10 @@ test("only hasHandler === false rows are hidden", () => {
     row("/c", null),
     row("/d", undefined),
   ]);
-  assert.deepEqual(visible.map((r) => r.command), ["/a", "/c", "/d"]);
+  assert.deepEqual(
+    visible.map((r) => r.command),
+    ["/a", "/c", "/d"],
+  );
   assert.equal(hidden, 1);
 });
 
@@ -113,7 +115,10 @@ test("the toggle is off by default and names what it does", () => {
 });
 
 test("the footer names how many rows the toggle hid", () => {
-  assert.match(composer, /hiding \{hiddenByToggle\} row\(s\) the registry reports with no bound handler/);
+  assert.match(
+    composer,
+    /hiding \{hiddenByToggle\} row\(s\) the registry reports with no bound handler/,
+  );
 });
 
 test("keyboard, scroll and render all follow the filtered list", () => {
@@ -126,7 +131,10 @@ test("keyboard, scroll and render all follow the filtered list", () => {
 });
 
 test("toggling resets the highlight so Enter cannot commit a stale row", () => {
-  assert.match(composer, /if \(prevRunnableOnly !== runnableOnly\) \{[\s\S]{0,120}?setSelectedIndex\(0\);/);
+  assert.match(
+    composer,
+    /if \(prevRunnableOnly !== runnableOnly\) \{[\s\S]{0,120}?setSelectedIndex\(0\);/,
+  );
 });
 
 test("the old bare match-count footer is not the only sentence", () => {

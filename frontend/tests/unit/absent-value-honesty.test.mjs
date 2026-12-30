@@ -18,28 +18,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { requireStub } from "../support/transitive-import-stubs.mjs";
+import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const transpile = (file) =>
-  ts.transpileModule(read(`../../src/lib/${file}`), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
 
 // Load one transpiled CommonJS module with stubbed dependencies. Explicit
 // overrides win; every other real lib import (W2's `./api-envelope` in
 // systemMonitor.ts, `./api-client` in external-alpha.ts) resolves to its real
 // transpiled module through the shared helper instead of an empty namespace.
 function load(file, dependencies = {}) {
-  const source = transpile(file);
-  const exports = {};
-  new Function("exports", "module", "require", source)(
-    exports,
-    { exports },
-    requireStub(dependencies),
-  );
-  return exports;
+  return instantiateCommonJsFile(`../../src/lib/${file}`, import.meta.url, dependencies);
 }
 
 // A `get` stub that answers per URL. Anything unmapped throws, so a test that

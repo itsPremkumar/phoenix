@@ -16,9 +16,9 @@
 // intent list against the server's `MessageIntent`.
 
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { createMessageClientTestContext } from "./message-client-test-support.mjs";
+import { MESSAGES_MODULES, MESSAGES_SECTION } from "./messages-test-helpers.mjs";
 
 const { createInboxClient: inboxClient, createCommClient } = createMessageClientTestContext(
   import.meta.url,
@@ -156,17 +156,7 @@ test("the two vocabularies are distinct in both directions", async () => {
 
 // The Messages workspace is a shell plus its panel modules; the composer pins
 // read the whole workspace, never a weaker subset.
-const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
-const component = [
-  readFileSync(
-    new URL("../../src/components/sections/MessagesSection.tsx", import.meta.url),
-    "utf8",
-  ),
-  ...readdirSync(MESSAGES_DIR)
-    .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
-    .sort()
-    .map((file) => readFileSync(new URL(file, MESSAGES_DIR), "utf8")),
-].join("\n");
+const component = [MESSAGES_SECTION, ...MESSAGES_MODULES.map(([, source]) => source)].join("\n");
 
 test("the composer's type list switches with the open surface", () => {
   assert.match(

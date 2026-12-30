@@ -12,18 +12,13 @@ import test from "node:test";
 import ts from "@typescript/typescript6";
 import { createRenderHarness } from "./_render-harness.mjs";
 
-const { resolveUrl, read, transpile, toDataUrl: dataUrl } = createRenderHarness(import.meta.url);
-
-const utilsUrl = dataUrl(
-  'export function cn(...inputs) { return inputs.flat(Infinity).filter((value) => typeof value === "string" && value).join(" "); }',
-);
-
-const tabsUrl = dataUrl(
-  transpile(read("../../src/components/primitives/Tabs.tsx"), { jsx: ts.JsxEmit.ReactJSX })
-    .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-    .replace(/from\s+"@\/lib\/utils"/, `from "${utilsUrl}"`)
-    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
-);
+const renderHarness = createRenderHarness(import.meta.url);
+const { resolveUrl, read, transpile, toDataUrl: dataUrl } = renderHarness;
+const {
+  tabsUrl,
+  tabs: { Tabs, TabCount },
+  utilsUrl,
+} = await renderHarness.loadTabsPrimitives();
 
 const pageTabsUrl = dataUrl(
   transpile(read("../../src/components/patterns/PageTabs.tsx"), {
@@ -37,18 +32,9 @@ const pageTabsUrl = dataUrl(
 
 // ui.tsx imports browser focus/scroll hooks; this test only renders markup, so
 // explicit no-op hooks keep the alias resolvable from inside a data: module.
-const a11yUrl = dataUrl("export function useFocusTrap() {} export function useScrollLock() {}");
-const uiUrl = dataUrl(
-  transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })
-    .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-    .replace(/from\s+"@\/lib\/a11y"/, `from "${a11yUrl}"`)
-    .replace(/from\s+"\.\/primitives\/Tabs"/, `from "${tabsUrl}"`)
-    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
-);
-
-const { Tabs, TabCount } = await import(tabsUrl);
+const { ui } = await renderHarness.loadUiPrimitives({ tabsUrl });
 const { PageTabs, pageTabIds } = await import(pageTabsUrl);
-const { SubTabs } = await import(uiUrl);
+const { SubTabs } = ui;
 const { createElement: h } = await import(resolveUrl("react"));
 const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
 

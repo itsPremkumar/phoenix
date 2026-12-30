@@ -1,5 +1,5 @@
-﻿import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+﻿import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
 import {
@@ -29,6 +29,29 @@ export function createRenderHarness(importMetaUrl) {
     }).outputText;
   /** Import a module that has ALREADY been wrapped in a data: URL by the caller. */
   const loadUrl = (url) => import(url);
+  const loadUiPrimitives = async ({ tabsUrl } = {}) => {
+    const uiUrl = toDataUrl(
+      reactRewrites(transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX }), {
+        tabsUrl,
+      }),
+    );
+    const ui = await loadUrl(uiUrl);
+    const { createElement: h } = await loadUrl(resolveUrl("react"));
+    const { renderToStaticMarkup } = await loadUrl(resolveUrl("react-dom/server"));
+    return { h, renderToStaticMarkup, ui, uiUrl };
+  };
+  const loadTabsPrimitives = async () => {
+    const utilsUrl = toDataUrl(
+      'export function cn(...inputs) { return inputs.flat(Infinity).filter((value) => typeof value === "string" && value).join(" "); }',
+    );
+    const tabsUrl = toDataUrl(
+      transpile(read("../../src/components/primitives/Tabs.tsx"), { jsx: ts.JsxEmit.ReactJSX })
+        .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
+        .replace(/from\s+"@\/lib\/utils"/, `from "${utilsUrl}"`)
+        .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
+    );
+    return { tabs: await loadUrl(tabsUrl), tabsUrl, utilsUrl };
+  };
 
   // UI primitives import browser focus/scroll helpers. Server-rendered section
   // tests do not exercise those effects, so supply explicit no-op hooks rather
@@ -67,19 +90,35 @@ export function SectionTabPanel(props) {
   return createElement("div", { role: "tabpanel", "aria-label": props.label, hidden: !props.active, className: props.className }, props.children);
 }
 `);
-  const reactRewrites = (code) =>
+  const reactRewrites = (code, { tabsUrl = TABS_URL } = {}) =>
     code
       .replace(/from "react\/jsx-runtime"/g, `from "${resolveUrl("react/jsx-runtime")}"`)
       .replace(/from "react"/g, `from "${resolveUrl("react")}"`)
       .replace(/from "@\/lib\/a11y"/g, `from "${A11Y_URL}"`)
       .replace(/from "@\/lib\/use-notice"/g, `from "${USE_NOTICE_URL}"`)
       .replace(/from "@\/components\/hooks\/use-initial-load"/g, `from "${INITIAL_LOAD_URL}"`)
-      .replace(/from "@\/components\/hooks\/use-pending-feedback"/g, `from "${PENDING_FEEDBACK_URL}"`)
-      .replace(/from "@\/components\/hooks\/use-read-mutation-feedback"/g, `from "${READ_MUTATION_FEEDBACK_URL}"`)
+      .replace(
+        /from "@\/components\/hooks\/use-pending-feedback"/g,
+        `from "${PENDING_FEEDBACK_URL}"`,
+      )
+      .replace(
+        /from "@\/components\/hooks\/use-read-mutation-feedback"/g,
+        `from "${READ_MUTATION_FEEDBACK_URL}"`,
+      )
       .replace(/from "@\/lib\/scalar-value"/g, `from "${SCALAR_VALUE_URL}"`)
       .replace(/from "\.\/section-helpers"/g, `from "${SECTION_HELPERS_URL}"`)
       .replace(/from "\.\/SectionTabPanel"/g, `from "${SECTION_TAB_PANEL_URL}"`)
-      .replace(/from "\.\/primitives\/Tabs"/g, `from "${TABS_URL}"`);
+      .replace(/from "\.\/primitives\/Tabs"/g, `from "${tabsUrl}"`);
 
-  return { require, resolveUrl, read, toDataUrl, transpile, loadUrl, reactRewrites };
+  return {
+    loadUiPrimitives,
+    loadTabsPrimitives,
+    require,
+    resolveUrl,
+    read,
+    toDataUrl,
+    transpile,
+    loadUrl,
+    reactRewrites,
+  };
 }

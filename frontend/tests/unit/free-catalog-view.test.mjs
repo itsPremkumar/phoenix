@@ -12,17 +12,24 @@
 // prose out of JSX. Pure Node (node --test src/lib/*.test.mjs): no server, no
 // browser, no DOM shim, no renderer.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { moduleUrl } from "../support/test-modules.mjs";
+import { createInlineTestModuleTools, moduleUrl } from "../support/test-modules.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+const { read } = createInlineTestModuleTools(import.meta.url);
 
 // `freeModels` is imported for types only, so the shared loader's transpile
 // elides it; a real value import would resolve against a nonexistent path and
 // fail loudly rather than silently passing.
-const { healthLabel, healthDot, latencyText, modelCountText, truncationText, freeCatalogSummary, freeCatalogHeadline, emptyFilterText } =
-  await import(moduleUrl("freeCatalogView"));
+const {
+  healthLabel,
+  healthDot,
+  latencyText,
+  modelCountText,
+  truncationText,
+  freeCatalogSummary,
+  freeCatalogHeadline,
+  emptyFilterText,
+} = await import(moduleUrl("freeCatalogView"));
 
 /** The subset each helper reads, shaped as `fetchFreeCatalog` builds it. */
 function provider(overrides = {}) {
@@ -96,9 +103,7 @@ test("a truncation the server flagged is disclosed with both counts", () => {
   // `models_truncated`. A silent 25-of-61 list presents itself as the whole
   // catalog, which is the exact reading this disclosure exists to stop.
   const shown = Array.from({ length: 25 }, (_, i) => `m/${i}`);
-  const text = truncationText(
-    provider({ modelIds: shown, modelCount: 61, modelsTruncated: true }),
-  );
+  const text = truncationText(provider({ modelIds: shown, modelCount: 61, modelsTruncated: true }));
   assert.ok(text, "a flagged truncation must be visible");
   assert.match(text, /Showing 25 of 61/);
   assert.match(text, /bounded prefix/);
@@ -170,10 +175,7 @@ test("an empty or unread catalog summarises to zeroes, not a healthy pass", () =
     total: 0,
   });
   // Every provider unmeasured is still `notProbed`, never `healthy`.
-  const unmeasured = freeCatalogSummary([
-    provider({ healthy: null }),
-    provider({ healthy: null }),
-  ]);
+  const unmeasured = freeCatalogSummary([provider({ healthy: null }), provider({ healthy: null })]);
   assert.equal(unmeasured.healthy, 0);
   assert.equal(unmeasured.notProbed, 2);
 });
@@ -243,7 +245,10 @@ test("the panel is portalled and repositioned, not clipped by an ancestor", () =
   assert.match(hookSource, /placeFloatingPanel\(/);
   // Repositioned on the events that move a fixed element out from under it.
   assert.match(hookSource, /addEventListener\("resize", schedulePlacePanel, \{ passive: true \}\)/);
-  assert.match(hookSource, /addEventListener\("scroll", schedulePlacePanel, \{ passive: true, capture: true \}\)/);
+  assert.match(
+    hookSource,
+    /addEventListener\("scroll", schedulePlacePanel, \{ passive: true, capture: true \}\)/,
+  );
   // Escape and an outside click both dismiss, and neither unmounts the row
   // before its own click lands — hence both refs, not just the trigger's.
   assert.match(hookSource, /decideFloatingMenuEscape\(event\.key/);
@@ -260,12 +265,17 @@ test("opening the list must not re-probe, and the probe is disabled in flight", 
   assert.match(menuSource, /menuTriggerA11yProps\(\{ open, menuId: MENU_ID, toggle \}\)/);
   const menuShared = read("../../src/components/floatingMenuShared.ts");
   assert.match(menuShared, /onClick: opts\.toggle/);
-  assert.match(menuSource, /busy=\{refreshing\}[\s\S]*?busyLabel=\{"Re-probing providers…"\}[\s\S]*?label=\{"Re-probe live"\}[\s\S]*?onClick=\{onRefresh\}/);
+  assert.match(
+    menuSource,
+    /busy=\{refreshing\}[\s\S]*?busyLabel=\{"Re-probing providers…"\}[\s\S]*?label=\{"Re-probe live"\}[\s\S]*?onClick=\{onRefresh\}/,
+  );
   const actionButton = read("../../src/components/MenuActionButton.tsx");
   assert.match(actionButton, /disabled=\{disabled \?\? busy\}/);
   assert.match(actionButton, /\{busy \? busyLabel : label\}/);
   // The trigger never calls the refresh itself.
-  const trigger = menuSource.match(/<button[\s\S]{0,700}?Free keyless models[\s\S]{0,900}?<\/button>/);
+  const trigger = menuSource.match(
+    /<button[\s\S]{0,700}?Free keyless models[\s\S]{0,900}?<\/button>/,
+  );
   assert.ok(trigger, "expected the free-models trigger button");
   assert.doesNotMatch(trigger[0], /onRefresh/, "the trigger must not fire the probe");
   assert.match(trigger[0], /aria-label=/, "a 6px dot plus a truncated word needs a name");
@@ -310,7 +320,13 @@ test("the view helpers have exactly one definition", () => {
   // They moved to `lib/` so the tests can drive them. A copy left behind in the
   // component would be a second sentence for the same measurement, and the two
   // would drift.
-  for (const name of ["healthLabel", "healthDot", "latencyText", "modelCountText", "truncationText"]) {
+  for (const name of [
+    "healthLabel",
+    "healthDot",
+    "latencyText",
+    "modelCountText",
+    "truncationText",
+  ]) {
     assert.doesNotMatch(
       menuSource,
       new RegExp(`(?:function|const)\\s+${name}\\b`),

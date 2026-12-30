@@ -7,17 +7,8 @@
 // (empty name, empty agent_id) that the UI would render as a real one.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { requireStub } from "../support/transitive-import-stubs.mjs";
-
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-
-const transpile = (file) =>
-  ts.transpileModule(read(`../../src/lib/${file}`), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
+import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
 // The real http.ts pulls in the whole transport; these four helpers are the
 // entire surface peer-network.ts uses, so the stub keeps their semantics.
@@ -51,13 +42,9 @@ const stubHttp = (routes) => ({
 });
 
 function loadPeerNetwork(routes) {
-  const exports = {};
-  new Function("exports", "module", "require", transpile("peer-network.ts"))(
-    exports,
-    { exports },
-    requireStub({ "./http": stubHttp(routes) }),
-  );
-  return exports;
+  return instantiateCommonJsFile("../../src/lib/peer-network.ts", import.meta.url, {
+    "./http": stubHttp(routes),
+  });
 }
 
 const PAIRING = {

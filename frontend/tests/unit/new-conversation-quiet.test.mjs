@@ -26,8 +26,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { assertNoForbiddenConstructs } from "./forbidden-constructs.mjs";
+import { sliceThroughMarkers } from "../support/source-slices.mjs";
 import { moduleUrl } from "../support/test-modules.mjs";
+import { assertNoForbiddenConstructs } from "./forbidden-constructs.mjs";
 
 const { CHAT_MODES, chatModesByGroup } = await import(moduleUrl("chat-modes"));
 
@@ -46,15 +47,6 @@ const after = (source, needle) => {
   return source.slice(index);
 };
 
-/** The slice between two markers, both included. */
-const between = (source, start, end) => {
-  const from = source.indexOf(start);
-  assert.notEqual(from, -1, `expected ${JSON.stringify(start)} in the source`);
-  const to = source.indexOf(end, from);
-  assert.notEqual(to, -1, `expected ${JSON.stringify(end)} after it`);
-  return source.slice(from, to + end.length);
-};
-
 // ---------------------------------------------------------------------------
 // 1. Quiet at rest: no swarm send, no standalone subagent dropdown
 // ---------------------------------------------------------------------------
@@ -68,7 +60,7 @@ test("a new conversation renders no swarm send button and no standalone subagent
 
   // The native selector (the runtime `type:*` workers, the failure sentinels)
   // is one level down inside the modes sheet, not a toolbar dropdown.
-  const sheet = between(composer, "<ComposerModes", "</ComposerModes>");
+  const sheet = sliceThroughMarkers(composer, "<ComposerModes", "</ComposerModes>");
   assert.match(sheet, /aria-label="Subagent mode"/);
   assert.equal(
     (composer.match(/aria-label="Subagent mode"/g) ?? []).length,
@@ -132,7 +124,7 @@ test("activating a starter seeds the composer draft without sending it", () => {
   );
   assert.doesNotMatch(landing, /onSubmit|sendMessage/, "the landing cannot send");
 
-  const handler = between(chat, "const handlePickStarter", "};");
+  const handler = sliceThroughMarkers(chat, "const handlePickStarter", "};");
   assert.match(handler, /setInput\(prompt\)/, "the prompt becomes the draft");
   assert.doesNotMatch(handler, /sendMessage|handleSubmit/, "a starter never dispatches a run");
   assert.match(chat, /onPickStarter=\{handlePickStarter\}/);
@@ -179,8 +171,11 @@ test("every control hidden from the landing is still reachable one level down", 
 test("no forbidden construct in the landing or the new ChatView starter wiring", () => {
   const entries = [
     ["ChatShellLanding.tsx", landing],
-    ["ChatView.tsx handlePickStarter", between(chat, "const handlePickStarter", "};")],
-    ["ChatView.tsx <ChatShellEmptyState>", between(chat, "<ChatShellEmptyState", "/>")],
+    [
+      "ChatView.tsx handlePickStarter",
+      sliceThroughMarkers(chat, "const handlePickStarter", "};"),
+    ],
+    ["ChatView.tsx <ChatShellEmptyState>", sliceThroughMarkers(chat, "<ChatShellEmptyState", "/>")],
   ];
   assertNoForbiddenConstructs(entries, (name) => `${name} introduces a forbidden construct`);
 });

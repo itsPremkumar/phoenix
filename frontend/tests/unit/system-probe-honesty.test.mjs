@@ -18,6 +18,7 @@
 // data: URL stubs — no server, no browser.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { findProbe as find } from "../support/probe-test-support.mjs";
 import { moduleUrl } from "../support/test-modules.mjs";
 import { supervisionStubSource } from "../support/test-supervision-stub.mjs";
 
@@ -103,12 +104,6 @@ async function loadProbeAll(deps) {
   );
   const mod = await import(moduleUrl("system", { stubs: specifierStubs }));
   return mod.probeAll;
-}
-
-function find(probes, key) {
-  const probe = probes.find((p) => p.key === key);
-  assert.ok(probe, `expected a "${key}" probe, got ${probes.map((p) => p.key).join(", ")}`);
-  return probe;
 }
 
 test("the watchdog row keeps the server's own reason for observing nothing", async () => {

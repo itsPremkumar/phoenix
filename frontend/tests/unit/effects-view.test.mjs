@@ -18,23 +18,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   assertWorkspaceSectionPagePatterns,
-  loadWorkspaceViewTestSources,
-  parseWorkspaceViewRegistry,
+  assertWorkspaceSectionRegistration,
+  loadWorkspaceSectionTestContext,
 } from "../support/workspace-view-test-support.mjs";
 
-const {
-  chatView,
-  navTabs: _navTabs,
-  read,
-  sectionLoaders,
-  viewIds,
-} = loadWorkspaceViewTestSources(import.meta.url);
-const section = read("../../src/components/sections/EffectsSection.tsx");
+const { chatView, read, registryBlock, registryIds, entryChunk, sectionLoaders, section } =
+  loadWorkspaceSectionTestContext(
+    import.meta.url,
+    "../../src/components/sections/EffectsSection.tsx",
+  );
 const reconciliationDraft = read("../../src/components/hooks/use-reconciliation-draft.ts");
 const tabPanel = read("../../src/components/sections/SectionTabPanel.tsx");
 const client = read("../../src/lib/side-effects.ts");
-
-const { entryChunk, registryBlock, registryIds } = parseWorkspaceViewRegistry(viewIds);
 
 /* ── Reachability: four places, or nowhere ─────────────────────────────── */
 
@@ -62,15 +57,12 @@ test("the routable view list declares the id", () => {
 });
 
 test("the section is lazy-imported and rendered for its view id", () => {
-  // Loader in the section registry; ChatView renders no-prop views through
-  // its registry-derived generic branch.
-  assert.match(
+  assertWorkspaceSectionRegistration({
+    chatView,
+    componentName: "EffectsSection",
     sectionLoaders,
-    /import\("@\/components\/sections\/EffectsSection"\)\.then\(\(m\) => \(\{ default: m\.EffectsSection \}\)\)/,
-  );
-  assert.match(chatView, /VIEW_REGISTRY/);
-  assert.match(chatView, /SECTION_COMPONENTS\[view\]/);
-  assert.match(chatView, /<RegistrySection id=\{view\} \/>/);
+    viewId: "effects",
+  });
 });
 
 /* ── Two reads, two failures ───────────────────────────────────────────── */

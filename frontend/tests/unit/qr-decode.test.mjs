@@ -1,13 +1,6 @@
-import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import ts from "@typescript/typescript6";
-import { requireStub } from "../support/transitive-import-stubs.mjs";
-
-const transpile = (file) =>
-  ts.transpileModule(readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
+import test from "node:test";
+import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
 // Node has no ImageData. A minimal shim is provided here rather than pulling a
 // polyfill into the app for a test.
@@ -20,20 +13,14 @@ class FakeImageData {
 }
 globalThis.ImageData = FakeImageData;
 
-function load(source, dependencies = {}) {
-  const exports = {};
-  new Function("exports", "require", source)(exports, requireStub(dependencies));
-  return exports;
-}
-
 const qrcode = await import("qrcode");
 const jsQR = (await import("jsqr")).default;
-const enc = load(transpile("qr-encode.ts"), { qrcode });
-const support = load(transpile("qr-decode-support.ts"));
+const enc = instantiateCommonJsFile("../../src/lib/qr-encode.ts", import.meta.url, { qrcode });
+const support = instantiateCommonJsFile("../../src/lib/qr-decode-support.ts", import.meta.url);
 // `await import("jsqr")` is compiled to a CommonJS `__importStar(require(...))`
 // for these tests, so the fake module carries `__esModule` to keep `.default`
 // pointing at jsQR itself, exactly as a real ES module namespace would.
-const dec = load(transpile("qr-decode.ts"), {
+const dec = instantiateCommonJsFile("../../src/lib/qr-decode.ts", import.meta.url, {
   "./qr-encode": enc,
   "./qr-decode-support": support,
   jsqr: { __esModule: true, default: jsQR },
@@ -127,7 +114,9 @@ test("image upload decodes through the same path and releases the bitmap", async
   globalThis.createImageBitmap = async () => ({
     width: image.width,
     height: image.height,
-    close() { closed = true; },
+    close() {
+      closed = true;
+    },
   });
   globalThis.document = {
     createElement: () => ({

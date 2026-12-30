@@ -18,15 +18,18 @@
 // Pure Node test (node --test): no server, no browser, no DOM shim.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHttpHandlerHarness } from "../support/http-answer-harness.mjs";
 import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 import {
-  loadWorkspaceViewTestSources,
-  parseWorkspaceViewRegistry,
+  assertWorkspaceSectionRegistration,
+  loadWorkspaceSectionTestContext,
 } from "../support/workspace-view-test-support.mjs";
-import { createHttpHandlerHarness } from "../support/http-answer-harness.mjs";
 
-const { chatView, read, sectionLoaders, viewIds } = loadWorkspaceViewTestSources(import.meta.url);
-const section = read("../../src/components/sections/SentinelSection.tsx");
+const { chatView, read, sectionLoaders, registryBlock, registryIds, entryChunk, section } =
+  loadWorkspaceSectionTestContext(
+    import.meta.url,
+    "../../src/components/sections/SentinelSection.tsx",
+  );
 const sectionShell = read("../../src/components/sections/sentinelFormat.tsx");
 const sectionTabs = read("../../src/components/sections/section-tabs.tsx");
 const panelFrame = read("../../src/components/sections/SectionTabPanel.tsx");
@@ -46,8 +49,6 @@ const sentinel = await import(moduleUrl("sentinel", { stubs: { "./http": httpUrl
 const http = await import(httpUrl);
 
 const { calls, respond } = createHttpHandlerHarness(http.setHttpHandler);
-
-const { entryChunk, registryBlock, registryIds } = parseWorkspaceViewRegistry(viewIds);
 
 /* ── Reachability: four places, or nowhere ─────────────────────────────── */
 
@@ -78,13 +79,12 @@ test("the routable view list declares the id", () => {
 });
 
 test("the section is lazy-imported and rendered for its view id", () => {
-  assert.match(
+  assertWorkspaceSectionRegistration({
+    chatView,
+    componentName: "SentinelSection",
     sectionLoaders,
-    /import\("@\/components\/sections\/SentinelSection"\)\.then\(\(m\) => \(\{ default: m\.SentinelSection \}\)\)/,
-  );
-  assert.match(chatView, /VIEW_REGISTRY/);
-  assert.match(chatView, /SECTION_COMPONENTS\[view\]/);
-  assert.match(chatView, /<RegistrySection id=\{view\} \/>/);
+    viewId: "sentinel",
+  });
 });
 
 test("the section is not reachable from another view's registry", () => {

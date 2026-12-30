@@ -23,14 +23,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  loadWorkspaceViewTestSources,
-  parseWorkspaceViewRegistry,
+  assertWorkspaceSectionRegistration,
+  loadWorkspaceSectionTestContext,
 } from "../support/workspace-view-test-support.mjs";
 
-const { chatView, navTabs, read, sectionLoaders, viewIds } = loadWorkspaceViewTestSources(
+const {
+  chatView,
+  navTabs,
+  read,
+  sectionLoaders,
+  viewIds,
+  section,
+  entryChunk,
+  registryBlock,
+  registryIds,
+  tabOrderOf,
+} = loadWorkspaceSectionTestContext(
   import.meta.url,
+  "../../src/components/sections/HarnessLabSection.tsx",
 );
-const section = read("../../src/components/sections/HarnessLabSection.tsx");
 const client = read("../../src/lib/harness-lab.ts");
 
 /** Whitespace-normalised copy, for sentences that wrap across source lines. */
@@ -42,8 +53,6 @@ const flat = section.replace(/\s+/g, " ");
  * seats), so the adjacency pins below read the registry instead of the
  * NavTabs hand lists they used to slice.
  */
-const { entryChunk, registryBlock, registryIds, tabOrderOf } = parseWorkspaceViewRegistry(viewIds);
-
 /* ── Reachability: four places, or nowhere ─────────────────────────────── */
 
 test("the view id sits between execution-modes and completion, above the pinned run", () => {
@@ -91,7 +100,7 @@ test("the tab is declared exactly once, with a label, a blurb and its icon", () 
   assert.equal(entries.length, 1, "a duplicated entry renders twice");
   const chunk = entryChunk("harness-lab");
   assert.match(chunk, /label: "Harness Lab"/);
-  assert.match(chunk, /blurb: "[^"]+"/);
+  assert.match(chunk, /blurb:\s*"[^"]+"/);
   assert.match(chunk, /category: "system"/, "the tab belongs to the system group");
   assert.match(chunk, /icon: FlaskConical/, "the row carries the icon it imports");
   assert.ok(viewIds.includes("FlaskConical,"), "the icon is imported, not merely used");
@@ -123,15 +132,13 @@ test("the section is lazy-imported and rendered for its view id", () => {
   // in `dynamic(...)` and renders this no-prop view via the generic branch.
   // (The old first-match render-ladder ordering pin is gone with the ladder:
   // bespoke view conditions are disjoint, and generic lookup is by id.)
-  assert.match(
+  assertWorkspaceSectionRegistration({
+    chatView,
+    componentName: "HarnessLabSection",
     sectionLoaders,
-    /import\("@\/components\/sections\/HarnessLabSection"\)\.then\(\(m\) => \(\{ default: m\.HarnessLabSection \}\)\)/,
-  );
-  assert.match(chatView, /VIEW_REGISTRY/);
-  assert.match(chatView, /SECTION_LOADERS\[entry\.id\]/);
-  assert.match(chatView, /dynamic\(load/);
-  assert.match(chatView, /SECTION_COMPONENTS\[view\]/);
-  assert.match(chatView, /<RegistrySection id=\{view\} \/>/);
+    usesRegistryLoader: true,
+    viewId: "harness-lab",
+  });
   assert.ok(
     registryIds.indexOf("harness-lab") > registryIds.indexOf("execution-modes"),
     "registry order keeps harness-lab after execution-modes",

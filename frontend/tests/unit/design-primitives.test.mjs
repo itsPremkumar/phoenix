@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { findHexColorLiterals, findRawTailwindColors } from "../support/semantic-color-guard.mjs";
+import { assertNoRawColorLiterals } from "../support/semantic-color-guard.mjs";
 import { blankSourceComments } from "../support/source-comments.mjs";
 import { assertNoTypeOrLintSuppressions } from "../support/source-policy.mjs";
 
@@ -70,13 +70,7 @@ test("every component marks its root element with data-slot", () => {
 });
 
 test("primitives use agent semantic tokens, never a raw palette value", () => {
-  const offenders = [];
-  for (const name of FILES) {
-    const source = blankSourceComments(read(name));
-    for (const color of findRawTailwindColors(source)) offenders.push(`${name}: ${color}`);
-    for (const color of findHexColorLiterals(source)) offenders.push(`${name}: ${color}`);
-  }
-  assert.deepEqual(offenders, [], `raw palette values must not appear: ${offenders.join(", ")}`);
+  assertNoRawColorLiterals(FILES, read, "primitives");
 });
 
 test("primitives never use the 10px type size", () => {

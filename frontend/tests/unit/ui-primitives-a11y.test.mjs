@@ -14,19 +14,11 @@
 // these primitives never call them.
 import assert from "node:assert/strict";
 import test from "node:test";
-import ts from "@typescript/typescript6";
 import { createRenderHarness } from "./_render-harness.mjs";
 
-const { resolveUrl, read, toDataUrl, transpile, reactRewrites } = createRenderHarness(
+const { ui, h, renderToStaticMarkup } = await createRenderHarness(
   import.meta.url,
-);
-const ui = await import(
-  toDataUrl(
-    reactRewrites(transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })),
-  )
-);
-const { createElement: h } = await import(resolveUrl("react"));
-const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
+).loadUiPrimitives();
 
 test("ErrorBox is an assertive live region at its root", () => {
   const markup = renderToStaticMarkup(h(ui.ErrorBox, { message: "The read failed." }));

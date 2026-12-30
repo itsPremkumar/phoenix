@@ -6,37 +6,12 @@
 // react-dom/server here, so the assertions read the real emitted markup.
 import assert from "node:assert/strict";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { createInlineTestModuleTools } from "../support/test-modules.mjs";
+import { createRenderHarness } from "./_render-harness.mjs";
 
-const { dataUrl, read, resolveUrl, transpile } = createInlineTestModuleTools(import.meta.url);
-
-// ui.tsx imports browser focus/scroll hooks; this test only renders markup, so
-// explicit no-op hooks keep the alias resolvable from inside a data: module.
-const a11yUrl = dataUrl("export function useFocusTrap() {} export function useScrollLock() {}");
-// ui.tsx also renders the shared tab pill, so primitives/Tabs is loaded too.
-const utilsUrl = dataUrl(
-  'export function cn(...inputs) { return inputs.flat(Infinity).filter((value) => typeof value === "string" && value).join(" "); }',
-);
-const tabsUrl = dataUrl(
-  transpile(read("../../src/components/primitives/Tabs.tsx"), {
-    jsx: ts.JsxEmit.ReactJSX,
-  })
-    .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-    .replace(/from\s+"@\/lib\/utils"/, `from "${utilsUrl}"`)
-    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
-);
-const uiUrl = dataUrl(
-  transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })
-    .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-    .replace(/from\s+"@\/lib\/a11y"/, `from "${a11yUrl}"`)
-    .replace(/from\s+"\.\/primitives\/Tabs"/, `from "${tabsUrl}"`)
-    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
-);
-
-const { SubTabs, nextSubTabId, subTabIds } = await import(uiUrl);
-const { createElement: h } = await import(resolveUrl("react"));
-const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
+const renderHarness = createRenderHarness(import.meta.url);
+const { tabsUrl } = await renderHarness.loadTabsPrimitives();
+const { ui, h, renderToStaticMarkup } = await renderHarness.loadUiPrimitives({ tabsUrl });
+const { SubTabs, nextSubTabId, subTabIds } = ui;
 
 const tabs = [
   { id: "proposals", label: "Proposals" },

@@ -17,9 +17,9 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
 
-import { findHexColorLiterals, findRawTailwindColors } from "../support/semantic-color-guard.mjs";
-import { createInlineTestModuleTools } from "../support/test-modules.mjs";
+import { assertNoRawColorLiterals } from "../support/semantic-color-guard.mjs";
 import { assertNoTypeOrLintSuppressions } from "../support/source-policy.mjs";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 
 const DIR = new URL("../../src/components/patterns/", import.meta.url);
 
@@ -315,13 +315,7 @@ test("StateBoundary checks error, then loading, then empty, then children", () =
 });
 
 test("patterns use agent semantic tokens, never a raw palette value", () => {
-  const offenders = [];
-  for (const name of FILES) {
-    const source = stripComments(read(name));
-    for (const color of findRawTailwindColors(source)) offenders.push(`${name}: ${color}`);
-    for (const color of findHexColorLiterals(source)) offenders.push(`${name}: ${color}`);
-  }
-  assert.deepEqual(offenders, [], `raw palette values must not appear: ${offenders.join(", ")}`);
+  assertNoRawColorLiterals(FILES, read, "patterns");
 });
 
 test("patterns never use the 10px type size", () => {

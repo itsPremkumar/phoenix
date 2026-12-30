@@ -6,9 +6,10 @@
 // never reports success for a chime nobody could have heard.
 
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { MESSAGES_MODULES, MESSAGES_SECTION } from "./messages-test-helpers.mjs";
 
 const source = ts.transpileModule(readFileSync(new URL("../../src/lib/notifications-model.ts", import.meta.url), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -273,17 +274,7 @@ test("the notification surface is mounted in the header every view renders", () 
 
   // The Messages workspace is a shell plus its panel modules now; the pin
   // reads the whole workspace so a bell mounted in any of them is caught.
-  const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
-  const messages = [
-    readFileSync(
-      new URL("../../src/components/sections/MessagesSection.tsx", import.meta.url),
-      "utf8",
-    ),
-    ...readdirSync(MESSAGES_DIR)
-      .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
-      .sort()
-      .map((file) => readFileSync(new URL(file, MESSAGES_DIR), "utf8")),
-  ].join("\n");
+  const messages = [MESSAGES_SECTION, ...MESSAGES_MODULES.map(([, source]) => source)].join("\n");
   assert.doesNotMatch(
     messages,
     /<NotificationsBell\b/,

@@ -12,35 +12,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
+import { parseWorkspaceViewRegistry } from "../support/workspace-view-test-support.mjs";
+import { EXPECTED_WORKSPACE_VIEW_IDS as RETAINED_VIEW_IDS } from "./workspace-view-ids.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const VIEW_SRC = read("../../src/lib/workspace-view.ts");
 
-// Every id the registry declared when this guard was added, in registry order.
-const RETAINED_VIEW_IDS = [
-  "overview", "chat", "warroom", "deliberation", "bots", "company", "messages",
-  "peers", "external-alpha", "kanban", "runs", "run-inspector", "files",
-  "scheduled", "subagents", "skills", "memory", "projects", "dashboard",
-  "agents", "vitals", "team", "channels", "workforce", "system", "integration",
-  "settings", "workflows", "forge", "supervisor", "protocols", "apex",
-  "intelligence", "execution-modes", "harness-lab", "proactive", "utilities",
-  "runtime-config", "completion", "mods", "sentinel", "effects", "reliability",
-];
-
-/** Registry entry chunks from the source: [{ id, chunk }] in source order. */
-function registryEntries() {
-  const from = VIEW_SRC.indexOf("export const VIEW_REGISTRY");
-  assert.notEqual(from, -1, "workspace-view.ts must export VIEW_REGISTRY");
-  const to = VIEW_SRC.indexOf("] as const", from);
-  assert.notEqual(to, -1, "VIEW_REGISTRY must be an as-const array");
-  const block = VIEW_SRC.slice(from, to);
-  const chunks = [...block.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g)];
-  return chunks.map((m) => ({ id: m[1], chunk: m[2] }));
-}
+const { registryEntries } = parseWorkspaceViewRegistry(VIEW_SRC);
 
 test("the registry keeps every retained view id", () => {
-  const ids = registryEntries().map((entry) => entry.id);
+  const ids = registryEntries.map((entry) => entry.id);
   for (const id of RETAINED_VIEW_IDS) {
     assert.ok(
       ids.includes(id),
@@ -51,20 +33,20 @@ test("the registry keeps every retained view id", () => {
 
 test("the registry declares no duplicate view ids", () => {
   const seen = new Set();
-  for (const { id } of registryEntries()) {
+  for (const { id } of registryEntries) {
     assert.ok(!seen.has(id), `workspace view "${id}" is declared more than once`);
     seen.add(id);
   }
 });
 
 test("every registry entry declares label, icon, blurb and category", () => {
-  const entries = registryEntries();
+  const entries = registryEntries;
   assert.ok(entries.length > 0, "VIEW_REGISTRY must declare at least one entry");
   const categories = new Set(["core", "collaboration", "operations", "system"]);
   for (const { id, chunk } of entries) {
     assert.match(chunk, /\blabel: "[^"]+"/, `${id} declares no label`);
     assert.match(chunk, /\bicon: [A-Z][A-Za-z]+/, `${id} declares no icon component`);
-    assert.match(chunk, /\bblurb: "[^"]+"/, `${id} declares no blurb`);
+    assert.match(chunk, /\bblurb:\s*"[^"]+"/, `${id} declares no blurb`);
     const category = chunk.match(/\bcategory: "([a-z]+)"/);
     assert.ok(category, `${id} declares no category`);
     assert.ok(categories.has(category[1]), `${id} declares unknown category "${category[1]}"`);
@@ -72,7 +54,7 @@ test("every registry entry declares label, icon, blurb and category", () => {
 });
 
 test("at least one registry entry is primary", () => {
-  const primaries = registryEntries().filter(({ chunk }) => /\bisPrimary: true\b/.test(chunk));
+  const primaries = registryEntries.filter(({ chunk }) => /\bisPrimary: true\b/.test(chunk));
   assert.ok(primaries.length > 0, "the registry must keep at least one isPrimary: true view");
 });
 

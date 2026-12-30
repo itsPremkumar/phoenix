@@ -14,31 +14,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { createReadOnlyRouteHttpStub } from "../support/http-answer-harness.mjs";
+import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 // Load the real proactive.ts as CommonJS with only `./http` stubbed. An
 // unmapped URL throws, so a read the test did not declare fails loudly.
 function loadProactive(routes) {
-  const compiled = ts.transpileModule(read("../../src/lib/proactive.ts"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-  const http = {
-    get: async (url) => {
-      if (Object.hasOwn(routes, url)) return routes[url];
-      throw new Error(`unexpected GET ${url}`);
-    },
-    send: async () => {
-      throw new Error("send must not be used");
-    },
-  };
-  const exports = {};
-  new Function("exports", "module", "require", compiled)(exports, { exports }, (specifier) => {
-    if (specifier === "./http") return http;
-    throw new Error(`unexpected require ${JSON.stringify(specifier)}`);
+  return instantiateCommonJsFile("../../src/lib/proactive.ts", import.meta.url, {
+    "./http": createReadOnlyRouteHttpStub(routes),
   });
-  return exports;
 }
 
 const STATUS_URL = "/plugins/phoenix.proactive.core/v1/status";

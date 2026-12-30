@@ -19,12 +19,13 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import ts from "@typescript/typescript6";
-import { assertNoForbiddenConstructs } from "./forbidden-constructs.mjs";
+import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
+import { sliceThroughMarkers } from "../support/source-slices.mjs";
 import { moduleUrl, stubUrl } from "../support/test-modules.mjs";
+import { assertNoForbiddenConstructs } from "./forbidden-constructs.mjs";
 
 const require = createRequire(import.meta.url);
 const resolveUrl = (specifier) =>
@@ -44,15 +45,6 @@ const chat = [
 
 /** Collapse whitespace so a reflow cannot fail a source pin. */
 const flat = (source) => source.replace(/\s+/g, " ");
-
-/** The slice between two markers, both included. */
-const between = (source, start, end) => {
-  const from = source.indexOf(start);
-  assert.notEqual(from, -1, `expected ${JSON.stringify(start)} in the source`);
-  const to = source.indexOf(end, from);
-  assert.notEqual(to, -1, `expected ${JSON.stringify(end)} after it`);
-  return source.slice(from, to + end.length);
-};
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -242,7 +234,7 @@ test("ChatView mounts the full board only through the card's disclosure", () => 
     "the board is behind the disclosure, still pinned to this chat's swarm",
   );
   assert.equal((source.match(/<SwarmRunBoard /g) ?? []).length, 1, "exactly one board mount");
-  const dock = between(chat, "<SwarmRunCard", "<Composer");
+  const dock = sliceThroughMarkers(chat, "<SwarmRunCard", "<Composer");
   assert.match(dock, /<SwarmRunBoard/, "the board lives in the docked card");
   assert.doesNotMatch(
     dock,
@@ -264,7 +256,7 @@ test("no forbidden construct in the new swarm dock files", () => {
   const entries = [
     ["SwarmPreflight.tsx", read("../../src/components/chat/swarm/SwarmPreflight.tsx")],
     ["SwarmRunCard.tsx", read("../../src/components/chat/swarm/SwarmRunCard.tsx")],
-    ["ChatView.tsx swarm dock", between(chat, "<SwarmRunCard", "<Composer")],
+    ["ChatView.tsx swarm dock", sliceThroughMarkers(chat, "<SwarmRunCard", "<Composer")],
   ];
   assertNoForbiddenConstructs(entries, (name) => `${name} introduces a forbidden construct`);
 });

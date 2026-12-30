@@ -1,21 +1,10 @@
-import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import ts from "@typescript/typescript6";
-import { requireStub } from "../support/transitive-import-stubs.mjs";
+import test from "node:test";
+import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
-const transpile = (file) =>
-  ts.transpileModule(readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-
-function load(source, dependencies = {}) {
-  const exports = {};
-  new Function("exports", "require", source)(exports, requireStub(dependencies));
-  return exports;
-}
-
-const qr = load(transpile("qr-encode.ts"), { qrcode: await import("qrcode") });
+const qr = instantiateCommonJsFile("../../src/lib/qr-encode.ts", import.meta.url, {
+  qrcode: await import("qrcode"),
+});
 
 /** The three finder patterns must be present with the right 7x7 ring/core shape. */
 function hasFinderAt(modules, top, left) {

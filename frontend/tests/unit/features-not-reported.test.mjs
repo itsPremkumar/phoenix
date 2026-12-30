@@ -29,6 +29,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { findProbe as find } from "../support/probe-test-support.mjs";
 
 const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
@@ -77,12 +78,6 @@ async function loadProbeAll(httpStub) {
   code = code.replace(/from "\.\/([a-z-]+)"/g, (_, dep) => `from "${toDataUrl(stubs[dep] ?? "export {};")}"`);
   const mod = await import(toDataUrl(code));
   return mod.probeAll;
-}
-
-function find(probes, key) {
-  const probe = probes.find((p) => p.key === key);
-  assert.ok(probe, `expected a "${key}" probe, got ${probes.map((p) => p.key).join(", ")}`);
-  return probe;
 }
 
 test("an unanswered GET /api/features is 'not reported', never a config diagnosis", async () => {

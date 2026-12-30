@@ -20,14 +20,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  loadWorkspaceViewTestSources,
-  parseWorkspaceViewRegistry,
+  assertWorkspaceSectionRegistration,
+  loadWorkspaceSectionTestContext,
 } from "../support/workspace-view-test-support.mjs";
 
-const { chatView, navTabs, read, sectionLoaders, viewIds } = loadWorkspaceViewTestSources(
+const {
+  chatView,
+  navTabs,
+  read,
+  sectionLoaders,
+  section,
+  entryChunk,
+  registryBlock,
+  registryIds,
+  tabOrderOf,
+} = loadWorkspaceSectionTestContext(
   import.meta.url,
+  "../../src/components/sections/CompletionSection.tsx",
 );
-const section = read("../../src/components/sections/CompletionSection.tsx");
 const sharedTabPanel = read("../../src/components/sections/SectionTabPanel.tsx");
 const client = read("../../src/lib/completion.ts");
 
@@ -41,8 +51,6 @@ const flat = section.replace(/\s+/g, " ");
  * the registry loader + generic map branch. These reachability pins read
  * the registry instead — same intent, canonical home.
  */
-const { entryChunk, registryBlock, registryIds, tabOrderOf } = parseWorkspaceViewRegistry(viewIds);
-
 /* ── Reachability: four places, or nowhere ─────────────────────────────── */
 
 test("the view id exists in the workspace union, above the pinned triple", () => {
@@ -110,16 +118,12 @@ test("the routable view list declares the id", () => {
 });
 
 test("the section is lazy-imported and rendered for its view id", () => {
-  // The loader lives in the section registry (lib/workspace-registry.ts);
-  // ChatView builds its components from VIEW_REGISTRY and SECTION_LOADERS
-  // and renders this no-prop view through the generic branch.
-  assert.match(
+  assertWorkspaceSectionRegistration({
+    chatView,
+    componentName: "CompletionSection",
     sectionLoaders,
-    /import\("@\/components\/sections\/CompletionSection"\)\.then\(\(m\) => \(\{ default: m\.CompletionSection \}\)\)/,
-  );
-  assert.match(chatView, /VIEW_REGISTRY/);
-  assert.match(chatView, /SECTION_COMPONENTS\[view\]/, "generic views render via the registry map");
-  assert.match(chatView, /<RegistrySection id=\{view\} \/>/);
+    viewId: "completion",
+  });
   // Registry order keeps completion before effects, as the old render
   // ladder did.
   assert.ok(

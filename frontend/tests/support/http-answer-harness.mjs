@@ -81,3 +81,17 @@ export function createRecordingApiClientStub(overrides = {}) {
 
   return { calls, http };
 }
+
+/** Build a read-only client stub from explicit route answers. */
+export function createReadOnlyRouteHttpStub(routes) {
+  const { http } = createRecordingApiClientStub({
+    get: async (path) => {
+      if (Object.hasOwn(routes, path)) return routes[path];
+      throw new Error(`unexpected GET ${path}`);
+    },
+    send: async () => {
+      throw new Error("send must not be used");
+    },
+  });
+  return http;
+}

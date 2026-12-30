@@ -20,23 +20,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   assertWorkspaceSectionPagePatterns,
-  loadWorkspaceViewTestSources,
-  parseWorkspaceViewRegistry,
+  assertWorkspaceSectionRegistration,
+  loadWorkspaceSectionTestContext,
 } from "../support/workspace-view-test-support.mjs";
 
-const {
-  chatView,
-  navTabs: _navTabs,
-  read,
-  sectionLoaders,
-  viewIds,
-} = loadWorkspaceViewTestSources(import.meta.url);
-const section = read("../../src/components/sections/ModsSection.tsx");
+const { chatView, read, registryBlock, registryIds, entryChunk, sectionLoaders, section } =
+  loadWorkspaceSectionTestContext(import.meta.url, "../../src/components/sections/ModsSection.tsx");
 const sharedPanel = read("../../src/components/sections/SectionTabPanel.tsx");
 const reconciliationDraft = read("../../src/components/hooks/use-reconciliation-draft.ts");
 const client = read("../../src/lib/mods.ts");
-
-const { entryChunk, registryBlock, registryIds } = parseWorkspaceViewRegistry(viewIds);
 
 /* ── Reachability: four places, or nowhere ─────────────────────────────── */
 
@@ -68,13 +60,12 @@ test("the routable view list declares the id", () => {
 });
 
 test("the section is lazy-imported and rendered for its view id", () => {
-  assert.match(
+  assertWorkspaceSectionRegistration({
+    chatView,
+    componentName: "ModsSection",
     sectionLoaders,
-    /import\("@\/components\/sections\/ModsSection"\)\.then\(\(m\) => \(\{ default: m\.ModsSection \}\)\)/,
-  );
-  assert.match(chatView, /VIEW_REGISTRY/);
-  assert.match(chatView, /SECTION_COMPONENTS\[view\]/);
-  assert.match(chatView, /<RegistrySection id=\{view\} \/>/);
+    viewId: "mods",
+  });
 });
 
 /* ── Navigation: the shared page patterns ─────────────────────────────── */

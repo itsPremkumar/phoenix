@@ -31,21 +31,21 @@
 // Node test (node --test src/lib/*.test.mjs): no server, no browser, no DOM
 // shim, because every component here is rendered by the server renderer.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
 import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join, relative } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
+import { createLegibilityProbes } from "../../scripts/ui-legibility-fixtures.mjs";
+import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
 import { moduleUrl, uiCatalogUrl } from "../support/test-modules.mjs";
+import { createRenderHarness } from "./_render-harness.mjs";
 
 const require = createRequire(import.meta.url);
 
-const resolveUrl = (specifier) =>
-  pathToFileURL(require.resolve(specifier)).href;
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const transpile = (source, extra = {}) =>
   ts.transpileModule(source, {
     compilerOptions: {
@@ -68,33 +68,9 @@ const load = async (code) =>
 // `ui.tsx` is transpiled too rather than imported by path: Node's ESM loader
 // refuses a `.tsx` extension outright, so a file:// specifier fails before the
 // code ever runs. Transpiling it keeps the real `Badge` markup in the output.
-const dataUrl = (code) =>
-  `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
 
-// UI primitives import browser focus/scroll helpers. Server-rendered section
-// tests do not exercise those effects, so supply explicit no-op hooks rather
-// than leaving the `@/lib/a11y` alias unresolved from a data-URL module — Node
-// cannot resolve a path alias from inside a `data:` specifier, and the whole
-// suite then dies with ERR_UNSUPPORTED_RESOLVE_REQUEST before any assertion.
-const a11yUrl = dataUrl(
-  "export function useFocusTrap() {} export function useScrollLock() {}",
-);
-// ui.tsx renders the shared tab pill from primitives/Tabs; this suite does not
-// exercise the strip, so the import only has to resolve.
-const tabsUrl = dataUrl(
-  "export const TAB_FOCUS = ''; export const TAB_DISABLED = ''; export function TabCount(props) { return props.count; }",
-);
-
-const uiUrl = dataUrl(
-  transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })
-    .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-    .replace(/from\s+"@\/lib\/a11y"/, `from "${a11yUrl}"`)
-    .replace(/from\s+"\.\/primitives\/Tabs"/, `from "${tabsUrl}"`)
-    .replace(
-      /from\s+"react\/jsx-runtime"/,
-      `from "${resolveUrl("react/jsx-runtime")}"`,
-    ),
-);
+const { uiUrl } = await createRenderHarness(import.meta.url).loadUiPrimitives();
 
 // The transport `lib/network.ts` talks through. `errMsg` is re-exported here
 // because the strip surfaces a failed retry through it.
@@ -164,72 +140,7 @@ const render = (vitals) => renderToStaticMarkup(h(VitalsStrip, { vitals }));
 
 /* ── Fixtures: the exact payloads the live Gateway returned ─────────────── */
 
-const PROBES = [
-  {
-    key: "gateway",
-    label: "Gateway",
-    blurb: "Core API answering",
-    ok: true,
-    detail: "online",
-    ms: 4,
-  },
-  {
-    key: "memory",
-    label: "Memory",
-    blurb: "Facts the agent remembers",
-    ok: true,
-    detail: "1 fact",
-    ms: 7,
-  },
-  {
-    key: "skills",
-    label: "Skills",
-    blurb: "Toggleable abilities",
-    ok: true,
-    detail: "24 skills",
-    ms: 5,
-  },
-  {
-    key: "scheduled",
-    label: "Scheduler",
-    blurb: "Recurring background work",
-    ok: true,
-    detail: "0 schedules",
-    ms: 6,
-  },
-  {
-    key: "channels",
-    label: "Chat channels",
-    blurb: "Telegram / Slack / Discord…",
-    ok: true,
-    detail: "10 running",
-    ms: 9,
-  },
-  {
-    key: "mcp",
-    label: "App connections (MCP)",
-    blurb: "External tool servers",
-    ok: true,
-    detail: "5 servers",
-    ms: 8,
-  },
-  {
-    key: "watchdog",
-    label: "Safety watchdog",
-    blurb: "Worker health + self-heal",
-    ok: true,
-    detail: "watching",
-    ms: 3,
-  },
-  {
-    key: "company",
-    label: "Autonomous company",
-    blurb: "Owner-scoped Company OS directory",
-    ok: true,
-    detail: "1 active · 1 total",
-    ms: 11,
-  },
-];
+const PROBES = createLegibilityProbes({ memoryDetail: "1 fact", channelDetail: "10 running" });
 
 /** A healthy workspace, matching the live capture's numbers. */
 const HEALTHY = {
@@ -716,27 +627,29 @@ const withLink = (over) => ({
   connectivityFailed: false,
 });
 
+const retryingOfflineLink = () =>
+  withLink({
+    state: "offline",
+    latency_ms: null,
+    retry: {
+      automatic: true,
+      retrying: true,
+      next_probe_seconds: 240,
+      poll_interval_seconds: 15,
+      backoff_max_seconds: 300,
+    },
+  });
+
 /** Render with the retry control wired, which is the production wiring. */
 const renderLinked = (vitals, props = {}) =>
-  renderToStaticMarkup(
-    h(VitalsStrip, { vitals, onRetryConnectivity: () => {}, ...props }),
-  );
+  renderToStaticMarkup(h(VitalsStrip, { vitals, onRetryConnectivity: () => {}, ...props }));
 
 test("a measured link shows its round-trip with a label, not a bare number", () => {
   const text = visibleText(render(withLink({})));
-  assert.ok(
-    text.includes("18 ms"),
-    `expected the measured round-trip, got: ${text}`,
-  );
-  assert.ok(
-    text.includes("internet"),
-    `the figure needs its noun, got: ${text}`,
-  );
+  assert.ok(text.includes("18 ms"), `expected the measured round-trip, got: ${text}`);
+  assert.ok(text.includes("internet"), `the figure needs its noun, got: ${text}`);
   // The route and the unit are both named on hover.
-  assert.match(
-    titles(render(withLink({}))).join("\n"),
-    /GET \/api\/ops\/network/,
-  );
+  assert.match(titles(render(withLink({}))).join("\n"), /GET \/api\/ops\/network/);
   // A healthy link offers nothing to press.
   assert.doesNotMatch(renderLinked(withLink({})), /data-internet-retry/);
 });
@@ -869,50 +782,17 @@ test("a failed connectivity read is retryable, because that is a real transient 
 });
 
 test("the retry control is disabled and honest while a probe is in flight", () => {
-  const markup = renderLinked(
-    withLink({
-      state: "offline",
-      latency_ms: null,
-      retry: {
-        automatic: true,
-        retrying: true,
-        next_probe_seconds: 240,
-        poll_interval_seconds: 15,
-        backoff_max_seconds: 300,
-      },
-    }),
-    {
-      rechecking: true,
-    },
-  );
+  const markup = renderLinked(retryingOfflineLink(), { rechecking: true });
   assert.match(markup, /data-internet-retry="in-flight"/);
-  assert.match(
-    markup,
-    /disabled=""/,
-    "a second click would be a second probe of the same link",
-  );
+  assert.match(markup, /disabled=""/, "a second click would be a second probe of the same link");
   assert.match(markup, /Re-checking the internet connection/);
-  assert.ok(
-    visibleText(markup).includes("Retrying"),
-    `got: ${visibleText(markup)}`,
-  );
+  assert.ok(visibleText(markup).includes("Retrying"), `got: ${visibleText(markup)}`);
 });
 
 test("a failed retry surfaces the server's reason rather than swallowing it", () => {
-  const markup = renderLinked(
-    withLink({
-      state: "offline",
-      latency_ms: null,
-      retry: {
-        automatic: true,
-        retrying: true,
-        next_probe_seconds: 240,
-        poll_interval_seconds: 15,
-        backoff_max_seconds: 300,
-      },
-    }),
-    { recheckError: "Request failed (HTTP 503). Network monitor unavailable." },
-  );
+  const markup = renderLinked(retryingOfflineLink(), {
+    recheckError: "Request failed (HTTP 503). Network monitor unavailable.",
+  });
   const text = visibleText(markup);
   assert.ok(
     text.includes("Network monitor unavailable"),
@@ -1327,7 +1207,7 @@ test("the run inspector's file-changes tile marks an unknown as a word, not a gl
   const tile = branch.slice(0, branch.indexOf(") : ("));
   assert.match(
     tile,
-    />unknown</,
+    />\s*unknown\s*</,
     "the unknown branch must name the value as unknown rather than render a bare glyph or a number",
   );
   assert.doesNotMatch(
