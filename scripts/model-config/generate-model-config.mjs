@@ -25,6 +25,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runGeneratorCli } from "./generator-cli.mjs";
 
 export const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -621,26 +622,13 @@ export function generateModelConfig(root = SCRIPT_ROOT, { check = false, quiet =
   return { drift, artifacts, caseCollisions: artifacts.caseCollisions };
 }
 
-const invokedDirectly =
-  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (invokedDirectly) {
-  const args = process.argv.slice(2);
-  const check = args.includes("--check");
-  const positional = args.find((arg) => !arg.startsWith("--"));
-  const root = positional ? path.resolve(positional) : SCRIPT_ROOT;
-  try {
-    const { drift } = generateModelConfig(root, { check });
-    if (check && drift.length) {
-      for (const line of drift) console.error(`  [DRIFT] ${line}`);
-      process.exit(1);
-    }
-    console.log(
-      check
-        ? `model config: generated artifacts are up to date (${root})`
-        : `model config: generated artifacts written (${root})`,
-    );
-  } catch (error) {
-    console.error(`generate-model-config: ${error.message}`);
-    process.exit(1);
-  }
-}
+runGeneratorCli({
+  scriptUrl: import.meta.url,
+  defaultRoot: SCRIPT_ROOT,
+  generate: generateModelConfig,
+  errorLabel: "generate-model-config",
+  formatSuccess: ({ check, root }) =>
+    check
+      ? `model config: generated artifacts are up to date (${root})`
+      : `model config: generated artifacts written (${root})`,
+});

@@ -12,7 +12,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { runGeneratorCli } from "./generator-cli.mjs";
 import { canonicalSourceBytes, SCRIPT_ROOT, SPEC, SPEC_PATH, sha256Hex } from "./generate-model-config.mjs";
 
 export const RULES_OUTPUT = "crates/contracts/phoenix-model-config/src/rules_generated.rs";
@@ -218,26 +218,13 @@ export function generateModelRules(root = SCRIPT_ROOT, { check = false, quiet = 
   return { drift, text: outputs[0][1], specSha256 };
 }
 
-const invokedDirectly =
-  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (invokedDirectly) {
-  const args = process.argv.slice(2);
-  const check = args.includes("--check");
-  const positional = args.find((arg) => !arg.startsWith("--"));
-  const root = positional ? path.resolve(positional) : SCRIPT_ROOT;
-  try {
-    const { drift, specSha256 } = generateModelRules(root, { check });
-    if (check && drift.length) {
-      for (const line of drift) console.error(`  [DRIFT] ${line}`);
-      process.exit(1);
-    }
-    console.log(
-      check
-        ? `model rules: generated Rust and JS are up to date (spec ${specSha256.slice(0, 12)})`
-        : `model rules: generated Rust and JS written (spec ${specSha256.slice(0, 12)})`,
-    );
-  } catch (error) {
-    console.error(`generate-model-rules: ${error.message}`);
-    process.exit(1);
-  }
-}
+runGeneratorCli({
+  scriptUrl: import.meta.url,
+  defaultRoot: SCRIPT_ROOT,
+  generate: generateModelRules,
+  errorLabel: "generate-model-rules",
+  formatSuccess: ({ check, result }) =>
+    check
+      ? `model rules: generated Rust and JS are up to date (spec ${result.specSha256.slice(0, 12)})`
+      : `model rules: generated Rust and JS written (spec ${result.specSha256.slice(0, 12)})`,
+});
