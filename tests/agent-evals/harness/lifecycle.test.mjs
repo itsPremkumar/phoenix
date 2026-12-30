@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { copy, evalSuitePaths, tempRoot } from "./test-support.mjs";
+import { assertGraderIsDeterministic, copy, evalSuitePaths, tempRoot } from "./test-support.mjs";
 import { loadCase, runCase } from "./run.mjs";
 import { REQUIRED_FIELDS, validateCase } from "./schema.mjs";
 
@@ -264,14 +264,7 @@ test("graders use the scalar grammar and cover answer, state, bill, and safety-c
       );
     }
     for (const grader of caseObject.graders) {
-      assert.equal(grader.kind, "javascript", `${id}/${grader.id} must be deterministic`);
-      assert.ok(grader.weight > 0, `${id}/${grader.id} needs a positive weight`);
-      assert.match(grader.assertion, /input\./, `${id}/${grader.id} must be rooted at input`);
-      assert.doesNotMatch(
-        grader.assertion,
-        /\b(?:globalThis|Function|eval|require|process|fetch)\b/,
-        `${id}/${grader.id} uses a forbidden global`,
-      );
+      assertGraderIsDeterministic(grader, id);
       assert.doesNotMatch(
         grader.assertion,
         /answer\.(?:text|content|message)\s*===/,

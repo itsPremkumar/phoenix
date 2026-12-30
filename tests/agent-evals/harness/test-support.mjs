@@ -59,17 +59,19 @@ export function assertCaseUsesUnitFieldSet(caseObject, expectedKeys, id) {
   assert.equal(caseObject.id, id);
 }
 
+export function assertGraderIsDeterministic(grader, id) {
+  assert.equal(grader.kind, "javascript", `${id}/${grader.id} must be deterministic`);
+  assert.ok(grader.weight > 0, `${id}/${grader.id} needs a positive weight`);
+  assert.match(grader.assertion, /input\./, `${id}/${grader.id} must be rooted at input`);
+  assert.doesNotMatch(
+    grader.assertion,
+    /\b(?:globalThis|Function|eval|require|process|fetch)\b/,
+    `${id}/${grader.id} uses a forbidden global`,
+  );
+}
+
 export function assertCaseGradersAreDeterministic(caseObject, id) {
-  for (const grader of caseObject.graders) {
-    assert.equal(grader.kind, "javascript", `${id}/${grader.id} must be deterministic`);
-    assert.ok(grader.weight > 0, `${id}/${grader.id} needs a positive weight`);
-    assert.match(grader.assertion, /input\./, `${id}/${grader.id} must be rooted at input`);
-    assert.doesNotMatch(
-      grader.assertion,
-      /\b(?:globalThis|Function|eval|require|process|fetch)\b/,
-      `${id}/${grader.id} uses a forbidden global`,
-    );
-  }
+  for (const grader of caseObject.graders) assertGraderIsDeterministic(grader, id);
 }
 
 export function copy(value) {
