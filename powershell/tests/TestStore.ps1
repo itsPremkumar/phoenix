@@ -143,16 +143,19 @@ function Get-TestStoreEnvironment {
 # Applies Get-TestStoreEnvironment and returns the previous values so the
 # caller can restore them (useful when the wrapper is dot-sourced).
 function Set-TestStoreEnvironment {
+    [CmdletBinding(SupportsShouldProcess)]
     param([Parameter(Mandatory = $true)]$Store)
     $values = Get-TestStoreEnvironment -Store $Store
     $saved = @{}
     foreach ($name in $values.Keys) {
         $saved[$name] = [Environment]::GetEnvironmentVariable($name)
-        if ($null -eq $values[$name]) {
-            [Environment]::SetEnvironmentVariable($name, $null)
-        }
-        else {
-            Set-Item "Env:$name" $values[$name]
+        if ($PSCmdlet.ShouldProcess($name, 'Set environment variable')) {
+            if ($null -eq $values[$name]) {
+                [Environment]::SetEnvironmentVariable($name, $null)
+            }
+            else {
+                Set-Item "Env:$name" $values[$name]
+            }
         }
     }
     return $saved
@@ -192,7 +195,7 @@ function New-TestStoreRecord {
         [string]$DataDirectory,
         $Process,
         [bool]$Started,
-        $Credentials,
+        $Auth,
         [string]$StdoutLog,
         [string]$StderrLog
     )
@@ -204,8 +207,8 @@ function New-TestStoreRecord {
         DataDirectory = $DataDirectory
         Process       = $Process
         Started       = $Started
-        Username      = $(if ($Credentials) { $Credentials.Username } else { $null })
-        Password      = $(if ($Credentials) { $Credentials.Password } else { $null })
+        Username      = $(if ($Auth) { $Auth.Username } else { $null })
+        Password      = $(if ($Auth) { $Auth.Password } else { $null })
         StdoutLog     = $StdoutLog
         StderrLog     = $StderrLog
     }
@@ -243,7 +246,7 @@ function Start-TestStore {
         }
         Assert-TestStoreServerIdentity -Port $Port
         Write-Info "Reusing the SurrealDB test store already listening on $authority."
-        return New-TestStoreRecord -Port $Port -Endpoint $endpoint -DataDirectory $dataDirectory -Process $null -Started $false -Credentials $credentials -StdoutLog $stdoutLog -StderrLog $stderrLog
+        return New-TestStoreRecord -Port $Port -Endpoint $endpoint -DataDirectory $dataDirectory -Process $null -Started $false -Auth $credentials -StdoutLog $stdoutLog -StderrLog $stderrLog
     }
 
     $surrealExe = Resolve-SurrealExe
@@ -307,7 +310,7 @@ function Start-TestStore {
     }
 
     Write-Info "SurrealDB test store ready on $authority (PID $($process.Id))."
-    return New-TestStoreRecord -Port $Port -Endpoint $endpoint -DataDirectory $dataDirectory -Process $process -Started $true -Credentials $credentials -StdoutLog $stdoutLog -StderrLog $stderrLog
+    return New-TestStoreRecord -Port $Port -Endpoint $endpoint -DataDirectory $dataDirectory -Process $process -Started $true -Auth $credentials -StdoutLog $stdoutLog -StderrLog $stderrLog
 }
 
 # Stops the store only when this wrapper started it; a reused store is left
