@@ -7,48 +7,31 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { requireStub } from "../support/transitive-import-stubs.mjs";
-
-const source = readFileSync(new URL("../../src/lib/memory.ts", import.meta.url), "utf8");
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText;
+import { instantiateCommonJsFile, stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 function loadMemory(getImpl, sendImpl) {
   const calls = [];
   const sends = [];
-  const exports = {};
+  const sharedHttp = stubModuleExports("./http");
   // W2 also wires `./sse-channel` into the real memory client; the shared
   // helper supplies it (real source), so only `./http` is recorded here.
-  new Function("exports", "require", compiled)(
-    exports,
-    requireStub({
-      "./http": {
-        async get(path, timeoutMs) {
-          calls.push({ path, method: "GET", timeoutMs });
-          if (!getImpl) throw new Error("unexpected read");
-          return getImpl(path, timeoutMs);
-        },
-        async send(path, method, payload, timeoutMs) {
-          sends.push({ path, method, payload, timeoutMs });
-          if (!sendImpl) throw new Error("unexpected write");
-          return sendImpl(path, method, payload, timeoutMs);
-        },
-        asList(body, keys) {
-          if (Array.isArray(body)) return body;
-          for (const key of keys) if (Array.isArray(body?.[key])) return body[key];
-          return [];
-        },
-        pick(body, keys, fallback) {
-          for (const key of keys)
-            if (body?.[key] !== undefined && body?.[key] !== null) return body[key];
-          return fallback;
-        },
-      },
-    }),
-  );
-  return { memory: exports, calls, sends };
+  const http = {
+    ...sharedHttp,
+    async get(path, timeoutMs) {
+      calls.push({ path, method: "GET", timeoutMs });
+      if (!getImpl) throw new Error("unexpected read");
+      return getImpl(path, timeoutMs);
+    },
+    async send(path, method, payload, timeoutMs) {
+      sends.push({ path, method, payload, timeoutMs });
+      if (!sendImpl) throw new Error("unexpected write");
+      return sendImpl(path, method, payload, timeoutMs);
+    },
+  };
+  const memory = instantiateCommonJsFile("../../src/lib/memory.ts", import.meta.url, {
+    "./http": http,
+  });
+  return { memory, calls, sends };
 }
 
 test("fetchMemory reads GET /memory/facts and maps the runtime data envelope", async () => {
@@ -450,7 +433,7 @@ test("a failed write rejects with the runtime's reason", async () => {
 });
 
 test("substrate record lists and details share one record projection", async () => {
-  const row = {
+  const substrateRecord = () => ({
     content: "Remember this",
     pillar: "semantic",
     category: "fact",
@@ -466,7 +449,8 @@ test("substrate record lists and details share one record projection", async () 
     valid_until: null,
     supersedes: null,
     created_at: "2026-12-20T12:00:00Z",
-  };
+  });
+  const row = substrateRecord();
   const { memory } = loadMemory((path) => {
     if (path === "/memory/substrate") return { records: [{ ...row, id: "rec_list" }] };
     if (path === "/memory/substrate/rec_detail") return { record: row };
@@ -475,23 +459,7 @@ test("substrate record lists and details share one record projection", async () 
 
   const [listed] = await memory.fetchSubstrateRecords();
   const detail = await memory.fetchSubstrateDetail("rec_detail");
-  const expected = {
-    content: "Remember this",
-    pillar: "semantic",
-    category: "fact",
-    state: "active",
-    confidence: 0.8,
-    trust: 0.7,
-    salience: 0.6,
-    about: "project phoenix",
-    source_kind: "operator",
-    source_ref: "note-1",
-    asserted_at: "2026-12-20T12:00:00Z",
-    valid_from: "2026-12-20T12:00:00Z",
-    valid_until: null,
-    supersedes: null,
-    created_at: "2026-12-20T12:00:00Z",
-  };
+  const expected = substrateRecord();
   assert.deepEqual(listed, { ...expected, id: "rec_list" });
   assert.deepEqual(detail.record, { ...expected, id: "rec_detail" });
 });

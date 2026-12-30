@@ -9,13 +9,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
-
-const compile = (name) =>
-  ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
+import { instantiateCommonJsFile, stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const http = {
   calls: [],
@@ -30,22 +24,9 @@ const http = {
   },
 };
 
-function load() {
-  const exports = {};
-  new Function("exports", "require", "module", compile("bot-access-settings"))(
-    exports,
-    (dependency) => {
-      if (dependency === "./http") return http;
-      if (dependency === "./api-envelope") return stubModuleExports("./api-envelope");
-      if (dependency === "./coerce") return stubModuleExports("./coerce");
-      throw new Error(`Unexpected dependency: ${dependency}`);
-    },
-    { exports },
-  );
-  return exports;
-}
-
-const mod = load();
+const mod = instantiateCommonJsFile("../../src/lib/bot-access-settings.ts", import.meta.url, {
+  "./http": http,
+});
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const providersPanel = read("../../src/components/bots/settings/ProvidersKeysPanel.tsx");
