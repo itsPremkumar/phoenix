@@ -21,6 +21,51 @@ async fn query_records(
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
 }
 
+async fn with_all_records(
+    state: &AppState,
+    build: impl FnOnce(Vec<CapabilityRecordRow>) -> Response,
+) -> Response {
+    match query_records(state, None).await {
+        Ok(records) => build(records),
+        Err(response) => response,
+    }
+}
+
+async fn select_ranked_candidates(
+    state: &AppState,
+    raw_capability: &str,
+    limit: usize,
+) -> Result<Vec<CapabilityRecordRow>, Response> {
+    let capability = raw_capability.trim();
+    if capability.is_empty() || capability.len() > 128 {
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "capability must be 1-128 bytes",
+        ));
+    }
+    let records = query_records(state, None).await?;
+    let mut candidates: Vec<CapabilityRecordRow> = records
+        .into_iter()
+        .filter(|record| record.capability == capability && record.status != "retired")
+        .collect();
+    candidates.sort_by(|left, right| {
+        right
+            .score
+            .partial_cmp(&left.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    candidates.truncate(limit);
+    Ok(candidates)
+}
+
+fn record_score_json(record: &CapabilityRecordRow) -> Value {
+    json!({
+        "bot_name": record.bot_name,
+        "capability": record.capability,
+        "score": record.score,
+    })
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/capability-mesh/capability", get(list_capabilities))
@@ -83,17 +128,16 @@ pub struct RecordsQuery {
 }
 
 async fn list_capabilities(State(state): State<AppState>) -> Response {
-    let records = match query_records(&state, None).await {
-        Ok(records) => records,
-        Err(response) => return response,
-    };
-    let mut catalogue: Vec<String> = records
-        .iter()
-        .map(|record| record.capability.clone())
-        .collect();
-    catalogue.sort();
-    catalogue.dedup();
-    Json(json!({"data": catalogue})).into_response()
+    with_all_records(&state, |records| {
+        let mut catalogue: Vec<String> = records
+            .iter()
+            .map(|record| record.capability.clone())
+            .collect();
+        catalogue.sort();
+        catalogue.dedup();
+        Json(json!({"data": catalogue})).into_response()
+    })
+    .await
 }
 
 async fn list_records(
@@ -150,31 +194,30 @@ async fn record(State(state): State<AppState>, Json(body): Json<RecordRequest>) 
 }
 
 async fn list_profiles(State(state): State<AppState>) -> Response {
-    let records = match query_records(&state, None).await {
-        Ok(records) => records,
-        Err(response) => return response,
-    };
-    let mut profiles: Vec<Value> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-    for record in &records {
-        if seen.contains(&record.bot_name) {
-            continue;
-        }
-        seen.push(record.bot_name.clone());
-        let capabilities = records
-            .iter()
-            .filter(|entry| entry.bot_name == record.bot_name)
-            .map(|entry| {
-                json!({
-                    "capability": entry.capability,
-                    "status": entry.status,
-                    "score": entry.score,
+    with_all_records(&state, |records| {
+        let mut profiles: Vec<Value> = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        for record in &records {
+            if seen.contains(&record.bot_name) {
+                continue;
+            }
+            seen.push(record.bot_name.clone());
+            let capabilities = records
+                .iter()
+                .filter(|entry| entry.bot_name == record.bot_name)
+                .map(|entry| {
+                    json!({
+                        "capability": entry.capability,
+                        "status": entry.status,
+                        "score": entry.score,
+                    })
                 })
-            })
-            .collect::<Vec<_>>();
-        profiles.push(json!({"bot_name": record.bot_name, "capabilities": capabilities}));
-    }
-    Json(json!({"data": profiles})).into_response()
+                .collect::<Vec<_>>();
+            profiles.push(json!({"bot_name": record.bot_name, "capabilities": capabilities}));
+        }
+        Json(json!({"data": profiles})).into_response()
+    })
+    .await
 }
 
 async fn get_profile(State(state): State<AppState>, Path(bot_name): Path<String>) -> Response {
@@ -204,135 +247,123 @@ async fn get_profile(State(state): State<AppState>, Path(bot_name): Path<String>
 }
 
 async fn calibration(State(state): State<AppState>) -> Response {
-    let records = match query_records(&state, None).await {
-        Ok(records) => records,
-        Err(response) => return response,
-    };
-    let mut averages: std::collections::BTreeMap<String, (f64, i64)> =
-        std::collections::BTreeMap::new();
-    for record in &records {
-        let entry = averages
-            .entry(record.capability.clone())
-            .or_insert((0.0, 0));
-        entry.0 += record.score;
-        entry.1 += 1;
-    }
-    let data = averages
-        .into_iter()
-        .map(|(capability, (total, count))| {
-            json!({
-                "capability": capability,
-                "mean_score": if count > 0 { total / count as f64 } else { 0.0 },
-                "samples": count,
+    with_all_records(&state, |records| {
+        let mut averages: std::collections::BTreeMap<String, (f64, i64)> =
+            std::collections::BTreeMap::new();
+        for record in &records {
+            let entry = averages
+                .entry(record.capability.clone())
+                .or_insert((0.0, 0));
+            entry.0 += record.score;
+            entry.1 += 1;
+        }
+        let data = averages
+            .into_iter()
+            .map(|(capability, (total, count))| {
+                json!({
+                    "capability": capability,
+                    "mean_score": if count > 0 { total / count as f64 } else { 0.0 },
+                    "samples": count,
+                })
             })
-        })
-        .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+            .collect::<Vec<_>>();
+        Json(json!({"data": data})).into_response()
+    })
+    .await
 }
 
 async fn drift(State(state): State<AppState>) -> Response {
-    let records = match query_records(&state, None).await {
-        Ok(records) => records,
-        Err(response) => return response,
-    };
-    let data = records
-        .iter()
-        .filter(|record| record.status == "assigned" && record.score < 0.5)
-        .map(|record| {
-            json!({
-                "bot_name": record.bot_name,
-                "capability": record.capability,
-                "score": record.score,
-                "drift": 0.5 - record.score,
+    with_all_records(&state, |records| {
+        let data = records
+            .iter()
+            .filter(|record| record.status == "assigned" && record.score < 0.5)
+            .map(|record| {
+                json!({
+                    "bot_name": record.bot_name,
+                    "capability": record.capability,
+                    "score": record.score,
+                    "drift": 0.5 - record.score,
+                })
             })
-        })
-        .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+            .collect::<Vec<_>>();
+        Json(json!({"data": data})).into_response()
+    })
+    .await
 }
 
 async fn independence(State(state): State<AppState>) -> Response {
-    let records = match query_records(&state, None).await {
-        Ok(records) => records,
-        Err(response) => return response,
-    };
-    let mut owners: std::collections::BTreeMap<String, Vec<String>> =
-        std::collections::BTreeMap::new();
-    for record in &records {
-        if record.status == "retired" {
-            continue;
+    with_all_records(&state, |records| {
+        let mut owners: std::collections::BTreeMap<String, Vec<String>> =
+            std::collections::BTreeMap::new();
+        for record in &records {
+            if record.status == "retired" {
+                continue;
+            }
+            owners
+                .entry(record.capability.clone())
+                .or_default()
+                .push(record.bot_name.clone());
         }
-        owners
-            .entry(record.capability.clone())
-            .or_default()
-            .push(record.bot_name.clone());
-    }
-    let data = owners
-        .into_iter()
-        .map(|(capability, bots)| {
-            json!({
-                "capability": capability,
-                "holders": bots.len(),
-                "independent": bots.len() <= 1,
+        let data = owners
+            .into_iter()
+            .map(|(capability, bots)| {
+                json!({
+                    "capability": capability,
+                    "holders": bots.len(),
+                    "independent": bots.len() <= 1,
+                })
             })
-        })
-        .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+            .collect::<Vec<_>>();
+        Json(json!({"data": data})).into_response()
+    })
+    .await
 }
 
 async fn memory(State(state): State<AppState>) -> Response {
-    let records = match query_records(&state, None).await {
-        Ok(records) => records,
-        Err(response) => return response,
-    };
-    let data = records
-        .iter()
-        .map(|record| {
-            json!({
-                "bot_name": record.bot_name,
-                "capability": record.capability,
-                "samples": record.samples,
+    with_all_records(&state, |records| {
+        let data = records
+            .iter()
+            .map(|record| {
+                json!({
+                    "bot_name": record.bot_name,
+                    "capability": record.capability,
+                    "samples": record.samples,
+                })
             })
-        })
-        .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+            .collect::<Vec<_>>();
+        Json(json!({"data": data})).into_response()
+    })
+    .await
 }
 
 async fn policy(State(state): State<AppState>) -> Response {
-    let records = match query_records(&state, None).await {
-        Ok(records) => records,
-        Err(response) => return response,
-    };
-    let data = records
-        .iter()
-        .filter(|record| record.status == "assigned")
-        .map(|record| {
-            json!({
-                "bot_name": record.bot_name,
-                "capability": record.capability,
-                "effect": "narrow",
+    with_all_records(&state, |records| {
+        let data = records
+            .iter()
+            .filter(|record| record.status == "assigned")
+            .map(|record| {
+                json!({
+                    "bot_name": record.bot_name,
+                    "capability": record.capability,
+                    "effect": "narrow",
+                })
             })
-        })
-        .collect::<Vec<_>>();
-    Json(json!({"data": data, "grants": false})).into_response()
+            .collect::<Vec<_>>();
+        Json(json!({"data": data, "grants": false})).into_response()
+    })
+    .await
 }
 
 async fn shadow(State(state): State<AppState>) -> Response {
-    let records = match query_records(&state, None).await {
-        Ok(records) => records,
-        Err(response) => return response,
-    };
-    let data = records
-        .iter()
-        .filter(|record| record.status == "shadowed")
-        .map(|record| {
-            json!({
-                "bot_name": record.bot_name,
-                "capability": record.capability,
-                "score": record.score,
-            })
-        })
-        .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+    with_all_records(&state, |records| {
+        let data = records
+            .iter()
+            .filter(|record| record.status == "shadowed")
+            .map(record_score_json)
+            .collect::<Vec<_>>();
+        Json(json!({"data": data})).into_response()
+    })
+    .await
 }
 
 async fn compose(State(state): State<AppState>, Json(body): Json<ComposeRequest>) -> Response {
@@ -389,62 +420,23 @@ async fn compose(State(state): State<AppState>, Json(body): Json<ComposeRequest>
 }
 
 async fn route(State(state): State<AppState>, Json(body): Json<RouteRequest>) -> Response {
-    let capability = body.capability.trim();
-    if capability.is_empty() || capability.len() > 128 {
-        return api_error(StatusCode::BAD_REQUEST, "capability must be 1-128 bytes");
-    }
     let limit = body.limit.unwrap_or(5).clamp(1, 50);
-    let records = match query_records(&state, None).await {
-        Ok(records) => records,
+    let candidates = match select_ranked_candidates(&state, &body.capability, limit).await {
+        Ok(candidates) => candidates,
         Err(response) => return response,
     };
-    let mut candidates: Vec<&CapabilityRecordRow> = records
-        .iter()
-        .filter(|record| record.capability == capability && record.status != "retired")
-        .collect();
-    candidates.sort_by(|left, right| {
-        right
-            .score
-            .partial_cmp(&left.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let routed = candidates
-        .into_iter()
-        .take(limit)
-        .map(|record| {
-            json!({
-                "bot_name": record.bot_name,
-                "capability": record.capability,
-                "score": record.score,
-            })
-        })
-        .collect::<Vec<_>>();
+    let routed = candidates.iter().map(record_score_json).collect::<Vec<_>>();
     Json(json!({"data": routed})).into_response()
 }
 
 async fn team(State(state): State<AppState>, Json(body): Json<TeamRequest>) -> Response {
-    let capability = body.capability.trim();
-    if capability.is_empty() || capability.len() > 128 {
-        return api_error(StatusCode::BAD_REQUEST, "capability must be 1-128 bytes");
-    }
     let size = body.size.unwrap_or(3).clamp(1, 20);
-    let records = match query_records(&state, None).await {
-        Ok(records) => records,
+    let candidates = match select_ranked_candidates(&state, &body.capability, size).await {
+        Ok(candidates) => candidates,
         Err(response) => return response,
     };
-    let mut candidates: Vec<&CapabilityRecordRow> = records
-        .iter()
-        .filter(|record| record.capability == capability && record.status != "retired")
-        .collect();
-    candidates.sort_by(|left, right| {
-        right
-            .score
-            .partial_cmp(&left.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
     let members = candidates
         .into_iter()
-        .take(size)
         .map(|record| {
             json!({
                 "bot_name": record.bot_name,

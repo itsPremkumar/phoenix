@@ -15,6 +15,7 @@ use phoenix_storage_surrealdb::{
 };
 
 use phoenix_api_kernel::{AppState, Principal};
+use super::supervision;
 
 /// Handles that request sharing with every active member of the room.
 ///
@@ -408,30 +409,26 @@ async fn list_groups(
     State(state): State<AppState>,
     principal: Principal,
     Query(query): Query<ListGroupsQuery>,
-) -> Response {
+) -> Result<Response, Response> {
     let limit = query.limit.unwrap_or(200).clamp(1, 1000);
     let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let parent = match query.parent.as_deref() {
-        Some(name) if !name.is_empty() => match state
-            .groups()
-            .get_group_by_name_for_owner(name, &owner)
-            .await
-        {
-            Ok(Some(group)) => Some(group.id),
-            Ok(None) => return api_error(StatusCode::NOT_FOUND, "parent group not found"),
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-        },
-        _ => None,
-    };
+    let parent = resolve_optional_parent_id(
+        &state,
+        &owner,
+        query.parent.as_deref(),
+        "parent group not found",
+    )
+    .await?;
     // Fetch this owner's rooms and filter by parent only when the caller asked
     // for one. A bare list is every room, subgroups included: the Messages
     // workspace matches its flat conversation list against this, so dropping
     // children here made whole branches disappear.
     let fetch = limit.saturating_mul(4).clamp(1, 10_000);
-    let groups = match state.groups().list_groups_for_owner(&owner, fetch).await {
-        Ok(groups) => groups,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
+    let groups = state
+        .groups()
+        .list_groups_for_owner(&owner, fetch)
+        .await
+        .map_err(internal_error)?;
     let groups: Vec<_> = groups
         .into_iter()
         .filter(|group| match parent.as_deref() {
@@ -440,58 +437,37 @@ async fn list_groups(
         })
         .take(limit)
         .collect();
-    let mut list = Vec::new();
-    for group in &groups {
-        match group_list_row(&state, group).await {
-            Ok(row) => list.push(row),
-            Err(response) => return response,
-        }
-    }
-    Json(group_list_envelope(list)).into_response()
+    group_list_response(&state, &groups).await
 }
 
 async fn create_group(
     State(state): State<AppState>,
     principal: Principal,
     Json(body): Json<CreateGroup>,
-) -> Response {
+) -> Result<Response, Response> {
     let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     let name = body.name.trim();
     if name.is_empty() || name.len() > 128 {
-        return api_error(
+        return Err(api_error(
             StatusCode::BAD_REQUEST,
             "the group name must be 1-128 bytes",
-        );
+        ));
     }
-    let parent_id = match body.parent.as_deref() {
-        Some(parent) if !parent.is_empty() => {
-            match state
-                .groups()
-                .get_group_by_name_for_owner(parent, &owner)
-                .await
-            {
-                Ok(Some(group)) => Some(group.id),
-                Ok(None) => return api_error(StatusCode::NOT_FOUND, "parent group not found"),
-                Err(error) => {
-                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-                }
-            }
-        }
-        _ => None,
-    };
-    let group = GroupRow {
-        id: format!("grp_{}", uuid::Uuid::now_v7().simple()),
-        name: name.to_string(),
+    let parent_id = resolve_optional_parent_id(
+        &state,
+        &owner,
+        body.parent.as_deref(),
+        "parent group not found",
+    )
+    .await?;
+    let group = new_group_row(
+        name.to_string(),
         parent_id,
-        project_id: body.project_id.clone(),
-        description: body.description.clone(),
-        state: "active".into(),
-        policy: "{}".into(),
-        owner_id: Some(owner),
-        created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: None,
-        archived_at: None,
-    };
+        body.project_id.clone(),
+        body.description.clone(),
+        "{}".into(),
+        Some(owner),
+    );
     if let Err(error) = state.groups().insert_group(&group).await {
         let message = error.to_string();
         let status = if message.contains("already exists") {
@@ -499,7 +475,7 @@ async fn create_group(
         } else {
             StatusCode::INTERNAL_SERVER_ERROR
         };
-        return api_error(status, &message);
+        return Err(api_error(status, &message));
     }
     for member in &body.members {
         if let Err(error) = state
@@ -510,23 +486,20 @@ async fn create_group(
             tracing::warn!(%error, bot = member, "failed to add a group member");
         }
     }
-    (StatusCode::CREATED, Json(group_json(&group))).into_response()
+    Ok((StatusCode::CREATED, Json(group_json(&group))).into_response())
 }
 
 async fn get_group(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    let members = match state.groups().list_group_members(&group.id).await {
-        Ok(members) => members,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let members = state
+        .groups()
+        .list_group_members(&group.id)
+        .await
+        .map_err(internal_error)?;
     let member_names = members
         .iter()
         .map(|m| m.bot_name.clone())
@@ -534,14 +507,11 @@ async fn get_group(
     // Read the room whole: once notices share the message table, neither a
     // bounded page nor the storage row count can say how many chat messages
     // the room holds. The repository caps this read at its own maximum.
-    let mut rows = match state
+    let mut rows = state
         .groups()
         .list_group_messages(&group.id, usize::MAX)
         .await
-    {
-        Ok(rows) => rows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
+        .map_err(internal_error)?;
     let message_count = rows
         .iter()
         .filter(|message| !is_system_notice(message))
@@ -569,60 +539,60 @@ async fn get_group(
         map.insert("notices".into(), json!(notice_views));
         map.insert("message_count".into(), json!(message_count));
     }
-    Json(obj).into_response()
+    Ok(Json(obj).into_response())
 }
 
 async fn delete_group(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match state.groups().delete_group(&group.id).await {
-        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "group not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    bool_status_response(
+        state.groups().delete_group(&group.id).await,
+        "group not found",
+        || StatusCode::NO_CONTENT.into_response(),
+    )
 }
 
-async fn group_tree(State(state): State<AppState>, principal: Principal) -> Response {
+async fn group_tree(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Result<Response, Response> {
     let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    match state.groups().list_groups_for_owner(&owner, 1000).await {
-        Ok(groups) => {
-            let nodes = tree_nodes(&groups);
-            Json(json!({
-                "ok": true,
-                "nodes": nodes.clone(),
-                "data": nodes,
-                "count": groups.len(),
-            }))
-            .into_response()
-        }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+    let groups = state
+        .groups()
+        .list_groups_for_owner(&owner, 1000)
+        .await
+        .map_err(internal_error)?;
+    let nodes = tree_nodes(&groups);
+    Ok(Json(json!({
+        "ok": true,
+        "nodes": nodes.clone(),
+        "data": nodes,
+        "count": groups.len(),
+    }))
+    .into_response())
 }
 
 async fn list_by_project(
     State(state): State<AppState>,
     Path(project_id): Path<String>,
-) -> Response {
-    match state.groups().list_groups_by_project(&project_id).await {
-        Ok(groups) => {
-            let mut list = Vec::new();
-            for group in &groups {
-                match group_list_row(&state, group).await {
-                    Ok(row) => list.push(row),
-                    Err(response) => return response,
-                }
-            }
-            Json(group_list_envelope(list)).into_response()
-        }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+) -> Result<Response, Response> {
+    let groups = state
+        .groups()
+        .list_groups_by_project(&project_id)
+        .await
+        .map_err(internal_error)?;
+    group_list_response(&state, &groups).await
+}
+
+async fn group_list_response(state: &AppState, groups: &[GroupRow]) -> Result<Response, Response> {
+    let mut list = Vec::with_capacity(groups.len());
+    for group in groups {
+        list.push(group_list_row(state, group).await?);
     }
+    Ok(Json(group_list_envelope(list)).into_response())
 }
 
 /// One room row as every collection endpoint publishes it: the stored group
@@ -675,46 +645,37 @@ async fn update_lifecycle(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<Value>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let requested = body.get("state").and_then(Value::as_str).unwrap_or("");
     if !matches!(requested, "active" | "paused" | "archived") {
-        return api_error(
+        return Err(api_error(
             StatusCode::BAD_REQUEST,
             "state must be active, paused or archived",
-        );
+        ));
     }
-    match state
-        .groups()
-        .update_group(&group.id, None, None, None, Some(requested))
-        .await
-    {
-        Ok(true) => Json(json!({"id": group.id, "state": requested})).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "group not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+    bool_status_response(
+        state
+            .groups()
+            .update_group(&group.id, None, None, None, Some(requested))
+            .await,
+        "group not found",
+        || Json(json!({"id": group.id, "state": requested})).into_response(),
+    )
 }
 
 async fn get_profile(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let members = state
         .groups()
         .list_group_members(&group.id)
         .await
         .unwrap_or_default();
-    Json(json!({
+    Ok(Json(json!({
         "id": group.id,
         "name": group.name,
         "description": group.description,
@@ -724,7 +685,7 @@ async fn get_profile(
         "member_count": members.len(),
         "created_at": group.created_at,
     }))
-    .into_response()
+    .into_response())
 }
 
 async fn update_profile(
@@ -732,43 +693,36 @@ async fn update_profile(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<Value>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let new_name = body.get("name").and_then(Value::as_str);
     let description = body.get("description").and_then(Value::as_str);
-    match state
-        .groups()
-        .update_group(&group.id, new_name, description, None, None)
-        .await
-    {
-        Ok(true) => Json(json!({"id": group.id, "updated": true})).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "group not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+    bool_status_response(
+        state
+            .groups()
+            .update_group(&group.id, new_name, description, None, None)
+            .await,
+        "group not found",
+        || Json(json!({"id": group.id, "updated": true})).into_response(),
+    )
 }
 
 async fn get_roster(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    let members = match state.groups().list_group_members(&group.id).await {
-        Ok(members) => members,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
-    let presence = match state.groups().list_group_presence(&group.id).await {
-        Ok(presence) => presence,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let members = state
+        .groups()
+        .list_group_members(&group.id)
+        .await
+        .map_err(internal_error)?;
+    let presence = state
+        .groups()
+        .list_group_presence(&group.id)
+        .await
+        .map_err(internal_error)?;
     let direct_names = members
         .iter()
         .map(|m| m.bot_name.clone())
@@ -779,8 +733,7 @@ async fn get_roster(
             let status = presence
                 .iter()
                 .find(|entry| entry.bot_name == member.bot_name)
-                .map(|entry| entry.status.clone())
-                .unwrap_or_else(|| "offline".into());
+                .map_or_else(|| "offline".into(), |entry| entry.status.clone());
             json!({
                 "name": member.bot_name,
                 "bot_name": member.bot_name,
@@ -793,7 +746,7 @@ async fn get_roster(
             })
         })
         .collect::<Vec<_>>();
-    Json(json!({
+    Ok(Json(json!({
         "room_id": group.id,
         "room": group.name,
         "direct": direct_names.clone(),
@@ -806,31 +759,27 @@ async fn get_roster(
         "data": data,
         "scope": json!({ "room_id": group.id, "parent": group.parent_id, "children": Vec::<String>::new() }),
         "rules": Vec::<Value>::new(),
-    })).into_response()
+    })).into_response())
 }
 
 async fn list_members(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match state.groups().list_group_members(&group.id).await {
-        Ok(members) => {
-            let member_views: Vec<Value> = members.iter().map(member_json).collect();
-            Json(json!({
-                "members": member_views.clone(),
-                "data": member_views,
-                "count": members.len(),
-            }))
-            .into_response()
-        }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let members = state
+        .groups()
+        .list_group_members(&group.id)
+        .await
+        .map_err(internal_error)?;
+    let member_views: Vec<Value> = members.iter().map(member_json).collect();
+    Ok(Json(json!({
+        "members": member_views.clone(),
+        "data": member_views,
+        "count": members.len(),
+    }))
+    .into_response())
 }
 
 async fn add_member(
@@ -838,81 +787,66 @@ async fn add_member(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<AddMember>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     if body.bot_name.trim().is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "the bot name must not be empty");
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "the bot name must not be empty",
+        ));
     }
-    match state
+    state
         .groups()
         .add_group_member(&group.id, body.bot_name.trim(), body.role.as_deref())
         .await
-    {
-        Ok(()) => {
-            crate::collaboration::live::publish_group_event(
-                &group,
-                "members",
-                &body.bot_name,
-                json!({ "added": body.bot_name }),
-            );
-            (StatusCode::CREATED, Json(json!({"added": body.bot_name}))).into_response()
-        }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+        .map_err(internal_error)?;
+    crate::collaboration::live::publish_group_event(
+        &group,
+        "members",
+        &body.bot_name,
+        json!({ "added": body.bot_name }),
+    );
+    Ok((StatusCode::CREATED, Json(json!({"added": body.bot_name}))).into_response())
 }
 
 async fn remove_member(
     State(state): State<AppState>,
     principal: Principal,
     Path((name, bot_name)): Path<(String, String)>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match state
-        .groups()
-        .remove_group_member(&group.id, &bot_name)
-        .await
-    {
-        Ok(true) => {
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    bool_status_response(
+        state
+            .groups()
+            .remove_group_member(&group.id, &bot_name)
+            .await,
+        "member not found",
+        || {
             crate::collaboration::live::publish_group_event(
                 &group,
                 "members",
                 "operator",
                 json!({ "removed": bot_name }),
             );
-            (StatusCode::NO_CONTENT).into_response()
-        }
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "member not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+            StatusCode::NO_CONTENT.into_response()
+        },
+    )
 }
 
 async fn exclude_member(
     State(state): State<AppState>,
     principal: Principal,
     Path((name, bot_name)): Path<(String, String)>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match state
-        .groups()
-        .exclude_group_member(&group.id, &bot_name)
-        .await
-    {
-        Ok(true) => Json(json!({"excluded": bot_name})).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "member not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    bool_status_response(
+        state
+            .groups()
+            .exclude_group_member(&group.id, &bot_name)
+            .await,
+        "member not found",
+        || Json(json!({"excluded": bot_name})).into_response(),
+    )
 }
 
 async fn reclaim_claim_resource(
@@ -920,21 +854,16 @@ async fn reclaim_claim_resource(
     principal: Principal,
     Path((name, claim_id)): Path<(String, String)>,
     Json(body): Json<ClaimResource>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match state
-        .groups()
-        .claim_resource(&group.id, &claim_id, &body.resource)
-        .await
-    {
-        Ok(true) => Json(json!({"claimed": body.resource})).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "claim not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    bool_status_response(
+        state
+            .groups()
+            .claim_resource(&group.id, &claim_id, &body.resource)
+            .await,
+        "claim not found",
+        || Json(json!({"claimed": body.resource})).into_response(),
+    )
 }
 
 async fn list_messages(
@@ -942,44 +871,40 @@ async fn list_messages(
     principal: Principal,
     Path(name): Path<String>,
     Query(query): Query<MessagesQuery>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let limit = query.limit.unwrap_or(200).clamp(1, 1000);
-    match state.groups().list_group_messages(&group.id, limit).await {
-        Ok(rows) => {
-            let messages = transcript_rows(rows);
-            let message_views: Vec<Value> = messages.iter().map(message_json).collect();
-            Json(json!({
-                "messages": message_views.clone(),
-                "data": message_views,
-                "count": messages.len()
-            }))
-            .into_response()
-        }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+    let rows = state
+        .groups()
+        .list_group_messages(&group.id, limit)
+        .await
+        .map_err(internal_error)?;
+    let messages = transcript_rows(rows);
+    let message_views: Vec<Value> = messages.iter().map(message_json).collect();
+    Ok(Json(json!({
+        "messages": message_views.clone(),
+        "data": message_views,
+        "count": messages.len()
+    }))
+    .into_response())
 }
 
 async fn list_threads(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    let messages = match state.groups().list_group_messages(&group.id, 1_000).await {
-        Ok(messages) => messages,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let messages = state
+        .groups()
+        .list_group_messages(&group.id, 1_000)
+        .await
+        .map_err(internal_error)?;
     let threads = thread_summaries(&messages);
-    Json(json!({"room": group.name, "threads": threads, "count": threads.len()})).into_response()
+    Ok(
+        Json(json!({"room": group.name, "threads": threads, "count": threads.len()}))
+            .into_response(),
+    )
 }
 
 async fn post_message(
@@ -987,32 +912,31 @@ async fn post_message(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<PostMessage>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let (owner, group) = resolve_for_principal(&state, &principal, &name).await?;
     let content = body.content.trim();
     if content.is_empty() || content.len() > 16_000 {
-        return api_error(
+        return Err(api_error(
             StatusCode::BAD_REQUEST,
             "the message must be non-empty and at most 16 KiB",
-        );
+        ));
     }
     let from_bot = body.from_bot.clone().unwrap_or_else(|| "operator".into());
     // "system" marks host-authored acknowledgements; a client must not be
     // able to impersonate it.
     if from_bot == "system" {
-        return api_error(StatusCode::FORBIDDEN, "the system identity is reserved");
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "the system identity is reserved",
+        ));
     }
     if room_is_broadcast(&group.policy)
         && !room_is_broadcast_allowed(&state, &group.id, &from_bot).await
     {
-        return api_error(
+        return Err(api_error(
             StatusCode::FORBIDDEN,
             "this room is in broadcast mode: only the operator and lead members may post",
-        );
+        ));
     }
     if let Some(to_bot) = body.to_bot.as_deref() {
         if !state
@@ -1021,10 +945,10 @@ async fn post_message(
             .await
             .unwrap_or(false)
         {
-            return api_error(
+            return Err(api_error(
                 StatusCode::FORBIDDEN,
                 "the recipient is not an active member of this group",
-            );
+            ));
         }
     }
     let message = GroupMessageRow {
@@ -1054,21 +978,19 @@ async fn post_message(
         acked_at: None,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.groups().insert_group_message(&message).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
+    state
+        .groups()
+        .insert_group_message(&message)
+        .await
+        .map_err(internal_error)?;
     let _ = state
         .groups()
-        .append_group_event(&GroupEventRow {
-            id: format!("gevt_{}", uuid::Uuid::now_v7().simple()),
-            group_id: group.id.clone(),
-            seq: 0,
-            kind: "message.posted".into(),
-            actor: Some(message.from_bot.clone()),
-            message: Some(message.content.clone()),
-            payload: "{}".into(),
-            created_at: chrono::Utc::now().to_rfc3339(),
-        })
+        .append_group_event(&new_group_event(
+            &group.id,
+            "message.posted",
+            Some(message.from_bot.clone()),
+            Some(message.content.clone()),
+        ))
         .await;
 
     // One member read serves the share-all plan, the routing fallback and the
@@ -1182,21 +1104,16 @@ async fn post_message(
         }
     }
 
-    crate::collaboration::live::publish_group_event(
-        &group,
-        "message",
-        &message.from_bot,
-        json!({ "id": message.id, "content": message.content, "kind": message.kind, "reply_to": message.reply_to }),
-    );
+    publish_message_event(&group, &message);
 
-    (
+    Ok((
         StatusCode::CREATED,
         Json(json!({
             "message": message_json(&message),
             "next_speakers": next_speakers
         })),
     )
-        .into_response()
+        .into_response())
 }
 
 fn room_is_broadcast(policy: &str) -> bool {
@@ -1362,26 +1279,17 @@ async fn admit_system_ack(
     }
     if let Err(error) = state
         .groups()
-        .append_group_event(&GroupEventRow {
-            id: format!("gevt_{}", uuid::Uuid::now_v7().simple()),
-            group_id: group.id.clone(),
-            seq: 0,
-            kind: "message.posted".into(),
-            actor: Some(reply.from_bot.clone()),
-            message: Some(reply.content.clone()),
-            payload: "{}".into(),
-            created_at: chrono::Utc::now().to_rfc3339(),
-        })
+        .append_group_event(&new_group_event(
+            &group.id,
+            "message.posted",
+            Some(reply.from_bot.clone()),
+            Some(reply.content.clone()),
+        ))
         .await
     {
         tracing::warn!(%error, group = %group.id, "could not append the system acknowledgement event");
     }
-    crate::collaboration::live::publish_group_event(
-        group,
-        "message",
-        &reply.from_bot,
-        json!({ "id": reply.id, "content": reply.content, "kind": reply.kind, "reply_to": reply.reply_to }),
-    );
+    publish_message_event(group, &reply);
     Ok(())
 }
 
@@ -1896,89 +1804,73 @@ async fn edit_message(
     Path((name, message_id)): Path<(String, String)>,
     principal: Principal,
     Json(body): Json<EditMessage>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let (owner, group) = resolve_for_principal(&state, &principal, &name).await?;
     let content = body.content.trim();
     if content.is_empty() {
-        return api_error(
+        return Err(api_error(
             StatusCode::CONFLICT,
             "edited message content must not be empty",
-        );
+        ));
     }
     // No bot identity is supplied by this request: `None` keeps the owner
     // check without inventing a group member.
-    let existing = match state
-        .groups()
-        .get_group_message_for_owner(&message_id, &owner, None)
-        .await
-    {
-        Ok(Some(message)) if message.group_id == group.id => message,
-        Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found in this group"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
-    match state
+    let existing = resolve_group_message_in_group_with_reason(
+        &state,
+        &message_id,
+        &owner,
+        &group.id,
+        "message not found in this group",
+    )
+    .await?;
+    let updated = state
         .groups()
         .update_group_message_content_for_owner(&existing.id, content, &owner, None)
         .await
-    {
-        Ok(true) => match state
-            .groups()
-            .get_group_message_for_owner(&existing.id, &owner, None)
-            .await
-        {
-            Ok(Some(message)) => {
-                crate::collaboration::live::publish_group_event(
-                    &group,
-                    "edited",
-                    &message.from_bot,
-                    json!({ "id": message.id, "content": message.content }),
-                );
-                Json(json!({"message": message_json(&message)})).into_response()
-            }
-            Ok(None) => api_error(StatusCode::NOT_FOUND, "message not found"),
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-        },
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "message not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        .map_err(internal_error)?;
+    if !updated {
+        return Err(api_error(StatusCode::NOT_FOUND, "message not found"));
     }
+    let Some(message) = state
+        .groups()
+        .get_group_message_for_owner(&existing.id, &owner, None)
+        .await
+        .map_err(internal_error)?
+    else {
+        return Err(api_error(StatusCode::NOT_FOUND, "message not found"));
+    };
+    crate::collaboration::live::publish_group_event(
+        &group,
+        "edited",
+        &message.from_bot,
+        json!({ "id": message.id, "content": message.content }),
+    );
+    Ok(Json(json!({"message": message_json(&message)})).into_response())
 }
 
 async fn delete_message(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
     principal: Principal,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    let _message =
-        match resolve_group_message_in_group(&state, &message_id, &owner, &group.id).await {
-            Ok(message) => message,
-            Err(response) => return response,
-        };
-    match state
-        .groups()
-        .delete_group_message_for_owner(&message_id, &owner, None)
-        .await
-    {
-        Ok(true) => {
+) -> Result<Response, Response> {
+    let (owner, group) = resolve_for_principal(&state, &principal, &name).await?;
+    let _message = resolve_group_message_in_group(&state, &message_id, &owner, &group.id).await?;
+    bool_status_response(
+        state
+            .groups()
+            .delete_group_message_for_owner(&message_id, &owner, None)
+            .await,
+        "message not found",
+        || {
             crate::collaboration::live::publish_group_event(
                 &group,
                 "deleted",
                 "operator",
                 json!({ "id": message_id }),
             );
-            (StatusCode::NO_CONTENT).into_response()
-        }
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "message not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+            StatusCode::NO_CONTENT.into_response()
+        },
+    )
 }
 
 async fn add_reaction(
@@ -1986,12 +1878,8 @@ async fn add_reaction(
     Path((name, message_id)): Path<(String, String)>,
     principal: Principal,
     Json(body): Json<Reaction>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let (owner, group) = resolve_for_principal(&state, &principal, &name).await?;
     // Only a bot named by the caller is treated as an authenticated member;
     // otherwise enforce owner scoping without claiming a membership.
     let acting_bot = body.bot_name.as_deref();
@@ -2001,65 +1889,56 @@ async fn add_reaction(
         .await
     {
         Ok(Some(message)) if message.group_id == group.id => {}
-        Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Ok(_) => return Err(api_error(StatusCode::NOT_FOUND, "message not found")),
+        Err(error) => return Err(internal_error(error)),
     }
     let bot_name = body.bot_name.clone().unwrap_or_else(|| "operator".into());
-    if let Err(error) = state
+    state
         .groups()
         .react_to_group_message(&message_id, &bot_name, body.reaction.trim())
         .await
-    {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
+        .map_err(internal_error)?;
     crate::collaboration::live::publish_group_event(
         &group,
         "reaction",
         &bot_name,
         json!({ "id": message_id, "reaction": body.reaction.trim() }),
     );
-    (StatusCode::CREATED, Json(json!({"reacted": true}))).into_response()
+    Ok((StatusCode::CREATED, Json(json!({"reacted": true}))).into_response())
 }
 
 async fn pin_message(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
     principal: Principal,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    set_pinned(&state, &name, &message_id, true, &owner).await
+) -> Result<Response, Response> {
+    set_pinned(&state, &principal, &name, &message_id, true).await
 }
 
 async fn unpin_message(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
     principal: Principal,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    set_pinned(&state, &name, &message_id, false, &owner).await
+) -> Result<Response, Response> {
+    set_pinned(&state, &principal, &name, &message_id, false).await
 }
 
 async fn set_pinned(
     state: &AppState,
+    principal: &Principal,
     name: &str,
     message_id: &str,
     pinned: bool,
-    owner: &str,
-) -> Response {
-    let group = match resolve(state, name, owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    if let Err(response) = resolve_group_message_in_group(state, message_id, owner, &group.id).await
-    {
-        return response;
-    }
-    match state
-        .groups()
-        .update_group_message_for_owner(message_id, None, Some(pinned), None, owner, None)
-        .await
-    {
-        Ok(true) => {
+) -> Result<Response, Response> {
+    let (owner, group) = resolve_for_principal(state, principal, name).await?;
+    resolve_group_message_in_group(state, message_id, &owner, &group.id).await?;
+    bool_status_response(
+        state
+            .groups()
+            .update_group_message_for_owner(message_id, None, Some(pinned), None, &owner, None)
+            .await,
+        "message not found",
+        || {
             crate::collaboration::live::publish_group_event(
                 &group,
                 if pinned { "pinned" } else { "unpinned" },
@@ -2067,29 +1946,19 @@ async fn set_pinned(
                 json!({ "id": message_id }),
             );
             Json(json!({"pinned": pinned})).into_response()
-        }
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "message not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+        },
+    )
 }
 
 async fn mark_read(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
     principal: Principal,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    if let Err(response) =
-        resolve_group_message_in_group(&state, &message_id, &owner, &group.id).await
-    {
-        return response;
-    }
+) -> Result<Response, Response> {
+    let (owner, group) = resolve_for_principal(&state, &principal, &name).await?;
+    resolve_group_message_in_group(&state, &message_id, &owner, &group.id).await?;
     let now = chrono::Utc::now().to_rfc3339();
-    if let Err(error) = state
+    state
         .groups()
         .update_group_message_for_owner(
             &message_id,
@@ -2100,55 +1969,50 @@ async fn mark_read(
             None,
         )
         .await
-    {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
+        .map_err(internal_error)?;
     let _ = state
         .groups()
         .mark_group_message_read(&message_id, "operator")
         .await;
-    Json(json!({"read": true, "at": now})).into_response()
+    Ok(Json(json!({"read": true, "at": now})).into_response())
 }
 
 async fn message_readers(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
     principal: Principal,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let (owner, group) = resolve_for_principal(&state, &principal, &name).await?;
     if let Ok(Some(message)) = state
         .groups()
         .get_group_message_for_owner(&message_id, &owner, None)
         .await
     {
         if message.group_id != group.id {
-            return api_error(StatusCode::NOT_FOUND, "message not found");
+            return Err(api_error(StatusCode::NOT_FOUND, "message not found"));
         }
     }
-    match state.groups().group_message_readers(&message_id).await {
-        Ok(readers) => Json(json!({"data": readers})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+    let readers = state
+        .groups()
+        .group_message_readers(&message_id)
+        .await
+        .map_err(internal_error)?;
+    Ok(Json(json!({"data": readers})).into_response())
 }
 
 async fn message_thread(
     State(state): State<AppState>,
     principal: Principal,
     Path((name, message_id)): Path<(String, String)>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    let messages = match state.groups().list_group_messages(&group.id, 1000).await {
-        Ok(messages) => transcript_rows(messages),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let messages = transcript_rows(
+        state
+            .groups()
+            .list_group_messages(&group.id, 1000)
+            .await
+            .map_err(internal_error)?,
+    );
     let mut thread = Vec::new();
     let mut frontier = vec![message_id.clone()];
     while let Some(id) = frontier.pop() {
@@ -2159,7 +2023,7 @@ async fn message_thread(
             }
         }
     }
-    Json(json!({"data": thread})).into_response()
+    Ok(Json(json!({"data": thread})).into_response())
 }
 
 async fn forward_message(
@@ -2167,12 +2031,8 @@ async fn forward_message(
     Path((name, message_id)): Path<(String, String)>,
     principal: Principal,
     Json(body): Json<Value>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let (owner, group) = resolve_for_principal(&state, &principal, &name).await?;
     let Some(original) = state
         .groups()
         .get_group_message_for_owner(&message_id, &owner, None)
@@ -2180,10 +2040,10 @@ async fn forward_message(
         .ok()
         .flatten()
     else {
-        return api_error(StatusCode::NOT_FOUND, "message not found");
+        return Err(api_error(StatusCode::NOT_FOUND, "message not found"));
     };
     if original.group_id != group.id {
-        return api_error(StatusCode::NOT_FOUND, "message not found");
+        return Err(api_error(StatusCode::NOT_FOUND, "message not found"));
     }
     let target = body
         .get("to_group")
@@ -2193,37 +2053,13 @@ async fn forward_message(
         .get("to_bot")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let forwarded = GroupMessageRow {
-        id: format!("gmsg_{}", uuid::Uuid::now_v7().simple()),
-        group_id: group.id.clone(),
-        from_bot: original.from_bot.clone(),
-        to_bot,
-        kind: "note".into(),
-        content: original.content.clone(),
-        payload: json!({"forwarded_from": original.id}).to_string(),
-        correlation_id: original.correlation_id.clone(),
-        reply_to: None,
-        status: "unread".into(),
-        pinned: false,
-        read_at: None,
-        acked_at: None,
-        created_at: chrono::Utc::now().to_rfc3339(),
-    };
-    if let Err(error) = state.groups().insert_group_message(&forwarded).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
-    let forwarded_data = json!({
-        "id": forwarded.id,
-        "content": forwarded.content,
-        "kind": forwarded.kind,
-        "reply_to": forwarded.reply_to,
-    });
-    crate::collaboration::live::publish_group_event(
-        &group,
-        "message",
-        &forwarded.from_bot,
-        forwarded_data,
-    );
+    let forwarded = forwarded_message_row(&group.id, &original, to_bot);
+    state
+        .groups()
+        .insert_group_message(&forwarded)
+        .await
+        .map_err(internal_error)?;
+    publish_message_event(&group, &forwarded);
     if let Some(target_name) = target {
         // Secondary name lookup: keep the forward target inside the caller's
         // owner scope instead of resolving a same-named group from another tenant.
@@ -2232,87 +2068,51 @@ async fn forward_message(
             .get_group_by_name_for_owner(&target_name, &owner)
             .await
         {
-            let copy = GroupMessageRow {
-                id: format!("gmsg_{}", uuid::Uuid::now_v7().simple()),
-                group_id: target_group.id.clone(),
-                from_bot: forwarded.from_bot.clone(),
-                to_bot: forwarded.to_bot.clone(),
-                kind: "note".into(),
-                content: forwarded.content.clone(),
-                payload: json!({"forwarded_from": original.id}).to_string(),
-                correlation_id: forwarded.correlation_id.clone(),
-                reply_to: None,
-                status: "unread".into(),
-                pinned: false,
-                read_at: None,
-                acked_at: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-            };
+            let copy = forwarded_message_row(&target_group.id, &original, forwarded.to_bot.clone());
             match state.groups().insert_group_message(&copy).await {
-                Ok(()) => {
-                    let copy_data = json!({
-                        "id": copy.id,
-                        "content": copy.content,
-                        "kind": copy.kind,
-                        "reply_to": copy.reply_to,
-                    });
-                    crate::collaboration::live::publish_group_event(
-                        &target_group,
-                        "message",
-                        &copy.from_bot,
-                        copy_data,
-                    );
-                }
+                Ok(()) => publish_message_event(&target_group, &copy),
                 Err(error) => {
                     tracing::warn!(%error, group = %target_group.id, "could not copy the forwarded message");
                 }
             }
         }
     }
-    (StatusCode::CREATED, Json(message_json(&forwarded))).into_response()
+    Ok((StatusCode::CREATED, Json(message_json(&forwarded))).into_response())
 }
 
 async fn pinned_messages(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    let messages = match state.groups().list_group_messages(&group.id, 1000).await {
-        Ok(messages) => transcript_rows(messages),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let messages = transcript_rows(
+        state
+            .groups()
+            .list_group_messages(&group.id, 1000)
+            .await
+            .map_err(internal_error)?,
+    );
     let data = messages
         .iter()
         .filter(|message| message.pinned)
         .map(message_json)
         .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+    Ok(Json(json!({"data": data})).into_response())
 }
 
 async fn unread_count(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    let count = match state
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let count = state
         .groups()
         .count_group_unread(&group.id, "operator")
         .await
-    {
-        Ok(count) => count,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
-    Json(json!({"unread": count})).into_response()
+        .map_err(internal_error)?;
+    Ok(Json(json!({"unread": count})).into_response())
 }
 
 async fn set_typing(
@@ -2320,28 +2120,27 @@ async fn set_typing(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<TypingRequest>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let bot_name = body.bot_name.trim();
     if bot_name.is_empty() || bot_name.len() > 64 {
-        return api_error(
+        return Err(api_error(
             StatusCode::BAD_REQUEST,
             "bot_name must be 1 to 64 characters",
-        );
+        ));
     }
-    match state.groups().is_group_member(&group.id, bot_name).await {
-        Ok(true) => {}
-        Ok(false) => return api_error(StatusCode::FORBIDDEN, "bot is not a member of this group"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    if !state
+        .groups()
+        .is_group_member(&group.id, bot_name)
+        .await
+        .map_err(internal_error)?
+    {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "bot is not a member of this group",
+        ));
     }
-    let mut indicators = match lock_typing_indicators() {
-        Ok(indicators) => indicators,
-        Err(response) => return response,
-    };
+    let mut indicators = lock_typing_indicators()?;
     let now = prune_typing_indicators(&mut indicators);
     let key = (group.id.clone(), bot_name.to_owned());
     if body.is_typing {
@@ -2355,49 +2154,40 @@ async fn set_typing(
         bot_name,
         json!({ "is_typing": body.is_typing }),
     );
-    Json(json!({"room": name, "bot_name": bot_name, "is_typing": body.is_typing})).into_response()
+    Ok(
+        Json(json!({"room": name, "bot_name": bot_name, "is_typing": body.is_typing}))
+            .into_response(),
+    )
 }
 
 async fn get_typing(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    let mut indicators = match lock_typing_indicators() {
-        Ok(indicators) => indicators,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let mut indicators = lock_typing_indicators()?;
     let _now = prune_typing_indicators(&mut indicators);
     let typing = indicators
         .iter()
         .filter(|((group_id, _), _)| group_id == &group.id)
         .map(|((_, bot_name), seen)| json!({"bot_name": bot_name, "last_seen_at": seen.to_rfc3339()}))
         .collect::<Vec<_>>();
-    Json(json!({"room": name, "typing": typing, "count": typing.len()})).into_response()
+    Ok(Json(json!({"room": name, "typing": typing, "count": typing.len()})).into_response())
 }
 
 async fn list_presence(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match state.groups().list_group_presence(&group.id).await {
-        Ok(presence) => {
-            Json(json!({"data": presence.iter().map(presence_json).collect::<Vec<_>>()}))
-                .into_response()
-        }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let presence = state
+        .groups()
+        .list_group_presence(&group.id)
+        .await
+        .map_err(internal_error)?;
+    Ok(data_list_response(&presence, presence_json))
 }
 
 async fn list_activity(
@@ -2405,38 +2195,34 @@ async fn list_activity(
     principal: Principal,
     Path(name): Path<String>,
     Query(query): Query<ActivityQuery>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
     let bot_filter = query
         .bot
         .as_deref()
         .map(str::trim)
         .filter(|bot| !bot.is_empty());
-    let activity = match state
+    let activity = state
         .groups()
         .list_group_activity(&group.id, bot_filter, limit)
         .await
-    {
-        Ok(activity) => activity,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
-    let members = match state.groups().list_group_members(&group.id).await {
-        Ok(members) => members,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
-    let presence = match state.groups().list_group_presence(&group.id).await {
-        Ok(presence) => presence,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
-    let claims = match state.groups().list_group_claims(&group.id).await {
-        Ok(claims) => claims,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
+        .map_err(internal_error)?;
+    let members = state
+        .groups()
+        .list_group_members(&group.id)
+        .await
+        .map_err(internal_error)?;
+    let presence = state
+        .groups()
+        .list_group_presence(&group.id)
+        .await
+        .map_err(internal_error)?;
+    let claims = state
+        .groups()
+        .list_group_claims(&group.id)
+        .await
+        .map_err(internal_error)?;
 
     let member_names = members
         .iter()
@@ -2467,7 +2253,7 @@ async fn list_activity(
         bots.retain(|candidate| candidate == bot);
     }
 
-    let now = now_seconds();
+    let now = supervision::timestamp_seconds();
     let presence_by_bot = presence
         .iter()
         .map(|row| (row.bot_name.as_str(), row))
@@ -2550,7 +2336,7 @@ async fn list_activity(
     let conflicts = claim_conflicts(&visible_claims, &activity_by_bot);
 
     let count = agents.len();
-    Json(json!({
+    Ok(Json(json!({
         "room": group.name,
         "agents": agents,
         "count": count,
@@ -2566,31 +2352,21 @@ async fn list_activity(
         "effective_count": effective_members.len(),
         "data": activity.iter().map(activity_json).collect::<Vec<_>>(),
     }))
-    .into_response()
+    .into_response())
 }
 
 async fn activity_for_bot(
     State(state): State<AppState>,
     principal: Principal,
     Path((name, bot_name)): Path<(String, String)>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    let limit = 100usize;
-    match state
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let activity = state
         .groups()
-        .list_group_activity(&group.id, Some(&bot_name), limit)
+        .list_group_activity(&group.id, Some(&bot_name), 100)
         .await
-    {
-        Ok(activity) => {
-            Json(json!({"data": activity.iter().map(activity_json).collect::<Vec<_>>()}))
-                .into_response()
-        }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+        .map_err(internal_error)?;
+    Ok(data_list_response(&activity, activity_json))
 }
 
 /// Map a recorded presence word to the activity vocabulary the messages UI
@@ -2651,10 +2427,6 @@ fn rfc3339_seconds(value: &str) -> Option<f64> {
     chrono::DateTime::parse_from_rfc3339(value)
         .ok()
         .map(|at| at.timestamp_millis() as f64 / 1000.0)
-}
-
-fn now_seconds() -> f64 {
-    chrono::Utc::now().timestamp_millis() as f64 / 1000.0
 }
 
 /// One bot's activity, derived only from what the room recorded: a presence
@@ -2837,21 +2609,15 @@ async fn heartbeat(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<Heartbeat>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let bot_name = body.bot_name.clone().unwrap_or_else(|| "operator".into());
     let status = body.status.clone().unwrap_or_else(|| "online".into());
-    if let Err(error) = state
+    state
         .groups()
         .set_group_presence(&group.id, &bot_name, &status, body.note.as_deref())
         .await
-    {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
+        .map_err(internal_error)?;
     let _ = state
         .groups()
         .insert_group_activity(&GroupActivityRow {
@@ -2864,62 +2630,49 @@ async fn heartbeat(
             created_at: chrono::Utc::now().to_rfc3339(),
         })
         .await;
-    Json(json!({"bot_name": bot_name, "status": status})).into_response()
+    Ok(Json(json!({"bot_name": bot_name, "status": status})).into_response())
 }
 
 async fn reconcile(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let (members, presence) = load_group_members_and_presence(&state, &group.id).await;
-    let mut offline = Vec::new();
-    for member in &members {
-        if !is_member_present(&presence, &member.bot_name) {
-            offline.push(member.bot_name.clone());
-        }
-    }
-    Json(json!({"members": members.len(), "offline": offline})).into_response()
+    let offline: Vec<String> = members
+        .iter()
+        .filter(|member| !is_member_present(&presence, &member.bot_name))
+        .map(|member| member.bot_name.clone())
+        .collect();
+    Ok(Json(json!({"members": members.len(), "offline": offline})).into_response())
 }
 
 async fn attendance(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let (members, presence) = load_group_members_and_presence(&state, &group.id).await;
     let present = members
         .iter()
         .filter(|member| is_member_present(&presence, &member.bot_name))
         .count();
-    Json(json!({
+    Ok(Json(json!({
         "members": members.len(),
         "present": present,
         "absent": members.len().saturating_sub(present),
     }))
-    .into_response()
+    .into_response())
 }
 
 async fn roll_call(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let (members, presence) = load_group_members_and_presence(&state, &group.id).await;
     let data = members
         .iter()
@@ -2928,32 +2681,26 @@ async fn roll_call(
             json!({
                 "bot_name": member.bot_name,
                 "role": member.role,
-                "status": entry
-                    .map(|entry| entry.status.clone())
-                    .unwrap_or_else(|| "offline".into()),
+                "status": entry.map_or_else(|| "offline".into(), |entry| entry.status.clone()),
                 "last_seen_at": entry.map(|entry| entry.last_seen_at.clone()),
             })
         })
         .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+    Ok(Json(json!({"data": data})).into_response())
 }
 
 async fn list_claims(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match state.groups().list_group_claims(&group.id).await {
-        Ok(claims) => {
-            Json(json!({"data": claims.iter().map(claim_json).collect::<Vec<_>>()})).into_response()
-        }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let claims = state
+        .groups()
+        .list_group_claims(&group.id)
+        .await
+        .map_err(internal_error)?;
+    Ok(data_list_response(&claims, claim_json))
 }
 
 async fn claim_resource(
@@ -2961,18 +2708,17 @@ async fn claim_resource(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<Claim>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     if body.resource.trim().is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "the resource must not be empty");
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "the resource must not be empty",
+        ));
     }
     let bot_name = body.bot_name.clone().unwrap_or_else(|| "operator".into());
     let id = format!("gclm_{}", uuid::Uuid::now_v7().simple());
-    if let Err(error) = state
+    state
         .groups()
         .claim_group_resource(
             &id,
@@ -2982,61 +2728,50 @@ async fn claim_resource(
             body.detail.as_deref(),
         )
         .await
-    {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
-    (
+        .map_err(internal_error)?;
+    Ok((
         StatusCode::CREATED,
         Json(json!({"id": id, "resource": body.resource})),
     )
-        .into_response()
+        .into_response())
 }
 
 async fn release_claim(
     State(state): State<AppState>,
     principal: Principal,
     Path((name, claim_id)): Path<(String, String)>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let claims = state
         .groups()
         .list_group_claims(&group.id)
         .await
         .unwrap_or_default();
     let Some(claim) = claims.into_iter().find(|claim| claim.id == claim_id) else {
-        return api_error(StatusCode::NOT_FOUND, "claim not found");
+        return Err(api_error(StatusCode::NOT_FOUND, "claim not found"));
     };
-    match state
-        .groups()
-        .release_group_claim(&group.id, &claim.resource)
-        .await
-    {
-        Ok(true) => Json(json!({"released": true})).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "claim not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+    bool_status_response(
+        state
+            .groups()
+            .release_group_claim(&group.id, &claim.resource)
+            .await,
+        "claim not found",
+        || Json(json!({"released": true})).into_response(),
+    )
 }
 
 async fn list_rules(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match state.groups().list_group_rules(&group.id).await {
-        Ok(rules) => {
-            Json(json!({"data": rules.iter().map(rule_json).collect::<Vec<_>>()})).into_response()
-        }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let rules = state
+        .groups()
+        .list_group_rules(&group.id)
+        .await
+        .map_err(internal_error)?;
+    Ok(data_list_response(&rules, rule_json))
 }
 
 async fn create_rule(
@@ -3044,14 +2779,13 @@ async fn create_rule(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<CreateRule>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     if body.pattern.trim().is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "the pattern must not be empty");
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "the pattern must not be empty",
+        ));
     }
     let rule = GroupRuleRow {
         id: format!("grul_{}", uuid::Uuid::now_v7().simple()),
@@ -3062,22 +2796,20 @@ async fn create_rule(
         enabled: body.enabled,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.groups().insert_group_rule(&rule).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
-    (StatusCode::CREATED, Json(rule_json(&rule))).into_response()
+    state
+        .groups()
+        .insert_group_rule(&rule)
+        .await
+        .map_err(internal_error)?;
+    Ok((StatusCode::CREATED, Json(rule_json(&rule))).into_response())
 }
 
 async fn preview_rules(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let rules = state
         .groups()
         .list_group_rules(&group.id)
@@ -3095,50 +2827,42 @@ async fn preview_rules(
             })
         })
         .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+    Ok(Json(json!({"data": data})).into_response())
 }
 
 async fn delete_rule(
     State(state): State<AppState>,
     principal: Principal,
     Path((name, rule_id)): Path<(String, String)>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let rules = state
         .groups()
         .list_group_rules(&group.id)
         .await
         .unwrap_or_default();
     if !rules.iter().any(|rule| rule.id == rule_id) {
-        return api_error(StatusCode::NOT_FOUND, "rule not found");
+        return Err(api_error(StatusCode::NOT_FOUND, "rule not found"));
     }
-    match state.groups().delete_group_rule(&rule_id).await {
-        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "rule not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+    bool_status_response(
+        state.groups().delete_group_rule(&rule_id).await,
+        "rule not found",
+        || StatusCode::NO_CONTENT.into_response(),
+    )
 }
 
 async fn list_links(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match state.groups().list_group_links(&group.id).await {
-        Ok(links) => {
-            Json(json!({"data": links.iter().map(link_json).collect::<Vec<_>>()})).into_response()
-        }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let links = state
+        .groups()
+        .list_group_links(&group.id)
+        .await
+        .map_err(internal_error)?;
+    Ok(data_list_response(&links, link_json))
 }
 
 async fn reorder_links(
@@ -3146,33 +2870,29 @@ async fn reorder_links(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<ReorderLinks>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     if body.link_ids.len() > 1_000 {
-        return api_error(
+        return Err(api_error(
             StatusCode::BAD_REQUEST,
             "at most 1000 links can be reordered",
-        );
+        ));
     }
     match state
         .groups()
         .reorder_group_links(&group.id, &body.link_ids)
         .await
     {
-        Ok(links) => Json(json!({
+        Ok(links) => Ok(Json(json!({
             "room": group.name,
             "links": links.iter().map(link_json).collect::<Vec<_>>(),
             "count": links.len(),
         }))
-        .into_response(),
+        .into_response()),
         Err(phoenix_core::PhoenixError::Invalid(message)) => {
-            api_error(StatusCode::BAD_REQUEST, &message)
+            Err(api_error(StatusCode::BAD_REQUEST, &message))
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Err(error) => Err(internal_error(error)),
     }
 }
 
@@ -3181,12 +2901,8 @@ async fn create_link(
     Path(name): Path<String>,
     principal: Principal,
     Json(body): Json<CreateLink>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let (owner, group) = resolve_for_principal(&state, &principal, &name).await?;
     let (target_id, is_url) = match body.target.as_deref().filter(|t| !t.trim().is_empty()) {
         Some(t) => {
             let Some(target) = state
@@ -3196,16 +2912,27 @@ async fn create_link(
                 .ok()
                 .flatten()
             else {
-                return api_error(StatusCode::NOT_FOUND, "the target group not found");
+                return Err(api_error(
+                    StatusCode::NOT_FOUND,
+                    "the target group not found",
+                ));
             };
             if target.id == group.id {
-                return api_error(StatusCode::BAD_REQUEST, "a group cannot link to itself");
+                return Err(api_error(
+                    StatusCode::BAD_REQUEST,
+                    "a group cannot link to itself",
+                ));
             }
             (target.id, false)
         }
         None => match body.url.as_deref().filter(|u| !u.trim().is_empty()) {
             Some(u) => (u.trim().to_string(), true),
-            None => return api_error(StatusCode::BAD_REQUEST, "a target group or URL is required"),
+            None => {
+                return Err(api_error(
+                    StatusCode::BAD_REQUEST,
+                    "a target group or URL is required",
+                ));
+            }
         },
     };
     let _ = is_url;
@@ -3217,53 +2944,47 @@ async fn create_link(
         position: 0,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.groups().insert_group_link(&link).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
-    (StatusCode::CREATED, Json(link_json(&link))).into_response()
+    state
+        .groups()
+        .insert_group_link(&link)
+        .await
+        .map_err(internal_error)?;
+    Ok((StatusCode::CREATED, Json(link_json(&link))).into_response())
 }
 
 async fn delete_link(
     State(state): State<AppState>,
     principal: Principal,
     Path((name, link_id)): Path<(String, String)>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let links = state
         .groups()
         .list_group_links(&group.id)
         .await
         .unwrap_or_default();
     if !links.iter().any(|link| link.id == link_id) {
-        return api_error(StatusCode::NOT_FOUND, "link not found");
+        return Err(api_error(StatusCode::NOT_FOUND, "link not found"));
     }
-    match state.groups().delete_group_link(&link_id).await {
-        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "link not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+    bool_status_response(
+        state.groups().delete_group_link(&link_id).await,
+        "link not found",
+        || StatusCode::NO_CONTENT.into_response(),
+    )
 }
 
 async fn list_goals(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match state.groups().list_group_goals(&group.id).await {
-        Ok(goals) => {
-            Json(json!({"data": goals.iter().map(goal_json).collect::<Vec<_>>()})).into_response()
-        }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let goals = state
+        .groups()
+        .list_group_goals(&group.id)
+        .await
+        .map_err(internal_error)?;
+    Ok(data_list_response(&goals, goal_json))
 }
 
 async fn create_goal(
@@ -3271,14 +2992,13 @@ async fn create_goal(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<CreateGoal>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     if body.title.trim().is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "the title must not be empty");
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "the title must not be empty",
+        ));
     }
     let goal = GroupGoalRow {
         id: format!("ggoal_{}", uuid::Uuid::now_v7().simple()),
@@ -3290,10 +3010,12 @@ async fn create_goal(
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
     };
-    if let Err(error) = state.groups().insert_group_goal(&goal).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
-    (StatusCode::CREATED, Json(goal_json(&goal))).into_response()
+    state
+        .groups()
+        .insert_group_goal(&goal)
+        .await
+        .map_err(internal_error)?;
+    Ok((StatusCode::CREATED, Json(goal_json(&goal))).into_response())
 }
 
 async fn update_goal_state(
@@ -3301,114 +3023,96 @@ async fn update_goal_state(
     principal: Principal,
     Path((name, goal_id)): Path<(String, String)>,
     Json(body): Json<Value>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let goals = state
         .groups()
         .list_group_goals(&group.id)
         .await
         .unwrap_or_default();
     if !goals.iter().any(|goal| goal.id == goal_id) {
-        return api_error(StatusCode::NOT_FOUND, "goal not found");
+        return Err(api_error(StatusCode::NOT_FOUND, "goal not found"));
     }
     let requested = body.get("state").and_then(Value::as_str).unwrap_or("");
     if !matches!(requested, "draft" | "active" | "completed" | "cancelled") {
-        return api_error(
+        return Err(api_error(
             StatusCode::BAD_REQUEST,
             "state must be draft, active, completed or cancelled",
-        );
+        ));
     }
-    match state
-        .groups()
-        .update_group_goal_state(&goal_id, requested)
-        .await
-    {
-        Ok(true) => Json(json!({"id": goal_id, "state": requested})).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "goal not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+    bool_status_response(
+        state
+            .groups()
+            .update_group_goal_state(&goal_id, requested)
+            .await,
+        "goal not found",
+        || Json(json!({"id": goal_id, "state": requested})).into_response(),
+    )
 }
 
 async fn children(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let (owner, group) = resolve_for_principal(&state, &principal, &name).await?;
     // The owner-scoped listing has no parent filter, so reproduce the root
     // lookup's child filter here.
-    match state.groups().list_groups_for_owner(&owner, 1000).await {
-        Ok(groups) => {
-            let children: Vec<_> = groups
-                .into_iter()
-                .filter(|child| child.parent_id.as_deref() == Some(group.id.as_str()))
-                .collect();
-            Json(json!({"data": children.iter().map(group_json).collect::<Vec<_>>()}))
-                .into_response()
-        }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+    let groups = state
+        .groups()
+        .list_groups_for_owner(&owner, 1000)
+        .await
+        .map_err(internal_error)?;
+    let children: Vec<_> = groups
+        .into_iter()
+        .filter(|child| child.parent_id.as_deref() == Some(group.id.as_str()))
+        .collect();
+    Ok(data_list_response(&children, group_json))
 }
 
 async fn descendants(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match state.groups().group_descendants(&group.id).await {
-        Ok(groups) => {
-            Json(json!({"data": groups.iter().map(group_json).collect::<Vec<_>>()})).into_response()
-        }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let groups = state
+        .groups()
+        .group_descendants(&group.id)
+        .await
+        .map_err(internal_error)?;
+    Ok(data_list_response(&groups, group_json))
 }
 
 async fn ancestors(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match state.groups().group_ancestors(&group.id).await {
-        Ok(groups) => {
-            let crumbs: Vec<Value> = groups
-                .iter()
-                .enumerate()
-                .map(|(idx, g)| {
-                    json!({
-                        "room_id": g.id,
-                        "name": g.name,
-                        "path": format!("/{}", g.name),
-                        "depth": idx,
-                        "inherited_count": 0,
-                    })
-                })
-                .collect();
-            Json(json!({
-                "breadcrumbs": crumbs.clone(),
-                "data": crumbs,
-            }))
-            .into_response()
-        }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let groups = state
+        .groups()
+        .group_ancestors(&group.id)
+        .await
+        .map_err(internal_error)?;
+    let crumbs: Vec<Value> = groups
+        .iter()
+        .enumerate()
+        .map(|(idx, g)| {
+            json!({
+                "room_id": g.id,
+                "name": g.name,
+                "path": format!("/{}", g.name),
+                "depth": idx,
+                "inherited_count": 0,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "breadcrumbs": crumbs.clone(),
+        "data": crumbs,
+    }))
+    .into_response())
 }
 
 async fn clone_group(
@@ -3416,33 +3120,25 @@ async fn clone_group(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<Value>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let new_name = body
         .get("name")
         .and_then(Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("{}-copy", group.name));
-    let clone = GroupRow {
-        id: format!("grp_{}", uuid::Uuid::now_v7().simple()),
-        name: new_name.clone(),
-        parent_id: group.parent_id.clone(),
-        project_id: group.project_id.clone(),
-        description: group.description.clone(),
-        state: "active".into(),
-        policy: group.policy.clone(),
-        owner_id: group.owner_id.clone(),
-        created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: None,
-        archived_at: None,
-    };
-    if let Err(error) = state.groups().insert_group(&clone).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
+        .map_or_else(|| format!("{}-copy", group.name), str::to_string);
+    let clone = new_group_row(
+        new_name,
+        group.parent_id.clone(),
+        group.project_id.clone(),
+        group.description.clone(),
+        group.policy.clone(),
+        group.owner_id.clone(),
+    );
+    state
+        .groups()
+        .insert_group(&clone)
+        .await
+        .map_err(internal_error)?;
     for member in state
         .groups()
         .list_group_members(&group.id)
@@ -3454,7 +3150,7 @@ async fn clone_group(
             .add_group_member(&clone.id, &member.bot_name, member.role.as_deref())
             .await;
     }
-    (StatusCode::CREATED, Json(group_json(&clone))).into_response()
+    Ok((StatusCode::CREATED, Json(group_json(&clone))).into_response())
 }
 
 async fn move_group(
@@ -3462,40 +3158,27 @@ async fn move_group(
     Path(name): Path<String>,
     principal: Principal,
     Json(body): Json<Value>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let (owner, group) = resolve_for_principal(&state, &principal, &name).await?;
     let parent = body
         .get("parent")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let parent_id = match parent.as_deref() {
-        Some(parent_name) if !parent_name.is_empty() => {
-            match state
-                .groups()
-                .get_group_by_name_for_owner(parent_name, &owner)
-                .await
-            {
-                Ok(Some(parent)) => Some(parent.id),
-                Ok(None) => return api_error(StatusCode::NOT_FOUND, "the parent group not found"),
-                Err(error) => {
-                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-                }
-            }
-        }
-        _ => None,
-    };
+    let parent_id = resolve_optional_parent_id(
+        &state,
+        &owner,
+        parent.as_deref(),
+        "the parent group not found",
+    )
+    .await?;
     match state
         .groups()
         .move_group(&group.id, parent_id.as_deref())
         .await
     {
-        Ok(true) => Json(json!({"id": group.id, "parent_id": parent_id})).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "group not found"),
-        Err(error) => api_error(StatusCode::BAD_REQUEST, error.to_string()),
+        Ok(true) => Ok(Json(json!({"id": group.id, "parent_id": parent_id})).into_response()),
+        Ok(false) => Err(api_error(StatusCode::NOT_FOUND, "group not found")),
+        Err(error) => Err(api_error(StatusCode::BAD_REQUEST, error.to_string())),
     }
 }
 
@@ -3504,15 +3187,11 @@ async fn promote_group(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<Value>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let bot_name = body.get("bot_name").and_then(Value::as_str).unwrap_or("");
     if bot_name.is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "bot_name is required");
+        return Err(api_error(StatusCode::BAD_REQUEST, "bot_name is required"));
     }
     if !state
         .groups()
@@ -3520,19 +3199,17 @@ async fn promote_group(
         .await
         .unwrap_or(false)
     {
-        return api_error(
+        return Err(api_error(
             StatusCode::FORBIDDEN,
             "only a member can be promoted to group lead",
-        );
+        ));
     }
-    match state
+    state
         .groups()
         .add_group_member(&group.id, bot_name, Some("lead"))
         .await
-    {
-        Ok(()) => Json(json!({"bot_name": bot_name, "role": "lead"})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+        .map_err(internal_error)?;
+    Ok(Json(json!({"bot_name": bot_name, "role": "lead"})).into_response())
 }
 
 async fn create_subgroup(
@@ -3540,47 +3217,43 @@ async fn create_subgroup(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<CreateGroup>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let parent = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let parent = resolve_group(&state, &principal, &name).await?;
     let child_name = body.name.trim();
     if child_name.is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "the group name must not be empty");
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "the group name must not be empty",
+        ));
     }
-    let child = GroupRow {
-        id: format!("grp_{}", uuid::Uuid::now_v7().simple()),
-        name: child_name.to_string(),
-        parent_id: Some(parent.id.clone()),
-        project_id: parent.project_id.clone(),
-        description: body.description.clone(),
-        state: "active".into(),
-        policy: "{}".into(),
-        owner_id: parent.owner_id.clone(),
-        created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: None,
-        archived_at: None,
-    };
-    if let Err(error) = state.groups().insert_group(&child).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
-    (StatusCode::CREATED, Json(group_json(&child))).into_response()
+    let child = new_group_row(
+        child_name.to_string(),
+        Some(parent.id.clone()),
+        parent.project_id.clone(),
+        body.description.clone(),
+        "{}".into(),
+        parent.owner_id.clone(),
+    );
+    state
+        .groups()
+        .insert_group(&child)
+        .await
+        .map_err(internal_error)?;
+    Ok((StatusCode::CREATED, Json(group_json(&child))).into_response())
 }
 
 async fn get_policy(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    Json(json!({"policy": serde_json::from_str::<Value>(&group.policy).unwrap_or(Value::Null)}))
-        .into_response()
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    Ok(
+        Json(
+            json!({"policy": serde_json::from_str::<Value>(&group.policy).unwrap_or(Value::Null)}),
+        )
+        .into_response(),
+    )
 }
 
 async fn set_policy(
@@ -3588,38 +3261,32 @@ async fn set_policy(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<Value>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let policy = body.to_string();
     if policy.len() > 16 * 1024 {
-        return api_error(StatusCode::BAD_REQUEST, "the policy must be at most 16 KiB");
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "the policy must be at most 16 KiB",
+        ));
     }
-    match state
-        .groups()
-        .update_group(&group.id, None, None, Some(&policy), None)
-        .await
-    {
-        Ok(true) => Json(json!({"updated": true})).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "group not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+    bool_status_response(
+        state
+            .groups()
+            .update_group(&group.id, None, None, Some(&policy), None)
+            .await,
+        "group not found",
+        || Json(json!({"updated": true})).into_response(),
+    )
 }
 
 async fn get_project_link(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    Json(json!({"project_id": group.project_id})).into_response()
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    Ok(Json(json!({"project_id": group.project_id})).into_response())
 }
 
 async fn set_project_link(
@@ -3627,57 +3294,44 @@ async fn set_project_link(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<Value>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let project_id = body.get("project_id").and_then(Value::as_str).unwrap_or("");
-    match state
-        .groups()
-        .set_group_project(&group.id, Some(project_id))
-        .await
-    {
-        Ok(true) => Json(json!({"project_id": project_id})).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "group not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+    bool_status_response(
+        state
+            .groups()
+            .set_group_project(&group.id, Some(project_id))
+            .await,
+        "group not found",
+        || Json(json!({"project_id": project_id})).into_response(),
+    )
 }
 
 async fn clear_project_link(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match state.groups().set_group_project(&group.id, None).await {
-        Ok(true) => Json(json!({"project_id": Value::Null})).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "group not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    bool_status_response(
+        state.groups().set_group_project(&group.id, None).await,
+        "group not found",
+        || Json(json!({"project_id": Value::Null})).into_response(),
+    )
 }
 
 async fn list_events(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match state.groups().list_group_events(&group.id, 500).await {
-        Ok(events) => {
-            Json(json!({"data": events.iter().map(event_json).collect::<Vec<_>>()})).into_response()
-        }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let events = state
+        .groups()
+        .list_group_events(&group.id, 500)
+        .await
+        .map_err(internal_error)?;
+    Ok(data_list_response(&events, event_json))
 }
 
 async fn search(
@@ -3685,15 +3339,11 @@ async fn search(
     principal: Principal,
     Path(name): Path<String>,
     Query(query): Query<SearchQuery>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let needle = query.q.trim().to_lowercase();
     if needle.is_empty() {
-        return Json(json!({"data": []})).into_response();
+        return Ok(Json(json!({"data": []})).into_response());
     }
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let messages = state
@@ -3708,7 +3358,7 @@ async fn search(
         .take(limit)
         .map(message_json)
         .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+    Ok(Json(json!({"data": data})).into_response())
 }
 
 async fn preview_mentions(
@@ -3797,11 +3447,149 @@ async fn preview_mentions(
     .into_response()
 }
 
-async fn resolve_group_message_in_group(
+fn internal_error(error: impl std::fmt::Display) -> Response {
+    api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+}
+
+fn bool_status_response(
+    result: phoenix_core::Result<bool>,
+    not_found_message: &str,
+    on_found: impl FnOnce() -> Response,
+) -> Result<Response, Response> {
+    match result {
+        Ok(true) => Ok(on_found()),
+        Ok(false) => Err(api_error(StatusCode::NOT_FOUND, not_found_message)),
+        Err(error) => Err(internal_error(error)),
+    }
+}
+
+fn data_list_response<T>(items: &[T], to_json: fn(&T) -> Value) -> Response {
+    Json(json!({"data": items.iter().map(to_json).collect::<Vec<_>>()})).into_response()
+}
+
+fn new_group_row(
+    name: String,
+    parent_id: Option<String>,
+    project_id: Option<String>,
+    description: Option<String>,
+    policy: String,
+    owner_id: Option<String>,
+) -> GroupRow {
+    GroupRow {
+        id: format!("grp_{}", uuid::Uuid::now_v7().simple()),
+        name,
+        parent_id,
+        project_id,
+        description,
+        state: "active".into(),
+        policy,
+        owner_id,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        updated_at: None,
+        archived_at: None,
+    }
+}
+
+fn new_group_event(
+    group_id: &str,
+    kind: &str,
+    actor: Option<String>,
+    message: Option<String>,
+) -> GroupEventRow {
+    GroupEventRow {
+        id: format!("gevt_{}", uuid::Uuid::now_v7().simple()),
+        group_id: group_id.to_owned(),
+        seq: 0,
+        kind: kind.to_owned(),
+        actor,
+        message,
+        payload: "{}".into(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    }
+}
+
+fn publish_message_event(group: &GroupRow, message: &GroupMessageRow) {
+    crate::collaboration::live::publish_group_event(
+        group,
+        "message",
+        &message.from_bot,
+        json!({
+            "id": message.id,
+            "content": message.content,
+            "kind": message.kind,
+            "reply_to": message.reply_to,
+        }),
+    );
+}
+
+fn forwarded_message_row(
+    group_id: &str,
+    original: &GroupMessageRow,
+    to_bot: Option<String>,
+) -> GroupMessageRow {
+    GroupMessageRow {
+        id: format!("gmsg_{}", uuid::Uuid::now_v7().simple()),
+        group_id: group_id.to_owned(),
+        from_bot: original.from_bot.clone(),
+        to_bot,
+        kind: "note".into(),
+        content: original.content.clone(),
+        payload: json!({"forwarded_from": original.id}).to_string(),
+        correlation_id: original.correlation_id.clone(),
+        reply_to: None,
+        status: "unread".into(),
+        pinned: false,
+        read_at: None,
+        acked_at: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    }
+}
+
+async fn resolve_optional_parent_id(
+    state: &AppState,
+    owner: &str,
+    parent_name: Option<&str>,
+    not_found_message: &str,
+) -> Result<Option<String>, Response> {
+    match parent_name {
+        Some(name) if !name.is_empty() => match state
+            .groups()
+            .get_group_by_name_for_owner(name, owner)
+            .await
+        {
+            Ok(Some(group)) => Ok(Some(group.id)),
+            Ok(None) => Err(api_error(StatusCode::NOT_FOUND, not_found_message)),
+            Err(error) => Err(internal_error(error)),
+        },
+        _ => Ok(None),
+    }
+}
+
+async fn resolve_group(
+    state: &AppState,
+    principal: &Principal,
+    name: &str,
+) -> Result<GroupRow, Response> {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(principal);
+    resolve(state, name, &owner).await
+}
+
+async fn resolve_for_principal(
+    state: &AppState,
+    principal: &Principal,
+    name: &str,
+) -> Result<(String, GroupRow), Response> {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(principal);
+    let group = resolve(state, name, &owner).await?;
+    Ok((owner, group))
+}
+
+async fn resolve_group_message_in_group_with_reason(
     state: &AppState,
     message_id: &str,
     owner: &str,
     group_id: &str,
+    not_found_message: &str,
 ) -> Result<GroupMessageRow, Response> {
     match state
         .groups()
@@ -3809,12 +3597,25 @@ async fn resolve_group_message_in_group(
         .await
     {
         Ok(Some(message)) if message.group_id == group_id => Ok(message),
-        Ok(_) => Err(api_error(StatusCode::NOT_FOUND, "message not found")),
-        Err(error) => Err(api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            error.to_string(),
-        )),
+        Ok(_) => Err(api_error(StatusCode::NOT_FOUND, not_found_message)),
+        Err(error) => Err(internal_error(error)),
     }
+}
+
+async fn resolve_group_message_in_group(
+    state: &AppState,
+    message_id: &str,
+    owner: &str,
+    group_id: &str,
+) -> Result<GroupMessageRow, Response> {
+    resolve_group_message_in_group_with_reason(
+        state,
+        message_id,
+        owner,
+        group_id,
+        "message not found",
+    )
+    .await
 }
 
 async fn load_group_members_and_presence(
@@ -4189,16 +3990,12 @@ async fn list_polls(
     State(state): State<AppState>,
     principal: Principal,
     Path(name): Path<String>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match load_polls(&state, &group.id).await {
-        Ok(polls) => Json(json!({ "polls": polls, "count": polls.len() })).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
-    }
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
+    let polls = load_polls(&state, &group.id)
+        .await
+        .map_err(internal_error)?;
+    Ok(Json(json!({ "polls": polls, "count": polls.len() })).into_response())
 }
 
 async fn create_poll(
@@ -4206,15 +4003,14 @@ async fn create_poll(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<CreatePoll>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let question = body.question.trim();
     if question.is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "the poll needs a question");
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "the poll needs a question",
+        ));
     }
     let options: Vec<String> = body
         .options
@@ -4223,12 +4019,14 @@ async fn create_poll(
         .filter(|option| !option.is_empty())
         .collect();
     if options.len() < 2 {
-        return api_error(StatusCode::BAD_REQUEST, "a poll needs at least two options");
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "a poll needs at least two options",
+        ));
     }
-    let mut polls = match load_polls(&state, &group.id).await {
-        Ok(polls) => polls,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
-    };
+    let mut polls = load_polls(&state, &group.id)
+        .await
+        .map_err(internal_error)?;
     let poll = RoomPoll {
         id: format!("poll_{}", uuid::Uuid::now_v7().simple()),
         room: group.name.clone(),
@@ -4243,16 +4041,42 @@ async fn create_poll(
     if polls.len() > 50 {
         polls.truncate(50);
     }
-    if let Err(error) = save_polls(&state, &group.id, &polls).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
-    }
+    save_polls(&state, &group.id, &polls)
+        .await
+        .map_err(internal_error)?;
     crate::collaboration::live::publish_group_event(
         &group,
         "poll",
         &poll.created_by,
         json!({ "poll_id": poll.id, "question": poll.question, "options": poll.options }),
     );
-    (StatusCode::CREATED, Json(json!({ "poll": poll }))).into_response()
+    Ok((StatusCode::CREATED, Json(json!({ "poll": poll }))).into_response())
+}
+
+async fn mutate_poll(
+    state: &AppState,
+    principal: &Principal,
+    name: &str,
+    poll_id: &str,
+    event_kind: &str,
+    actor: &str,
+    event_payload: Value,
+    mutate: impl FnOnce(&mut RoomPoll) -> Result<(), Response>,
+) -> Result<Response, Response> {
+    let group = resolve_group(state, principal, name).await?;
+    let mut polls = load_polls(state, &group.id).await.map_err(internal_error)?;
+    let updated_poll = {
+        let Some(poll) = polls.iter_mut().find(|poll| poll.id == poll_id) else {
+            return Err(api_error(StatusCode::NOT_FOUND, "poll not found"));
+        };
+        mutate(poll)?;
+        poll.clone()
+    };
+    save_polls(state, &group.id, &polls)
+        .await
+        .map_err(internal_error)?;
+    crate::collaboration::live::publish_group_event(&group, event_kind, actor, event_payload);
+    Ok(Json(json!({ "poll": updated_poll })).into_response())
 }
 
 #[derive(Debug, Deserialize)]
@@ -4266,40 +4090,31 @@ async fn vote_poll(
     principal: Principal,
     Path((name, poll_id)): Path<(String, String)>,
     Json(body): Json<VotePoll>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    let mut polls = match load_polls(&state, &group.id).await {
-        Ok(polls) => polls,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
-    };
+) -> Result<Response, Response> {
     let voter = body.voter.clone().unwrap_or_else(|| "operator".into());
-    let voted_poll = {
-        let Some(poll) = polls.iter_mut().find(|poll| poll.id == poll_id) else {
-            return api_error(StatusCode::NOT_FOUND, "poll not found");
-        };
-        if poll.closed {
-            return api_error(StatusCode::CONFLICT, "this poll is closed");
-        }
-        if body.choice >= poll.options.len() {
-            return api_error(StatusCode::BAD_REQUEST, "choice is not one of the options");
-        }
-        poll.votes.insert(voter.clone(), body.choice);
-        poll.clone()
-    };
-    if let Err(error) = save_polls(&state, &group.id, &polls).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
-    }
-    crate::collaboration::live::publish_group_event(
-        &group,
+    mutate_poll(
+        &state,
+        &principal,
+        &name,
+        &poll_id,
         "poll_vote",
         &voter,
         json!({ "poll_id": poll_id, "choice": body.choice }),
-    );
-    Json(json!({ "poll": voted_poll })).into_response()
+        |poll| {
+            if poll.closed {
+                return Err(api_error(StatusCode::CONFLICT, "this poll is closed"));
+            }
+            if body.choice >= poll.options.len() {
+                return Err(api_error(
+                    StatusCode::BAD_REQUEST,
+                    "choice is not one of the options",
+                ));
+            }
+            poll.votes.insert(voter.clone(), body.choice);
+            Ok(())
+        },
+    )
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -4312,34 +4127,22 @@ async fn close_poll(
     principal: Principal,
     Path((name, poll_id)): Path<(String, String)>,
     Json(body): Json<ClosePoll>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    let mut polls = match load_polls(&state, &group.id).await {
-        Ok(polls) => polls,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
-    };
-    let closed_poll = {
-        let Some(poll) = polls.iter_mut().find(|poll| poll.id == poll_id) else {
-            return api_error(StatusCode::NOT_FOUND, "poll not found");
-        };
-        poll.closed = true;
-        poll.clone()
-    };
-    if let Err(error) = save_polls(&state, &group.id, &polls).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
-    }
+) -> Result<Response, Response> {
     let actor = body.actor.unwrap_or_else(|| "operator".into());
-    crate::collaboration::live::publish_group_event(
-        &group,
+    mutate_poll(
+        &state,
+        &principal,
+        &name,
+        &poll_id,
         "poll_closed",
         &actor,
         json!({ "poll_id": poll_id }),
-    );
-    Json(json!({ "poll": closed_poll })).into_response()
+        |poll| {
+            poll.closed = true;
+            Ok(())
+        },
+    )
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -4352,41 +4155,33 @@ async fn set_room_mode(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<RoomModeRequest>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     if !matches!(body.mode.as_str(), "broadcast" | "open") {
-        return api_error(
+        return Err(api_error(
             StatusCode::BAD_REQUEST,
             "mode must be 'broadcast' or 'open'",
-        );
+        ));
     }
     let mut policy: Value = serde_json::from_str(&group.policy).unwrap_or_else(|_| json!({}));
     if body.mode == "broadcast" {
         policy["mode"] = json!("broadcast");
-    } else {
-        if let Some(object) = policy.as_object_mut() {
-            object.remove("mode");
-        }
+    } else if let Some(object) = policy.as_object_mut() {
+        object.remove("mode");
     }
     let serialized = policy.to_string();
-    if let Err(error) = state
+    state
         .groups()
         .update_group(&group.id, None, None, Some(serialized.as_str()), None)
         .await
-    {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
+        .map_err(internal_error)?;
     crate::collaboration::live::publish_group_event(
         &group,
         "mode",
         "operator",
         json!({ "mode": body.mode }),
     );
-    Json(json!({ "room": group.name, "mode": body.mode })).into_response()
+    Ok(Json(json!({ "room": group.name, "mode": body.mode })).into_response())
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -4490,19 +4285,14 @@ async fn create_from_template(
     if broadcast {
         policy["mode"] = json!("broadcast");
     }
-    let group = GroupRow {
-        id: format!("grp_{}", uuid::Uuid::now_v7().simple()),
-        name: name.to_string(),
-        parent_id: None,
-        project_id: body.project_id.clone(),
-        description: Some(format!("[{key}] {description}")),
-        state: "active".into(),
-        policy: policy.to_string(),
-        owner_id: Some(owner),
-        created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: None,
-        archived_at: None,
-    };
+    let group = new_group_row(
+        name.to_string(),
+        None,
+        body.project_id.clone(),
+        Some(format!("[{key}] {description}")),
+        policy.to_string(),
+        Some(owner),
+    );
     if let Err(error) = state.groups().insert_group(&group).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
@@ -4560,15 +4350,14 @@ async fn escalate_room(
     principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<EscalateRequest>,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
+) -> Result<Response, Response> {
+    let group = resolve_group(&state, &principal, &name).await?;
     let subject = body.subject.trim();
     if subject.is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "the escalation needs a subject");
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "the escalation needs a subject",
+        ));
     }
     let from = body.from.unwrap_or_else(|| "operator".into());
     let message = GroupMessageRow {
@@ -4588,21 +4377,19 @@ async fn escalate_room(
         acked_at: None,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.groups().insert_group_message(&message).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
+    state
+        .groups()
+        .insert_group_message(&message)
+        .await
+        .map_err(internal_error)?;
     let _ = state
         .groups()
-        .append_group_event(&GroupEventRow {
-            id: format!("gevt_{}", uuid::Uuid::now_v7().simple()),
-            group_id: group.id.clone(),
-            seq: 0,
-            kind: "message.escalated".into(),
-            actor: Some(from.clone()),
-            message: Some(subject.to_string()),
-            payload: "{}".into(),
-            created_at: chrono::Utc::now().to_rfc3339(),
-        })
+        .append_group_event(&new_group_event(
+            &group.id,
+            "message.escalated",
+            Some(from.clone()),
+            Some(subject.to_string()),
+        ))
         .await;
     crate::collaboration::live::publish_group_event(
         &group,
@@ -4610,32 +4397,27 @@ async fn escalate_room(
         &from,
         json!({ "id": message.id, "subject": subject }),
     );
-    (
+    Ok((
         StatusCode::CREATED,
         Json(json!({ "message": message_json(&message) })),
     )
-        .into_response()
+        .into_response())
 }
 
 async fn pin_message_link(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
     principal: Principal,
-) -> Response {
-    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match resolve(&state, &name, &owner).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    let message = match state
-        .groups()
-        .get_group_message_for_owner(&message_id, &owner, None)
-        .await
-    {
-        Ok(Some(message)) if message.group_id == group.id => message,
-        Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found in this group"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
+) -> Result<Response, Response> {
+    let (owner, group) = resolve_for_principal(&state, &principal, &name).await?;
+    let message = resolve_group_message_in_group_with_reason(
+        &state,
+        &message_id,
+        &owner,
+        &group.id,
+        "message not found in this group",
+    )
+    .await?;
     let key = format!("plugin.messages.pinlinks.v1:{}", group.id);
     let mut links: Vec<Value> = state
         .store
@@ -4656,20 +4438,19 @@ async fn pin_message_link(
     if links.len() > 100 {
         links.truncate(100);
     }
-    let serialized = match serde_json::to_string(&links) {
-        Ok(serialized) => serialized,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
-    if let Err(error) = state.store.kv_set(&key, &serialized).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
+    let serialized = serde_json::to_string(&links).map_err(internal_error)?;
+    state
+        .store
+        .kv_set(&key, &serialized)
+        .await
+        .map_err(internal_error)?;
     crate::collaboration::live::publish_group_event(
         &group,
         "link",
         "operator",
         json!({ "link_id": link["id"], "message_id": message.id }),
     );
-    (StatusCode::CREATED, Json(json!({ "link": link }))).into_response()
+    Ok((StatusCode::CREATED, Json(json!({ "link": link }))).into_response())
 }
 
 #[cfg(test)]

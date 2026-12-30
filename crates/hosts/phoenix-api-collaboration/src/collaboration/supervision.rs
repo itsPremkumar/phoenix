@@ -97,7 +97,7 @@ fn valid_worker_id(worker_id: &str) -> bool {
         && !worker_id.chars().any(char::is_control)
 }
 
-fn timestamp_seconds() -> f64 {
+pub fn timestamp_seconds() -> f64 {
     Utc::now().timestamp_millis() as f64 / 1_000.0
 }
 

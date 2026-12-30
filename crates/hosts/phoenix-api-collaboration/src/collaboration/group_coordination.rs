@@ -15,6 +15,7 @@ use phoenix_api_kernel::parity_helpers::{
     bad, created, ledger_for, map_error, new_id, not_found, ok, unprocessable,
 };
 use phoenix_api_kernel::AppState;
+use super::supervision;
 
 const CLAIMS: &str = "group_coordination_claim";
 
@@ -116,7 +117,7 @@ async fn get_room_coordination(
         Err(error) => return map_error(error),
     };
 
-    let now = now_seconds();
+    let now = supervision::timestamp_seconds();
     let claims: Vec<Value> = records
         .iter()
         .map(|record| claim_json(record, now))
@@ -289,7 +290,7 @@ async fn create_claim(
     }
     phoenix_api_kernel::require_ledger!(ledger, &state, &principal);
 
-    let now = now_seconds();
+    let now = supervision::timestamp_seconds();
     let records = match room_claims(&ledger, &group.id).await {
         Ok((records, _)) => records,
         Err(response) => return response,
@@ -411,7 +412,7 @@ async fn release_claim(
         Ok(record) => record,
         Err(response) => return response,
     };
-    let now = now_seconds();
+    let now = supervision::timestamp_seconds();
     let owner_was = record
         .body
         .get("holder")
@@ -498,7 +499,7 @@ async fn reclaim_claim(
         Ok(record) => record,
         Err(response) => return response,
     };
-    let now = now_seconds();
+    let now = supervision::timestamp_seconds();
     let state_name = effective_state(&record.body, now);
     if state_name != "orphaned" {
         return phoenix_api_kernel::parity_helpers::conflict(format!(
@@ -615,7 +616,7 @@ async fn reconcile_room(
         crashed
     };
 
-    let now = now_seconds();
+    let now = supervision::timestamp_seconds();
     let mut orphaned = Vec::new();
     for record in &records {
         if effective_state(&record.body, now) != "active" {
@@ -880,10 +881,6 @@ fn parse_seconds(value: &str) -> Option<f64> {
     chrono::DateTime::parse_from_rfc3339(value)
         .ok()
         .map(|at| at.timestamp_millis() as f64 / 1000.0)
-}
-
-fn now_seconds() -> f64 {
-    chrono::Utc::now().timestamp_millis() as f64 / 1000.0
 }
 
 fn agent_json(

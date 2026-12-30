@@ -20,6 +20,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 
 use phoenix_api_kernel::AppState;
+use super::supervision;
 
 const BATCHES: &str = "thread_subagent_batch";
 const MAX_BATCH_ITEMS: usize = 100;
@@ -346,7 +347,7 @@ async fn persist_batch_submission(
             None => {}
         }
     }
-    let now = now_seconds();
+    let now = supervision::timestamp_seconds();
     let items: Vec<Value> = input.items.into_iter().map(|item| {
         let item_id = item_id();
         let label = item.label.as_deref().map(str::trim).filter(|label| !label.is_empty())
@@ -832,9 +833,6 @@ async fn ensure_parent_thread(
     }
 }
 
-fn now_seconds() -> f64 {
-    chrono::Utc::now().timestamp_millis() as f64 / 1000.0
-}
 
 fn retryable_worker_error(response: &Response) -> bool {
     let status = response.status();
@@ -1231,7 +1229,7 @@ fn evaluate_batch_acceptance_records(
         "evaluator": "phoenix_run_tool_evidence_v2",
         "reason": if all_met { "Every declared criterion has correlated Phoenix tool evidence." } else { "One or more declared criteria did not match the measured Phoenix tool evidence." },
         "criteria": verdicts,
-        "evaluated_at": now_seconds(),
+        "evaluated_at": supervision::timestamp_seconds(),
     }))
 }
 
@@ -1566,7 +1564,7 @@ fn derive_batch_state(body: &mut Value) {
     } else {
         "queued"
     });
-    body["updated_at"] = json!(now_seconds());
+    body["updated_at"] = json!(supervision::timestamp_seconds());
 }
 
 fn batch_not_found() -> Response {
@@ -1697,7 +1695,7 @@ async fn advance_batch(
                     item["error"] =
                         json!("Active batch item has no run identifier; retry is available.");
                 }
-                item["ended_at"] = json!(now_seconds());
+                item["ended_at"] = json!(supervision::timestamp_seconds());
                 set_acceptance_outcome(
                     item,
                     "not_evaluated",
@@ -1719,7 +1717,7 @@ async fn advance_batch(
                     item["error"] = json!(
                         "Stored batch item has an invalid run identifier; retry is available."
                     );
-                    item["ended_at"] = json!(now_seconds());
+                    item["ended_at"] = json!(supervision::timestamp_seconds());
                     set_acceptance_outcome(
                         item,
                         "not_evaluated",
@@ -1764,7 +1762,7 @@ async fn advance_batch(
                             item["result"] = json!(stored_output);
                             item["result_preview"] = json!(result_preview);
                             item["result_truncated"] = json!(result_truncated);
-                            item["ended_at"] = json!(now_seconds());
+                            item["ended_at"] = json!(supervision::timestamp_seconds());
                             if let Some(outcome) = acceptance {
                                 item["acceptance"] = outcome;
                             } else {
@@ -1782,7 +1780,7 @@ async fn advance_batch(
                             item["status"] = json!("failed");
                             item["error"] =
                                 json!(run.error.unwrap_or_else(|| "Phoenix run failed".to_owned()));
-                            item["ended_at"] = json!(now_seconds());
+                            item["ended_at"] = json!(supervision::timestamp_seconds());
                             set_acceptance_outcome(
                                 item,
                                 "not_evaluated",
@@ -1794,7 +1792,7 @@ async fn advance_batch(
                     "cancelled" => {
                         update_item(&mut body, &id, |item| {
                             item["status"] = json!("cancelled");
-                            item["ended_at"] = json!(now_seconds());
+                            item["ended_at"] = json!(supervision::timestamp_seconds());
                             set_acceptance_outcome(
                                 item,
                                 "not_evaluated",
@@ -1815,7 +1813,7 @@ async fn advance_batch(
                 update_item(&mut body, &id, |item| {
                     item["status"] = json!("failed");
                     item["error"] = json!("Stored batch run does not belong to its recorded child thread; retry is available.");
-                    item["ended_at"] = json!(now_seconds());
+                    item["ended_at"] = json!(supervision::timestamp_seconds());
                     set_acceptance_outcome(
                         item,
                         "not_evaluated",
@@ -1826,8 +1824,8 @@ async fn advance_batch(
             }
             None if matches!(status, "leased" | "cancelling") => {
                 let leased_at = item.get("leased_at").and_then(Value::as_f64).unwrap_or(0.0);
-                if leased_at > 0.0 && now_seconds() - leased_at >= STALE_LEASE_SECONDS {
-                    let now = now_seconds();
+                if leased_at > 0.0 && supervision::timestamp_seconds() - leased_at >= STALE_LEASE_SECONDS {
+                    let now = supervision::timestamp_seconds();
                     update_item(&mut body, &id, |item| {
                         if status == "cancelling" {
                             item["status"] = json!("cancelled");
@@ -1932,7 +1930,7 @@ async fn advance_batch(
                     item["error"] = json!(
                         "The configured subagent profile is no longer available for execution."
                     );
-                    item["ended_at"] = json!(now_seconds());
+                    item["ended_at"] = json!(supervision::timestamp_seconds());
                     set_acceptance_outcome(
                         item,
                         "not_evaluated",
@@ -1981,7 +1979,7 @@ async fn advance_batch(
             item["status"] = json!("leased");
             item["run_id"] = json!(run_id.to_string());
             item["child_thread_id"] = json!(child_thread.to_string());
-            item["leased_at"] = json!(now_seconds());
+            item["leased_at"] = json!(supervision::timestamp_seconds());
             item["attempt_count"] = json!(item
                 .get("attempt_count")
                 .and_then(Value::as_u64)
@@ -2004,7 +2002,7 @@ async fn advance_batch(
             update_item(&mut failed, &id, |item| {
                 item["status"] = json!("failed");
                 item["error"] = json!(error.public_message());
-                item["ended_at"] = json!(now_seconds());
+                item["ended_at"] = json!(supervision::timestamp_seconds());
                 set_acceptance_outcome(
                     item,
                     "not_evaluated",
@@ -2030,7 +2028,7 @@ async fn advance_batch(
                 let mut running_body = record.body.clone();
                 update_item(&mut running_body, &id, |item| {
                     item["status"] = json!("running");
-                    item["started_at"] = json!(now_seconds());
+                    item["started_at"] = json!(supervision::timestamp_seconds());
                 });
                 record = persist_batch(&ledger, &record, running_body, "batch_item_started", json!({
                     "item_id": id, "run_id": run_id.to_string(), "child_thread_id": child_thread.to_string(),
@@ -2052,7 +2050,7 @@ async fn advance_batch(
                     }
                     let mut requeued = record.body.clone();
                     update_item(&mut requeued, &id, |item| {
-                        requeue_capacity_denied_item(item, now_seconds());
+                        requeue_capacity_denied_item(item, supervision::timestamp_seconds());
                     });
                     record = persist_batch(
                         &ledger,
@@ -2068,7 +2066,7 @@ async fn advance_batch(
                 update_item(&mut failed, &id, |item| {
                     item["status"] = json!("failed");
                     item["error"] = json!(error.public_message());
-                    item["ended_at"] = json!(now_seconds());
+                    item["ended_at"] = json!(supervision::timestamp_seconds());
                     set_acceptance_outcome(
                         item,
                         "not_evaluated",
@@ -2660,7 +2658,7 @@ async fn mutate_batch(
                 match status {
                     "pending" => {
                         update_item(&mut body, &item_id, |item| {
-                            cancel_pending_item(item, now_seconds())
+                            cancel_pending_item(item, supervision::timestamp_seconds())
                         });
                     }
                     "running" | "leased" => {
