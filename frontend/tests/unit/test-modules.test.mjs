@@ -14,6 +14,7 @@ import {
   moduleUrl,
   stubUrl,
 } from "../support/test-modules.mjs";
+import { goalContractFixture } from "./goal-contract-fixture.mjs";
 
 test("stubUrl wraps stub source text as a resolvable data URL", async () => {
   const mod = await import(
@@ -74,28 +75,10 @@ test("moduleUrl injects a data-URL stub for the exact import specifier", async (
   setHttpHandler((path, method) => {
     assert.equal(path, "/goals/contracts");
     assert.equal(method, "GET");
-    return [
-      {
-        id: "gc_1",
-        owner_id: "u1",
-        created_at: 1760000000.25,
-        updated_at: 1760000010,
-        objective: "Ship digest",
-        status: "active",
-      },
-    ];
+    return goalContractFixture();
   });
 
-  assert.deepEqual(await goals.listGoalContracts(), [
-    {
-      id: "gc_1",
-      owner_id: "u1",
-      created_at: 1760000000.25,
-      updated_at: 1760000010,
-      objective: "Ship digest",
-      status: "active",
-    },
-  ]);
+  assert.deepEqual(await goals.listGoalContracts(), goalContractFixture());
 });
 
 test("moduleUrl wraps stub source text supplied inline", async () => {

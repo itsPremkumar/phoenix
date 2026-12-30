@@ -28,6 +28,10 @@ const files = readdirSync(root, { recursive: true })
   .filter((file) => file.endsWith(".tsx") || file.endsWith(".ts"))
   .map((file) => [file.replace(/\\/g, "/"), readFileSync(join(root, file), "utf8")]);
 
+function assertNoRatchetProblems(problems, rule) {
+  assert.deepEqual(problems, [], `${rule}: ${problems.join(", ")}`);
+}
+
 test("the sweep reads the whole component tree", () => {
   assert.ok(files.length > 150, `expected the full tree, read ${files.length} files`);
 });
@@ -64,11 +68,7 @@ test("window.confirm never increases beyond the ratchet baseline", () => {
     if (allowed === undefined) problems.push(`${file}: ${count} (new file)`);
     else if (count > allowed) problems.push(`${file}: ${count} > baseline ${allowed}`);
   }
-  assert.deepEqual(
-    problems,
-    [],
-    `use ConfirmDialog instead of window.confirm: ${problems.join(", ")}`,
-  );
+  assertNoRatchetProblems(problems, "use ConfirmDialog instead of window.confirm");
 });
 
 // Ratchet baseline (2026-12-12): the suppressed checks that already existed,
@@ -102,5 +102,5 @@ test("suppressed checks never increase beyond the ratchet baseline", () => {
     if (allowed === undefined) problems.push(`${file}: ${count} (new file)`);
     else if (count > allowed) problems.push(`${file}: ${count} > baseline ${allowed}`);
   }
-  assert.deepEqual(problems, [], `fix the cause instead of suppressing it: ${problems.join(", ")}`);
+  assertNoRatchetProblems(problems, "fix the cause instead of suppressing it");
 });

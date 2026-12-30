@@ -8,29 +8,16 @@
 //
 // node --test tests/unit/scheduled-view.test.mjs — no server, no browser.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
+import { createSourceReader } from "../support/source-reader.mjs";
+import { assertShellSourcePolicy } from "../support/source-policy.mjs";
 
-const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
-const section = read("../../src/components/sections/ScheduledSection.tsx");
-const registry = read("../../src/lib/workspace-view.ts");
-const sectionLoaders = read("../../src/lib/workspace-registry.ts");
-const sectionTabs = read("../../src/components/sections/section-tabs.tsx");
-const tabPanel = read("../../src/components/sections/SectionTabPanel.tsx");
-
-// The full Tailwind default palette under every utility that paints a colour.
-// Agent tokens are not in this set (`agent` is not a family), so any hit is a
-// class that bypasses the semantic layer.
-const RAW_PALETTE =
-  /\b(?:bg|text|border|ring|ring-offset|divide|outline|fill|stroke|from|via|to|placeholder|accent|caret|decoration|shadow)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d{2,3})?\b|\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\b/;
-
-/** A postfix non-null assertion: `bot!`, `rows![0]`, `value!;`. */
-const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)\s[])/;
-
-/** Comments mention classes and syntax by name; only code is swept. */
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
-}
+const read = createSourceReader(import.meta.url);
+const section = read("components/sections/ScheduledSection.tsx");
+const registry = read("lib/workspace-view.ts");
+const sectionLoaders = read("lib/workspace-registry.ts");
+const sectionTabs = read("components/sections/section-tabs.tsx");
+const tabPanel = read("components/sections/SectionTabPanel.tsx");
 
 test("the section is registered and lazily loaded for the scheduled view id", () => {
   assert.match(registry, /id: "scheduled",[\s\S]*?label: "Scheduled"/);
@@ -146,13 +133,6 @@ test("a schedule's Run history action still reads that schedule's runs", () => {
   );
 });
 
-test("no raw palette class, no suppressed check and no non-null assertion", () => {
-  const code = stripComments(section);
-  assert.doesNotMatch(code, RAW_PALETTE, "raw palette class");
-  assert.doesNotMatch(
-    code,
-    /@ts-ignore|@ts-expect-error|eslint-disable|\bas any\b/,
-    "suppressed check",
-  );
-  assert.doesNotMatch(code, NON_NULL_ASSERTION, "non-null assertion");
+test("the section keeps the shared shell source policy", () => {
+  assertShellSourcePolicy([["ScheduledSection", section]]);
 });

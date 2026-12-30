@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
+import { goalContractFixture } from "./goal-contract-fixture.mjs";
 
 const stubUrl = controllableHttpStubUrl();
 
@@ -18,28 +19,10 @@ test("listGoalContracts maps the strict GoalContract fields", async () => {
   setHttpHandler((path, method) => {
     assert.equal(path, "/goals/contracts");
     assert.equal(method, "GET");
-    return [
-      {
-        id: "gc_1",
-        owner_id: "u1",
-        created_at: 1760000000.25,
-        updated_at: 1760000010,
-        objective: "Ship digest",
-        status: "active",
-      },
-    ];
+    return goalContractFixture();
   });
   const list = await goals.listGoalContracts();
-  assert.deepEqual(list, [
-    {
-      id: "gc_1",
-      owner_id: "u1",
-      created_at: 1760000000.25,
-      updated_at: 1760000010,
-      objective: "Ship digest",
-      status: "active",
-    },
-  ]);
+  assert.deepEqual(list, goalContractFixture());
 });
 
 test("a non-array contracts payload maps to an empty list — no fabricated contracts", async () => {

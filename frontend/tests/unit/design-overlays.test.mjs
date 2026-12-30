@@ -13,25 +13,13 @@
 // hook still owns those two behaviours.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 
-import { assertNoRawColorLiterals } from "../support/semantic-color-guard.mjs";
-import { blankSourceComments } from "../support/source-comments.mjs";
-import { assertNoTypeOrLintSuppressions } from "../support/source-policy.mjs";
+import { createSourceReader } from "../support/source-reader.mjs";
+import { assertDesignSourcePolicy } from "../support/source-policy.mjs";
 
-const DIR = new URL("../../src/components/primitives/overlays/", import.meta.url);
-const A11Y = new URL("../../src/lib/a11y.ts", import.meta.url);
-const SHARED_MODAL = new URL(
-  "../../src/components/primitives/overlays/useBackdropDismiss.ts",
-  import.meta.url,
-);
+const read = createSourceReader(import.meta.url, "../../src/components/primitives/overlays/");
 const FILES = ["Dialog.tsx", "ConfirmDialog.tsx", "Sheet.tsx"];
-
-function read(name) {
-  return readFileSync(new URL(name, DIR), "utf8");
-}
 
 test("every overlay file exists and marks its root with data-slot", () => {
   for (const name of FILES) {
@@ -57,7 +45,7 @@ test("Dialog and Sheet are modal dialogs labelled by their title", () => {
     assert.match(source, /onClick=\{closeFromBackdrop\}/, `${name} must wire the backdrop click`);
     assert.match(source, /aria-label="Close/, `${name}'s icon-only close control needs a name`);
   }
-  const shared = readFileSync(fileURLToPath(SHARED_MODAL), "utf8");
+  const shared = read("useBackdropDismiss.ts");
   assert.match(shared, /e\.target === e\.currentTarget/, "only a backdrop click can dismiss");
   const dialog = read("Dialog.tsx");
   assert.match(
@@ -85,7 +73,7 @@ test("overlays dismiss only when the press itself started on the backdrop", () =
       `${name} must record where the press started`,
     );
   }
-  const shared = readFileSync(fileURLToPath(SHARED_MODAL), "utf8");
+  const shared = read("useBackdropDismiss.ts");
   assert.match(shared, /pressedOnBackdrop\.current = e\.target === e\.currentTarget/);
   assert.match(shared, /e\.target === e\.currentTarget && pressedOnBackdrop\.current/);
 });
@@ -99,10 +87,10 @@ test("Dialog and Sheet delegate Escape and focus return to the shared trap", () 
       `${name} must delegate lifecycle to the shared shell`,
     );
   }
-  const shared = readFileSync(fileURLToPath(SHARED_MODAL), "utf8");
+  const shared = read("useBackdropDismiss.ts");
   assert.match(shared, /useFocusTrap\(panelRef, open, onClose\)/);
   assert.match(shared, /useScrollLock\(open\)/);
-  const a11y = readFileSync(fileURLToPath(A11Y), "utf8");
+  const a11y = read("../../../lib/a11y.ts");
   assert.match(a11y, /e\.key === "Escape"/, "useFocusTrap must handle Escape");
   assert.match(
     a11y,
@@ -182,31 +170,6 @@ test("ConfirmDialog never clears an in-flight action from the open transition", 
   );
 });
 
-test("overlays use agent semantic tokens, never a raw palette value", () => {
-  assertNoRawColorLiterals(FILES, read, "overlays");
-});
-
-test("overlays never use the 10px type size", () => {
-  for (const name of FILES) {
-    assert.doesNotMatch(
-      blankSourceComments(read(name)),
-      /text-\[10px\]/,
-      `${name} must not use text-[10px]`,
-    );
-  }
-});
-
-test("overlays never suppress the type checker or the linter", () => {
-  assertNoTypeOrLintSuppressions(FILES, read);
-});
-
-test("overlays never use a non-null assertion", () => {
-  // `x!` is banned; `!x` (negation) and `!==` are not what this looks for.
-  for (const name of FILES) {
-    assert.doesNotMatch(
-      blankSourceComments(read(name)),
-      /[\w)\]]!(?!=)/,
-      `${name} must narrow instead of asserting non-null`,
-    );
-  }
+test("overlays keep the shared shell source policy", () => {
+  assertDesignSourcePolicy(FILES.map((name) => [name, read(name)]));
 });

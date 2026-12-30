@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { findRawTailwindColors } from "./semantic-color-guard.mjs";
+import { findHexColorLiterals } from "./semantic-color-guard.mjs";
 import { blankSourceComments } from "./source-comments.mjs";
 
 const forbiddenSuppressions = [
@@ -18,7 +19,7 @@ const shellSourcePatterns = [
   },
   { pattern: /\bas\s+any\b|\bas\s+unknown\s+as\b/, description: "no any cast" },
   {
-    pattern: /[A-Za-z0-9_)\]]!(?=[.;,)\s[])/,
+    pattern: /[A-Za-z0-9_)\]]!(?!=)/,
     description: "no non-null assertion",
   },
 ];
@@ -42,4 +43,17 @@ export function assertShellSourcePolicy(fileSources) {
       assert.doesNotMatch(body, pattern, `${name}: ${description}`);
     }
   }
+}
+
+/** Assert shell rules and forbid literal colors in shared design primitives. */
+export function assertDesignSourcePolicy(fileSources) {
+  assertShellSourcePolicy(fileSources);
+  const literals = fileSources.flatMap(([name, source]) =>
+    findHexColorLiterals(blankSourceComments(source)).map((color) => `${name}: ${color}`),
+  );
+  assert.deepEqual(
+    literals,
+    [],
+    `hex color literals bypass semantic tokens: ${literals.join(", ")}`,
+  );
 }

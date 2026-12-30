@@ -8,15 +8,12 @@
 // in the source. Behaviour tests arrive with the first page that renders them.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 
-import { assertNoRawColorLiterals } from "../support/semantic-color-guard.mjs";
-import { blankSourceComments } from "../support/source-comments.mjs";
-import { assertNoTypeOrLintSuppressions } from "../support/source-policy.mjs";
+import { createSourceReader } from "../support/source-reader.mjs";
+import { assertDesignSourcePolicy } from "../support/source-policy.mjs";
 
-const DIR = new URL("../../src/components/primitives/", import.meta.url);
+const read = createSourceReader(import.meta.url, "../../src/components/primitives/");
 
 const COMPONENTS = [
   "Button.tsx",
@@ -29,10 +26,6 @@ const COMPONENTS = [
 ];
 
 const FILES = [...COMPONENTS, "index.ts"];
-
-function read(name) {
-  return readFileSync(new URL(name, DIR), "utf8");
-}
 
 test("every primitive file exists and is exported from the barrel", () => {
   for (const name of FILES) {
@@ -69,28 +62,8 @@ test("every component marks its root element with data-slot", () => {
   }
 });
 
-test("primitives use agent semantic tokens, never a raw palette value", () => {
-  assertNoRawColorLiterals(FILES, read, "primitives");
-});
-
-test("primitives never use the 10px type size", () => {
-  for (const name of FILES) {
-    assert.doesNotMatch(
-      blankSourceComments(read(name)),
-      /text-\[10px\]/,
-      `${name} must not use text-[10px]`,
-    );
-  }
-});
-
-test("primitives never suppress the type checker or the linter", () => {
-  assertNoTypeOrLintSuppressions(FILES, read);
-});
-
-test("primitives never block on window.confirm", () => {
-  for (const name of FILES) {
-    assert.doesNotMatch(read(name), /window\.confirm/, `${name} must not use window.confirm`);
-  }
+test("primitives keep the shared shell source policy", () => {
+  assertDesignSourcePolicy(FILES.map((name) => [name, read(name)]));
 });
 
 test("Button carries the variant and size contracts and a safe default type", () => {
@@ -131,10 +104,7 @@ test("StatusBadge never guesses an unknown status", () => {
     /STATUS_META\[status\]/,
     "an arbitrary string never indexes the known map",
   );
-  const vocabulary = readFileSync(
-    fileURLToPath(new URL("../../src/lib/status-vocabulary.ts", import.meta.url)),
-    "utf8",
-  );
+  const vocabulary = read("../../lib/status-vocabulary.ts");
   assert.match(vocabulary, /label: "not reported"/, "an absent status says so");
   assert.match(vocabulary, /label: text/, "an unrecognised status renders verbatim");
 });
