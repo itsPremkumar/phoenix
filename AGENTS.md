@@ -364,6 +364,15 @@ configuration in the strict matrix.
 
 Phoenix Guard is an agent-prohibition policy, not a claim that each listed Rust operation is inherently unsafe. The strict profile starts at zero new unsafe and zero new suppressions, with the current baseline (75 literal occurrences at the 2026-12-13 recount; the unsafe register holds the per-operation record, all OS/FFI boundaries) as the only permitted starting point. The guard blocks by default, and the agent may never approve its own exception.
 
+## Duplication detection
+
+When finding or triaging code duplication (including conceptual/semantic
+duplication that token clone detectors miss), use the required stack in
+[docs/CODE_DUPLICATION_DETECTION.md](docs/CODE_DUPLICATION_DETECTION.md):
+`jscpd`, `semdup`, and `find-dup-defs` (latest stable versions). Run them from
+the repository root, confirm findings before refactor, and keep one canonical
+owner per behavior.
+
 ## Agent development skills
 
 Project-scoped agent skills live under `.agents/skills/`. Consult the skill
