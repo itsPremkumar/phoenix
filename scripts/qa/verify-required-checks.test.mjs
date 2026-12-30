@@ -14,6 +14,21 @@ import {
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "verify-required-checks.mjs");
 
+function captureConsole(action) {
+  const errors = [];
+  const logs = [];
+  const originalError = console.error;
+  const originalLog = console.log;
+  console.error = (message) => errors.push(String(message));
+  console.log = (message) => logs.push(String(message));
+  try {
+    return { result: action(), errors, logs };
+  } finally {
+    console.error = originalError;
+    console.log = originalLog;
+  }
+}
+
 test("required check list includes security scan jobs", () => {
   assert.ok(REQUIRED_CHECKS.includes("Secret leak scan"));
   assert.ok(REQUIRED_CHECKS.includes("CodeQL (JavaScript/TypeScript)"));
@@ -95,42 +110,24 @@ test("main returns 2 when repo is missing (not verified)", () => {
 });
 
 test("main returns 1 when required status checks are not configured (verifiable mismatch)", () => {
-  const errors = [];
-  const logs = [];
-  const originalError = console.error;
-  const originalLog = console.log;
-  console.error = (msg) => errors.push(String(msg));
-  console.log = (msg) => logs.push(String(msg));
-  try {
-    const code = main(["--repo", "owner/name", "--branch", "main"], {
+  const { result: code, errors, logs } = captureConsole(() =>
+    main(["--repo", "owner/name", "--branch", "main"], {
       fetchProtection: () => ({ enforce_admins: { enabled: true } }),
-    });
-    assert.equal(code, 1);
-  } finally {
-    console.error = originalError;
-    console.log = originalLog;
-  }
+    }),
+  );
+  assert.equal(code, 1);
   assert.ok(errors.some((line) => line.includes("MISMATCH")));
   assert.ok(errors.some((line) => line.includes("Secret leak scan")));
   assert.equal(logs.length, 0);
 });
 
 test("main returns 0 when required checks match exactly", () => {
-  const errors = [];
-  const logs = [];
-  const originalError = console.error;
-  const originalLog = console.log;
-  console.error = (msg) => errors.push(String(msg));
-  console.log = (msg) => logs.push(String(msg));
-  try {
-    const code = main(["--repo", "owner/name", "--branch", "main"], {
+  const { result: code, errors, logs } = captureConsole(() =>
+    main(["--repo", "owner/name", "--branch", "main"], {
       fetchProtection: () => ({ required_status_checks: { contexts: [...REQUIRED_CHECKS] } }),
-    });
-    assert.equal(code, 0);
-  } finally {
-    console.error = originalError;
-    console.log = originalLog;
-  }
+    }),
+  );
+  assert.equal(code, 0);
   assert.deepEqual(errors, []);
   assert.ok(logs.some((line) => line.includes("OK: required checks match")));
 });
