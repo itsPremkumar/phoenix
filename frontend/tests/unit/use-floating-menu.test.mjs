@@ -17,25 +17,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { commonJsModule } from "../support/test-modules.mjs";
 
 // ---------------------------------------------------------------------------
 // Loading the hook module without a DOM or a renderer: React is stubbed with
 // inert hooks (the helpers under test never call them) and the geometry lib
 // next door is loaded for real, so the module graph is the app's own.
 // ---------------------------------------------------------------------------
-
-function loadLib(file, requireStub) {
-  const source = ts.transpileModule(
-    readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8"),
-    {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    },
-  ).outputText;
-  const m = {};
-  new Function("exports", "require", source)(m, requireStub);
-  return m;
-}
 
 const reactStub = {
   useState: (init) => [typeof init === "function" ? init() : init, () => {}],
@@ -45,22 +33,28 @@ const reactStub = {
   useCallback: (fn) => fn,
 };
 
-const geometry = loadLib("workspace-menu-geometry.ts", (d) => {
-  throw new Error(`workspace-menu-geometry must have no imports, found ${d}`);
+const geometry = commonJsModule("workspace-menu-geometry", {
+  require: (specifier) => {
+    throw new Error(`workspace-menu-geometry must have no imports, found ${specifier}`);
+  },
 });
 
 // The real a11y module, with React stubbed: the roving guard reuses the
 // app's one definition of "the user is typing in a field", not a copy.
-const a11y = loadLib("a11y.ts", (d) => {
-  if (d === "react") return reactStub;
-  throw new Error(`a11y must import only react here, found ${d}`);
+const a11y = commonJsModule("a11y", {
+  require: (specifier) => {
+    if (specifier === "react") return reactStub;
+    throw new Error(`a11y must import only react here, found ${specifier}`);
+  },
 });
 
-const hook = loadLib("use-floating-menu.ts", (d) => {
-  if (d === "react") return reactStub;
-  if (d === "./workspace-menu-geometry") return geometry;
-  if (d === "./a11y") return a11y;
-  throw new Error(`use-floating-menu must not import ${d}`);
+const hook = commonJsModule("use-floating-menu", {
+  require: (specifier) => {
+    if (specifier === "react") return reactStub;
+    if (specifier === "./workspace-menu-geometry") return geometry;
+    if (specifier === "./a11y") return a11y;
+    throw new Error(`use-floating-menu must not import ${specifier}`);
+  },
 });
 
 const read = (rel) => readFileSync(new URL(`../../src/${rel}`, import.meta.url), "utf8");

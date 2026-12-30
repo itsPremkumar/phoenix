@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { readChatRequestSources } from "./chat-request-source-test-support.mjs";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 const { consumeChatStream, StreamRunFailure } = await import(moduleUrl("chat-stream"));
@@ -220,13 +221,7 @@ test("structured fields reach stream consumers without becoming answer text", as
 });
 
 test("ChatView wires structured fields and a truthful replay-gap notice separately from errors", () => {
-  const source = [
-    readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"),
-    readFileSync(new URL("../../src/components/chat/use-send-message.ts", import.meta.url), "utf8"),
-    // The structured-field folding moved into the run session module with the
-    // send-path split; the pin keeps the same regexes at the new path.
-    readFileSync(new URL("../../src/components/chat/send-run-session.ts", import.meta.url), "utf8"),
-  ].join("\n");
+  const source = readChatRequestSources(import.meta.url);
   assert.match(source, /thinking: message.thinking/);
   assert.match(source, /toolCalls: message.toolCalls/);
   assert.match(

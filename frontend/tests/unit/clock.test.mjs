@@ -9,9 +9,8 @@
 //
 // The module owns process-wide timer state, so each test loads a fresh copy.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { commonJsModule } from "../support/test-modules.mjs";
 import { fakeVisibilityHost } from "./visibility-poll-harness.mjs";
 
 const reactStub = {
@@ -19,31 +18,20 @@ const reactStub = {
   useEffect: () => {},
 };
 
-function loadLib(file, requireStub) {
-  const source = ts.transpileModule(
-    readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8"),
-    {
-      compilerOptions: {
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.CommonJS,
-      },
-    },
-  ).outputText;
-  const m = {};
-  new Function("exports", "require", source)(m, requireStub);
-  return m;
-}
-
-const visibility = loadLib("visibility.ts", (specifier) => {
-  throw new Error(`visibility must have no imports, found ${specifier}`);
+const visibility = commonJsModule("visibility", {
+  require: (specifier) => {
+    throw new Error(`visibility must have no imports, found ${specifier}`);
+  },
 });
 
 /** A fresh clock instance: module-level listeners and interval state. */
 function loadClock() {
-  return loadLib("clock.ts", (specifier) => {
-    if (specifier === "react") return reactStub;
-    if (specifier === "./visibility") return visibility;
-    throw new Error(`clock must not import ${specifier}`);
+  return commonJsModule("clock", {
+    require: (specifier) => {
+      if (specifier === "react") return reactStub;
+      if (specifier === "./visibility") return visibility;
+      throw new Error(`clock must not import ${specifier}`);
+    },
   });
 }
 

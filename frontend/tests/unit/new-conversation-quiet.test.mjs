@@ -26,7 +26,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { sliceThroughMarkers } from "../support/source-slices.mjs";
+import { sliceAfterMarker, sliceThroughMarkers } from "../support/source-slices.mjs";
 import { moduleUrl } from "../support/test-modules.mjs";
 import { assertNoForbiddenConstructs } from "./forbidden-constructs.mjs";
 
@@ -39,13 +39,6 @@ const chat = read("../../src/components/ChatView.tsx");
 const composer = read("../../src/components/Composer.tsx");
 const modes = read("../../src/components/chat/composer/ComposerModes.tsx");
 const voice = read("../../src/components/chat/composer/ComposerVoice.tsx");
-
-/** The slice from `needle` on, so "inside this control" is checkable by order. */
-const after = (source, needle) => {
-  const index = source.indexOf(needle);
-  assert.notEqual(index, -1, `expected ${JSON.stringify(needle)} in the source`);
-  return source.slice(index);
-};
 
 // ---------------------------------------------------------------------------
 // 1. Quiet at rest: no swarm send, no standalone subagent dropdown
@@ -110,7 +103,7 @@ test("voice stays reachable when the engine is available", () => {
 
 test("three suggested starters exist", () => {
   assert.match(landing, /export const LANDING_STARTERS/);
-  const declaration = after(landing, "export const LANDING_STARTERS");
+  const declaration = sliceAfterMarker(landing, "export const LANDING_STARTERS");
   const entries = declaration.match(/id: "[^"]+",\s*label: "[^"]+",\s*prompt: "[^"]+"/g) ?? [];
   assert.equal(entries.length, 3, "exactly three starters are offered");
   assert.match(landing, /LANDING_STARTERS\.map\(/, "the list is rendered from the one declaration");
@@ -147,7 +140,7 @@ test("every control hidden from the landing is still reachable one level down", 
   assert.match(voice, /<VoiceControls \{\.\.\.props\} \/>/);
 
   // APEX, effort, capacity and the plan preview stay in the overflow tray.
-  const overflow = after(composer, 'aria-controls="composer-overflow"');
+  const overflow = sliceAfterMarker(composer, 'aria-controls="composer-overflow"');
   for (const control of [
     "<ApexModePicker />",
     "ReasoningEffortPicker",

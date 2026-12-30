@@ -390,15 +390,7 @@ function pendingToolStream() {
     ],
     ["error", { message: "Untrusted prose is not evidence of an approval pause" }],
   ];
-  return new Response(
-    frames
-      .map(
-        ([event, data], index) =>
-          `id: ${index + 1}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
-      )
-      .join(""),
-    { headers: { "Content-Type": "text/event-stream" } },
-  );
+  return sseStream(frames);
 }
 
 test("a server-confirmed approval pause keeps the exact pending call visible and never claims completion", async () => {

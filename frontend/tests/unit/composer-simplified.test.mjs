@@ -27,6 +27,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
+import { sliceAfterMarker } from "../support/source-slices.mjs";
 
 const { CHAT_MODES, chatModesByGroup } = await import(moduleUrl("chat-modes"));
 
@@ -37,13 +38,6 @@ const modes = read("../../src/components/chat/composer/ComposerModes.tsx");
 const swarmControl = read("../../src/components/SwarmModeControl.tsx");
 const modelChip = read("../../src/components/chat/composer/ComposerModelChip.tsx");
 const voice = read("../../src/components/chat/composer/ComposerVoice.tsx");
-
-/** The source from `needle` on, so "inside the overflow" is checkable by order. */
-const after = (source, needle) => {
-  const index = source.indexOf(needle);
-  assert.notEqual(index, -1, `expected ${JSON.stringify(needle)} in the source`);
-  return source.slice(index);
-};
 
 // ---------------------------------------------------------------------------
 // The quiet core
@@ -192,7 +186,7 @@ test("voice controls are grouped and hidden when the engine is unavailable", () 
 // ---------------------------------------------------------------------------
 
 test("APEX and the advanced run controls live in the overflow menu", () => {
-  const overflow = after(composer, 'aria-controls="composer-overflow"');
+  const overflow = sliceAfterMarker(composer, 'aria-controls="composer-overflow"');
   assert.match(overflow, /aria-label="More composer controls"/);
   assert.match(overflow, /\{overflowOpen && \(/);
   assert.match(overflow, /id="composer-overflow"/);

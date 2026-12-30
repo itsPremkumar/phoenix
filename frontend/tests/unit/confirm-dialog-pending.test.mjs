@@ -148,6 +148,14 @@ const footerButtons = (tree) => tree.props.footer.props.children;
 const byLabel = (tree, label) =>
   footerButtons(tree).find((button) => button.props.children === label);
 
+async function startConfirm(props, message) {
+  let tree = await mount(ConfirmDialog, props);
+  const started = byLabel(tree, "Confirm").props.onClick();
+  tree = await rerender(ConfirmDialog, props);
+  assert.ok(byLabel(tree, "Working…"), message);
+  return { tree, started };
+}
+
 /* ── tests ────────────────────────────────────────────────────────────────── */
 
 test("an in-flight confirm cannot be cancelled, dismissed, or confirmed twice", async () => {
@@ -167,11 +175,10 @@ test("an in-flight confirm cannot be cancelled, dismissed, or confirmed twice", 
     destructive: true,
   };
 
-  let tree = await mount(ConfirmDialog, props);
-  const started = byLabel(tree, "Confirm").props.onClick();
-  tree = await rerender(ConfirmDialog, props);
-
-  assert.ok(byLabel(tree, "Working…"), "the busy label is shown while the action runs");
+  let { tree, started } = await startConfirm(
+    props,
+    "the busy label is shown while the action runs",
+  );
   assert.equal(footerButtons(tree)[0].props.disabled, true, "Cancel says visibly that it is inert");
 
   footerButtons(tree)[0].props.onClick(); // the Cancel button
@@ -204,10 +211,7 @@ test("a rejected confirm stays open, announces the reason, and re-enables cancel
     title: "Archive the project?",
   };
 
-  let tree = await mount(ConfirmDialog, props);
-  const started = byLabel(tree, "Confirm").props.onClick();
-  tree = await rerender(ConfirmDialog, props);
-  assert.ok(byLabel(tree, "Working…"));
+  let { tree, started } = await startConfirm(props);
 
   run.reject(new Error("the store refused the change"));
   await started;

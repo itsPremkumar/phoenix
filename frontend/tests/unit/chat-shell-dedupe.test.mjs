@@ -277,18 +277,24 @@ test("project rail counts loaded threads without fetching project histories", as
   );
 });
 
-test("a timed-out project crew read aborts its request", async () => {
-  const { readProjectRailRows } = await loadChatShell();
-  const signals = [];
-  cachedProjects.setProjectAgentReader((projectId, signal) => {
-    assert.equal(projectId, "p1");
+function rejectingProjectAgentReader(signals, onStart = () => {}) {
+  return (projectId, signal) => {
+    onStart(projectId);
     signals.push(signal);
     return new Promise((_resolve, reject) => {
       signal.addEventListener("abort", () => reject(new Error("the request was aborted")), {
         once: true,
       });
     });
-  });
+  };
+}
+
+test("a timed-out project crew read aborts its request", async () => {
+  const { readProjectRailRows } = await loadChatShell();
+  const signals = [];
+  cachedProjects.setProjectAgentReader(
+    rejectingProjectAgentReader(signals, (projectId) => assert.equal(projectId, "p1")),
+  );
   try {
     const rows = await readProjectRailRows([{ id: "p1" }], null, 5);
     assert.match(rows[0].crewError ?? "", /Timed out reading this project's team/);
@@ -328,15 +334,7 @@ test("a project rail deadline stops queued reads and returns every row", async (
   const { readProjectRailRows } = await loadChatShell();
   const signals = [];
   let started = 0;
-  cachedProjects.setProjectAgentReader((_projectId, signal) => {
-    started += 1;
-    signals.push(signal);
-    return new Promise((_resolve, reject) => {
-      signal.addEventListener("abort", () => reject(new Error("the request was aborted")), {
-        once: true,
-      });
-    });
-  });
+  cachedProjects.setProjectAgentReader(rejectingProjectAgentReader(signals, () => (started += 1)));
   try {
     const projects = Array.from({ length: 25 }, (_, index) => ({ id: `p${index}` }));
     const rows = await readProjectRailRows(projects, null, 10);

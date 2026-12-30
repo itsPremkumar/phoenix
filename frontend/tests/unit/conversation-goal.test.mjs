@@ -292,6 +292,15 @@ test("goal save does not promote a successful empty Gateway response into an act
   assert.equal(dependencies.localThreadMetaRef.current["thread-1"].goal, null);
 });
 
+const visibleGoalUpdateHandlers = (updates) => ({
+  setGoalText: (value) => updates.push(["text", value]),
+  setGoalDetails: (value) => updates.push(["details", value]),
+  setGoalReadError: (value) => updates.push(["readError", value]),
+  setGoalSaveError: (value) => updates.push(["saveError", value]),
+  setGoalEditing: (value) => updates.push(["editing", value]),
+  setGoalDetailsOpen: (value) => updates.push(["detailsOpen", value]),
+});
+
 test("a deferred goal save archives its owner without repainting the newly active thread", async () => {
   let resolveSave;
   const writes = [];
@@ -306,12 +315,7 @@ test("a deferred goal save archives its owner without repainting the newly activ
         resolveSave = resolve;
       });
     },
-    setGoalText: (value) => visibleUpdates.push(["text", value]),
-    setGoalDetails: (value) => visibleUpdates.push(["details", value]),
-    setGoalReadError: (value) => visibleUpdates.push(["readError", value]),
-    setGoalSaveError: (value) => visibleUpdates.push(["saveError", value]),
-    setGoalEditing: (value) => visibleUpdates.push(["editing", value]),
-    setGoalDetailsOpen: (value) => visibleUpdates.push(["detailsOpen", value]),
+    ...visibleGoalUpdateHandlers(visibleUpdates),
     localThreadMetaRef: { current: { "thread-1": { botName: null, goal: null } } },
     setThreadMeta: (threadId, meta) => writes.push([threadId, meta]),
     flash: () => {},
@@ -345,11 +349,7 @@ test("a deferred goal clear archives its owner without clearing the newly active
         resolveClear = resolve;
       });
     },
-    setGoalText: (value) => visibleUpdates.push(["text", value]),
-    setGoalDetails: (value) => visibleUpdates.push(["details", value]),
-    setGoalReadError: (value) => visibleUpdates.push(["readError", value]),
-    setGoalEditing: (value) => visibleUpdates.push(["editing", value]),
-    setGoalDetailsOpen: (value) => visibleUpdates.push(["detailsOpen", value]),
+    ...visibleGoalUpdateHandlers(visibleUpdates),
     localThreadMetaRef: { current: { "thread-1": { botName: null, goal: "Old goal" } } },
     persistLocalHistory: async (operation) => operation(),
     setThreadMeta: (threadId, meta) => writes.push([threadId, meta]),
