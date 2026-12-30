@@ -17,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { testRanges } from './inventory-literals.mjs';
+import { walkFiles } from '../lib/fs-walk.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCHEMA_FILE = 'crates/platform/storage/phoenix-storage-schema/src/schema/mod.rs';
@@ -77,16 +78,6 @@ function maskTestRanges(source) {
   return chars.join('');
 }
 
-function walk(dir, filter, acc = []) {
-  for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
-    const rel = path.posix.join(dir, entry.name);
-    if (rel.includes('/vendor/')) continue;
-    if (entry.isDirectory()) walk(rel, filter, acc);
-    else if (filter(rel)) acc.push(rel);
-  }
-  return acc;
-}
-
 function main() {
   const check = process.argv.includes('--check');
   const writeBaseline = process.argv.includes('--write-baseline');
@@ -95,7 +86,17 @@ function main() {
 
   const current = {};
   let total = 0;
-  for (const rel of walk(SCAN_DIR, (p) => p.endsWith('.rs') && p !== SCHEMA_FILE && p !== MIGRATIONS_FILE)) {
+  const files = walkFiles(ROOT, 'ci-gate', {
+    subdir: SCAN_DIR,
+    maxDepth: Infinity,
+    excludedDirs: [],
+    extensions: ['.rs'],
+    includeSymlinkEntries: true,
+    directoryFilter: (rel) => !rel.includes('/vendor/'),
+    pathFilter: (rel) => !rel.includes('/vendor/') && rel !== SCHEMA_FILE && rel !== MIGRATIONS_FILE,
+  });
+  for (const file of files) {
+    const rel = path.relative(ROOT, file).split(path.sep).join('/');
     const source = maskTestRanges(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
     const { total: count } = tableReferences(source, tables);
     if (count) {

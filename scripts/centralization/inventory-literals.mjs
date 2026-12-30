@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { walkFiles } from '../lib/fs-walk.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const VERSIONS_PATH = 'config/versions.json';
@@ -217,15 +218,17 @@ export function scanText(relPath, text, { versions = {}, allowlist = [] } = {}) 
 
 /* -------------------------------------------------------------------- CLI */
 
-function walk(dir, filter, acc = []) {
-  if (!fs.existsSync(path.join(ROOT, dir))) return acc;
-  for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
-    const rel = path.posix.join(dir, entry.name);
-    if (rel.includes('/vendor/') || rel.includes('node_modules') || rel.includes('/target/')) continue;
-    if (entry.isDirectory()) walk(rel, filter, acc);
-    else if (filter(rel)) acc.push(rel);
-  }
-  return acc;
+function walk(dir, filter) {
+  const excluded = (rel) => rel.includes('/vendor/') || rel.includes('node_modules') || rel.includes('/target/');
+  const files = walkFiles(ROOT, 'ci-gate', {
+    subdir: dir,
+    maxDepth: Infinity,
+    excludedDirs: [],
+    includeSymlinkEntries: true,
+    directoryFilter: (rel) => !excluded(rel),
+    pathFilter: (rel) => !excluded(rel) && filter(rel),
+  });
+  return files.map((file) => path.relative(ROOT, file).split(path.sep).join('/'));
 }
 
 function scanPaths() {

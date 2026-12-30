@@ -28,6 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listTrackedFiles } from './tracked-files.mjs';
+import { walkFiles } from '../lib/fs-walk.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = path.join(ROOT, 'docs', 'PROJECT_FACTS.json');
@@ -37,17 +38,19 @@ const trackedFiles = listTrackedFiles(ROOT);
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/^\uFEFF/, '');
 const exists = (rel) => fs.existsSync(path.join(ROOT, rel));
 
-function walk(dir, filter, acc = []) {
-  for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
-    const rel = path.posix.join(dir, entry.name);
-    if (entry.isDirectory()) walk(rel, filter, acc);
-    else if (trackedFiles.has(rel) && filter(rel)) acc.push(rel);
-  }
-  return acc;
+function walkTrackedFiles(dir, extensions) {
+  return walkFiles(ROOT, 'ci-gate', {
+    subdir: dir,
+    maxDepth: Infinity,
+    excludedDirs: [],
+    extensions,
+    includeSymlinkEntries: true,
+    pathFilter: (rel) => trackedFiles.has(rel),
+  }).map((file) => path.relative(ROOT, file).split(path.sep).join('/'));
 }
 
 const countMatches = (text, re) => [...text.matchAll(re)].length;
-const manifests = walk('crates', (p) => p.endsWith('Cargo.toml'));
+const manifests = walkTrackedFiles('crates', ['Cargo.toml']);
 const vendored = manifests.filter((p) => p.includes('/vendor/'));
 const migrations = fs.readdirSync(path.join(ROOT, 'crates/platform/storage/phoenix-storage-schema/migrations'))
   .filter((f) => f.endsWith('.surql'));
@@ -77,7 +80,7 @@ const providerIds = providerLines
   .filter(Boolean)
   .map((m) => m[1]);
 
-const hostSources = walk('crates/hosts', (p) => p.endsWith('.rs'));
+const hostSources = walkTrackedFiles('crates/hosts', ['.rs']);
 const routePaths = new Set();
 for (const file of hostSources) {
   const text = read(file);

@@ -10,10 +10,8 @@
  *   ci-gate      -> scripts/check-model-config.mjs:28-59
  *   inventory    -> scripts/production-inventory.mjs:11,99-113
  *   qa-rust-scan -> scripts/qa-plugin-{format,reachability}.ps1 file filters
- *
- * WIRING PENDING: those gate files are owned by other agents and are not
- * changed here. This library currently coexists with their local walkers; the
- * profiles below are the contract they can import without behavior changes.
+ * Callers can add path and directory predicates while keeping traversal in
+ * this module, which avoids subtly different recursive walkers in each gate.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -81,11 +79,29 @@ function collect(root, cfg, skipped, relativeName) {
   const files = [];
   const start = cfg.subdir ? path.join(root, cfg.subdir) : root;
   const extensions = cfg.extensions;
-  const accepts = (entry, full) => {
-    if (!entry.isFile()) return false;
+  const accepts = (entry, full, symlink = false) => {
+    if (symlink ? !cfg.includeSymlinkEntries : !entry.isFile()) return false;
     if (extensions && !extensions.some((ext) => entry.name.endsWith(ext))) return false;
-    if (cfg.excludedGlobs?.some((pattern) => globMatch(relativeName(full), pattern))) return false;
+    const relative = relativeName(full);
+    if (cfg.pathFilter && !cfg.pathFilter(relative, entry)) return false;
+    if (cfg.excludedGlobs?.some((pattern) => globMatch(relative, pattern))) return false;
     return true;
+  };
+  const enters = (entry, full) => {
+    if (cfg.excludedDirs.includes(entry.name)) return false;
+    return !cfg.directoryFilter || cfg.directoryFilter(relativeName(full), entry);
+  };
+  const processEntry = (entry, full, descend) => {
+    if (entry.isSymbolicLink()) {
+      if (accepts(entry, full, true)) files.push(full);
+      else if (cfg.reportSymlinks) skipped.push({ path: relativeName(full), reason: "symbolic link: not followed" });
+      return;
+    }
+    if (entry.isDirectory()) {
+      if (enters(entry, full)) descend(full);
+    } else if (accepts(entry, full)) {
+      files.push(full);
+    }
   };
 
   if (cfg.maxDepth === Infinity) {
@@ -94,16 +110,7 @@ function collect(root, cfg, skipped, relativeName) {
       let entries = fs.readdirSync(dir, { withFileTypes: true });
       if (cfg.sortNames) entries = entries.sort((a, b) => a.name.localeCompare(b.name, "en"));
       for (const entry of entries) {
-        const full = path.join(dir, entry.name);
-        if (entry.isSymbolicLink()) {
-          if (cfg.reportSymlinks) skipped.push({ path: relativeName(full), reason: "symbolic link: not followed" });
-          continue;
-        }
-        if (entry.isDirectory()) {
-          if (!cfg.excludedDirs.includes(entry.name)) visit(full);
-        } else if (accepts(entry, full)) {
-          files.push(full);
-        }
+        processEntry(entry, path.join(dir, entry.name), visit);
       }
     };
     visit(start);
@@ -118,16 +125,7 @@ function collect(root, cfg, skipped, relativeName) {
     if (depth > cfg.maxDepth || !fs.existsSync(dir)) continue;
     const entries = fs.readdirSync(dir, { withFileTypes: true });
     for (const entry of entries) {
-      const full = path.join(dir, entry.name);
-      if (entry.isSymbolicLink()) {
-        if (cfg.reportSymlinks) skipped.push({ path: relativeName(full), reason: "symbolic link: not followed" });
-        continue;
-      }
-      if (entry.isDirectory()) {
-        if (!cfg.excludedDirs.includes(entry.name)) stack.push([full, depth + 1]);
-      } else if (accepts(entry, full)) {
-        files.push(full);
-      }
+      processEntry(entry, path.join(dir, entry.name), (full) => stack.push([full, depth + 1]));
     }
   }
   return files;
@@ -136,10 +134,12 @@ function collect(root, cfg, skipped, relativeName) {
 /**
  * Walk `root` using a named profile. Returns absolute paths.
  *
- * Options: `extensions`, `maxDepth`, `sortNames`, `subdir`, `callSites`, and
- * `skipped` (an array that receives `{ path, reason }` for symlinks when the
- * profile reports them). `callSites: true` on `qa-rust-scan` returns the QA
- * gates' frontend/config call-site corpus instead of the Rust source corpus.
+ * Options: `extensions`, `maxDepth`, `sortNames`, `subdir`, `callSites`,
+ * `pathFilter`, `directoryFilter`, `includeSymlinkEntries`, and `skipped` (an
+ * array that receives `{ path, reason }` for symlinks when the profile reports
+ * them). Filters receive root-relative POSIX paths and the directory entry.
+ * `callSites: true` on `qa-rust-scan` returns the QA gates' frontend/config
+ * call-site corpus instead of the Rust source corpus.
  */
 export function walkFiles(root, profile = "ci-gate", options = {}) {
   const rootPath = path.resolve(root);

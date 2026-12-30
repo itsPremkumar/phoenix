@@ -20,20 +20,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { walkFiles } from '../lib/fs-walk.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const errors = [];
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/^\uFEFF/, '');
 const exists = (rel) => fs.existsSync(path.join(ROOT, rel));
-
-function walk(dir, filter, acc = []) {
-  for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
-    const rel = path.posix.join(dir, entry.name);
-    if (entry.isDirectory()) walk(rel, filter, acc);
-    else if (filter(rel)) acc.push(rel);
-  }
-  return acc;
-}
 
 /* ------------------------------------------------------------------ 1. JSON */
 const jsonDocs = ['docs/index.json', 'docs/PROJECT_FACTS.json', 'docs/project-facts.schema.json'];
@@ -86,8 +78,15 @@ if (parsed['docs/PROJECT_FACTS.json'] && parsed['docs/project-facts.schema.json'
 /* ------------------------------------------------------- 3. Markdown links */
 const HISTORICAL_TREES = /^docs\/(superpowers|consolidation|reviews)\//;
 const HISTORICAL_BANNER = /point-in-time|historical record|historical snapshot|historical\/external/i;
+const relativeToRoot = (file) => path.relative(ROOT, file).split(path.sep).join('/');
 const markdownFiles = [
-  ...walk('docs', (p) => p.endsWith('.md')),
+  ...walkFiles(ROOT, 'ci-gate', {
+    subdir: 'docs',
+    maxDepth: Infinity,
+    excludedDirs: [],
+    extensions: ['.md'],
+    includeSymlinkEntries: true,
+  }).map(relativeToRoot),
   ...fs.readdirSync(ROOT).filter((f) => f.endsWith('.md')),
 ];
 let linksChecked = 0;
