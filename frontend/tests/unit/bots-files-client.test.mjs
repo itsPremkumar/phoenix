@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
+import { assertRecordedApiRequest } from "./recorded-api-client-support.mjs";
 import ts from "@typescript/typescript6";
 import { installFetchTransport, requireStub, restoreFetchTransport } from "../support/transitive-import-stubs.mjs";
 
@@ -58,13 +59,6 @@ function fixture(respond, baseUrl = "/api") {
   return { calls, errors, http, bots: load("bots", dependencies, errors), files: load("files", dependencies), workforce: load("workforce", dependencies) };
 }
 
-function assertRequest(call, method, url) {
-  assert.equal(call.url, url);
-  assert.equal(call.method, method);
-  assert.equal(call.credentials, "include");
-  assert.equal(call.redirect, "error");
-  assert.equal(call.headers.get("X-CSRF-Token"), method === "GET" ? null : "test_token-123");
-}
 
 function shaped(kind, status = 0) {
   return (error) => {
@@ -104,7 +98,7 @@ test("bots preserve normalized fleet, detail, templates and departments", async 
     },
   ]);
   assert.deepEqual(await f.bots.fetchDepartments(), ["engineering"]);
-  assertRequest(f.calls[0], "GET", "/api/bots?status=active&department=R%26D");
+  assertRecordedApiRequest(f.calls[0], "GET", "/api/bots?status=active&department=R%26D");
 });
 
 test("a bot row without a status normalizes to null, never 'active'", async () => {
@@ -118,7 +112,7 @@ test("a bot row without a status normalizes to null, never 'active'", async () =
 test("bot match mutation uses CSRF and credentials with encoded names", async () => {
   const f = fixture(() => new Response(null, { status: 204 }));
   assert.equal(await f.bots.touchBot("alice/bob"), undefined);
-  assertRequest(f.calls[0], "POST", "/api/bots/alice%2Fbob/match");
+  assertRecordedApiRequest(f.calls[0], "POST", "/api/bots/alice%2Fbob/match");
 });
 
 test("bot match mutation sends a JSON content type and body", async () => {
@@ -127,7 +121,7 @@ test("bot match mutation sends a JSON content type and body", async () => {
   // carry an object body even though the match route needs no parameters.
   const f = fixture(() => Response.json({ matched: true }));
   assert.equal(await f.bots.touchBot("alice"), undefined);
-  assertRequest(f.calls[0], "POST", "/api/bots/alice/match");
+  assertRecordedApiRequest(f.calls[0], "POST", "/api/bots/alice/match");
   assert.equal(f.calls[0].headers.get("Content-Type"), "application/json");
   assert.equal(String(f.calls[0].body), "{}");
 });
@@ -171,7 +165,7 @@ test("fetchBot keeps null for the one meaning it still has: no such bot (404)", 
 test("upload listings preserve real envelopes and reject unreadable responses", async () => {
   const listed = fixture(() => Response.json({ files: [{ filename: "notes.txt", size_bytes: 5, content_type: "text/plain" }] }));
   assert.deepEqual(await listed.files.listUploads("thread/1"), [{ name: "notes.txt", size: 5, type: "text/plain" }]);
-  assertRequest(listed.calls[0], "GET", "/api/threads/thread%2F1/uploads/list");
+  assertRecordedApiRequest(listed.calls[0], "GET", "/api/threads/thread%2F1/uploads/list");
 
   const backendRow = fixture(() => Response.json({
     data: [{ filename: "report.md", bytes: 4096, content_type: "text/markdown" }],
@@ -194,9 +188,9 @@ test("file uploads send JSON bodies and normalize envelopes", async () => {
       ? Response.json({ max_bytes: 16 * 1024 * 1024, max_files: 32, allowed_types: ["text/plain"] })
       : url.endsWith("/uploads/list") ? Response.json({ data: [] }) : Response.json(payload));
     assert.deepEqual(await f.files.uploadFiles("thread/1", [file]), [{ name: "notes.txt", size: 5, type: "text/plain" }]);
-    assertRequest(f.calls[0], "GET", "/api/threads/thread%2F1/uploads/limits");
-    assertRequest(f.calls[1], "GET", "/api/threads/thread%2F1/uploads/list");
-    assertRequest(f.calls[2], "POST", "/api/threads/thread%2F1/uploads");
+    assertRecordedApiRequest(f.calls[0], "GET", "/api/threads/thread%2F1/uploads/limits");
+    assertRecordedApiRequest(f.calls[1], "GET", "/api/threads/thread%2F1/uploads/list");
+    assertRecordedApiRequest(f.calls[2], "POST", "/api/threads/thread%2F1/uploads");
     assert.equal(f.calls[2].headers.get("Content-Type"), "application/json");
     // The route accepts a JSON object, not multipart FormData.
     const body = JSON.parse(String(f.calls[2].body));
@@ -251,7 +245,7 @@ test("upload preflight preserves the API error shape when the existing list cann
 test("artifact preview uses a relative route with a configured base and preserves text and URLs", async () => {
   const f = fixture(() => new Response("hello", { headers: { "Content-Type": "text/plain" } }), "/custom/api");
   assert.equal(await f.files.previewArtifact("thread/1", "/folder/a b.txt"), "hello");
-  assertRequest(f.calls[0], "GET", "/custom/api/threads/thread%2F1/artifacts/folder/a%20b.txt");
+  assertRecordedApiRequest(f.calls[0], "GET", "/custom/api/threads/thread%2F1/artifacts/folder/a%20b.txt");
   assert.equal(f.files.artifactUrl("thread/1", "/folder/a b.txt", true), `${f.calls[0].url}?download=true`);
 });
 
@@ -328,7 +322,7 @@ test("workforce already uses the unified client through http and preserves respo
   const f = fixture((_url, init) => Response.json(init.method === "POST" ? member : { members: [member] }));
   assert.deepEqual(await f.workforce.fetchPresence("project/1"), [member]);
   assert.deepEqual(await f.workforce.joinProject("project/1", "alice"), member);
-  assertRequest(f.calls[0], "GET", "/api/projects/project%2F1/presence");
-  assertRequest(f.calls[1], "POST", "/api/projects/project%2F1/join");
+  assertRecordedApiRequest(f.calls[0], "GET", "/api/projects/project%2F1/presence");
+  assertRecordedApiRequest(f.calls[1], "POST", "/api/projects/project%2F1/join");
   assert.deepEqual(JSON.parse(f.calls[1].body), { bot_name: "alice", role_in_project: "worker" });
 });
