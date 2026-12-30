@@ -1,0 +1,22 @@
+name: Set up pinned Node.js
+description: Set up the Node.js version read from the repository tool-version configuration
+inputs:
+  node-version:
+    description: Node.js version from config/versions.json
+    required: false
+    default: ''
+  package-manager-cache:
+    description: Whether actions/setup-node should enable package-manager caching
+    required: false
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Read configured tool versions when no version is provided
+      id: versions
+      if: inputs.node-version == ''
+      uses: ./.github/actions/read-tool-versions
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: ${{ inputs.node-version || steps.versions.outputs.node }}
+        package-manager-cache: ${{ inputs.package-manager-cache }}

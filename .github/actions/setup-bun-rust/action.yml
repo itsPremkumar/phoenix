@@ -1,0 +1,30 @@
+name: Set up pinned Bun and Rust toolchains
+description: Set up configured Bun and Rust versions for Phoenix CI jobs
+inputs:
+  bun-version:
+    description: Bun version from config/versions.json
+    required: true
+  rust-version:
+    description: Rust toolchain from config/versions.json
+    required: true
+  rust-verification-components:
+    description: Install Clippy and rustfmt for a verification job
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version: ${{ inputs.bun-version }}
+    - name: Install the configured Rust toolchain
+      shell: pwsh
+      env:
+        RUSTUP_TOOLCHAIN: ${{ inputs.rust-version }}
+      run: |
+        rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+        rustup default $env:RUSTUP_TOOLCHAIN
+    - name: Install Rust verification components
+      if: inputs.rust-verification-components == 'true'
+      shell: pwsh
+      run: rustup component add clippy rustfmt

@@ -14,7 +14,7 @@ runs:
       with:
         bun-version: ${{ steps.versions.outputs.bun }}
         no-cache: true
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+    - uses: ./.github/actions/setup-pinned-node
       with:
         node-version: ${{ steps.versions.outputs.node }}
         package-manager-cache: false

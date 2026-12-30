@@ -34,7 +34,7 @@ jobs:
       - name: Read configured tool versions
         id: versions
         uses: ./.github/actions/read-tool-versions
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: ./.github/actions/setup-pinned-node
         with:
           node-version: ${{ steps.versions.outputs.node }}
       - name: Model config generated artifact check (blocking)
@@ -46,17 +46,12 @@ jobs:
         # are pending proof of identical coverage before either is consolidated;
         # do not remove this check in the meantime.
         run: node scripts/model-config/generate-model-config.mjs --check
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Set up the configured Bun and Rust toolchains
+        uses: ./.github/actions/setup-bun-rust
         with:
           bun-version: ${{ steps.versions.outputs.bun }}
-      - name: Install the tested Rust toolchain
-        shell: pwsh
-        env:
-          RUSTUP_TOOLCHAIN: ${{ steps.versions.outputs.rust }}
-        run: |
-          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
-          rustup default $env:RUSTUP_TOOLCHAIN
-          rustup component add clippy rustfmt
+          rust-version: ${{ steps.versions.outputs.rust }}
+          rust-verification-components: 'true'
       - name: Install Rust verification tools
         uses: taiki-e/install-action@82cd3e7658a6f96c86c0234aeeda1748937cb0a1 # v2.85.13
         with:
@@ -373,27 +368,17 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-      - name: Read tool versions from config/versions.json
+      - name: Read configured tool versions
         id: versions
-        shell: pwsh
-        run: |
-          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "node=$($v.node)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "bun=$($v.bun)`n")
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: ./.github/actions/read-tool-versions
+      - uses: ./.github/actions/setup-pinned-node
         with:
           node-version: ${{ steps.versions.outputs.node }}
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Set up the configured Bun and Rust toolchains
+        uses: ./.github/actions/setup-bun-rust
         with:
           bun-version: ${{ steps.versions.outputs.bun }}
-      - name: Install the tested Rust toolchain
-        shell: pwsh
-        env:
-          RUSTUP_TOOLCHAIN: ${{ steps.versions.outputs.rust }}
-        run: |
-          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
-          rustup default $env:RUSTUP_TOOLCHAIN
+          rust-version: ${{ steps.versions.outputs.rust }}
       - name: Configure pinned sherpa-onnx MD native library (Windows)
         shell: pwsh
         run: |
