@@ -6,6 +6,16 @@ const httpUrl = controllableHttpStubUrl();
 const threads = await import(moduleUrl("threads-ext", { stubs: { "./http": httpUrl } }));
 const { setHttpHandler } = await import(httpUrl);
 
+const evaluationReceipt = () => ({
+  satisfied: false,
+  blocker: "goal_not_met_yet",
+  reason: "The integration test is still failing.",
+  evidence_summary: "pytest exited 1",
+  run_id: "run-1",
+  evaluated_at: "2026-10-15T10:00:00Z",
+  stand_down_reason: "max_continuations_reached",
+});
+
 test("fetchGoal preserves the server's evaluation and continuation measurements", async () => {
   setHttpHandler((path, method) => {
     assert.equal(path, "/threads/thread-1/goal");
@@ -19,15 +29,7 @@ test("fetchGoal preserves the server's evaluation and continuation measurements"
         max_continuations: 8,
         no_progress_count: 1,
         max_no_progress_continuations: 2,
-        last_evaluation: {
-          satisfied: false,
-          blocker: "goal_not_met_yet",
-          reason: "The integration test is still failing.",
-          evidence_summary: "pytest exited 1",
-          run_id: "run-1",
-          evaluated_at: "2026-10-15T10:00:00Z",
-          stand_down_reason: "max_continuations_reached",
-        },
+        last_evaluation: evaluationReceipt(),
       },
     };
   });
@@ -41,15 +43,7 @@ test("fetchGoal preserves the server's evaluation and continuation measurements"
     max_continuations: 8,
     no_progress_count: 1,
     max_no_progress_continuations: 2,
-    last_evaluation: {
-      satisfied: false,
-      blocker: "goal_not_met_yet",
-      reason: "The integration test is still failing.",
-      evidence_summary: "pytest exited 1",
-      run_id: "run-1",
-      evaluated_at: "2026-10-15T10:00:00Z",
-      stand_down_reason: "max_continuations_reached",
-    },
+    last_evaluation: evaluationReceipt(),
   });
 });
 

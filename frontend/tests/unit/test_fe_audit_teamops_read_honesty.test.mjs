@@ -29,26 +29,12 @@
 // Pure Node test: transpiles the real teamops.ts with only its ./http import
 // stubbed, the same way teamops.test.mjs does. No server, no browser.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
+import { createTeamopsTestClient } from "../support/teamops-test-client.mjs";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 
-const HERE = fileURLToPath(new URL("../../src/lib", import.meta.url));
-const FRONTEND = join(HERE, "..", "..");
-
-const stubUrl = controllableHttpStubUrl();
-const teamops = await import(
-  moduleUrl("teamops", {
-    stubs: {
-      "./http": stubUrl,
-      "./api-envelope": moduleUrl("api-envelope"),
-      "./group-rooms": moduleUrl("group-rooms", { stubs: { "./http": stubUrl } }),
-    },
-  })
-);
-const { setHttpHandler } = await import(stubUrl);
+const { read } = createInlineTestModuleTools(import.meta.url);
+const { setHttpHandler, teamops } = await createTeamopsTestClient();
 
 const GATEWAY_DOWN = () => {
   throw new Error("gateway unavailable");
@@ -118,10 +104,7 @@ test("every TeamOps read inside load() sits in a try whose catch discloses the r
   // The client fix is only half of it: if the section did not surface the
   // rejection, the failure would move from a silent empty list to an unhandled
   // rejection instead.
-  const src = readFileSync(
-    join(FRONTEND, "src", "components", "sections", "TeamOpsSection.tsx"),
-    "utf8",
-  );
+  const src = read("../../src/components/sections/TeamOpsSection.tsx");
 
   const load = src.match(/const load = useCallback\(async \(\) => \{[\s\S]*?\n {2}\}, \[/);
   assert.ok(load, "TeamOpsSection must still have its load() function");

@@ -20,6 +20,7 @@
 // because the component is rendered with the server renderer.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { allPermutations } from "../support/permutations.mjs";
 import ts from "@typescript/typescript6";
 import { lucideReactUrl } from "../support/lucide-entry.mjs";
 import { createInlineTestModuleTools, moduleUrl, uiCatalogUrl } from "../support/test-modules.mjs";
@@ -415,14 +416,8 @@ test("result delivery converges under replay and reordering — no flicker", () 
       data: [{ type: "AIMessageChunk", id: "answer", content: "done" }, {}],
     },
   ];
-  const permutations = (items) =>
-    items.length
-      ? items.flatMap((item, i) =>
-          permutations(items.filter((_, j) => i !== j)).map((rest) => [item, ...rest]),
-        )
-      : [[]];
   const expected = JSON.stringify(streamMessages(reduce([...frames, ...frames])));
-  for (const order of permutations(frames)) {
+  for (const order of allPermutations(frames)) {
     // Duplicated delivery (reconnect replay) must not change the outcome.
     assert.equal(JSON.stringify(streamMessages(reduce([...order, ...order]))), expected);
   }

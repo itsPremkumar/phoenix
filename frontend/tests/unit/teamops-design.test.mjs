@@ -13,7 +13,6 @@
 // harnesses in this directory, with its imports pointed at real modules or
 // faithful stubs.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
@@ -22,6 +21,7 @@ import { createKanbanModuleUrl } from "../support/kanban-test-client.mjs";
 import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import {
   controllableHttpStubUrl,
+  createInlineTestModuleTools,
   initialLoadStubUrl,
   moduleUrl,
   pendingFeedbackModuleUrl,
@@ -30,20 +30,15 @@ import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 const require = createRequire(import.meta.url);
 const resolve = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+const { importCode: load, read, transpile } = createInlineTestModuleTools(import.meta.url);
 const SECTION = "../../src/components/sections/TeamOpsSection.tsx";
 const source = read(SECTION);
 // The operations console (summary strip, six cards, stop/pause/handoff/match)
 // now lives in its own module; the pins below follow the code, not the path.
 const consoleSource = read("../../src/components/teamops/ops-console.tsx");
 
-const transpile = (src, extra = {}) =>
-  ts.transpileModule(src, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, ...extra },
-  }).outputText;
 const toUrl = (code) =>
   `data:text/javascript;base64,${Buffer.from(code, "utf8").toString("base64")}`;
-const load = (code) => import(toUrl(code));
 
 /**
  * Resolve a relative import from the section to a data URL.

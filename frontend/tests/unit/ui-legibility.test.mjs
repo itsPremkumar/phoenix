@@ -1275,18 +1275,7 @@ const { freeCatalogTone, FREE_TONE_DOT } = await load(
 test("a catalog the server calls 1/10 healthy is not drawn green", () => {
   // The live capture: `Free models: 1/10 healthy, 8 eligible.` behind a
   // hardcoded `bg-emerald-500`.
-  const providers = [
-    { healthy: true },
-    { healthy: false },
-    { healthy: false },
-    { healthy: false },
-    { healthy: false },
-    { healthy: false },
-    { healthy: false },
-    { healthy: false },
-    { healthy: false },
-    { healthy: false },
-  ];
+  const providers = Array.from({ length: 10 }, (_, index) => ({ healthy: index === 0 }));
   assert.equal(freeCatalogTone(providers), "partial");
   assert.notEqual(FREE_TONE_DOT[freeCatalogTone(providers)], "bg-emerald-500");
 });

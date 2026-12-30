@@ -50,6 +50,13 @@ const http = await import(httpUrl);
 
 const { calls, respond } = createHttpHandlerHarness(http.setHttpHandler);
 
+const sentinelAnalyticsFixture = () => ({
+  signals: 7,
+  by_kind: { queue_starvation: 3, record_failed: 4 },
+  by_severity: { high: 5, medium: 2 },
+  escalations: { total: 4, open: 1, acknowledged: 2, resolved: 1 },
+});
+
 /* ── Reachability: four places, or nowhere ─────────────────────────────── */
 
 test("the view id exists in the workspace union", () => {
@@ -147,21 +154,11 @@ test("every tab panel stays mounted and is hidden, not unmounted, when inactive"
 /* ── Analytics: the grouping the route really sends ───────────────────── */
 
 test("analytics maps {signals, by_kind, by_severity, escalations} verbatim", async () => {
-  respond(() => ({
-    signals: 7,
-    by_kind: { queue_starvation: 3, record_failed: 4 },
-    by_severity: { high: 5, medium: 2 },
-    escalations: { total: 4, open: 1, acknowledged: 2, resolved: 1 },
-  }));
+  respond(sentinelAnalyticsFixture);
   const analytics = await sentinel.getSentinelAnalytics();
   assert.equal(calls[0].path, "/autonomy/sentinel/analytics");
   assert.equal(calls[0].method, "GET");
-  assert.deepEqual(analytics, {
-    signals: 7,
-    by_kind: { queue_starvation: 3, record_failed: 4 },
-    by_severity: { high: 5, medium: 2 },
-    escalations: { total: 4, open: 1, acknowledged: 2, resolved: 1 },
-  });
+  assert.deepEqual(analytics, sentinelAnalyticsFixture());
 });
 
 test("an empty grouping maps to empty, and explicit zeros stay zeros", async () => {

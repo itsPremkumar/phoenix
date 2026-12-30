@@ -16,13 +16,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
-import ts from "@typescript/typescript6";
 import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import {
   controllableHttpStubUrl,
   moduleUrl,
-  rewriteModuleImports,
   stubUrl as makeStubUrl,
+  transpiledJsxModuleUrl,
 } from "../support/test-modules.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
@@ -371,26 +370,13 @@ export function pick(obj, keys, fallback) {
 `);
 
 /** Transpile the real component, rewiring only its imports. */
-const componentUrl = (stubs) => {
-  const { source, unmatched } = rewriteModuleImports(
-    read("../../src/components/SwarmRunBoard.tsx"),
+const componentUrl = (stubs) =>
+  transpiledJsxModuleUrl(
+    import.meta.url,
+    "../../src/components/SwarmRunBoard.tsx",
     stubs,
+    jsxRuntimeStubUrl,
   );
-  if (unmatched.length > 0) {
-    throw new Error(`SwarmRunBoard no longer imports ${unmatched[0]}`);
-  }
-  const code = ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      jsx: ts.JsxEmit.ReactJSX,
-    },
-  }).outputText;
-  // The automatic JSX runtime import is emitted by the transpiler, not written
-  // in the source, so it is rewired on the output rather than through `stubs`.
-  const linked = code.replace(/from\s*["']react\/jsx-runtime["']/g, `from "${jsxRuntimeStubUrl}"`);
-  return `data:text/javascript;base64,${Buffer.from(linked).toString("base64")}`;
-};
 
 const boardUrl = componentUrl({
   react: reactStubUrl,

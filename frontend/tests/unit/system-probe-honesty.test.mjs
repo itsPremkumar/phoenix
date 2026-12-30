@@ -93,6 +93,18 @@ async function loadProbeAll(deps) {
   return mod.probeAll;
 }
 
+async function readChannelProbe(channels) {
+  globalThis.__channels = channels;
+  globalThis.__capabilities = capabilities();
+  try {
+    const probeAll = await loadProbeAll({});
+    return find(await probeAll(), "channels");
+  } finally {
+    delete globalThis.__channels;
+    delete globalThis.__capabilities;
+  }
+}
+
 test("the watchdog row keeps the server's own reason for observing nothing", async () => {
   // THE DEFECT THIS PINS, end to end through `probeAll`.
   //
@@ -159,22 +171,14 @@ test("the watchdog row keeps the server's own reason for observing nothing", asy
 });
 
 test('a fully-disabled channel roster reports nothing connected, not "10 running"', async () => {
-  globalThis.__channels = [
+  const channels = await readChannelProbe([
     { name: "slack", enabled: false, connected: false, status: "stopped" },
     { name: "telegram", enabled: false, connected: false, status: "stopped" },
     { name: "discord", enabled: false, connected: false, status: "stopped" },
-  ];
-  globalThis.__capabilities = capabilities();
-  try {
-    const probeAll = await loadProbeAll({});
-    const channels = find(await probeAll(), "channels");
-    assert.equal(channels.ok, true);
-    assert.doesNotMatch(channels.detail, /running/);
-    assert.equal(channels.detail, "none connected");
-  } finally {
-    delete globalThis.__channels;
-    delete globalThis.__capabilities;
-  }
+  ]);
+  assert.equal(channels.ok, true);
+  assert.doesNotMatch(channels.detail, /running/);
+  assert.equal(channels.detail, "none connected");
 });
 
 test("Company OS readiness reads the owner-scoped directory used by Companies", async () => {
@@ -234,20 +238,14 @@ test("the channel row counts connected links and names the platforms", async () 
 });
 
 test("an empty channel roster and an all-stopped roster read differently", async () => {
-  const read = async (channels) => {
-    globalThis.__channels = channels;
-    globalThis.__capabilities = capabilities();
-    try {
-      return find(await (await loadProbeAll({}))(), "channels").detail;
-    } finally {
-      delete globalThis.__channels;
-      delete globalThis.__capabilities;
-    }
-  };
   // "nothing linked" and "linked but stopped" are different operator problems.
-  assert.equal(await read([]), "no platforms linked");
+  assert.equal((await readChannelProbe([])).detail, "no platforms linked");
   assert.equal(
-    await read([{ name: "slack", enabled: false, connected: false, status: "stopped" }]),
+    (
+      await readChannelProbe([
+        { name: "slack", enabled: false, connected: false, status: "stopped" },
+      ])
+    ).detail,
     "none connected",
   );
 });

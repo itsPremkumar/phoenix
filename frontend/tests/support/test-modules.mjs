@@ -116,6 +116,18 @@ export function rewriteModuleImports(source, replacements) {
   return { source, unmatched };
 }
 
+/** Compile a real JSX component after rewiring its declared module imports. */
+export function transpiledJsxModuleUrl(baseUrl, relative, stubs, jsxRuntimeStubUrl) {
+  const tools = createInlineTestModuleTools(baseUrl);
+  const { source, unmatched } = rewriteModuleImports(tools.read(relative), stubs);
+  if (unmatched.length > 0) {
+    throw new Error(`${relative} no longer imports ${unmatched[0]}`);
+  }
+  const code = tools.transpile(source, { jsx: ts.JsxEmit.ReactJSX });
+  const linked = code.replace(/from\s*["']react\/jsx-runtime["']/g, `from "${jsxRuntimeStubUrl}"`);
+  return tools.dataUrl(linked);
+}
+
 /**
  * Shared controllable `./http` stub for the client tests.
  *

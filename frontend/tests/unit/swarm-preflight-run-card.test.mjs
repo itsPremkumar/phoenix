@@ -21,10 +21,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
-import ts from "@typescript/typescript6";
 import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import { sliceThroughMarkers } from "../support/source-slices.mjs";
-import { moduleUrl, rewriteModuleImports, stubUrl } from "../support/test-modules.mjs";
+import { moduleUrl, stubUrl, transpiledJsxModuleUrl } from "../support/test-modules.mjs";
 import { assertNoForbiddenConstructs } from "./forbidden-constructs.mjs";
 
 const require = createRequire(import.meta.url);
@@ -56,23 +55,8 @@ export default React;
 const jsxRuntimeStubUrl = stubUrl(`export * from "${resolveUrl("react/jsx-runtime")}";`);
 
 /** Transpile the real component, rewiring only its imports. */
-const loadComponent = async (relative, stubs) => {
-  const { source, unmatched } = rewriteModuleImports(read(relative), stubs);
-  if (unmatched.length > 0) {
-    throw new Error(`${relative} no longer imports ${unmatched[0]}`);
-  }
-  const code = ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      jsx: ts.JsxEmit.ReactJSX,
-    },
-  }).outputText;
-  // The automatic JSX runtime import is emitted by the transpiler, not written
-  // in the source, so it is rewired on the output rather than through `stubs`.
-  const linked = code.replace(/from\s*["']react\/jsx-runtime["']/g, `from "${jsxRuntimeStubUrl}"`);
-  return import(`data:text/javascript;base64,${Buffer.from(linked).toString("base64")}`);
-};
+const loadComponent = (relative, stubs) =>
+  import(transpiledJsxModuleUrl(import.meta.url, relative, stubs, jsxRuntimeStubUrl));
 
 const renderComponent = async (relative, name, props, stubs) => {
   const module = await loadComponent(relative, stubs);

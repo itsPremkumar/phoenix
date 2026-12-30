@@ -11,23 +11,22 @@
 //   GET /api/channels/providers -> {"enabled":false,"providers":[]}
 //   GET /api/channels -> 10 channels, all {enabled:false, running:false}
 import assert from "node:assert/strict";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
 import { lucideReactUrl as lucide } from "../support/lucide-entry.mjs";
-import { confirmDialogStubUrl, initialLoadStubUrl } from "../support/test-modules.mjs";
+import {
+  confirmDialogStubUrl,
+  createInlineTestModuleTools,
+  initialLoadStubUrl,
+} from "../support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);
 const resolve = (s) => pathToFileURL(require.resolve(s)).href;
 const here = (rel) => fileURLToPath(new URL(rel, import.meta.url));
-const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
-const transpile = (src, extra = {}) =>
-  ts.transpileModule(src, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, ...extra },
-  }).outputText;
-const load = (code) => import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
+const { importCode: load, read, transpile } = createInlineTestModuleTools(import.meta.url);
 // BotOpsSection mounts ConfirmDialog but these markup checks never open it;
 // the shared stub keeps its props contract without react-dom or the a11y hooks.
 const confirmDialog = confirmDialogStubUrl(resolve("react"));

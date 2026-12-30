@@ -118,6 +118,20 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const frame = (session, message) => session.handleServerEvent(JSON.stringify(message));
 
+async function startArmedWakeSession() {
+  const { session, events } = newSession();
+  session.armPhase = "awaiting";
+  frame(session, {
+    type: "engine",
+    capability: "wake_word",
+    status: "ready",
+    engine: "remote_scorer",
+  });
+  await flush();
+  session.onFrame(new Float32Array(1600));
+  return { events, session };
+}
+
 /* ── Wake engine acknowledgement ─────────────────────────────────────── */
 
 test("a ready wake engine frame starts wake capture instead of ending the session", async () => {
@@ -197,16 +211,7 @@ test("a failed stt engine frame stays a terminal miss", () => {
 /* ── Wake result frames ─────────────────────────────────────────────── */
 
 test("a wake transcript is delivered as a final transcript and the session stays armed", async () => {
-  const { session, events } = newSession();
-  session.armPhase = "awaiting";
-  frame(session, {
-    type: "engine",
-    capability: "wake_word",
-    status: "ready",
-    engine: "remote_scorer",
-  });
-  await flush();
-  session.onFrame(new Float32Array(1600));
+  const { session, events } = await startArmedWakeSession();
   assert.equal(session.state, "wake_armed");
 
   frame(session, {
@@ -233,16 +238,7 @@ test("a wake transcript is delivered as a final transcript and the session stays
 });
 
 test("a wake error is surfaced without disarming or tearing down the mic", async () => {
-  const { session, events } = newSession();
-  session.armPhase = "awaiting";
-  frame(session, {
-    type: "engine",
-    capability: "wake_word",
-    status: "ready",
-    engine: "remote_scorer",
-  });
-  await flush();
-  session.onFrame(new Float32Array(1600));
+  const { session, events } = await startArmedWakeSession();
 
   frame(session, {
     type: "wake_error",

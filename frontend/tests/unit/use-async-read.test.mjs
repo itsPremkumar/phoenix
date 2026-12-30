@@ -293,15 +293,20 @@ test("beginRead with keepPrevious and nothing carried yet is plain loading (firs
 // cancellation still swallows a retaining error at settle time.
 // ---------------------------------------------------------------------------
 
-test("a rejected retaining load lands { state: 'error', reason, previous }", async () => {
+async function settleRetainingRead(run) {
   const applied = [];
   await hook.settleRead(
-    () => Promise.reject(new Error("reload failed")),
+    run,
     () => false,
     (value) => applied.push(value),
     undefined,
     { previousRead: { state: "ok", value: 42, stale: true } },
   );
+  return applied;
+}
+
+test("a rejected retaining load lands { state: 'error', reason, previous }", async () => {
+  const applied = await settleRetainingRead(() => Promise.reject(new Error("reload failed")));
   assert.deepEqual(applied, [{ state: "error", reason: "reload failed", previous: 42 }]);
 });
 
@@ -335,14 +340,7 @@ test("a rejected load whose previous read carries nothing lands a plain error wi
 });
 
 test("a fulfilled retaining load lands fresh: no stale marker, no previous key", async () => {
-  const applied = [];
-  await hook.settleRead(
-    () => Promise.resolve(7),
-    () => false,
-    (value) => applied.push(value),
-    undefined,
-    { previousRead: { state: "ok", value: 42, stale: true } },
-  );
+  const applied = await settleRetainingRead(() => Promise.resolve(7));
   assert.deepEqual(applied, [{ state: "ok", value: 7 }]);
   assert.equal("stale" in applied[0], false);
 });

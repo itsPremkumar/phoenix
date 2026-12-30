@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { allPermutations } from "../support/permutations.mjs";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 const { createSseState, reduceSse, streamMessages, createSseDecoder, runIdFromLocation } =
@@ -34,13 +35,7 @@ test("all delivery permutations converge across snapshots and duplicate frames",
     snapshot("100-3", "Hello world!"),
     delta("100-4", " Again"),
   ];
-  const permutations = (items) =>
-    items.length
-      ? items.flatMap((item, i) =>
-          permutations(items.filter((_, j) => i !== j)).map((rest) => [item, ...rest]),
-        )
-      : [[]];
-  for (const order of permutations(frames)) {
+  for (const order of allPermutations(frames)) {
     const state = reduce([...order, ...order]);
     assert.equal(streamMessages(state)[0].content, "Hello world! Again");
   }

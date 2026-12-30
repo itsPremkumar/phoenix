@@ -3,20 +3,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
+import { createTeamopsTestClient } from "../support/teamops-test-client.mjs";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 
-const stubUrl = controllableHttpStubUrl();
-const source = readFileSync(new URL("../../src/lib/teamops.ts", import.meta.url), "utf8");
-const teamops = await import(
-  moduleUrl("teamops", {
-    stubs: {
-      "./http": stubUrl,
-      "./api-envelope": moduleUrl("api-envelope"),
-      "./group-rooms": moduleUrl("group-rooms", { stubs: { "./http": stubUrl } }),
-    },
-  })
-);
-const { setHttpHandler } = await import(stubUrl);
+const { read } = createInlineTestModuleTools(import.meta.url);
+const source = read("../../src/lib/teamops.ts");
+const { setHttpHandler, teamops } = await createTeamopsTestClient();
 
 test("only non-terminal, non-paused swarms need live refresh", () => {
   assert.equal(teamops.hasRefreshableSwarms([]), false);
