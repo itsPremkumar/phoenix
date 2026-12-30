@@ -10,6 +10,7 @@
 
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { openWorkspacePage } from "../support/e2e-playwright-helpers.mjs";
 
 function fixture() {
   const path = process.env.PHOENIX_E2E_FIXTURE_PATH;
@@ -49,19 +50,6 @@ async function nativeSend(request, path, method, payload, expected = 200) {
   }
 }
 
-async function openWorkspace(page) {
-  await page.goto(fixture().frontend_url, { waitUntil: "domcontentloaded" });
-  const email = page.getByLabel("Email", { exact: true });
-  const start = page.getByRole("button", { name: "Start standalone conversation", exact: true });
-  await expect(email.or(start).first()).toBeVisible();
-  if (await email.isVisible()) {
-    await email.fill(fixture().account.email);
-    await page.getByLabel("Password", { exact: true }).fill(fixture().account.password);
-    await page.getByRole("button", { name: /^(Create account and sign in|Sign in)$/ }).click();
-  }
-  await expect(start).toBeVisible();
-}
-
 async function openView(page, view) {
   await page.goto(`${fixture().frontend_url}/?view=${view}`, { waitUntil: "domcontentloaded" });
 }
@@ -70,7 +58,7 @@ const stamp = () => Date.now().toString(36);
 
 test.describe("five systems end to end", () => {
   test("kanban card: create in the UI, read, edit, move, delete", async ({ page }) => {
-    await openWorkspace(page);
+    await openWorkspacePage(page, fixture());
     const title = `e2e kanban card ${stamp()}`;
     await openView(page, "kanban");
 
@@ -127,7 +115,7 @@ test.describe("five systems end to end", () => {
   test("project: create in the UI with instructions/folder/company, read, update, delete", async ({
     page,
   }) => {
-    await openWorkspace(page);
+    await openWorkspacePage(page, fixture());
     const name = `e2e project ${stamp()}`;
     await openView(page, "projects");
 
@@ -176,7 +164,7 @@ test.describe("five systems end to end", () => {
   });
 
   test("messages room: create, post, edit, delete message, delete room", async ({ page }) => {
-    await openWorkspace(page);
+    await openWorkspacePage(page, fixture());
     const room = `e2e-room-${stamp()}`;
     await openView(page, "messages");
 
@@ -233,7 +221,7 @@ test.describe("five systems end to end", () => {
   });
 
   test("company workspace: create in the UI, read, rename, delete", async ({ page }) => {
-    await openWorkspace(page);
+    await openWorkspacePage(page, fixture());
     const name = `e2e company ${stamp()}`;
     await openView(page, "company");
 
@@ -277,7 +265,7 @@ test.describe("five systems end to end", () => {
   });
 
   test("bot mode: forge, read, edit, pause/resume, live events, delete", async ({ page }) => {
-    await openWorkspace(page);
+    await openWorkspacePage(page, fixture());
     const name = `e2e-bot-${stamp()}`;
     const created = await nativeSend(page.request, "/bots", "POST", { name, role: "coder" }, 200);
     expect(created.ok !== false, `the forge must accept a new bot: ${created.reason ?? ""}`).toBe(
@@ -327,7 +315,7 @@ test.describe("five systems end to end", () => {
   test("workspace refresh: an agent-visible write updates an open board without reload", async ({
     page,
   }) => {
-    await openWorkspace(page);
+    await openWorkspacePage(page, fixture());
     const title = `e2e refresh card ${stamp()}`;
     await openView(page, "kanban");
     await expect(page.getByPlaceholder("What needs doing?").first()).toBeVisible();

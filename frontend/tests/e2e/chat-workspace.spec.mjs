@@ -1,6 +1,11 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import {
+  clickAndWaitForPostResponse,
+  expectChatControlsInViewport,
+  expectNoHorizontalOverflow,
+} from "../support/e2e-playwright-helpers.mjs";
 
 const SCREENSHOTS = join(import.meta.dirname, "..", "..", "test-results", "chat-workspace");
 
@@ -148,15 +153,6 @@ async function capture(page, testInfo, name) {
   return path;
 }
 
-async function expectNoHorizontalOverflow(page, width) {
-  const dimensions = await page.evaluate(() => ({
-    viewport: window.innerWidth,
-    document: document.documentElement.scrollWidth,
-  }));
-  expect(dimensions.viewport).toBe(width);
-  expect(dimensions.document, `page width at ${width}px`).toBeLessThanOrEqual(width);
-}
-
 test("chat workspace design, project controls, inspector and responsive transcript", async ({
   page,
 }, testInfo) => {
@@ -229,13 +225,11 @@ test("chat workspace design, project controls, inspector and responsive transcri
   const prompt = "For this UI review, show the user question and assistant response in the chat.";
   await composer.fill(prompt);
   const projectReadsBeforeSend = projectThreadReads.length;
-  const streamResponsePromise = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      /\/api\/threads\/thr_[^/]+\/runs\/stream$/.test(new URL(response.url()).pathname),
+  const streamResponse = await clickAndWaitForPostResponse(
+    page,
+    page.getByRole("button", { name: "Send message", exact: true }),
+    /\/api\/threads\/thr_[^/]+\/runs\/stream$/,
   );
-  await page.getByRole("button", { name: "Send message", exact: true }).click();
-  const streamResponse = await streamResponsePromise;
   expect(streamResponse.status()).toBe(200);
   await expect(
     page.locator("[data-message-id]").filter({ hasText: "The chat workspace is ready." }),
@@ -303,26 +297,12 @@ test("chat workspace design, project controls, inspector and responsive transcri
   await expect(page.getByRole("dialog", { name: "Chat inspector" })).toHaveCount(0);
 
   await page.setViewportSize({ width: 768, height: 1024 });
-  await expectNoHorizontalOverflow(page, 768);
-  await expect(composer).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Start new conversation", exact: true }),
-  ).toBeInViewport({ ratio: 0.9 });
-  await expect(page.getByRole("button", { name: "Toggle the chat inspector" })).toBeInViewport({
-    ratio: 0.9,
-  });
+  await expectChatControlsInViewport(page, composer, 768);
   await expect(assistantMessage).toBeInViewport({ ratio: 0.2 });
   await capture(page, testInfo, "chat-workspace-conversation-768");
 
   await page.setViewportSize({ width: 375, height: 812 });
-  await expectNoHorizontalOverflow(page, 375);
-  await expect(composer).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Start new conversation", exact: true }),
-  ).toBeInViewport({ ratio: 0.9 });
-  await expect(page.getByRole("button", { name: "Toggle the chat inspector" })).toBeInViewport({
-    ratio: 0.9,
-  });
+  await expectChatControlsInViewport(page, composer, 375);
   const actionToolbar = page.getByRole("toolbar", { name: "Conversation actions" });
   const actionDimensions = await actionToolbar.evaluate((element) => ({
     clientWidth: element.clientWidth,
@@ -341,14 +321,7 @@ test("chat workspace design, project controls, inspector and responsive transcri
   await capture(page, testInfo, "chat-workspace-conversation-375");
 
   await page.setViewportSize({ width: 320, height: 740 });
-  await expectNoHorizontalOverflow(page, 320);
-  await expect(composer).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Start new conversation", exact: true }),
-  ).toBeInViewport({ ratio: 0.9 });
-  await expect(page.getByRole("button", { name: "Toggle the chat inspector" })).toBeInViewport({
-    ratio: 0.9,
-  });
+  await expectChatControlsInViewport(page, composer, 320);
   const compactActions = await actionToolbar.evaluate((element) => ({
     width: element.clientWidth,
     scrollWidth: element.scrollWidth,
@@ -506,13 +479,11 @@ test("agent and project pickers stay opaque and within a short viewport", async 
 
   const standaloneComposer = page.getByRole("textbox", { name: "Message the agent", exact: true });
   await standaloneComposer.fill("Start this conversation without a project.");
-  const standaloneStreamPromise = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      /\/api\/threads\/thr_[^/]+\/runs\/stream$/.test(new URL(response.url()).pathname),
+  const standaloneStream = await clickAndWaitForPostResponse(
+    page,
+    page.getByRole("button", { name: "Send message", exact: true }),
+    /\/api\/threads\/thr_[^/]+\/runs\/stream$/,
   );
-  await page.getByRole("button", { name: "Send message", exact: true }).click();
-  const standaloneStream = await standaloneStreamPromise;
   expect(standaloneStream.status()).toBe(200);
   await expect.poll(() => threadCreationBodies.length).toBe(1);
   expect(threadCreationBodies.at(-1)?.workspace ?? null).toBeNull();
@@ -551,13 +522,12 @@ test("agent and project pickers stay opaque and within a short viewport", async 
   projectMoveConfirmation = moveToProjectMenu.getByRole("group", {
     name: "Confirm conversation project change",
   });
-  const moveToProjectResponse = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      new URL(response.url()).pathname === "/api/threads/thr_ui_review/move",
+  const moveToProjectResponse = await clickAndWaitForPostResponse(
+    page,
+    projectMoveConfirmation.getByRole("button", { name: "Move conversation" }),
+    "/api/threads/thr_ui_review/move",
   );
-  await projectMoveConfirmation.getByRole("button", { name: "Move conversation" }).click();
-  expect((await moveToProjectResponse).status()).toBe(200);
+  expect(moveToProjectResponse.status()).toBe(200);
   expect(threadMoves.at(-1)?.project_id).toBe("project_security_audit");
   const projectScopedTrigger = page.getByRole("button", {
     name: "Composer project: Security audit 2026",
@@ -572,13 +542,12 @@ test("agent and project pickers stay opaque and within a short viewport", async 
   projectMoveConfirmation = moveToStandaloneMenu.getByRole("group", {
     name: "Confirm conversation project change",
   });
-  const moveToStandaloneResponse = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      new URL(response.url()).pathname === "/api/threads/thr_ui_review/move",
+  const moveToStandaloneResponse = await clickAndWaitForPostResponse(
+    page,
+    projectMoveConfirmation.getByRole("button", { name: "Move conversation" }),
+    "/api/threads/thr_ui_review/move",
   );
-  await projectMoveConfirmation.getByRole("button", { name: "Move conversation" }).click();
-  expect((await moveToStandaloneResponse).status()).toBe(200);
+  expect(moveToStandaloneResponse.status()).toBe(200);
   expect(threadMoves.at(-1)?.project_id).toBeNull();
   await expect(standaloneProjectTrigger).toBeVisible();
 

@@ -8,6 +8,11 @@ import {
   TOOL_VERIFIED,
   WAITING_MARKER,
 } from "../../../scripts/scripted-provider.mjs";
+import {
+  clickAndWaitForPostResponse,
+  openWorkspacePage,
+  signOut,
+} from "../support/e2e-playwright-helpers.mjs";
 
 function fixture() {
   const path = process.env.PHOENIX_E2E_FIXTURE_PATH;
@@ -37,16 +42,7 @@ async function nativeJson(request, path) {
 }
 
 async function openWorkspace(page, account = fixture().account) {
-  await page.goto(fixture().frontend_url, { waitUntil: "domcontentloaded" });
-  const email = page.getByLabel("Email", { exact: true });
-  const start = page.getByRole("button", { name: "Start standalone conversation", exact: true });
-  await expect(email.or(start).first()).toBeVisible();
-  if (await email.isVisible()) {
-    await email.fill(account.email);
-    await page.getByLabel("Password", { exact: true }).fill(account.password);
-    await page.getByRole("button", { name: /^(Create account and sign in|Sign in)$/ }).click();
-  }
-  await expect(start).toBeVisible();
+  await openWorkspacePage(page, { ...fixture(), account });
 }
 
 async function startPrompt(page, prompt) {
@@ -55,14 +51,11 @@ async function startPrompt(page, prompt) {
   );
   await page.getByRole("button", { name: "Start standalone conversation", exact: true }).click();
   await page.getByRole("textbox", { name: "Message the agent", exact: true }).fill(prompt);
-  const [response] = await Promise.all([
-    page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        /\/api\/threads\/thr_[^/]+\/runs\/stream$/.test(new URL(response.url()).pathname),
-    ),
-    page.getByRole("button", { name: "Send message", exact: true }).click(),
-  ]);
+  const response = await clickAndWaitForPostResponse(
+    page,
+    page.getByRole("button", { name: "Send message", exact: true }),
+    /\/api\/threads\/thr_[^/]+\/runs\/stream$/,
+  );
   expect(response.status()).toBe(200);
   const threadId = /\/threads\/(thr_[^/]+)\//.exec(new URL(response.url()).pathname)[1];
   expect(
@@ -116,6 +109,23 @@ async function reviewApproval(page, approval) {
   const row = page.locator(`[data-approval-id="${approval.id}"]`);
   await expect(row).toBeVisible();
   return row;
+}
+
+async function resumeApproval(page, review, approvalId) {
+  const response = await clickAndWaitForPostResponse(
+    page,
+    review.getByRole("button", { name: "Resume run", exact: true }),
+    `/api/approvals/${approvalId}/resume`,
+  );
+  expect(response.status(), await response.text()).toBe(200);
+}
+
+async function startHeldRequest(page, prompt) {
+  const threadId = await startPrompt(page, prompt);
+  await expect(page.locator("[data-message-id]").filter({ hasText: WAITING_MARKER })).toBeVisible();
+  const runs = await nativeJson(page.request, `/threads/${threadId}/runs`);
+  expect(runs.data).toHaveLength(1);
+  return { threadId, runs };
 }
 
 async function controllerJson(request, action, method = "GET") {
@@ -374,11 +384,7 @@ test.describe("isolated scripted-provider runtime", () => {
       data: viewer,
     });
     expect(registered.status()).toBe(200);
-    await page.getByRole("button", { name: /Operator profile/ }).click();
-    await page.getByRole("button", { name: "Sign out", exact: true }).click();
-    await expect(
-      page.getByRole("heading", { name: "Sign in to Phoenix", exact: true }),
-    ).toBeVisible();
+    await signOut(page);
     const revoked = await request.get(`${owned.api_url}/api/v1/auth/me`, {
       headers: { cookie: `phoenix_session=${priorCookie.value}` },
     });
@@ -418,11 +424,7 @@ test.describe("isolated scripted-provider runtime", () => {
     expect(archives.ownerThreads).toContain(threadId);
     expect(archives.strangerThreads).not.toContain(threadId);
     expect(archives.ownerThreads.length).toBeLessThanOrEqual(200);
-    await page.getByRole("button", { name: /Operator profile/ }).click();
-    await page.getByRole("button", { name: "Sign out", exact: true }).click();
-    await expect(
-      page.getByRole("heading", { name: "Sign in to Phoenix", exact: true }),
-    ).toBeVisible();
+    await signOut(page);
     await openWorkspace(page);
     await openSavedThread(page, threadId);
     await expect(
@@ -465,15 +467,7 @@ test.describe("isolated scripted-provider runtime", () => {
     const owner = await nativeJson(page.request, "/v1/auth/me");
     const decision = await nativeJson(page.request, `/approvals/${approval.id}`);
     expect(decision.actor).toBe(owner.id);
-    const [resumed] = await Promise.all([
-      page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === `/api/approvals/${approval.id}/resume` &&
-          response.request().method() === "POST",
-      ),
-      review.getByRole("button", { name: "Resume run", exact: true }).click(),
-    ]);
-    expect(resumed.status(), await resumed.text()).toBe(200);
+    await resumeApproval(page, review, approval.id);
     await expect
       .poll(async () => (await nativeJson(page.request, `/runs/${approval.run_id}`)).state)
       .toBe("completed");
@@ -522,15 +516,7 @@ test.describe("isolated scripted-provider runtime", () => {
     const review = await reviewApproval(page, approval);
     await review.getByRole("button", { name: "Deny", exact: true }).click();
     await expect(review.getByRole("button", { name: "Resume run", exact: true })).toBeEnabled();
-    const [resumed] = await Promise.all([
-      page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === `/api/approvals/${approval.id}/resume` &&
-          response.request().method() === "POST",
-      ),
-      review.getByRole("button", { name: "Resume run", exact: true }).click(),
-    ]);
-    expect(resumed.status(), await resumed.text()).toBe(200);
+    await resumeApproval(page, review, approval.id);
     expect(existsSync(deniedPath)).toBe(false);
     const messages = await nativeJson(page.request, `/threads/${threadId}/messages`);
     expect(
@@ -589,15 +575,7 @@ test.describe("isolated scripted-provider runtime", () => {
     const review = await reviewApproval(page, approval);
     await review.getByRole("button", { name: "Allow once", exact: true }).click();
     await expect(review.getByRole("button", { name: "Resume run", exact: true })).toBeEnabled();
-    const [resumed] = await Promise.all([
-      page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === `/api/approvals/${approval.id}/resume` &&
-          response.request().method() === "POST",
-      ),
-      review.getByRole("button", { name: "Resume run", exact: true }).click(),
-    ]);
-    expect(resumed.status(), await resumed.text()).toBe(200);
+    await resumeApproval(page, review, approval.id);
     const run = await nativeJson(page.request, `/runs/${approval.run_id}`);
     expect(run).toMatchObject({ model: "fixture-secondary", state: "completed" });
     expect(readFileSync(join(fixture().workspace, "e2e-secondary.txt"), "utf8")).toBe(FILE_PROOF);
@@ -617,15 +595,10 @@ test.describe("isolated scripted-provider runtime", () => {
     request,
   }) => {
     await openWorkspace(page);
-    const threadId = await startPrompt(
+    const { threadId, runs } = await startHeldRequest(
       page,
       "[fixture:cancel] Keep this isolated provider request open until the operator stops it.",
     );
-    await expect(
-      page.locator("[data-message-id]").filter({ hasText: WAITING_MARKER }),
-    ).toBeVisible();
-    const runs = await nativeJson(page.request, `/threads/${threadId}/runs`);
-    expect(runs.data).toHaveLength(1);
     expect((await controllerJson(request, "status")).held_requests).toBe(1);
     await page.getByRole("button", { name: "Stop generating", exact: true }).click();
     await expect
@@ -639,15 +612,10 @@ test.describe("isolated scripted-provider runtime", () => {
     request,
   }) => {
     await openWorkspace(page);
-    const threadId = await startPrompt(
+    const { threadId, runs } = await startHeldRequest(
       page,
       "[fixture:crash] Keep the isolated request open for an owned-backend crash test.",
     );
-    await expect(
-      page.locator("[data-message-id]").filter({ hasText: WAITING_MARKER }),
-    ).toBeVisible();
-    const runs = await nativeJson(page.request, `/threads/${threadId}/runs`);
-    expect(runs.data).toHaveLength(1);
     const before = await controllerJson(request, "status");
     await controllerJson(request, "restart", "POST");
     const recovered = await nativeJson(page.request, `/runs/${runs.data[0].id}`);
