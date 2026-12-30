@@ -235,6 +235,28 @@ fn build_params(
     Value::Object(params)
 }
 
+fn empty_assistant_message(
+    model: &Model,
+    stop_reason: StopReason,
+    error_message: Option<String>,
+) -> AssistantMessage {
+    AssistantMessage {
+        content: Vec::new(),
+        api: API_AZURE_OPENAI_RESPONSES.to_string(),
+        provider: model.provider.clone(),
+        model: model.id.clone(),
+        response_model: None,
+        response_id: None,
+        diagnostics: None,
+        usage: Usage::default(),
+        stop_reason,
+        stop_reason_raw: None,
+        error_message,
+        timestamp: now_ms(),
+        rest: Map::default(),
+    }
+}
+
 #[must_use]
 pub fn stream_azure_openai_responses(
     model: &Model,
@@ -247,21 +269,7 @@ pub fn stream_azure_openai_responses(
     let (writer, reader) = create_assistant_message_event_stream();
 
     tokio::spawn(async move {
-        let mut output = AssistantMessage {
-            content: Vec::new(),
-            api: API_AZURE_OPENAI_RESPONSES.to_string(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Stop,
-            stop_reason_raw: None,
-            error_message: None,
-            timestamp: now_ms(),
-            rest: Map::default(),
-        };
+        let mut output = empty_assistant_message(&model, StopReason::Stop, None);
 
         let result = run_stream(&model, &context, options.as_ref(), &mut output, &writer).await;
         match result {
@@ -401,21 +409,11 @@ pub fn stream_simple_azure_openai_responses(
         .or_else(|| get_env_api_key(&model.provider));
     let Some(api_key) = api_key else {
         let (writer, reader) = create_assistant_message_event_stream();
-        let message = AssistantMessage {
-            content: Vec::new(),
-            api: API_AZURE_OPENAI_RESPONSES.to_string(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Error,
-            stop_reason_raw: None,
-            error_message: Some(format!("No API key for provider: {}", model.provider)),
-            timestamp: now_ms(),
-            rest: Map::default(),
-        };
+        let message = empty_assistant_message(
+            model,
+            StopReason::Error,
+            Some(format!("No API key for provider: {}", model.provider)),
+        );
         writer.push(AssistantMessageEvent::Error {
             reason: crate::types::ErrorStopReason::Error,
             error: message.clone(),
@@ -472,20 +470,37 @@ impl Provider for AzureOpenAIResponsesProvider {
 mod tests {
     use super::*;
 
-    fn url_for(base_url: Option<&str>, resource: Option<&str>, api_version: &str) -> String {
-        let model = serde_json::from_value::<Model>(json!({
-            "id": "gpt-5.6-terra", "name": "GPT-5.6 Terra",
-            "api": "azure-openai-responses", "provider": "azure-openai-responses",
-            "baseUrl": "", "reasoning": false, "input": ["text"],
+    fn test_model(id: &str, name: &str) -> Model {
+        serde_json::from_value(json!({
+            "id": id,
+            "name": name,
+            "api": "azure-openai-responses",
+            "provider": "azure-openai-responses",
+            "baseUrl": "",
+            "reasoning": false,
+            "input": ["text"],
             "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
-            "contextWindow": 128_000, "maxTokens": 16_384
+            "contextWindow": 128_000,
+            "maxTokens": 16_384
         }))
-        .unwrap();
+        .unwrap()
+    }
+
+    fn url_for(base_url: Option<&str>, resource: Option<&str>, api_version: &str) -> String {
+        let model = test_model("gpt-5.6-terra", "GPT-5.6 Terra");
         let mut options = AzureOpenAIResponsesOptions::from_base(StreamOptions::default());
         options.azure_base_url = base_url.map(str::to_string);
         options.azure_resource_name = resource.map(str::to_string);
         options.azure_api_version = Some(api_version.to_string());
         resolve_responses_url(&model, Some(&options)).unwrap()
+    }
+
+    fn assert_store_and_cache_key(params: &Value, expected_prompt_cache_key: Option<&str>) {
+        assert_eq!(params.get("store"), Some(&json!(false)));
+        assert_eq!(
+            params.get("prompt_cache_key"),
+            expected_prompt_cache_key.map(|value| json!(value)).as_ref()
+        );
     }
 
     #[test]
@@ -544,24 +559,15 @@ mod tests {
 
     #[test]
     fn pins_store_false_and_gates_prompt_cache_key_on_cache_retention() {
-        let model = serde_json::from_value::<Model>(json!({
-            "id": "gpt-4o-mini", "name": "GPT-4o mini",
-            "api": "azure-openai-responses", "provider": "azure-openai-responses",
-            "baseUrl": "", "reasoning": false, "input": ["text"],
-            "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
-            "contextWindow": 128_000, "maxTokens": 16_384
-        }))
-        .unwrap();
+        let model = test_model("gpt-4o-mini", "GPT-4o mini");
         let mut options = AzureOpenAIResponsesOptions::from_base(StreamOptions::default());
         options.base.session_id = Some("session-1".into());
 
         let params = build_params(&model, &Context::default(), &options, "deploy");
-        assert_eq!(params.get("store"), Some(&json!(false)));
-        assert_eq!(params.get("prompt_cache_key"), Some(&json!("session-1")));
+        assert_store_and_cache_key(&params, Some("session-1"));
 
         options.base.cache_retention = Some(CacheRetention::None);
         let params = build_params(&model, &Context::default(), &options, "deploy");
-        assert_eq!(params.get("store"), Some(&json!(false)));
-        assert_eq!(params.get("prompt_cache_key"), None);
+        assert_store_and_cache_key(&params, None);
     }
 }
