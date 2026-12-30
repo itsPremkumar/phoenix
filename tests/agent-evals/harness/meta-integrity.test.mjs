@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { copy, tempRoot } from "./test-support.mjs";
 import { runCase } from "./run.mjs";
 import { validateCase } from "./schema.mjs";
 
@@ -38,16 +38,6 @@ const CASES = CASE_FILES.map((file) => {
 
 function relative(file) {
   return path.relative(EVAL_ROOT, file).split(path.sep).join("/");
-}
-
-function tempRoot(t, prefix) {
-  const root = fs.mkdtempSync(path.join(tmpdir(), prefix));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  return root;
-}
-
-function copy(value) {
-  return JSON.parse(JSON.stringify(value));
 }
 
 // Marker syntax, not English prose: existing cases legitimately say things

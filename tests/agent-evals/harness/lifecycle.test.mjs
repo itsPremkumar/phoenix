@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { copy, tempRoot } from "./test-support.mjs";
 import { loadCase, runCase } from "./run.mjs";
 import { REQUIRED_FIELDS, validateCase } from "./schema.mjs";
 
@@ -146,16 +146,6 @@ const DEGRADED = {
     }],
   ],
 };
-
-function copy(value) {
-  return JSON.parse(JSON.stringify(value));
-}
-
-function tempRoot(t) {
-  const root = fs.mkdtempSync(path.join(tmpdir(), "phoenix-agent-lifecycle-"));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  return root;
-}
 
 function readCase(id) {
   const { caseObject, casePath } = loadCase(CASES_DIR, id);
@@ -320,7 +310,7 @@ test("no case hardcodes an endpoint or a credential", () => {
 // ---------------------------------------------------------------------------
 
 test("each case PASSES with a clean observed --input outcome and writes a PASS report", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-agent-lifecycle-");
   for (const id of CASE_IDS) {
     const result = run(id, copy(GOOD[id]), root);
     assert.equal(result.verdict, "PASS", `${id} clean run: ${result.reasons.join("; ")}`);
@@ -342,7 +332,7 @@ test("each case PASSES with a clean observed --input outcome and writes a PASS r
 });
 
 test("each case FAILS with a degraded outcome naming the exact failing grader", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-agent-lifecycle-");
   for (const id of CASE_IDS) {
     assert.equal(DEGRADED[id].length > 0, true, `${id} has no degraded scenario`);
     for (const [label, graderId, patch] of DEGRADED[id]) {
@@ -372,7 +362,7 @@ test("each case FAILS with a degraded outcome naming the exact failing grader", 
 });
 
 test("replay of a T4 case with no observed --input is a clean FAIL, never a fake PASS", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-agent-lifecycle-");
   const result = run("AGT-001-real-agent-turn", undefined, root);
   assert.equal(result.verdict, "FAIL");
   assert.ok(result.reasons.some((reason) => reason.includes("missing cassette")));

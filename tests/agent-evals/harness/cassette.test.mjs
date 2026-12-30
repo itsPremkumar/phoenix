@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { copy } from "./test-support.mjs";
 import {
   CASSETTE_VERSION,
   CassetteError,
@@ -52,10 +53,6 @@ function sampleCassette(steps) {
     fixture_hash: "0".repeat(64),
     steps,
   };
-}
-
-function copy(value) {
-  return JSON.parse(JSON.stringify(value));
 }
 
 // ---------------------------------------------------------------------------

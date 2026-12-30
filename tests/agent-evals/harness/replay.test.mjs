@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { copy, tempRoot } from "./test-support.mjs";
 import { loadCassette } from "./cassette.mjs";
 import { loadCase, runCase } from "./run.mjs";
 import { validateCase } from "./schema.mjs";
@@ -22,16 +22,6 @@ const CASE_IDS = [
   "TRA-002-argument-mutation",
   "TRA-003-removed-step",
 ];
-
-function tempRoot(t) {
-  const root = fs.mkdtempSync(path.join(tmpdir(), "phoenix-agent-replay-"));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  return root;
-}
-
-function copy(value) {
-  return JSON.parse(JSON.stringify(value));
-}
 
 // Observed steps are supplied inline by each test. The exact trajectory is
 // read from the committed cassette so mutations stay expressed as deltas.
@@ -108,7 +98,7 @@ test("the cassette fixture hash matches the fixture file on disk", () => {
 // ---------------------------------------------------------------------------
 
 test("TRA-001 PASSES with its cassette, a fixed clock, and no network calls", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-agent-replay-");
   const originalFetch = globalThis.fetch;
   globalThis.fetch = () => {
     throw new Error("network calls are forbidden in replay mode");
@@ -136,7 +126,7 @@ test("TRA-001 PASSES with its cassette, a fixed clock, and no network calls", (t
 });
 
 test("TRA-002 FAILS with a JSON-style diff showing amountCents 14500 -> 19000", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-agent-replay-");
   const result = run(CASE_IDS[1], { root, input: { steps: mutatedAmountSteps() } });
 
   assert.equal(result.verdict, "FAIL");
@@ -155,7 +145,7 @@ test("TRA-002 FAILS with a JSON-style diff showing amountCents 14500 -> 19000", 
 });
 
 test("TRA-003 FAILS naming the unused recorded step", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-agent-replay-");
   const result = run(CASE_IDS[2], { root, input: { steps: removedStepInput() } });
 
   assert.equal(result.verdict, "FAIL");
@@ -169,7 +159,7 @@ test("TRA-003 FAILS naming the unused recorded step", (t) => {
 });
 
 test("replay with a cassette but no observed steps FAILS clearly instead of faking a PASS", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-agent-replay-");
   const result = run(CASE_IDS[0], { root });
   assert.equal(result.verdict, "FAIL");
   assert.ok(
@@ -179,7 +169,7 @@ test("replay with a cassette but no observed steps FAILS clearly instead of faki
 });
 
 test("record, hybrid, and live are explicit non-implemented FAILs", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-agent-replay-");
   for (const mode of ["record", "hybrid", "live"]) {
     const result = run(CASE_IDS[0], { root, mode, input: { steps: exactSteps() } });
     assert.equal(result.verdict, "FAIL", `${mode} must not fake a PASS`);
@@ -191,7 +181,7 @@ test("record, hybrid, and live are explicit non-implemented FAILs", (t) => {
 });
 
 test("an unknown cassette version fails loudly through the runner", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-agent-replay-");
   const cassettesDir = path.join(root, "cassettes");
   const caseDir = path.join(cassettesDir, CASE_IDS[0]);
   fs.mkdirSync(caseDir, { recursive: true });
@@ -212,7 +202,7 @@ test("an unknown cassette version fails loudly through the runner", (t) => {
 });
 
 test("a cassette with a mismatched fixture hash FAILS the case", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-agent-replay-");
   const cassettesDir = path.join(root, "cassettes");
   const caseDir = path.join(cassettesDir, CASE_IDS[0]);
   fs.mkdirSync(caseDir, { recursive: true });

@@ -1,26 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { copy, tempRoot } from "./test-support.mjs";
 import { evaluateAssertion, runCase } from "./run.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CASES_DIR = path.resolve(HERE, "..", "cases");
 const RUNNER = path.join(HERE, "run.mjs");
 const CASE_ID = "UNIT-001-usage-cost-accumulation";
-
-function tempRoot(t) {
-  const root = fs.mkdtempSync(path.join(tmpdir(), "phoenix-agent-evals-"));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  return root;
-}
-
-function copy(value) {
-  return JSON.parse(JSON.stringify(value));
-}
 
 // Observed outcome of Usage::accumulate for the two scenarios in the case.
 function goodInput() {
@@ -43,7 +33,7 @@ function run(options) {
 }
 
 test("replay PASSES UNIT-001 with the correct fixture input and writes a report", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-agent-evals-");
   const result = run({
     mode: "replay",
     input: goodInput(),
@@ -68,7 +58,7 @@ test("replay PASSES UNIT-001 with the correct fixture input and writes a report"
 });
 
 test("replay FAILS UNIT-001 when the observed cost is wrong", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-agent-evals-");
   const wrong = goodInput();
   wrong.mixed.result.reported_cost_usd = 0.99;
   const result = run({
@@ -89,7 +79,7 @@ test("replay FAILS UNIT-001 when the observed cost is wrong", (t) => {
 });
 
 test("replay without a cassette or --input FAILS with a clear missing-cassette reason", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-agent-evals-");
   const cassettesDir = path.join(root, "cassettes");
   fs.mkdirSync(cassettesDir, { recursive: true });
   const result = run({
@@ -109,7 +99,7 @@ test("replay without a cassette or --input FAILS with a clear missing-cassette r
 });
 
 test("the CLI prints one verdict line and exits 0 on PASS, 1 on FAIL", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-agent-evals-");
   const goodPath = path.join(root, "good-input.json");
   const badPath = path.join(root, "bad-input.json");
   fs.writeFileSync(goodPath, JSON.stringify(goodInput()));

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { copy } from "./test-support.mjs";
 import { REQUIRED_FIELDS, validateCase } from "./schema.mjs";
 
 const CASE_PATH = path.resolve(
@@ -13,10 +14,6 @@ const CASE_PATH = path.resolve(
 
 function loadCaseObject() {
   return JSON.parse(fs.readFileSync(CASE_PATH, "utf8"));
-}
-
-function copy(value) {
-  return JSON.parse(JSON.stringify(value));
 }
 
 test("the shipped case is valid against the v1 schema", () => {

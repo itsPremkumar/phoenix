@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { tempRoot } from "./test-support.mjs";
 import { runCase } from "./run.mjs";
 import { validateCase } from "./schema.mjs";
 
@@ -147,12 +147,6 @@ const DERIVED_FEATURE_CASES = [...MANIFEST_GROUPS.keys()]
   .sort()
   .map((family, index) => derivedFeatureCase(family, MANIFEST_GROUPS.get(family), index));
 const FEATURE_CASES = [...CHECKED_IN_FEATURE_CASES, ...DERIVED_FEATURE_CASES];
-
-function tempRoot(t, prefix) {
-  const root = fs.mkdtempSync(path.join(tmpdir(), prefix));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  return root;
-}
 
 function relative(file) {
   return path.relative(EVAL_ROOT, file).split(path.sep).join("/");
