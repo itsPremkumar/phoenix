@@ -23,6 +23,17 @@ function SelectableHarness({ initial = 0 }: { initial?: number }) {
   );
 }
 
+async function expectSelectionAfterKey(
+  user: ReturnType<typeof userEvent.setup>,
+  key: string,
+  name: string,
+) {
+  await user.keyboard(key);
+  const radio = screen.getByRole("radio", { name });
+  expect(radio).toHaveFocus();
+  expect(radio).toHaveAttribute("aria-checked", "true");
+}
+
 describe("SelectableGroup + SelectableCard", () => {
   it("exposes radio semantics inside a named radiogroup", () => {
     render(<SelectableHarness />);
@@ -48,19 +59,11 @@ describe("SelectableGroup + SelectableCard", () => {
     await user.tab();
     expect(screen.getByRole("radio", { name: "Alpha" })).toHaveFocus();
 
-    await user.keyboard("{ArrowRight}");
-    const beta = screen.getByRole("radio", { name: "Beta" });
-    expect(beta).toHaveFocus();
-    expect(beta).toHaveAttribute("aria-checked", "true");
-
-    await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("radio", { name: "Gamma" })).toHaveFocus();
-    expect(screen.getByRole("radio", { name: "Gamma" })).toHaveAttribute("aria-checked", "true");
+    await expectSelectionAfterKey(user, "{ArrowRight}", "Beta");
+    await expectSelectionAfterKey(user, "{ArrowRight}", "Gamma");
 
     // Wraps from the last radio back to the first.
-    await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("radio", { name: "Alpha" })).toHaveFocus();
-    expect(screen.getByRole("radio", { name: "Alpha" })).toHaveAttribute("aria-checked", "true");
+    await expectSelectionAfterKey(user, "{ArrowRight}", "Alpha");
   });
 
   it("jumps to the ends with Home and End", async () => {
@@ -69,12 +72,7 @@ describe("SelectableGroup + SelectableCard", () => {
     await user.tab();
     expect(screen.getByRole("radio", { name: "Beta" })).toHaveFocus();
 
-    await user.keyboard("{End}");
-    expect(screen.getByRole("radio", { name: "Gamma" })).toHaveFocus();
-    expect(screen.getByRole("radio", { name: "Gamma" })).toHaveAttribute("aria-checked", "true");
-
-    await user.keyboard("{Home}");
-    expect(screen.getByRole("radio", { name: "Alpha" })).toHaveFocus();
-    expect(screen.getByRole("radio", { name: "Alpha" })).toHaveAttribute("aria-checked", "true");
+    await expectSelectionAfterKey(user, "{End}", "Gamma");
+    await expectSelectionAfterKey(user, "{Home}", "Alpha");
   });
 });

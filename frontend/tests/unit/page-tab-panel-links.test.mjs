@@ -11,7 +11,9 @@ import test from "node:test";
 import ts from "@typescript/typescript6";
 import { createRenderHarness } from "./_render-harness.mjs";
 
-const { resolveUrl, read, transpile, toDataUrl: dataUrl } = createRenderHarness(import.meta.url);
+const renderHarness = createRenderHarness(import.meta.url);
+const { resolveUrl, read, transpile, toDataUrl: dataUrl } = renderHarness;
+const { tabsUrl } = renderHarness.createTabsPrimitivesUrl();
 
 // ── The pages that render their own panels ────────────────────────────────
 
@@ -161,15 +163,6 @@ test("PeerConnectPanel threads one id base through its strip and both panels", (
 });
 
 // ── The Agent Hub strip adopts the shared contract ────────────────────────
-const utilsUrl = dataUrl(
-  'export function cn(...inputs) { return inputs.flat(Infinity).filter((value) => typeof value === "string" && value).join(" "); }',
-);
-const tabsUrl = dataUrl(
-  transpile(read("../../src/components/primitives/Tabs.tsx"), { jsx: ts.JsxEmit.ReactJSX })
-    .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-    .replace(/from\s+"@\/lib\/utils"/, `from "${utilsUrl}"`)
-    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
-);
 const hubSectionsUrl = dataUrl(
   transpile(read("../../src/components/bots/hub/agent-hub-sections.ts")),
 );

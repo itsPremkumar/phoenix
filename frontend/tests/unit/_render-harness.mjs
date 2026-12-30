@@ -40,7 +40,7 @@ export function createRenderHarness(importMetaUrl) {
     const { renderToStaticMarkup } = await loadUrl(resolveUrl("react-dom/server"));
     return { h, renderToStaticMarkup, ui, uiUrl };
   };
-  const loadTabsPrimitives = async () => {
+  const createTabsPrimitivesUrl = () => {
     const utilsUrl = toDataUrl(
       'export function cn(...inputs) { return inputs.flat(Infinity).filter((value) => typeof value === "string" && value).join(" "); }',
     );
@@ -50,6 +50,10 @@ export function createRenderHarness(importMetaUrl) {
         .replace(/from\s+"@\/lib\/utils"/, `from "${utilsUrl}"`)
         .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
     );
+    return { tabsUrl, utilsUrl };
+  };
+  const loadTabsPrimitives = async () => {
+    const { tabsUrl, utilsUrl } = createTabsPrimitivesUrl();
     return { tabs: await loadUrl(tabsUrl), tabsUrl, utilsUrl };
   };
 
@@ -113,6 +117,7 @@ export function SectionTabPanel(props) {
   return {
     loadUiPrimitives,
     loadTabsPrimitives,
+    createTabsPrimitivesUrl,
     require,
     resolveUrl,
     read,

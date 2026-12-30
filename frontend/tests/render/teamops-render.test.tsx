@@ -17,46 +17,30 @@ import type { GroupRoom, KillSwitchState, Swarm, WorkerFleet } from "@/lib/teamo
  * state through the UI instead of pinning source text.
  */
 
-const mocks = vi.hoisted(() => ({
-  // teamops transport
-  listGroups: vi.fn(),
-  groupMessages: vi.fn(),
-  fetchGroupRoster: vi.fn(),
-  listWorkers: vi.fn(),
-  listSwarms: vi.fn(),
-  listJobs: vi.fn(),
-  executiveDigest: vi.fn(),
-  companyKpis: vi.fn(),
-  orgChart: vi.fn(),
-  fleetHealth: vi.fn(),
-  killSwitchState: vi.fn(),
-  orgEvents: vi.fn(),
-  companyStatus: vi.fn(),
-  swarmAction: vi.fn(),
-  // kanban transport
-  listKanbanTasks: vi.fn(),
-  moveKanbanTask: vi.fn(),
-  // inbox transport
-  fetchRoster: vi.fn(),
-  fetchInbox: vi.fn(),
-}));
+const mocks = await vi.hoisted(async () => {
+  const { createTeamOpsReadMocks } = await import("./teamops-read-mocks.mjs");
+  const teamops = createTeamOpsReadMocks(vi.fn);
+  return {
+    ...teamops,
+    teamops,
+    groupMessages: vi.fn(),
+    fetchGroupRoster: vi.fn(),
+    companyStatus: vi.fn(),
+    swarmAction: vi.fn(),
+    listKanbanTasks: vi.fn(),
+    moveKanbanTask: vi.fn(),
+    fetchRoster: vi.fn(),
+    fetchInbox: vi.fn(),
+  };
+});
 
 vi.mock("@/lib/teamops", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/teamops")>();
   return {
     ...actual,
-    listGroups: mocks.listGroups,
+    ...mocks.teamops,
     groupMessages: mocks.groupMessages,
     fetchGroupRoster: mocks.fetchGroupRoster,
-    listWorkers: mocks.listWorkers,
-    listSwarms: mocks.listSwarms,
-    listJobs: mocks.listJobs,
-    executiveDigest: mocks.executiveDigest,
-    companyKpis: mocks.companyKpis,
-    orgChart: mocks.orgChart,
-    fleetHealth: mocks.fleetHealth,
-    killSwitchState: mocks.killSwitchState,
-    orgEvents: mocks.orgEvents,
     companyStatus: mocks.companyStatus,
     swarmAction: mocks.swarmAction,
   };

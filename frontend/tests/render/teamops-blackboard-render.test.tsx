@@ -18,37 +18,22 @@ import type { KillSwitchState, WorkerFleet } from "@/lib/teamops";
  * projection and the composer are the real ones.
  */
 
-const mocks = vi.hoisted(() => ({
-  // teamops transport reads the section performs on mount
-  listGroups: vi.fn(),
-  listWorkers: vi.fn(),
-  listSwarms: vi.fn(),
-  listJobs: vi.fn(),
-  executiveDigest: vi.fn(),
-  companyKpis: vi.fn(),
-  orgChart: vi.fn(),
-  fleetHealth: vi.fn(),
-  killSwitchState: vi.fn(),
-  orgEvents: vi.fn(),
-  // the blackboard's actual wire transport, behind the real client helpers
-  get: vi.fn(),
-  send: vi.fn(),
-}));
+const mocks = await vi.hoisted(async () => {
+  const { createTeamOpsReadMocks } = await import("./teamops-read-mocks.mjs");
+  const teamops = createTeamOpsReadMocks(vi.fn);
+  return {
+    ...teamops,
+    teamops,
+    get: vi.fn(),
+    send: vi.fn(),
+  };
+});
 
 vi.mock("@/lib/teamops", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/teamops")>();
   return {
     ...actual,
-    listGroups: mocks.listGroups,
-    listWorkers: mocks.listWorkers,
-    listSwarms: mocks.listSwarms,
-    listJobs: mocks.listJobs,
-    executiveDigest: mocks.executiveDigest,
-    companyKpis: mocks.companyKpis,
-    orgChart: mocks.orgChart,
-    fleetHealth: mocks.fleetHealth,
-    killSwitchState: mocks.killSwitchState,
-    orgEvents: mocks.orgEvents,
+    ...mocks.teamops,
   };
 });
 

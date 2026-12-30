@@ -31,6 +31,12 @@ const inputArbitrary: fc.Arbitrary<TranscriptWindowInput> = fc.record({
   reveal: fc.boolean(),
 });
 
+function expectWindowBounds(next: TranscriptWindowState, total: number) {
+  expect(next.start).toBeGreaterThanOrEqual(0);
+  expect(next.start).toBeLessThanOrEqual(total);
+  expect(next.start).toBeLessThanOrEqual(initialStart(total));
+}
+
 describe("transcript-window", () => {
   it("initialStart never hides more than the default window", async () => {
     await fc.assert(
@@ -93,10 +99,8 @@ describe("transcript-window", () => {
     await fc.assert(
       fc.property(stateArbitrary, inputArbitrary, (previous, input) => {
         const next = nextWindowState(previous, input);
-        expect(next.start).toBeGreaterThanOrEqual(0);
-        expect(next.start).toBeLessThanOrEqual(input.total);
+        expectWindowBounds(next, input.total);
         // The window may show more than the default, never less.
-        expect(next.start).toBeLessThanOrEqual(initialStart(input.total));
         if (input.hitIndex !== null) expect(next.start).toBeLessThanOrEqual(input.hitIndex);
         if (previous.threadId !== input.threadId) {
           expect(next.pinned).toBe(false);
@@ -116,10 +120,8 @@ describe("transcript-window", () => {
       fc.property(stateArbitrary, inputArbitrary, (previous, input) => {
         const next = nextWindowState(previous, input);
         // The window is always clamped into the thread ...
-        expect(next.start).toBeGreaterThanOrEqual(0);
-        expect(next.start).toBeLessThanOrEqual(input.total);
+        expectWindowBounds(next, input.total);
         // ... and never hides more than the default window: the tail is always shown.
-        expect(next.start).toBeLessThanOrEqual(initialStart(input.total));
         if (previous.threadId !== input.threadId) return; // a thread switch resets everything
         // Monotone: the start only moves back from what was shown, or forward to
         // the default tail window - never past either.
