@@ -1069,6 +1069,49 @@ mod tests {
         Ok(sentinel.to_owned())
     }
 
+    fn editor_window() -> WindowInfo {
+        window("Editor", bounds(0, 0, 800, 600))
+    }
+
+    fn fake_editor_tools() -> (
+        Arc<FakeDriver>,
+        ControlHandle,
+        ComputerObserveTool,
+        ComputerActTool,
+    ) {
+        let driver = Arc::new(FakeDriver::new());
+        let accessibility = Arc::new(FakeAccessibility::new().with_windows(vec![editor_window()]));
+        let (control, observe, act) = tools(driver.clone(), accessibility);
+        (driver, control, observe, act)
+    }
+
+    fn scripted_editor_tools() -> (
+        Arc<FakeDriver>,
+        Arc<ScriptedAccessibility>,
+        ControlHandle,
+        ComputerObserveTool,
+        ComputerActTool,
+    ) {
+        let driver = Arc::new(FakeDriver::new());
+        let accessibility = Arc::new(ScriptedAccessibility::new(vec![editor_window()]));
+        let (control, observe, act) = tools(driver.clone(), accessibility.clone());
+        (driver, accessibility, control, observe, act)
+    }
+
+    async fn observe_sentinel(
+        observe: &ComputerObserveTool,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        sentinel_of(&observe.execute(&json!({})).await)
+    }
+
+    async fn act_click(act: &ComputerActTool, sentinel: &str) -> ToolOutput {
+        act.execute(&json!({
+            "sentinel": sentinel,
+            "action": {"kind": "click", "index": 0},
+        }))
+        .await
+    }
+
     #[tokio::test]
     async fn observe_lists_windows_as_numbered_elements() -> Result<(), Box<dyn std::error::Error>>
     {
@@ -1120,19 +1163,10 @@ mod tests {
 
     #[tokio::test]
     async fn act_clicks_the_center_of_the_named_window() -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let accessibility = Arc::new(
-            FakeAccessibility::new().with_windows(vec![window("Editor", bounds(0, 0, 800, 600))]),
-        );
-        let (_control, observe, act) = tools(driver.clone(), accessibility);
-        let sentinel = sentinel_of(&observe.execute(&json!({})).await)?;
+        let (driver, _control, observe, act) = fake_editor_tools();
+        let sentinel = observe_sentinel(&observe).await?;
 
-        let output = act
-            .execute(&json!({
-                "sentinel": sentinel,
-                "action": {"kind": "click", "index": 0},
-            }))
-            .await;
+        let output = act_click(&act, &sentinel).await;
         assert!(!output.is_error, "{}", output.content);
         settle().await;
         assert_eq!(
@@ -1154,20 +1188,11 @@ mod tests {
 
     #[tokio::test]
     async fn act_with_a_stale_sentinel_is_refused() -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let accessibility = Arc::new(
-            FakeAccessibility::new().with_windows(vec![window("Editor", bounds(0, 0, 800, 600))]),
-        );
-        let (_control, observe, act) = tools(driver, accessibility);
-        let stale = sentinel_of(&observe.execute(&json!({})).await)?;
+        let (_driver, _control, observe, act) = fake_editor_tools();
+        let stale = observe_sentinel(&observe).await?;
         let _newer = observe.execute(&json!({})).await;
 
-        let output = act
-            .execute(&json!({
-                "sentinel": stale,
-                "action": {"kind": "click", "index": 0},
-            }))
-            .await;
+        let output = act_click(&act, &stale).await;
         assert!(output.is_error);
         assert!(output.content.contains("stale"), "{}", output.content);
         Ok(())
@@ -1193,27 +1218,17 @@ mod tests {
                 ..SafetyPolicy::default()
             },
         );
-        let sentinel = sentinel_of(&observe.execute(&json!({})).await)?;
+        let sentinel = observe_sentinel(&observe).await?;
 
-        let first = act
-            .execute(&json!({
-                "sentinel": sentinel,
-                "action": {"kind": "click", "index": 0},
-            }))
-            .await;
+        let first = act_click(&act, &sentinel).await;
         settle().await;
         assert!(!first.is_error, "{}", first.content);
         assert_eq!(control.status().state, SessionState::Reviewing);
         assert_eq!(driver.performed(), Vec::new());
 
         // A fresh sentinel does not let a second act clear the review.
-        let fresh = sentinel_of(&observe.execute(&json!({})).await)?;
-        let second = act
-            .execute(&json!({
-                "sentinel": fresh,
-                "action": {"kind": "click", "index": 0},
-            }))
-            .await;
+        let fresh = observe_sentinel(&observe).await?;
+        let second = act_click(&act, &fresh).await;
         assert!(second.is_error);
         assert!(second.content.contains("Reviewing"), "{}", second.content);
         assert_eq!(control.status().state, SessionState::Reviewing);
@@ -1224,12 +1239,8 @@ mod tests {
     #[tokio::test]
     async fn paste_clipboard_is_refused_without_reading_the_clipboard(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let accessibility = Arc::new(
-            FakeAccessibility::new().with_windows(vec![window("Editor", bounds(0, 0, 800, 600))]),
-        );
-        let (_control, observe, act) = tools(driver.clone(), accessibility);
-        let sentinel = sentinel_of(&observe.execute(&json!({})).await)?;
+        let (driver, _control, observe, act) = fake_editor_tools();
+        let sentinel = observe_sentinel(&observe).await?;
 
         let output = act
             .execute(&json!({
@@ -1249,12 +1260,7 @@ mod tests {
         let accessibility = Arc::new(FakeAccessibility::new());
         let (_control, _observe, act) = tools(driver, accessibility);
 
-        let output = act
-            .execute(&json!({
-                "sentinel": "not-a-sentinel",
-                "action": {"kind": "click", "index": 0},
-            }))
-            .await;
+        let output = act_click(&act, "not-a-sentinel").await;
         assert!(output.is_error);
         assert!(
             output.content.contains("computer_observe"),
@@ -1285,12 +1291,23 @@ mod tests {
         )
     }
 
+    fn session_tools_with_hud() -> (
+        ControlHandle,
+        ComputerSessionStatusTool,
+        ComputerSessionStopTool,
+        ComputerSessionResumeTool,
+        DesktopAnnotateTool,
+        Arc<FakeHud>,
+    ) {
+        let hud = Arc::new(FakeHud::new());
+        let (control, status, stop, resume, annotate) = session_tools(Arc::new(FakeDriver::new()), hud.clone());
+        (control, status, stop, resume, annotate, hud)
+    }
+
     #[tokio::test]
     async fn status_reports_the_session_and_the_record_health(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
-        let (_control, status, stop, _resume, _annotate) = session_tools(driver, hud);
+        let (_control, status, stop, _resume, _annotate, _hud) = session_tools_with_hud();
 
         let output = status.execute(&json!({})).await;
         assert!(!output.is_error, "{}", output.content);
@@ -1336,9 +1353,7 @@ mod tests {
     #[tokio::test]
     async fn stop_terminates_and_a_second_stop_reports_the_terminal_status(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
-        let (control, _status, stop, _resume, _annotate) = session_tools(driver, hud);
+        let (control, _status, stop, _resume, _annotate, _hud) = session_tools_with_hud();
         assert_eq!(control.status().state, SessionState::Active);
 
         let first = stop.execute(&json!({})).await;
@@ -1357,9 +1372,7 @@ mod tests {
 
     #[tokio::test]
     async fn resume_reactivates_a_paused_session() -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
-        let (control, _status, _stop, resume, _annotate) = session_tools(driver, hud);
+        let (control, _status, _stop, resume, _annotate, _hud) = session_tools_with_hud();
         control.pause();
         settle().await;
         assert_eq!(control.status().state, SessionState::Paused);
@@ -1372,9 +1385,7 @@ mod tests {
 
     #[tokio::test]
     async fn resume_refuses_while_a_review_is_pending() -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
-        let (control, _status, _stop, resume, _annotate) = session_tools(driver, hud);
+        let (control, _status, _stop, resume, _annotate, _hud) = session_tools_with_hud();
         let observation = control.capture().await?;
         control.submit(
             Envelope {
@@ -1397,9 +1408,7 @@ mod tests {
 
     #[tokio::test]
     async fn annotate_presents_shapes_and_clears_them() -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
-        let (control, _status, _stop, _resume, annotate) = session_tools(driver, hud.clone());
+        let (control, _status, _stop, _resume, annotate, hud) = session_tools_with_hud();
         let _observation = control.capture().await?;
 
         let shapes = vec![OverlayShape::Label {
@@ -1453,9 +1462,7 @@ mod tests {
     #[tokio::test]
     async fn annotate_refuses_unbounded_text_and_foreign_sessions(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let hud = Arc::new(FakeHud::new());
-        let (control, _status, _stop, _resume, annotate) = session_tools(driver, hud);
+        let (control, _status, _stop, _resume, annotate, _hud) = session_tools_with_hud();
         let _observation = control.capture().await?;
 
         let text = "x".repeat(MAX_ANNOTATION_TEXT_CHARS + 1);
@@ -1481,20 +1488,10 @@ mod tests {
 
     #[tokio::test]
     async fn an_unchanged_element_executes_once() -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let accessibility = Arc::new(ScriptedAccessibility::new(vec![window(
-            "Editor",
-            bounds(0, 0, 800, 600),
-        )]));
-        let (_control, observe, act) = tools(driver.clone(), accessibility);
-        let sentinel = sentinel_of(&observe.execute(&json!({})).await)?;
+        let (driver, _accessibility, _control, observe, act) = scripted_editor_tools();
+        let sentinel = observe_sentinel(&observe).await?;
 
-        let output = act
-            .execute(&json!({
-                "sentinel": sentinel,
-                "action": {"kind": "click", "index": 0},
-            }))
-            .await;
+        let output = act_click(&act, &sentinel).await;
         assert!(!output.is_error, "{}", output.content);
         settle().await;
         assert!(
@@ -1507,22 +1504,12 @@ mod tests {
     #[tokio::test]
     async fn a_same_title_element_at_another_position_is_refused(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let accessibility = Arc::new(ScriptedAccessibility::new(vec![window(
-            "Editor",
-            bounds(0, 0, 800, 600),
-        )]));
-        let (_control, observe, act) = tools(driver.clone(), accessibility.clone());
-        let sentinel = sentinel_of(&observe.execute(&json!({})).await)?;
+        let (driver, accessibility, _control, observe, act) = scripted_editor_tools();
+        let sentinel = observe_sentinel(&observe).await?;
 
         // Same title, role and label - only the bounds moved.
         accessibility.set_windows(vec![window("Editor", bounds(200, 120, 800, 600))]);
-        let output = act
-            .execute(&json!({
-                "sentinel": sentinel,
-                "action": {"kind": "click", "index": 0},
-            }))
-            .await;
+        let output = act_click(&act, &sentinel).await;
         assert!(output.is_error, "{}", output.content);
         assert!(output.content.contains("changed"), "{}", output.content);
         settle().await;
@@ -1533,33 +1520,18 @@ mod tests {
     #[tokio::test]
     async fn a_substituted_element_at_the_same_index_is_refused(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let accessibility = Arc::new(ScriptedAccessibility::new(vec![window(
-            "Editor",
-            bounds(0, 0, 800, 600),
-        )]));
-        let (_control, observe, act) = tools(driver.clone(), accessibility.clone());
-        let sentinel = sentinel_of(&observe.execute(&json!({})).await)?;
+        let (driver, accessibility, _control, observe, act) = scripted_editor_tools();
+        let sentinel = observe_sentinel(&observe).await?;
         accessibility.set_windows(vec![window("Terminal", bounds(0, 0, 800, 600))]);
 
-        let output = act
-            .execute(&json!({
-                "sentinel": sentinel,
-                "action": {"kind": "click", "index": 0},
-            }))
-            .await;
+        let output = act_click(&act, &sentinel).await;
         assert!(output.is_error);
         assert!(output.content.contains("changed"), "{}", output.content);
         settle().await;
         assert_eq!(driver.performed(), Vec::new(), "no driver effect");
 
         // The refused act consumed the sentinel: a replay cannot succeed.
-        let replay = act
-            .execute(&json!({
-                "sentinel": sentinel,
-                "action": {"kind": "click", "index": 0},
-            }))
-            .await;
+        let replay = act_click(&act, &sentinel).await;
         assert!(replay.is_error);
         assert!(
             replay.content.contains("already used"),
@@ -1577,19 +1549,14 @@ mod tests {
             window("Terminal", bounds(800, 0, 800, 600)),
         ]));
         let (_control, observe, act) = tools(driver.clone(), accessibility.clone());
-        let sentinel = sentinel_of(&observe.execute(&json!({})).await)?;
+        let sentinel = observe_sentinel(&observe).await?;
         accessibility.set_windows(vec![
             window("Terminal", bounds(800, 0, 800, 600)),
             window("Editor", bounds(0, 0, 800, 600)),
         ]);
 
         // Index 0 named Editor when issued; it names Terminal now.
-        let output = act
-            .execute(&json!({
-                "sentinel": sentinel,
-                "action": {"kind": "click", "index": 0},
-            }))
-            .await;
+        let output = act_click(&act, &sentinel).await;
         assert!(output.is_error);
         assert!(
             output.content.contains("Editor") && output.content.contains("Terminal"),
@@ -1604,30 +1571,15 @@ mod tests {
     #[tokio::test]
     async fn a_second_act_with_the_same_sentinel_is_refused(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let accessibility = Arc::new(ScriptedAccessibility::new(vec![window(
-            "Editor",
-            bounds(0, 0, 800, 600),
-        )]));
-        let (_control, observe, act) = tools(driver.clone(), accessibility);
-        let sentinel = sentinel_of(&observe.execute(&json!({})).await)?;
+        let (driver, _accessibility, _control, observe, act) = scripted_editor_tools();
+        let sentinel = observe_sentinel(&observe).await?;
 
-        let first = act
-            .execute(&json!({
-                "sentinel": sentinel,
-                "action": {"kind": "click", "index": 0},
-            }))
-            .await;
+        let first = act_click(&act, &sentinel).await;
         assert!(!first.is_error, "{}", first.content);
         settle().await;
         let performed = driver.performed().len();
 
-        let second = act
-            .execute(&json!({
-                "sentinel": sentinel,
-                "action": {"kind": "click", "index": 0},
-            }))
-            .await;
+        let second = act_click(&act, &sentinel).await;
         assert!(second.is_error, "{}", second.content);
         settle().await;
         assert_eq!(driver.performed().len(), performed, "no second effect");
@@ -1637,23 +1589,13 @@ mod tests {
     #[tokio::test]
     async fn a_sentinel_from_another_observation_is_refused(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let driver = Arc::new(FakeDriver::new());
-        let accessibility = Arc::new(ScriptedAccessibility::new(vec![window(
-            "Editor",
-            bounds(0, 0, 800, 600),
-        )]));
-        let (control, observe, act) = tools(driver.clone(), accessibility);
+        let (driver, _accessibility, control, observe, act) = scripted_editor_tools();
         let _issued = observe.execute(&json!({})).await;
         // A later capture is the latest observation, but no sentinel was
         // issued for it.
         let later = control.capture().await?;
 
-        let output = act
-            .execute(&json!({
-                "sentinel": format!("obs-{}", later.id.0),
-                "action": {"kind": "click", "index": 0},
-            }))
-            .await;
+        let output = act_click(&act, &format!("obs-{}", later.id.0)).await;
         assert!(output.is_error);
         assert!(
             output.content.contains("computer_observe"),
@@ -1674,16 +1616,11 @@ mod tests {
             bounds(0, 0, 800, 600),
         )]));
         let (_control, observe, act, hud) = tools_with_hud(driver.clone(), accessibility.clone());
-        let sentinel = sentinel_of(&observe.execute(&json!({})).await)?;
+        let sentinel = observe_sentinel(&observe).await?;
 
         // The act resolves Editor and queues it; the tree changes before the
         // owner executes the queued command.
-        let output = act
-            .execute(&json!({
-                "sentinel": sentinel,
-                "action": {"kind": "click", "index": 0},
-            }))
-            .await;
+        let output = act_click(&act, &sentinel).await;
         assert!(!output.is_error, "{}", output.content);
         accessibility.set_windows(vec![window("Terminal", bounds(0, 0, 800, 600))]);
         settle().await;
@@ -1717,14 +1654,9 @@ mod tests {
                 ..SafetyPolicy::default()
             },
         );
-        let sentinel = sentinel_of(&observe.execute(&json!({})).await)?;
+        let sentinel = observe_sentinel(&observe).await?;
 
-        let output = act
-            .execute(&json!({
-                "sentinel": sentinel,
-                "action": {"kind": "click", "index": 0},
-            }))
-            .await;
+        let output = act_click(&act, &sentinel).await;
         assert!(!output.is_error, "{}", output.content);
         settle().await;
         assert_eq!(control.status().state, SessionState::Reviewing);
@@ -1755,14 +1687,9 @@ mod tests {
             window("Terminal", bounds(800, 0, 800, 600)),
         ]));
         let (_control, observe, act, _hud) = tools_with_hud(driver.clone(), accessibility.clone());
-        let sentinel = sentinel_of(&observe.execute(&json!({})).await)?;
+        let sentinel = observe_sentinel(&observe).await?;
 
-        let output = act
-            .execute(&json!({
-                "sentinel": sentinel,
-                "action": {"kind": "click", "index": 0},
-            }))
-            .await;
+        let output = act_click(&act, &sentinel).await;
         assert!(!output.is_error, "{}", output.content);
         // Editor (issued at index 0) moves to index 1 before execution.
         accessibility.set_windows(vec![
