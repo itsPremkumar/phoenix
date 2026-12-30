@@ -30,6 +30,17 @@ const { fetchFreeCatalog } = await import(
 );
 const { setCatalog } = await import(apiClientStubUrl);
 
+function assertEligibilityRows(providers, expected) {
+  assert.deepEqual(
+    providers.map((provider) => ({
+      name: provider.name,
+      eligible: provider.eligible,
+      eligibilityKnown: provider.eligibilityKnown,
+    })),
+    expected,
+  );
+}
+
 test("absent eligible is never inferred from health — unknown providers are not eligible", async () => {
   setCatalog({
     providers: [
@@ -39,18 +50,11 @@ test("absent eligible is never inferred from health — unknown providers are no
     ],
   });
   const { providers } = await fetchFreeCatalog();
-  assert.deepEqual(
-    providers.map((p) => ({
-      name: p.name,
-      eligible: p.eligible,
-      eligibilityKnown: p.eligibilityKnown,
-    })),
-    [
-      { name: "healthy-unknown", eligible: false, eligibilityKnown: false },
-      { name: "proven-healthy", eligible: false, eligibilityKnown: false },
-      { name: "proven-unhealthy", eligible: false, eligibilityKnown: false },
-    ],
-  );
+  assertEligibilityRows(providers, [
+    { name: "healthy-unknown", eligible: false, eligibilityKnown: false },
+    { name: "proven-healthy", eligible: false, eligibilityKnown: false },
+    { name: "proven-unhealthy", eligible: false, eligibilityKnown: false },
+  ]);
 });
 
 test("derives eligibility from the catalog's eligible_candidates (server disclosure)", async () => {
@@ -64,20 +68,13 @@ test("derives eligibility from the catalog's eligible_candidates (server disclos
     eligible_candidates: ["a:model-x", "ab:model-y"],
   });
   const { providers } = await fetchFreeCatalog();
-  assert.deepEqual(
-    providers.map((p) => ({
-      name: p.name,
-      eligible: p.eligible,
-      eligibilityKnown: p.eligibilityKnown,
-    })),
-    [
-      { name: "a", eligible: true, eligibilityKnown: true },
-      { name: "b", eligible: false, eligibilityKnown: true },
-      { name: "c", eligible: false, eligibilityKnown: true },
-      // prefix collision: "a" must not match candidate "ab:model-y".
-      { name: "ab", eligible: true, eligibilityKnown: true },
-    ],
-  );
+  assertEligibilityRows(providers, [
+    { name: "a", eligible: true, eligibilityKnown: true },
+    { name: "b", eligible: false, eligibilityKnown: true },
+    { name: "c", eligible: false, eligibilityKnown: true },
+    // prefix collision: "a" must not match candidate "ab:model-y".
+    { name: "ab", eligible: true, eligibilityKnown: true },
+  ]);
 });
 
 test("an explicit per-provider eligible flag is respected over candidates", async () => {
@@ -89,17 +86,10 @@ test("an explicit per-provider eligible flag is respected over candidates", asyn
     eligible_candidates: ["a:model-x"],
   });
   const { providers } = await fetchFreeCatalog();
-  assert.deepEqual(
-    providers.map((p) => ({
-      name: p.name,
-      eligible: p.eligible,
-      eligibilityKnown: p.eligibilityKnown,
-    })),
-    [
-      { name: "a", eligible: false, eligibilityKnown: true },
-      { name: "b", eligible: true, eligibilityKnown: true },
-    ],
-  );
+  assertEligibilityRows(providers, [
+    { name: "a", eligible: false, eligibilityKnown: true },
+    { name: "b", eligible: true, eligibilityKnown: true },
+  ]);
 });
 
 test("an invalid eligible value (non-boolean) is treated as absent", async () => {

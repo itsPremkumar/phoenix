@@ -146,6 +146,15 @@ const HEALTHY_STATUS = {
   },
 };
 
+function mapStatusWithSessions(sessions) {
+  return apex.mapStatus({
+    schema: "alpha.apex.status.v1",
+    contract: { available: true, ...HEALTHY_CONTRACT },
+    fleet: { available: true, mode: "run", admits_work: true },
+    sessions,
+  });
+}
+
 function statusWithSession({ fleetMode = "watch", ...sessionOverrides } = {}) {
   return {
     schema: "alpha.apex.status.v1",
@@ -497,17 +506,12 @@ test("an absent session total maps to null rather than 0", async () => {
 });
 
 test("unreported per-state session counts remain null instead of becoming zero", () => {
-  const status = apex.mapStatus({
-    schema: "alpha.apex.status.v1",
-    contract: { available: true, ...HEALTHY_CONTRACT },
-    fleet: { available: true, mode: "run", admits_work: true },
-    sessions: {
-      available: true,
-      total: 3,
-      by_state: { active: null, completed: "2", failed: 0 },
-      active: 1,
-      terminal: 2,
-    },
+  const status = mapStatusWithSessions({
+    available: true,
+    total: 3,
+    by_state: { active: null, completed: "2", failed: 0 },
+    active: 1,
+    terminal: 2,
   });
 
   assert.deepEqual(status.sessions.by_state, {
@@ -518,20 +522,15 @@ test("unreported per-state session counts remain null instead of becoming zero",
 });
 
 test("APEX preserves measured run outcomes and keeps absent outcomes unreported", async () => {
-  const status = apex.mapStatus({
-    schema: "alpha.apex.status.v1",
-    contract: { available: true, ...HEALTHY_CONTRACT },
-    fleet: { available: true, mode: "run", admits_work: true },
-    sessions: {
-      available: true,
-      total: 3,
-      by_state: { active: 2, blocked: 1 },
-      by_dispatch_state: { failed: 1, running: 1 },
-      by_run_status: { error: 1, running: 1 },
-      needs_attention: 2,
-      active: 2,
-      terminal: 0,
-    },
+  const status = mapStatusWithSessions({
+    available: true,
+    total: 3,
+    by_state: { active: 2, blocked: 1 },
+    by_dispatch_state: { failed: 1, running: 1 },
+    by_run_status: { error: 1, running: 1 },
+    needs_attention: 2,
+    active: 2,
+    terminal: 0,
   });
 
   assert.deepEqual(status.sessions.by_dispatch_state, { failed: 1, running: 1 });

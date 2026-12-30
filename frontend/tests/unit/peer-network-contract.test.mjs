@@ -8,42 +8,12 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createRouteMapHttpStub } from "../support/http-answer-harness.mjs";
 import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
-
-// The real http.ts pulls in the whole transport; these four helpers are the
-// entire surface peer-network.ts uses, so the stub keeps their semantics.
-const stubHttp = (routes) => ({
-  get: async (url) => {
-    if (Object.hasOwn(routes, url)) {
-      const body = routes[url];
-      if (body instanceof Error) throw body;
-      return body;
-    }
-    throw new Error(`unexpected GET ${url}`);
-  },
-  send: async (url, method, payload) => {
-    const key = `${method} ${url}`;
-    if (Object.hasOwn(routes, key)) {
-      const body = routes[key];
-      if (body instanceof Error) throw body;
-      return body;
-    }
-    throw new Error(`unexpected ${method} ${url} ${JSON.stringify(payload)}`);
-  },
-  asList: (body, keys) => {
-    if (Array.isArray(body)) return body;
-    for (const key of keys) if (Array.isArray(body?.[key])) return body[key];
-    return [];
-  },
-  pick: (obj, keys, fallback) => {
-    for (const key of keys) if (obj && obj[key] !== undefined && obj[key] !== null) return obj[key];
-    return fallback;
-  },
-});
 
 function loadPeerNetwork(routes) {
   return instantiateCommonJsFile("../../src/lib/peer-network.ts", import.meta.url, {
-    "./http": stubHttp(routes),
+    "./http": createRouteMapHttpStub(routes, { allowSend: true }),
   });
 }
 

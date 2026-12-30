@@ -18,6 +18,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { createRouteMapHttpStub } from "../support/http-answer-harness.mjs";
 import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
@@ -30,47 +31,35 @@ function load(file, dependencies = {}) {
   return instantiateCommonJsFile(`../../src/lib/${file}`, import.meta.url, dependencies);
 }
 
+const EMPTY_OVERVIEW_ROUTES = {
+  "/bots": { bots: [] },
+  "/projects": { projects: [] },
+  "/workflows": { workflows: [] },
+  "/skills": { skills: [] },
+  "/memory": { facts: [] },
+  "/scheduled-tasks": { tasks: [] },
+  "/channels": { channels: [] },
+  "/agents": { agents: [] },
+  "/console/runs?limit=3": { runs: [] },
+};
+
+async function fetchOverview(overrides) {
+  const m = load("overview.ts", {
+    "./http": createRouteMapHttpStub({ ...EMPTY_OVERVIEW_ROUTES, ...overrides }),
+  });
+  return m.fetchOverview();
+}
+
 // A `get` stub that answers per URL. Anything unmapped throws, so a test that
 // reads a route it did not declare fails loudly instead of passing on `undefined`.
-const stubHttp = (routes) => ({
-  get: async (url) => {
-    if (Object.hasOwn(routes, url)) {
-      const body = routes[url];
-      if (body instanceof Error) throw body;
-      return body;
-    }
-    throw new Error(`unexpected GET ${url}`);
-  },
-  send: async () => {
-    throw new Error("send must not be used");
-  },
-  asList: (body, keys) => {
-    if (Array.isArray(body)) return body;
-    for (const k of keys) {
-      if (body && typeof body === "object" && Array.isArray(body[k])) return body[k];
-    }
-    return [];
-  },
-  errMsg: (e) => (e instanceof Error ? e.message : String(e)),
-  pick: (obj, keys, fallback) => {
-    if (obj && typeof obj === "object") {
-      for (const k of keys) {
-        const v = obj[k];
-        if (v !== undefined && v !== null) return v;
-      }
-    }
-    return fallback;
-  },
-});
-
-const _sysmon = load("systemMonitor.ts", { "./http": stubHttp({}) });
+const _sysmon = load("systemMonitor.ts", { "./http": createRouteMapHttpStub({}) });
 const bots = load("bots.ts", { "./api-client": {}, "@/types/bots": {} });
-const _overview = load("overview.ts", { "./http": stubHttp({}) });
+const _overview = load("overview.ts", { "./http": createRouteMapHttpStub({}) });
 const _notifications = load("notifications.ts", {
-  "@/lib/http": stubHttp({}),
+  "@/lib/http": createRouteMapHttpStub({}),
   "./notifications-model": {},
 });
-const _external = load("external-alpha.ts", { "./http": stubHttp({}) });
+const _external = load("external-alpha.ts", { "./http": createRouteMapHttpStub({}) });
 
 // ---------------------------------------------------------------------------
 // 1. systemMonitor + WorkspaceVitals: absent ram.percent is null, never 0
@@ -78,7 +67,7 @@ const _external = load("external-alpha.ts", { "./http": stubHttp({}) });
 
 test("a vitals payload without ram.percent yields null, not 0", async () => {
   const m = load("systemMonitor.ts", {
-    "./http": stubHttp({
+    "./http": createRouteMapHttpStub({
       "/system/vitals": { memory: { ram: { total_mb: 8192, used_mb: 1000 } } },
     }),
   });
@@ -88,7 +77,9 @@ test("a vitals payload without ram.percent yields null, not 0", async () => {
 
 test("a vitals payload without swap.percent yields null, not 0", async () => {
   const m = load("systemMonitor.ts", {
-    "./http": stubHttp({ "/system/vitals": { memory: { swap: { total_mb: 2048 } } } }),
+    "./http": createRouteMapHttpStub({
+      "/system/vitals": { memory: { swap: { total_mb: 2048 } } },
+    }),
   });
   const v = await m.fetchSystemVitals();
   assert.equal(v.swap.percent, null);
@@ -96,7 +87,7 @@ test("a vitals payload without swap.percent yields null, not 0", async () => {
 
 test("a reported 0% survives as a measurement", async () => {
   const m = load("systemMonitor.ts", {
-    "./http": stubHttp({ "/system/vitals": { memory: { ram: { percent: 0 } } } }),
+    "./http": createRouteMapHttpStub({ "/system/vitals": { memory: { ram: { percent: 0 } } } }),
   });
   const v = await m.fetchSystemVitals();
   assert.equal(v.ram.percent, 0);
@@ -156,39 +147,17 @@ test("bot renderers disclose the absence instead of an empty badge", () => {
 // ---------------------------------------------------------------------------
 
 test("bots without a status are not counted as active", async () => {
-  const m = load("overview.ts", {
-    "./http": stubHttp({
-      "/bots": { bots: [{ name: "a" }, { name: "b", status: "active" }] },
-      "/projects": { projects: [] },
-      "/workflows": { workflows: [] },
-      "/skills": { skills: [] },
-      "/memory": { facts: [] },
-      "/scheduled-tasks": { tasks: [] },
-      "/channels": { channels: [] },
-      "/agents": { agents: [] },
-      "/console/runs?limit=3": { runs: [] },
-    }),
+  const snap = await fetchOverview({
+    "/bots": { bots: [{ name: "a" }, { name: "b", status: "active" }] },
   });
-  const snap = await m.fetchOverview();
   const bots = snap.domains.find((d) => d.id === "bots");
   assert.equal(bots.detail, "1/2 active");
 });
 
 test("skills without enabled are not counted as enabled", async () => {
-  const m = load("overview.ts", {
-    "./http": stubHttp({
-      "/bots": { bots: [] },
-      "/projects": { projects: [] },
-      "/workflows": { workflows: [] },
-      "/skills": { skills: [{ name: "s1" }, { name: "s2", enabled: true }] },
-      "/memory": { facts: [] },
-      "/scheduled-tasks": { tasks: [] },
-      "/channels": { channels: [] },
-      "/agents": { agents: [] },
-      "/console/runs?limit=3": { runs: [] },
-    }),
+  const snap = await fetchOverview({
+    "/skills": { skills: [{ name: "s1" }, { name: "s2", enabled: true }] },
   });
-  const snap = await m.fetchOverview();
   const skills = snap.domains.find((d) => d.id === "skills");
   assert.equal(skills.detail, "1/2 enabled");
 });
@@ -232,7 +201,7 @@ test("room renderers only badge a reported non-active state", () => {
 
 test("a missing retention_days yields null, not 0", async () => {
   const m = load("external-alpha.ts", {
-    "./http": stubHttp({ "/peer-network/transcripts/analytics": {} }),
+    "./http": createRouteMapHttpStub({ "/peer-network/transcripts/analytics": {} }),
   });
   const a = await m.getTranscriptAnalytics();
   assert.equal(a.retention_days, null);
@@ -240,7 +209,9 @@ test("a missing retention_days yields null, not 0", async () => {
 
 test("a reported retention_days of 0 survives as a measurement", async () => {
   const m = load("external-alpha.ts", {
-    "./http": stubHttp({ "/peer-network/transcripts/analytics": { retention_days: 0 } }),
+    "./http": createRouteMapHttpStub({
+      "/peer-network/transcripts/analytics": { retention_days: 0 },
+    }),
   });
   const a = await m.getTranscriptAnalytics();
   assert.equal(a.retention_days, 0);
@@ -248,7 +219,9 @@ test("a reported retention_days of 0 survives as a measurement", async () => {
 
 test("totals without a messages key carry no messages claim", async () => {
   const m = load("external-alpha.ts", {
-    "./http": stubHttp({ "/peer-network/transcripts/analytics": { totals: { peers: 2 } } }),
+    "./http": createRouteMapHttpStub({
+      "/peer-network/transcripts/analytics": { totals: { peers: 2 } },
+    }),
   });
   const a = await m.getTranscriptAnalytics();
   assert.ok(!("messages" in a.totals));
@@ -272,7 +245,7 @@ test("the analytics panel discloses both absences with words", () => {
 
 test("a payload without unread_count yields null, not 0", async () => {
   const m = load("notifications.ts", {
-    "@/lib/http": stubHttp({ "/notifications/unread-count": {} }),
+    "@/lib/http": createRouteMapHttpStub({ "/notifications/unread-count": {} }),
   });
   // The count and the badge label travel together, because the label is a
   // rendering of the count. An absent count is still null, not zero.
@@ -281,14 +254,18 @@ test("a payload without unread_count yields null, not 0", async () => {
 
 test("a reported count of 0 survives as a measurement", async () => {
   const m = load("notifications.ts", {
-    "@/lib/http": stubHttp({ "/notifications/unread-count": { unread_count: 0, badge: "" } }),
+    "@/lib/http": createRouteMapHttpStub({
+      "/notifications/unread-count": { unread_count: 0, badge: "" },
+    }),
   });
   assert.equal((await m.fetchUnreadNotificationCount()).unread_count, 0);
 });
 
 test("a real count still passes through", async () => {
   const m = load("notifications.ts", {
-    "@/lib/http": stubHttp({ "/notifications/unread-count": { unread_count: 7, badge: "7" } }),
+    "@/lib/http": createRouteMapHttpStub({
+      "/notifications/unread-count": { unread_count: 7, badge: "7" },
+    }),
   });
   assert.equal((await m.fetchUnreadNotificationCount()).unread_count, 7);
 });

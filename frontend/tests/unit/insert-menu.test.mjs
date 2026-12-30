@@ -12,17 +12,13 @@
 //
 // Pure Node (node --test src/lib/*.test.mjs): no server, no browser, no DOM.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
+const { dataUrl: toDataUrl, read, transpile } = createInlineTestModuleTools(import.meta.url);
 
 const source = read("../../src/lib/insert-menu.ts");
-const code = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
+const code = transpile(source);
 
 // The module is deliberately import-free (a menu's rows are data, not a
 // dependency graph). If a value import ever creeps in it cannot resolve from

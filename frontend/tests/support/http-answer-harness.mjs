@@ -95,3 +95,33 @@ export function createReadOnlyRouteHttpStub(routes) {
   });
   return http;
 }
+
+/** Build the route-map transport used by pure client tests. */
+export function createRouteMapHttpStub(routes, { allowSend = false } = {}) {
+  const answer = (key, missingMessage) => {
+    if (!Object.hasOwn(routes, key)) throw new Error(missingMessage);
+    const body = routes[key];
+    if (body instanceof Error) throw body;
+    return body;
+  };
+
+  return {
+    get: async (url) => answer(url, `unexpected GET ${url}`),
+    send: async (url, method, payload) => {
+      if (!allowSend) throw new Error("send must not be used");
+      return answer(`${method} ${url}`, `unexpected ${method} ${url} ${JSON.stringify(payload)}`);
+    },
+    asList: (body, keys) => {
+      if (Array.isArray(body)) return body;
+      for (const key of keys) if (Array.isArray(body?.[key])) return body[key];
+      return [];
+    },
+    errMsg: (error) => (error instanceof Error ? error.message : String(error)),
+    pick: (body, keys, fallback) => {
+      for (const key of keys) {
+        if (body && body[key] !== undefined && body[key] !== null) return body[key];
+      }
+      return fallback;
+    },
+  };
+}

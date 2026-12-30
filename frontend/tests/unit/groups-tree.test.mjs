@@ -61,6 +61,16 @@ function node(
   };
 }
 
+function nestedGroupTree(includeSibling = false) {
+  const rooms = [
+    node("r1", "community"),
+    node("r2", "backend", { parents: ["r1"] }),
+    node("r3", "api", { parents: ["r2"] }),
+  ];
+  if (includeSibling) rooms.push(node("r4", "qa", { parents: ["r1"] }));
+  return tree.buildTree(rooms);
+}
+
 /* ---------------- Structure ---------------- */
 
 test("a parent with children nests them", () => {
@@ -75,11 +85,7 @@ test("a parent with children nests them", () => {
 });
 
 test("a grandchild nests two levels deep", () => {
-  const entries = tree.buildTree([
-    node("r1", "community"),
-    node("r2", "backend", { parents: ["r1"] }),
-    node("r3", "api", { parents: ["r2"] }),
-  ]);
+  const entries = nestedGroupTree();
   assert.equal(tree.flattenTree(entries, new Set())[2].node.name, "api");
   assert.equal(entries[0].children[0].children[0].depth, 2);
 });
@@ -135,21 +141,13 @@ test("an empty payload yields no roots rather than throwing", () => {
 /* ---------------- Collapsing ---------------- */
 
 test("a collapsed branch hides its descendants from the flat list", () => {
-  const entries = tree.buildTree([
-    node("r1", "community"),
-    node("r2", "backend", { parents: ["r1"] }),
-    node("r3", "api", { parents: ["r2"] }),
-  ]);
+  const entries = nestedGroupTree();
   assert.equal(tree.flattenTree(entries, new Set()).length, 3);
   assert.equal(tree.flattenTree(entries, new Set(["r1"])).length, 1);
 });
 
 test("collapsing an inner branch keeps its ancestors", () => {
-  const entries = tree.buildTree([
-    node("r1", "community"),
-    node("r2", "backend", { parents: ["r1"] }),
-    node("r3", "api", { parents: ["r2"] }),
-  ]);
+  const entries = nestedGroupTree();
   assert.deepEqual(
     tree.flattenTree(entries, new Set(["r2"])).map((e) => e.node.name),
     ["community", "backend"],
@@ -157,12 +155,7 @@ test("collapsing an inner branch keeps its ancestors", () => {
 });
 
 test("subtreeRooms returns a branch and everything under it", () => {
-  const entries = tree.buildTree([
-    node("r1", "community"),
-    node("r2", "backend", { parents: ["r1"] }),
-    node("r3", "api", { parents: ["r2"] }),
-    node("r4", "qa", { parents: ["r1"] }),
-  ]);
+  const entries = nestedGroupTree(true);
   assert.deepEqual(tree.subtreeRooms(entries, "r2").sort(), ["api", "backend"]);
   assert.deepEqual(tree.subtreeRooms(entries, "unknown"), []);
 });

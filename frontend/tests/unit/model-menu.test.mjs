@@ -16,17 +16,13 @@
 //
 // Pure Node (node --test src/lib/*.test.mjs): no server, no browser, no DOM.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
+const { dataUrl: toDataUrl, read, transpile } = createInlineTestModuleTools(import.meta.url);
 
 const source = read("../../src/lib/model-menu.ts");
-const code = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
+const code = transpile(source);
 
 // Quota/pricing claims are no longer written into the code — they are served
 // from config/catalogs/quota-claims.json. Stub fetch BEFORE importing because
@@ -174,11 +170,10 @@ test("filterModelMenuModels bounds the unfiltered render and says so", () => {
 /* ══ The free/keyless view and the pinned selection ═════════════════════ */
 
 const filterSource = read("../../src/components/chat/composer/model-menu-filter.ts");
-const filterCode = ts
-  .transpileModule(filterSource, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  })
-  .outputText.replace(/from\s+"@\/lib\/model-menu"/, `from "${toDataUrl(code)}"`);
+const filterCode = transpile(filterSource).replace(
+  /from\s+"@\/lib\/model-menu"/,
+  `from "${toDataUrl(code)}"`,
+);
 assert.doesNotMatch(
   filterCode,
   /from\s+"@\//,
