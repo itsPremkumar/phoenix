@@ -15,7 +15,7 @@
 // No server, no browser, no DOM: components are rendered with react-dom/server
 // and clients run against a stubbed ./http.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
@@ -27,21 +27,12 @@ import {
   pendingFeedbackModuleUrl,
 } from "../support/test-modules.mjs";
 import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
+import { readMessagesWorkspace } from "./messages-workspace-test-support.mjs";
 
 const require = createRequire(import.meta.url);
 const resolveUrl = (spec) => pathToFileURL(require.resolve(spec)).href;
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
-// The Messages workspace is a shell plus its panel modules now; a pin on the
-// workspace reads the whole workspace, never a weaker subset.
-const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
-const messagesWorkspace = () =>
-  [
-    read("../../src/components/sections/MessagesSection.tsx"),
-    ...readdirSync(MESSAGES_DIR)
-      .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
-      .sort()
-      .map((file) => readFileSync(new URL(file, MESSAGES_DIR), "utf8")),
-  ].join("\n");
+const messagesWorkspace = () => readMessagesWorkspace(import.meta.url);
 const transpile = (src, extra = {}) =>
   ts.transpileModule(src, {
     compilerOptions: {

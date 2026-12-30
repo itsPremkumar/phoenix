@@ -11,23 +11,15 @@
 //   * a delete that removes a subtree without saying so.
 
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { readMessagesWorkspace } from "./messages-workspace-test-support.mjs";
 
 function read(path) {
   return readFileSync(new URL(`../../src/${path}`, import.meta.url), "utf8");
 }
 const sidebar = read("components/groups/GroupTreeSidebar.tsx");
-// The Messages workspace is a shell plus its panel modules; a pin on the
-// workspace reads the whole workspace.
-const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
-const messages = [
-  read("components/sections/MessagesSection.tsx"),
-  ...readdirSync(MESSAGES_DIR)
-    .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
-    .sort()
-    .map((file) => readFileSync(new URL(file, MESSAGES_DIR), "utf8")),
-].join("\n");
+const messages = readMessagesWorkspace(import.meta.url);
 
 test("the sidebar renders a busy dot only for a measured count", () => {
   // `busyCount` is null until presence was read for that room.

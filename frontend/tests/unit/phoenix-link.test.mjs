@@ -7,24 +7,17 @@
 // conversation per remote counterparty, and the untrusted-data rule stated
 // where remote rows are read.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { readMessagesWorkspace } from "./messages-workspace-test-support.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const routes = read("../../../crates/hosts/phoenix-api-integrations/src/phoenix_link.rs");
 const client = read("../../src/lib/phoenix-link.ts");
-// Phoenix Link UI lives in exactly one place: the External Phoenix panel.
-// These pins read that panel as the home and the Messages workspace as the
-// place it must NOT appear.
-const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
-const section = [
-  read("../../src/components/sections/MessagesSection.tsx"),
-  ...readdirSync(MESSAGES_DIR)
-    .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
-    .sort()
-    .map((file) => readFileSync(new URL(file, MESSAGES_DIR), "utf8")),
-].join("\n");
+// The source helper covers the Messages shell and every panel module where the
+// Phoenix Link UI is not allowed to appear.
+const section = readMessagesWorkspace(import.meta.url);
 const panel = read("../../src/components/sections/PhoenixLinkPanel.tsx");
 const workspaceSections = read("../../src/components/chat/WorkspaceSections.tsx");
 const serve = read("../../../crates/hosts/phoenix-cli/src/server/serve.rs");
