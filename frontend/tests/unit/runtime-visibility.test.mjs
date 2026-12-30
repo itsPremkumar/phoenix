@@ -57,15 +57,27 @@
 // browser (every component here is rendered by the server renderer).
 import assert from "node:assert/strict";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
-import { commonJsModule } from "../support/test-modules.mjs";
-import { requireStub, rewriteLibImports } from "../support/transitive-import-stubs.mjs";
-import { createRenderHarness } from "./_render-harness.mjs";
+import {
+  createIntegrationClient,
+  createIntegrationRenderGraph,
+} from "./integration-test-support.mjs";
 
-const { read, toDataUrl, transpile, loadUrl, resolveUrl, reactRewrites } = createRenderHarness(
-  import.meta.url,
-);
+const patternsSource = `
+export function PageHeader() { return null; }
+export function PageTabs() { return null; }
+export function SettingsCard(props) { return props.children ?? null; }
+export function SettingsRow(props) { return props.children ?? null; }
+export function StateBoundary(props) { return props.children ?? null; }
+`;
+const {
+  httpUrl,
+  loadUrl,
+  read,
+  resolveUrl,
+  toDataUrl,
+  transpile,
+  section: integrationSection,
+} = await createIntegrationRenderGraph(import.meta.url, patternsSource);
 
 const { createElement } = await import(resolveUrl("react"));
 const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
@@ -147,58 +159,9 @@ const LIVE_HEALTH = {
 
 /* ── The client, behind a recording `./http` ───────────────────────────────── */
 
-function loadIntegration(getImpl) {
-  const calls = [];
-  // W2's `./api-envelope` is a pure helper supplied by the shared stub map;
-  // the recording `./http` remains the only transport the client can use.
-  const integration = commonJsModule("integration", {
-    require: requireStub({
-      "./http": {
-        get: (path) => {
-          calls.push({ path, method: "GET" });
-          return getImpl(path);
-        },
-      },
-    }),
-  });
-  return { integration, calls };
-}
+const loadIntegration = createIntegrationClient;
 
 /* ── The real components ──────────────────────────────────────────────────── */
-
-const apiUrl = toDataUrl(transpile(read("../../src/lib/api-client.ts")));
-const httpUrl = toDataUrl(
-  transpile(read("../../src/lib/http.ts")).replace(/from "\.\/api-client"/g, `from "${apiUrl}"`),
-);
-const integrationUrl = toDataUrl(
-  rewriteLibImports(transpile(read("../../src/lib/integration.ts")), { "./http": httpUrl }),
-);
-const uiUrl = toDataUrl(
-  reactRewrites(transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })),
-);
-// The page now opens with the shared patterns (PageHeader/PageTabs/SettingsCard/
-// StateBoundary). Their own behaviour suite is page-patterns.test.mjs; this
-// harness renders only the exported runtime panels, so the slots are inert.
-const PATTERNS_URL = toDataUrl(`
-export function PageHeader() { return null; }
-export function PageTabs() { return null; }
-export function SettingsCard(props) { return props.children ?? null; }
-export function SettingsRow(props) { return props.children ?? null; }
-export function StateBoundary(props) { return props.children ?? null; }
-`);
-const sectionUrl = toDataUrl(
-  reactRewrites(
-    transpile(read("../../src/components/sections/IntegrationSection.tsx"), {
-      jsx: ts.JsxEmit.ReactJSX,
-    }),
-  )
-    .replace(/from "@\/components\/ui"/g, `from "${uiUrl}"`)
-    .replace(/from "@\/components\/patterns"/g, `from "${PATTERNS_URL}"`)
-    .replace(/from "@\/lib\/integration"/g, `from "${integrationUrl}"`)
-    .replace(/from "@\/lib\/http"/g, `from "${httpUrl}"`)
-    .replace(/from "lucide-react"/g, `from "${LUCIDE}"`),
-);
-const integrationSection = await loadUrl(sectionUrl);
 
 /**
  * The payload the view is actually given.

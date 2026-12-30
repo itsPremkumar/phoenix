@@ -27,37 +27,20 @@
 // is enumerated explicitly rather than resolved lazily.
 import assert from "node:assert/strict";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { lucideReactUrl } from "../support/lucide-entry.mjs";
-import { commonJsModule } from "../support/test-modules.mjs";
+import { relativeLibImports } from "../support/transitive-import-stubs.mjs";
 import {
-  relativeLibImports,
-  requireStub,
-  rewriteLibImports,
-} from "../support/transitive-import-stubs.mjs";
-import { createRenderHarness } from "./_render-harness.mjs";
-
-const { read, toDataUrl, transpile, loadUrl, resolveUrl, reactRewrites } = createRenderHarness(
-  import.meta.url,
-);
+  createIntegrationClient,
+  createIntegrationRenderGraph,
+  pluginInventoryFixture,
+} from "./integration-test-support.mjs";
 
 /* ── The render graph, leaf first ─────────────────────────────────────────── */
 
-const apiUrl = toDataUrl(transpile(read("../../src/lib/api-client.ts")));
-const httpUrl = toDataUrl(
-  transpile(read("../../src/lib/http.ts")).replace(/from "\.\/api-client"/g, `from "${apiUrl}"`),
-);
-const integrationUrl = toDataUrl(
-  rewriteLibImports(transpile(read("../../src/lib/integration.ts")), { "./http": httpUrl }),
-);
-const uiUrl = toDataUrl(
-  reactRewrites(transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })),
-);
 // The page now opens with the shared patterns. Their own behaviour suite is
 // page-patterns.test.mjs; this harness stubs the slots the page uses and keeps
 // StateBoundary's real state ordering so a rendered panel still shows
 // loading/error/ready truthfully.
-const patternsUrl = toDataUrl(`
+const patternsSource = `
 const el = (type, props) => ({ $$typeof: Symbol.for("react.transitional.element"), type, key: null, ref: null, props, _owner: null });
 const slot = (key, value) => el("div", { key, children: value });
 export function PageHeader(props) {
@@ -84,21 +67,15 @@ export function StateBoundary(props) {
   if (props.empty) return el("div", { "data-state": "empty", children: props.emptyState ?? null });
   return el("div", { "data-state": "ready", children: props.children });
 }
-`);
-const sectionUrl = toDataUrl(
-  reactRewrites(
-    transpile(read("../../src/components/sections/IntegrationSection.tsx"), {
-      jsx: ts.JsxEmit.ReactJSX,
-    }),
-  )
-    .replace(/from "@\/components\/ui"/g, `from "${uiUrl}"`)
-    .replace(/from "@\/components\/patterns"/g, `from "${patternsUrl}"`)
-    .replace(/from "@\/lib\/integration"/g, `from "${integrationUrl}"`)
-    .replace(/from "@\/lib\/http"/g, `from "${httpUrl}"`)
-    .replace(/from "lucide-react"/g, `from "${lucideReactUrl}"`),
-);
+`;
 
-const { UnwiredBadge, PluginInventoryRows, IntegrationSection } = await loadUrl(sectionUrl);
+const {
+  httpUrl,
+  loadSection,
+  read,
+  resolveUrl,
+  section: { UnwiredBadge, PluginInventoryRows, IntegrationSection },
+} = await createIntegrationRenderGraph(import.meta.url, patternsSource);
 const { createElement } = await import(resolveUrl("react"));
 const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
 
@@ -174,7 +151,6 @@ test("a read manifest with unwired entries reports the real count in amber", () 
 
 /** Transpile the real client to CJS and hand it a recording `./http`. */
 function loadIntegration(getImpl) {
-  const calls = [];
   // W2 added `./api-envelope` (pure scalar readers) beside `./http`. Pin the
   // import set so the network can still only be reached through the stubbed
   // `./http`, while the real envelope helpers run unchanged.
@@ -183,17 +159,7 @@ function loadIntegration(getImpl) {
     "./coerce",
     "./http",
   ]);
-  const integration = commonJsModule("integration", {
-    require: requireStub({
-      "./http": {
-        get: (path) => {
-          calls.push({ path, method: "GET" });
-          return getImpl(path);
-        },
-      },
-    }),
-  });
-  return { integration, calls };
+  return createIntegrationClient(getImpl);
 }
 
 test("fetchIntegrationHealth reads GET /ops/integration-health", async () => {
@@ -255,54 +221,10 @@ test("degraded reads keep manifest_found=false rather than defaulting to a clean
 });
 
 test("the Rust host's plugin rows are mapped, and an unreported manifest is null, not false", async () => {
-  const body = {
-    data: [
-      {
-        plugin: "phoenix.memory.retrieval",
-        state: "Active",
-        category: "memory.retrieval",
-        dependencies: ["phoenix.memory.core"],
-        capabilities: ["memory.retrieval"],
-        requested_permissions: ["services.register"],
-        granted_permissions: ["services.register"],
-        failure_reason: null,
-      },
-      {
-        plugin: "phoenix.broken",
-        state: "Failed",
-        category: null,
-        dependencies: [],
-        capabilities: [],
-        requested_permissions: [],
-        granted_permissions: [],
-        failure_reason: "required service was not registered",
-      },
-    ],
-  };
+  const body = { data: pluginInventoryFixture() };
   const { integration } = loadIntegration(async () => body);
   const health = await integration.fetchIntegrationHealth();
-  assert.deepEqual(health.plugins, [
-    {
-      plugin: "phoenix.memory.retrieval",
-      state: "Active",
-      category: "memory.retrieval",
-      dependencies: ["phoenix.memory.core"],
-      capabilities: ["memory.retrieval"],
-      requested_permissions: ["services.register"],
-      granted_permissions: ["services.register"],
-      failure_reason: null,
-    },
-    {
-      plugin: "phoenix.broken",
-      state: "Failed",
-      category: null,
-      dependencies: [],
-      capabilities: [],
-      requested_permissions: [],
-      granted_permissions: [],
-      failure_reason: "required service was not registered",
-    },
-  ]);
+  assert.deepEqual(health.plugins, pluginInventoryFixture());
   // The manifest block has no server source on this host: null is "not
   // reported", while false would be the claim "the manifest is missing".
   assert.equal(health.manifest_found, null);
@@ -346,7 +268,7 @@ test("a capability ratio and a coverage count appear only when their block was s
   // The Rust host's plugin-row answer carries neither block. Rendering
   // "Capabilities 0/0 enabled" or a "(0)" tab count there claims a measurement
   // that never happened.
-  const section = await loadUrl(sectionUrl);
+  const section = await loadSection();
   const unmeasured = {
     capabilities: [],
     capabilities_reported: false,
