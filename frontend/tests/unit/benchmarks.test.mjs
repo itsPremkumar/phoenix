@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import {
   createGatewayClientHarness,
+  gatewayFailureResponse,
   restoreFetchTransport,
 } from "../support/gateway-client-test-harness.mjs";
 import { assertRustRoutes, coreMount } from "../support/rust-route-contract.mjs";
@@ -161,13 +162,7 @@ test("an unknown suite 404 rejects instead of rendering a fake zero report", asy
 });
 
 test("a gateway failure rejects instead of rendering an empty suite list", async () => {
-  const f = fixture(() => ({
-    ok: false,
-    status: 503,
-    json() {
-      assert.fail("error body must not be read");
-    },
-  }));
+  const f = fixture(() => gatewayFailureResponse(503));
   await assert.rejects(f.client.listBenchmarkSuites(), (err) => err.status === 503);
   await assert.rejects(f.client.listBenchmarkResults(), (err) => err.status === 503);
 });

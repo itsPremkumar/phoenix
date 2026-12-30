@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { commonJsModule } from "../support/test-modules.mjs";
+import { commonJsModule, createNoNetworkTestGlobals } from "../support/test-modules.mjs";
 import { requireStub } from "../support/transitive-import-stubs.mjs";
 import {
   assertRecordedApiRequest as assertRequest,
@@ -11,13 +11,7 @@ import {
  * The real shared client is loaded so this suite pins the actual CSRF,
  * credentials and redirect behaviour, not a stand-in for it.
  */
-const testGlobals = {
-  process: { env: {} },
-  console: { error: () => {} },
-  fetch: () => {
-    throw new Error("Raw fetch must not be used");
-  },
-};
+const testGlobals = createNoNetworkTestGlobals();
 const apiClient = commonJsModule("api-client", { require: requireStub(), globals: testGlobals });
 
 function fixture(

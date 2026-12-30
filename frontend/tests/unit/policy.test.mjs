@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import {
   createGatewayClientHarness,
+  gatewayFailureResponse,
   restoreFetchTransport,
 } from "../support/gateway-client-test-harness.mjs";
 import { assertRustRoutes, coreMount } from "../support/rust-route-contract.mjs";
@@ -239,25 +240,13 @@ test("decideApproval POSTs /api/policy/approvals/{id}/decide with approved + dec
 });
 
 test("a gateway failure rejects instead of rendering an empty policy list", async () => {
-  const f = fixture(() => ({
-    ok: false,
-    status: 403,
-    json() {
-      assert.fail("error body must not be read");
-    },
-  }));
+  const f = fixture(() => gatewayFailureResponse(403));
   await assert.rejects(f.client.listPolicies(), (err) => err.status === 403);
   await assert.rejects(f.client.listApprovals(), (err) => err.status === 403);
 });
 
 test("a gateway failure rejects instead of rendering an empty approvals list (503)", async () => {
-  const f = fixture(() => ({
-    ok: false,
-    status: 503,
-    json() {
-      assert.fail("error body must not be read");
-    },
-  }));
+  const f = fixture(() => gatewayFailureResponse(503));
   await assert.rejects(f.client.listApprovals(), (err) => err.status === 503);
   await assert.rejects(f.client.evaluateAction("chat.send"), (err) => err.status === 503);
 });

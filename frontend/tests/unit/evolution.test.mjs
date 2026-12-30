@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import {
   createGatewayClientHarness,
+  gatewayFailureResponse,
   restoreFetchTransport,
 } from "../support/gateway-client-test-harness.mjs";
 import {
@@ -199,13 +200,7 @@ test("rollbackEvolutionCandidate POSTs /api/evolution/candidates/{id}/rollback w
 });
 
 test("a gateway failure rejects instead of rendering an empty ledger", async () => {
-  const f = fixture(() => ({
-    ok: false,
-    status: 503,
-    json() {
-      assert.fail("error body must not be read");
-    },
-  }));
+  const f = fixture(() => gatewayFailureResponse(503));
   await assert.rejects(f.client.getEvolutionLedger(), (err) => err.status === 503);
   await assert.rejects(f.client.getEvolutionIdentity(), (err) => err.status === 503);
   await assert.rejects(f.client.getEvolutionUpdateState(), (err) => err.status === 503);

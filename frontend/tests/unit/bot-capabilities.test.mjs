@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
-import { commonJsModule } from "../support/test-modules.mjs";
+import { commonJsModule, createNoNetworkTestGlobals } from "../support/test-modules.mjs";
 import { requireStub, stubModuleExports } from "../support/transitive-import-stubs.mjs";
 import {
   assertRecordedApiRequest as assertRequest,
@@ -36,13 +36,7 @@ function instantiate(
   return exports;
 }
 
-const testGlobals = {
-  process: { env: {} },
-  console: { error: () => {} },
-  fetch: () => {
-    throw new Error("Raw fetch must not be used");
-  },
-};
+const testGlobals = createNoNetworkTestGlobals();
 const apiClient = commonJsModule("api-client", { require: requireStub(), globals: testGlobals });
 
 const loadCapabilitiesModule = (client = apiClient) =>
@@ -94,6 +88,14 @@ function fixture(
   return createRecordedApiClient(instance, "createCapabilityClient", respond, { baseUrl, cookie });
 }
 
+const knownCapabilities = () => [
+  { name: "observe", rank: 10 },
+  { name: "reason", rank: 20 },
+  { name: "dispatch", rank: 30 },
+  { name: "workspace_write", rank: 40 },
+  { name: "process_exec", rank: 50 },
+];
+
 const scopeEnvelope = (extra = {}) => ({
   bot: "quill",
   requested_capabilities: ["observe", "reason"],
@@ -113,13 +115,7 @@ const scopeEnvelope = (extra = {}) => ({
     max_total_profiles: 32,
     source: "server default",
   },
-  known_capabilities: [
-    { name: "observe", rank: 10 },
-    { name: "reason", rank: 20 },
-    { name: "dispatch", rank: 30 },
-    { name: "workspace_write", rank: 40 },
-    { name: "process_exec", rank: 50 },
-  ],
+  known_capabilities: knownCapabilities(),
   declared: {
     toolsets: ["all"],
     skills: ["copywriting"],
@@ -178,13 +174,7 @@ test("the mapper preserves the server's grant, ceiling, catalog and declarations
   assert.deepEqual(scope.demoted, []);
   assert.equal(scope.ceiling.max_capability_rank, 50);
   assert.equal(scope.ceiling.source, "server default");
-  assert.deepEqual(scope.known, [
-    { name: "observe", rank: 10 },
-    { name: "reason", rank: 20 },
-    { name: "dispatch", rank: 30 },
-    { name: "workspace_write", rank: 40 },
-    { name: "process_exec", rank: 50 },
-  ]);
+  assert.deepEqual(scope.known, knownCapabilities());
   assert.deepEqual(scope.declared, {
     toolsets: ["all"],
     skills: ["copywriting"],

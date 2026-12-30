@@ -13,6 +13,17 @@ const transpile = (source) =>
 
 const toDataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
 
+/** Fresh globals for module tests that must never reach the browser transport. */
+export function createNoNetworkTestGlobals() {
+  return {
+    process: { env: {} },
+    console: { error: () => {} },
+    fetch: () => {
+      throw new Error("Raw fetch must not be used");
+    },
+  };
+}
+
 /** Shared file, package-resolution and ESM transpile helpers for inline tests. */
 export function createInlineTestModuleTools(baseUrl) {
   const require = createRequire(baseUrl);

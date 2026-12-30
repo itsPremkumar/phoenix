@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import {
   createGatewayClientHarness,
+  gatewayFailureResponse,
   restoreFetchTransport,
 } from "../support/gateway-client-test-harness.mjs";
 import {
@@ -210,24 +211,12 @@ test("propose/get/evaluate/promote/rollback use the real evolution pipeline rout
 });
 
 test("a gateway failure rejects instead of rendering an empty proposal list", async () => {
-  const f = fixture(() => ({
-    ok: false,
-    status: 403,
-    json() {
-      assert.fail("error body must not be read");
-    },
-  }));
+  const f = fixture(() => gatewayFailureResponse(403));
   await assert.rejects(f.client.listWorkshopProposals(), (err) => err.status === 403);
 });
 
 test("a gateway failure rejects instead of rendering an empty list (503)", async () => {
-  const f = fixture(() => ({
-    ok: false,
-    status: 503,
-    json() {
-      assert.fail("error body must not be read");
-    },
-  }));
+  const f = fixture(() => gatewayFailureResponse(503));
   await assert.rejects(f.client.listWorkshopProposals(), (err) => err.status === 503);
 });
 

@@ -47,4 +47,15 @@ export function createGatewayClientHarness(moduleName) {
   return { fixture };
 }
 
+/** Failure response that proves clients reject before attempting to parse a body. */
+export function gatewayFailureResponse(status) {
+  return {
+    ok: false,
+    status,
+    json() {
+      throw new Error("error body must not be read");
+    },
+  };
+}
+
 export { restoreFetchTransport };
