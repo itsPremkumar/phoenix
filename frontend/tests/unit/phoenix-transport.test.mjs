@@ -39,6 +39,20 @@ function failureEntries() {
   return debugLog.recent().filter((entry) => entry.level === "warn" || entry.level === "error");
 }
 
+function assertLoggedResponseFailure(response, { path, status, requestId }) {
+  assert.equal(response.status, status);
+  const entries = failureEntries();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].level, "error");
+  assert.equal(entries[0].message, "API request failed");
+  assert.deepEqual(JSON.parse(entries[0].data), {
+    method: "GET",
+    path,
+    status,
+    request_id: requestId,
+  });
+}
+
 function browser(t, handler) {
   const original = {
     window: globalThis.window,
@@ -211,15 +225,10 @@ test("a 500 logs an error summary with status and envelope request_id, and the b
     { detail: "Storage unavailable", request_id: "req-500-1" },
     "reading the id from a clone must not consume the caller's body",
   );
-  const entries = failureEntries();
-  assert.equal(entries.length, 1);
-  assert.equal(entries[0].level, "error");
-  assert.equal(entries[0].message, "API request failed");
-  assert.deepEqual(JSON.parse(entries[0].data), {
-    method: "GET",
+  assertLoggedResponseFailure(response, {
     path: "http://phoenix-relay.local/api/threads",
     status: 500,
-    request_id: "req-500-1",
+    requestId: "req-500-1",
   });
   debugLog.clear();
 });
@@ -235,15 +244,10 @@ test("a request_id carried by a response header is logged for pass-through failu
     ),
   );
   const response = await phoenixFetch("/api/threads/thr_1/messages/page?limit=50");
-  assert.equal(response.status, 503);
-  const entries = failureEntries();
-  assert.equal(entries.length, 1);
-  assert.equal(entries[0].level, "error");
-  assert.deepEqual(JSON.parse(entries[0].data), {
-    method: "GET",
+  assertLoggedResponseFailure(response, {
     path: "http://phoenix-relay.local/api/threads/thr_1/messages/page",
     status: 503,
-    request_id: "req-header-1",
+    requestId: "req-header-1",
   });
   debugLog.clear();
 });

@@ -246,6 +246,17 @@ function payloads(overrides = {}) {
   return { ...base, ...overrides };
 }
 
+async function inspectCrewWithCollaboration(update) {
+  const records = payloads();
+  const crew = records["/projects/p1/crew"];
+  records["/projects/p1/crew"] = {
+    ...crew,
+    collaboration: update(crew.collaboration),
+  };
+  const { inspector } = loadInspector((path) => records[path]);
+  return inspector.inspectProject("p1");
+}
+
 // ------------------------------------------------------------------- routing
 
 test("every read uses a real project route, and the id is encoded", async () => {
@@ -420,25 +431,16 @@ test("a solo crew with no room is null, and an unreadable room is an error", asy
 });
 
 test("settings without an orchestration mode reject instead of defaulting", async () => {
-  const good = payloads();
-  good["/projects/p1/crew"] = {
-    ...good["/projects/p1/crew"],
-    collaboration: { mention_policy: "strict" },
-  };
-  const { inspector } = loadInspector((path) => good[path]);
-  const inspection = await inspector.inspectProject("p1");
+  const inspection = await inspectCrewWithCollaboration(() => ({ mention_policy: "strict" }));
   assert.equal(inspection.crew.status, "error");
   assert.match(inspection.crew.error, /without an orchestration mode/);
 });
 
 test("an unknown orchestration mode is preserved verbatim", async () => {
-  const good = payloads();
-  good["/projects/p1/crew"] = {
-    ...good["/projects/p1/crew"],
-    collaboration: { ...good["/projects/p1/crew"].collaboration, orchestration_mode: "byzantine" },
-  };
-  const { inspector } = loadInspector((path) => good[path]);
-  const inspection = await inspector.inspectProject("p1");
+  const inspection = await inspectCrewWithCollaboration((collaboration) => ({
+    ...collaboration,
+    orchestration_mode: "byzantine",
+  }));
   assert.equal(inspection.crew.data.collaboration.orchestration_mode, "byzantine");
 });
 

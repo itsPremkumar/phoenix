@@ -10,15 +10,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import ts from "@typescript/typescript6";
-import { createRenderHarness } from "./_render-harness.mjs";
+import { createTabsRenderHarness } from "./_render-harness.mjs";
 
-const renderHarness = createRenderHarness(import.meta.url);
-const { resolveUrl, read, transpile, toDataUrl: dataUrl } = renderHarness;
-const {
-  tabsUrl,
-  tabs: { Tabs, TabCount },
-  utilsUrl,
-} = await renderHarness.loadTabsPrimitives();
+const renderHarness = createTabsRenderHarness(import.meta.url);
+const { resolveUrl, read, transpile, toDataUrl: dataUrl, tabsUrl, utilsUrl } = renderHarness;
+const { Tabs, TabCount } = await renderHarness.loadUrl(tabsUrl);
 
 const pageTabsUrl = dataUrl(
   transpile(read("../../src/components/patterns/PageTabs.tsx"), {

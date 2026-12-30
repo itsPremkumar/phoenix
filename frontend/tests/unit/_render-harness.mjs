@@ -139,3 +139,9 @@ export function SectionTabPanel(props) {
     reactRewrites,
   };
 }
+
+/** Render harness with the real Tabs source wired once for tab-focused suites. */
+export function createTabsRenderHarness(importMetaUrl) {
+  const harness = createRenderHarness(importMetaUrl);
+  return { ...harness, ...harness.createTabsPrimitivesUrl() };
+}

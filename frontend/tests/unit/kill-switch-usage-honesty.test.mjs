@@ -18,17 +18,11 @@
 // engaged stop. `false` ("off") and unknown are different claims; the state is
 // now tri-state.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 import { rewriteLibImports, stubModuleUrl } from "../support/transitive-import-stubs.mjs";
 
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const transpile = (source) =>
-  ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText;
+const { dataUrl: toDataUrl, read, transpile } = createInlineTestModuleTools(import.meta.url);
 
 /** http.ts stub whose responses the test controls. */
 const makeHttp = () => {

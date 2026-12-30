@@ -20,6 +20,7 @@ import {
   makeRunInspectorComponentHarness,
   RUN_INSPECTOR_SUCCESS_BASE,
 } from "./run-inspector-harness.mjs";
+import { conflictedReadFileEvents } from "./run-inspector-fixtures.mjs";
 
 const {
   compile,
@@ -236,45 +237,10 @@ const TOOL_MESSAGES = [
 ];
 
 /** A `read_file` of a missing file: journalled `success`, output reads as an error. */
-const CONFLICTED_MESSAGES = [
-  {
-    seq: 5,
-    event_type: "llm.ai.response",
-    category: "message",
-    content: {
-      content: "",
-      type: "ai",
-      id: "ai-2",
-      tool_calls: [
-        {
-          name: "read_file",
-          args: { path: "/mnt/user-data/outputs/missing.txt" },
-          id: "call-read",
-          type: "tool_call",
-        },
-      ],
-    },
-    metadata: { caller: "lead_agent" },
-    created_at: "2026-09-28T15:10:05.000000+00:00",
-  },
-  {
-    seq: 6,
-    event_type: "llm.tool.result",
-    category: "message",
-    content: {
-      content: "Error: File not found: /mnt/user-data/outputs/missing.txt",
-      type: "tool",
-      name: "read_file",
-      tool_call_id: "call-read",
-      artifact: null,
-      // The journalled status really is "success"; the run's own tool meta
-      // (alpha_tool_meta) records "error" and is not carried on this row.
-      status: "success",
-    },
-    metadata: {},
-    created_at: "2026-09-28T15:10:17.164037+00:00",
-  },
-];
+const CONFLICTED_MESSAGES = conflictedReadFileEvents({
+  includeArtifact: true,
+  includeToolCallType: true,
+});
 
 const DELIVERY_EVENTS = [
   {

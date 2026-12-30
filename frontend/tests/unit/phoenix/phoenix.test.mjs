@@ -530,6 +530,25 @@ function upstreamOf(payloads) {
   });
 }
 
+const runFrames = (payloads) => framesOf(translateRunStream(upstreamOf(payloads), "thread-1"));
+const completedTextRun = () => [
+  { type: "started", run_id: "run-1" },
+  { type: "text_delta", run_id: "run-1", text: "Hi" },
+  { type: "completed", run_id: "run-1", message_id: "msg-1" },
+];
+const toolResultFrame = (frames) =>
+  frames.find((frame) => frame.event === "messages/partial" && Array.isArray(frame.data));
+
+async function withToolsRelay(assertUrl) {
+  const stub = stubFetch(async () => new Response(JSON.stringify({ data: [] }), { status: 200 }));
+  try {
+    await relay(relayRequest("/tools"), "/tools");
+    assertUrl(stub.calls[0].url);
+  } finally {
+    stub.restore();
+  }
+}
+
 test("the relay reads CRLF frames even across individual UTF-8 bytes", async () => {
   const body = [
     { type: "started", run_id: "run-1" },
@@ -596,32 +615,14 @@ test("late deltas and duplicate outcomes cannot reopen a terminal run", async ()
 });
 
 test("the run announces itself before it says anything", async () => {
-  const frames = await framesOf(
-    translateRunStream(
-      upstreamOf([
-        { type: "started", run_id: "run-1" },
-        { type: "text_delta", run_id: "run-1", text: "Hi" },
-        { type: "completed", run_id: "run-1", message_id: "msg-1" },
-      ]),
-      "thread-1",
-    ),
-  );
+  const frames = await runFrames(completedTextRun());
   assert.equal(frames[0].event, "metadata");
   assert.equal(frames[0].data.run_id, "run-1");
   assert.equal(frames[frames.length - 1].event, "end");
 });
 
 test("every frame carries an id, because the reducer orders by it", async () => {
-  const frames = await framesOf(
-    translateRunStream(
-      upstreamOf([
-        { type: "started", run_id: "run-1" },
-        { type: "text_delta", run_id: "run-1", text: "Hi" },
-        { type: "completed", run_id: "run-1", message_id: "msg-1" },
-      ]),
-      "thread-1",
-    ),
-  );
+  const frames = await runFrames(completedTextRun());
   const ids = frames.map((frame) => Number(frame.id));
   assert.ok(ids.every((id) => Number.isInteger(id) && id > 0));
   for (let index = 1; index < ids.length; index += 1) {
@@ -648,39 +649,32 @@ test("the text frames are snapshots, so the answer accumulates", async () => {
 });
 
 test("a completed call is filed against the call it answers", async () => {
-  const frames = await framesOf(
-    translateRunStream(
-      upstreamOf([
-        { type: "started", run_id: "run-1" },
-        {
-          type: "tool_call_started",
-          run_id: "run-1",
-          call_id: "call-1",
-          tool: "fs_read",
-          arguments: { path: "a" },
-        },
-        {
-          type: "tool_call_completed",
-          run_id: "run-1",
-          call_id: "call-1",
-          tool: "fs_read",
-          is_error: false,
-          status: "completed",
-          output: "contents",
-        },
-        { type: "completed", run_id: "run-1", message_id: "msg-1" },
-      ]),
-      "thread-1",
-    ),
-  );
+  const frames = await runFrames([
+    { type: "started", run_id: "run-1" },
+    {
+      type: "tool_call_started",
+      run_id: "run-1",
+      call_id: "call-1",
+      tool: "fs_read",
+      arguments: { path: "a" },
+    },
+    {
+      type: "tool_call_completed",
+      run_id: "run-1",
+      call_id: "call-1",
+      tool: "fs_read",
+      is_error: false,
+      status: "completed",
+      output: "contents",
+    },
+    { type: "completed", run_id: "run-1", message_id: "msg-1" },
+  ]);
   const call = frames.find((frame) => frame.event === "messages/partial" && frame.data.tool_calls);
   assert.ok(call, "the call is announced");
   assert.equal(call.data.tool_calls[0].id, "call-1");
   assert.equal(call.data.tool_calls[0].name, "fs_read");
 
-  const result = frames.find(
-    (frame) => frame.event === "messages/partial" && Array.isArray(frame.data),
-  );
+  const result = toolResultFrame(frames);
   assert.ok(result, "the result is filed against the call");
   assert.equal(result.data[0].tool_call_id, "call-1");
   assert.equal(result.data[0].content, "contents");
@@ -688,26 +682,19 @@ test("a completed call is filed against the call it answers", async () => {
 });
 
 test("a failed call is reported as a failure, not as a success", async () => {
-  const frames = await framesOf(
-    translateRunStream(
-      upstreamOf([
-        { type: "started", run_id: "run-1" },
-        {
-          type: "tool_call_completed",
-          run_id: "run-1",
-          call_id: "call-1",
-          is_error: true,
-          status: "failed",
-          output: "denied",
-        },
-        { type: "completed", run_id: "run-1", message_id: "msg-1" },
-      ]),
-      "thread-1",
-    ),
-  );
-  const result = frames.find(
-    (frame) => frame.event === "messages/partial" && Array.isArray(frame.data),
-  );
+  const frames = await runFrames([
+    { type: "started", run_id: "run-1" },
+    {
+      type: "tool_call_completed",
+      run_id: "run-1",
+      call_id: "call-1",
+      is_error: true,
+      status: "failed",
+      output: "denied",
+    },
+    { type: "completed", run_id: "run-1", message_id: "msg-1" },
+  ]);
+  const result = toolResultFrame(frames);
   assert.equal(result.data[0].status, "error");
 });
 
@@ -1041,14 +1028,10 @@ test("a failed transformed route returns before draining the runtime error strea
 });
 
 test("the `/api` prefix is added once, never twice", async () => {
-  const stub = stubFetch(async () => new Response(JSON.stringify({ data: [] }), { status: 200 }));
-  try {
-    await relay(relayRequest("/tools"), "/tools");
-    assert.match(stub.calls[0].url, /\/api\/tools$/);
-    assert.doesNotMatch(stub.calls[0].url, /\/api\/api\//);
-  } finally {
-    stub.restore();
-  }
+  await withToolsRelay((url) => {
+    assert.match(url, /\/api\/tools$/);
+    assert.doesNotMatch(url, /\/api\/api\//);
+  });
 });
 
 test("a body that is not JSON is forwarded verbatim", async () => {
@@ -1277,11 +1260,7 @@ test("a run that has not been confirmed finished is never declared ended", async
 });
 
 test("the runtime's address never reaches the browser", async () => {
-  const stub = stubFetch(async () => new Response(JSON.stringify({ data: [] }), { status: 200 }));
-  try {
-    await relay(relayRequest("/tools"), "/tools");
-    assert.ok(stub.calls[0].url.startsWith("http"), "the runtime is addressed by the relay");
-  } finally {
-    stub.restore();
-  }
+  await withToolsRelay((url) => {
+    assert.ok(url.startsWith("http"), "the runtime is addressed by the relay");
+  });
 });

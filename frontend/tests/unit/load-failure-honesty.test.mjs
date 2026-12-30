@@ -11,19 +11,12 @@
 // Pure Node test (node --test src/lib/*.test.mjs): transpiles the modules and
 // rewrites their relative imports to data: URL stubs — no server, no browser.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { moduleUrl } from "../support/test-modules.mjs";
+import { createInlineTestModuleTools, moduleUrl } from "../support/test-modules.mjs";
 import { CONFIGURED_FETCH_WITH_TIMEOUT_STUB } from "../support/transitive-import-stubs.mjs";
 import { readMessagesWorkspace } from "./messages-workspace-test-support.mjs";
 
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
-const transpile = (source) =>
-  ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText;
-const read = (url) => readFileSync(new URL(url, import.meta.url), "utf8");
+const { dataUrl: toDataUrl, read, transpile } = createInlineTestModuleTools(import.meta.url);
 
 test("ChatView reports unexpected initialization failures and clears loading states", () => {
   const src = read("../../src/components/ChatView.tsx");
@@ -183,6 +176,13 @@ const newestHumanHistoryRow = () => ({
   created_at: "2026-01-02T00:00:00Z",
 });
 
+function assertDeduplicatedHistory(result) {
+  assert.equal(result.ok, true);
+  const ids = result.value.map((message) => message.id);
+  assert.equal(new Set(ids).size, ids.length, "message ids must be unique");
+  assert.deepEqual(ids, [duplicateMessageId]);
+}
+
 /* ── api.ts: failure is distinguishable from empty ─────────────────────── */
 
 test("fetchThreadsResult reports gateway failure as ok:false, never as an empty list", async () => {
@@ -299,11 +299,7 @@ test("thread history collapses rows that share one message id so the render list
   // ChatView's messages.map(msg => <MessageItem key={msg.id} …>). The render
   // list keys by msg.id, so the second row must not survive as a duplicate.
   setResponse(historyPageResponse([duplicateResponseRow(1), duplicateResponseRow(2)]));
-  const result = await fetchThreadHistoryResult("thread-1");
-  assert.equal(result.ok, true);
-  const ids = result.value.map((message) => message.id);
-  assert.equal(new Set(ids).size, ids.length, "message ids must be unique");
-  assert.deepEqual(ids, [duplicateMessageId]);
+  assertDeduplicatedHistory(await fetchThreadHistoryResult("thread-1"));
 });
 
 test("a truncated history page collapses duplicate ids the same way", async () => {
@@ -315,10 +311,7 @@ test("a truncated history page collapses duplicate ids the same way", async () =
     { ok: false, status: 503, json: async () => ({}) },
   ]);
   const result = await fetchThreadHistoryResult("thread-1");
-  assert.equal(result.ok, true);
-  const ids = result.value.map((message) => message.id);
-  assert.equal(new Set(ids).size, ids.length, "message ids must be unique");
-  assert.deepEqual(ids, [duplicateMessageId]);
+  assertDeduplicatedHistory(result);
   // The truncation is still disclosed — dedup must not hide the gap.
   assert.match(result.incomplete, /503/);
 });

@@ -38,6 +38,7 @@ import {
   makeRunInspectorComponentHarness,
   RUN_INSPECTOR_SUCCESS_BASE,
 } from "./run-inspector-harness.mjs";
+import { conflictedReadFileEvents } from "./run-inspector-fixtures.mjs";
 
 const {
   compile,
@@ -205,6 +206,14 @@ const OK_BASH_MESSAGES = [
   },
 ];
 
+async function failedBashCall() {
+  route({
+    "/runs/r-1/messages?limit=100&after_seq=0": { data: FAILED_BASH_MESSAGES, has_more: false },
+  });
+  const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
+  return inspector.toolCallsFrom(transcript).calls[0];
+}
+
 /**
  * A recursion-limit death. `errors/registry.py` classifies `RecursionLimit`
  * under `RUN_QUOTA_EXCEEDED`, whose message claims an exhausted budget, while
@@ -362,12 +371,7 @@ test("a run that fell back across two providers reports both, not the first one"
 /* ══ 2. A failed tool call must not wear the success colour ══════════════════ */
 
 test("a nonzero shell exit is caught even when the body opens with ordinary stdout", async () => {
-  route({
-    "/runs/r-1/messages?limit=100&after_seq=0": { data: FAILED_BASH_MESSAGES, has_more: false },
-  });
-  const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
-  const { calls } = inspector.toolCallsFrom(transcript);
-  const [call] = calls;
+  const call = await failedBashCall();
 
   // The run's own status is preserved, not overridden: LangChain defaults
   // `ToolMessage.status` to "success" and the inspector invents no verdict.
@@ -380,13 +384,9 @@ test("a nonzero shell exit is caught even when the body opens with ordinary stdo
 });
 
 test("a failed bash renders as contested, never as a green completed check", async () => {
-  route({
-    "/runs/r-1/messages?limit=100&after_seq=0": { data: FAILED_BASH_MESSAGES, has_more: false },
-  });
-  const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
-  const { calls } = inspector.toolCallsFrom(transcript);
+  const call = await failedBashCall();
   const markup = renderToStaticMarkup(
-    createElement(ToolCallsPanel, { calls, unattributedCount: 0, error: null }),
+    createElement(ToolCallsPanel, { calls: [call], unattributedCount: 0, error: null }),
   );
   assert.match(markup, /status conflicts with its own output/);
   assert.doesNotMatch(
@@ -434,42 +434,7 @@ test("the remote provider's silent-command failure marker is read too", () => {
 });
 
 test("a read_file error with no shell marker is still caught, and still claims no verdict", async () => {
-  const conflicted = [
-    {
-      seq: 5,
-      event_type: "llm.ai.response",
-      category: "message",
-      content: {
-        content: "",
-        type: "ai",
-        id: "ai-2",
-        tool_calls: [
-          {
-            name: "read_file",
-            args: { path: "/mnt/user-data/outputs/missing.txt" },
-            id: "call-read",
-          },
-        ],
-      },
-      metadata: { caller: "lead_agent" },
-      created_at: "2026-09-28T15:10:05.000000+00:00",
-    },
-    {
-      seq: 6,
-      event_type: "llm.tool.result",
-      category: "message",
-      content: {
-        content: "Error: File not found: /mnt/user-data/outputs/missing.txt",
-        type: "tool",
-        name: "read_file",
-        tool_call_id: "call-read",
-        status: "success",
-        additional_kwargs: { alpha_tool_meta: {} },
-      },
-      metadata: {},
-      created_at: "2026-09-28T15:10:17.164037+00:00",
-    },
-  ];
+  const conflicted = conflictedReadFileEvents({ includeAlphaToolMeta: true });
   route({ "/runs/r-1/messages?limit=100&after_seq=0": { data: conflicted, has_more: false } });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   const { calls } = inspector.toolCallsFrom(transcript);

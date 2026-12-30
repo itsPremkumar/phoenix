@@ -16,23 +16,11 @@
 // Pure Node test: transpiles the real api.ts and swaps only its ./api-client
 // import for a faithful stub. No server, no browser.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import ts from "@typescript/typescript6";
-import { moduleUrl } from "../support/test-modules.mjs";
+import { createInlineTestModuleTools, moduleUrl } from "../support/test-modules.mjs";
 import { CONFIGURED_FETCH_WITH_TIMEOUT_STUB } from "../support/transitive-import-stubs.mjs";
 
-const HERE = fileURLToPath(new URL("../../src/lib", import.meta.url));
-const FRONTEND = join(HERE, "..", "..");
-
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
-const transpile = (source) =>
-  ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText;
-const read = (name) => readFileSync(join(HERE, name), "utf8");
+const { dataUrl: toDataUrl, read, transpile } = createInlineTestModuleTools(import.meta.url);
 
 /* ── Stub: api-client backed by a queue of canned failures/responses ──────── */
 const apiClientStub = `
@@ -246,7 +234,7 @@ test("a rejected registry read cannot escape the Composer effect as an unhandled
   // The client now rejects, so the single caller has to handle it. Without this
   // the fix would move the failure from a silent empty list to an unhandled
   // promise rejection in the browser console — still a lie, just a louder one.
-  const src = readFileSync(join(FRONTEND, "src", "components", "Composer.tsx"), "utf8");
+  const src = read("../../src/components/Composer.tsx");
 
   const effect = src.match(
     /useEffect\(\(\) => \{[\s\S]*?fetchCommandCatalog\(\)[\s\S]*?\}, \[\]\);/,

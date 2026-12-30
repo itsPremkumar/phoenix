@@ -9,11 +9,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import ts from "@typescript/typescript6";
-import { createRenderHarness } from "./_render-harness.mjs";
+import { createTabsRenderHarness } from "./_render-harness.mjs";
 
-const renderHarness = createRenderHarness(import.meta.url);
-const { resolveUrl, read, transpile, toDataUrl: dataUrl } = renderHarness;
-const { tabsUrl } = renderHarness.createTabsPrimitivesUrl();
+const renderHarness = createTabsRenderHarness(import.meta.url);
+const { resolveUrl, read, transpile, toDataUrl: dataUrl, tabsUrl } = renderHarness;
 
 // ── The pages that render their own panels ────────────────────────────────
 
