@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import { assertRecordedApiRequest } from "./recorded-api-client-support.mjs";
-import ts from "@typescript/typescript6";
+import { commonJsModule, createNoNetworkTestGlobals } from "../support/test-modules.mjs";
 import {
   installFetchTransport,
   requireStub,
@@ -11,27 +10,14 @@ import {
 
 afterEach(restoreFetchTransport);
 
-const compiled = new Map(
-  ["api-client", "http", "bots", "files", "workforce"].map((name) => [
-    name,
-    ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText,
-  ]),
-);
-
 function load(name, dependencies = {}, errors = []) {
-  const exports = {};
-  new Function("exports", "require", "process", "console", "fetch", compiled.get(name))(
-    exports,
-    requireStub(dependencies),
-    { env: {} },
-    { error: (...args) => errors.push(args) },
-    () => {
-      throw new Error("Raw fetch must not be used");
+  return commonJsModule(name, {
+    require: requireStub(dependencies),
+    globals: {
+      ...createNoNetworkTestGlobals(),
+      console: { error: (...args) => errors.push(args) },
     },
-  );
-  return exports;
+  });
 }
 
 const client = load("api-client");

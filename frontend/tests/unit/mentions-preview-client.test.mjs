@@ -11,50 +11,39 @@
 //
 // No server, no DOM: the real client runs against a stubbed ./http.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "@typescript/typescript6";
+import { commonJsModule } from "../support/test-modules.mjs";
 
-const compiled = new Map(
-  ["groups-profile-model", "groups-profile"].map((name) => [
-    name,
-    ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText,
-  ]),
-);
-
-const model = {};
-new Function("exports", "require", compiled.get("groups-profile-model"))(model, () => {
-  throw new Error("groups-profile-model must have no imports");
+const model = commonJsModule("groups-profile-model", {
+  require: () => assert.fail("groups-profile-model must have no imports"),
 });
 
 function loadClient(handler) {
-  const exports = {};
-  new Function("exports", "require", compiled.get("groups-profile"))(exports, (dependency) => {
-    if (dependency === "@/lib/http") {
-      return {
-        get: async () => {
-          throw new Error("this suite only drives the mention preview");
-        },
-        send: async (path, method, payload) => handler(path, method, payload),
-      };
-    }
-    if (dependency === "@/lib/api-client") return { apiUrl: (path) => `/api${path}` };
-    if (dependency === "@/lib/api-envelope")
-      return {
-        rows: (body) =>
-          Array.isArray(body) ? body : (body?.data ?? body?.links ?? body?.goals ?? []),
-        firstString: (row, keys, fallback = "") => {
-          for (const key of keys) if (typeof row?.[key] === "string") return row[key];
-          return fallback;
-        },
-      };
-    if (dependency === "./groups-profile-model") return model;
-    if (dependency === "./sse-channel") return { subscribeSseChannel: () => () => {} };
-    assert.fail(`Unexpected dependency: ${dependency}`);
+  return commonJsModule("groups-profile", {
+    require: (dependency) => {
+      if (dependency === "@/lib/http") {
+        return {
+          get: async () => {
+            throw new Error("this suite only drives the mention preview");
+          },
+          send: async (path, method, payload) => handler(path, method, payload),
+        };
+      }
+      if (dependency === "@/lib/api-client") return { apiUrl: (path) => `/api${path}` };
+      if (dependency === "@/lib/api-envelope")
+        return {
+          rows: (body) =>
+            Array.isArray(body) ? body : (body?.data ?? body?.links ?? body?.goals ?? []),
+          firstString: (row, keys, fallback = "") => {
+            for (const key of keys) if (typeof row?.[key] === "string") return row[key];
+            return fallback;
+          },
+        };
+      if (dependency === "./groups-profile-model") return model;
+      if (dependency === "./sse-channel") return { subscribeSseChannel: () => () => {} };
+      assert.fail(`Unexpected dependency: ${dependency}`);
+    },
   });
-  return exports;
 }
 
 const SERVER_RESPONSE = {

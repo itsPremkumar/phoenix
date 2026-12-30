@@ -1,29 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import ts from "@typescript/typescript6";
+import { commonJsModule, createNoNetworkTestGlobals } from "../support/test-modules.mjs";
 import { requireStub } from "../support/transitive-import-stubs.mjs";
 
-const compiled = new Map(
-  ["api-client", "bots"].map((name) => [
-    name,
-    ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText,
-  ]),
-);
-
 export function loadBotsModule(dependencies = {}) {
-  const exports = {};
-  new Function("exports", "require", "process", "console", "fetch", compiled.get("bots"))(
-    exports,
-    requireStub(dependencies),
-    { env: {} },
-    { error: () => {} },
-    () => {
-      throw new Error("Raw fetch must not be used");
-    },
-  );
-  return exports;
+  return commonJsModule("bots", {
+    require: requireStub(dependencies),
+    globals: createNoNetworkTestGlobals(),
+  });
 }
 
 /** The bodies a queued stub answers with, in order. Mirrors apiFetch: non-2xx throws. */
