@@ -1,4 +1,4 @@
-use crate::war_rooms::{quorum_met, WarContribution, WarRoom, WarRoomRepository, WarStanceCount};
+﻿use crate::war_rooms::{quorum_met, WarContribution, WarRoom, WarRoomRepository, WarStanceCount};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use surrealdb::types::SurrealValue;
@@ -117,6 +117,18 @@ impl SurrealWarRoomRepository {
             .map_err(storage_error)?;
         Ok(rows.pop())
     }
+
+    async fn insert_room(&self, room: &WarRoom) -> Result<()> {
+        let record = Self::room_record(&self.owner_id, room);
+        self.engine
+            .query_with::<WarRoomRecord>(
+                "CREATE type::record('war_room', $id) CONTENT $record RETURN AFTER;",
+                vec![("id", value(room.id.clone())), ("record", value(record))],
+            )
+            .await
+            .map_err(storage_error)?;
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -147,14 +159,7 @@ impl WarRoomRepository for SurrealWarRoomRepository {
             created_at: now,
             closed_at: None,
         };
-        let record = Self::room_record(&self.owner_id, &room);
-        self.engine
-            .query_with::<WarRoomRecord>(
-                "CREATE type::record('war_room', $id) CONTENT $record RETURN AFTER;",
-                vec![("id", value(room.id.clone())), ("record", value(record))],
-            )
-            .await
-            .map_err(storage_error)?;
+        self.insert_room(&room).await?;
         Ok(room)
     }
 
@@ -340,31 +345,29 @@ impl WarRoomRepository for SurrealWarRoomRepository {
             .transaction(move |transaction| {
                 Box::pin(async move {
                     let inner: phoenix_core::Result<bool> = async move {
-                        let mut deleted = transaction
-                            .query(
-                                "DELETE type::record('war_room', $id) WHERE owner_id = $owner RETURN BEFORE;",
-                            )
-                            .bind(("id", value(room_id.clone())))
-                            .bind(("owner", value(owner_id.clone())))
-                            .await
-                            .map_err(|error| PhoenixError::Storage(error.to_string()))?
-                            .check()
-                            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                        macro_rules! run_room_owner_query {
+                            ($sql:expr) => {{
+                                transaction
+                                    .query($sql)
+                                    .bind(("id", value(room_id.clone())))
+                                    .bind(("owner", value(owner_id.clone())))
+                                    .await
+                                    .map_err(|error| PhoenixError::Storage(error.to_string()))?
+                                    .check()
+                                    .map_err(|error| PhoenixError::Storage(error.to_string()))?
+                            }};
+                        }
+                        let mut deleted = run_room_owner_query!(
+                            "DELETE type::record('war_room', $id) WHERE owner_id = $owner RETURN BEFORE;"
+                        );
                         let deleted: Vec<WarRoomRecord> =
                             deleted.take(0).map_err(|error| PhoenixError::Storage(error.to_string()))?;
                         if deleted.is_empty() {
                             return Ok(false);
                         }
-                        transaction
-                            .query(
-                                "DELETE war_room_contribution WHERE owner_id = $owner AND room_id = $id;",
-                            )
-                            .bind(("id", value(room_id.clone())))
-                            .bind(("owner", value(owner_id.clone())))
-                            .await
-                            .map_err(|error| PhoenixError::Storage(error.to_string()))?
-                            .check()
-                            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                        run_room_owner_query!(
+                            "DELETE war_room_contribution WHERE owner_id = $owner AND room_id = $id;"
+                        );
                         Ok(true)
                     }
                     .await;
@@ -394,14 +397,7 @@ impl WarRoomRepository for SurrealWarRoomRepository {
         }
         for room in rooms {
             let Some(existing) = self.get_record(&room.id).await? else {
-                let record = Self::room_record(&self.owner_id, room);
-                self.engine
-                    .query_with::<WarRoomRecord>(
-                        "CREATE type::record('war_room', $id) CONTENT $record RETURN AFTER;",
-                        vec![("id", value(room.id.clone())), ("record", value(record))],
-                    )
-                    .await
-                    .map_err(storage_error)?;
+                self.insert_room(room).await?;
                 copied += 1;
                 continue;
             };

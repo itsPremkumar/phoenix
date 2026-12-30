@@ -103,6 +103,61 @@ impl SurrealAssistantRepository {
         }
     }
 
+    async fn create_content_record<T>(
+        &self,
+        statement: &str,
+        record_id: String,
+        record: T,
+    ) -> Result<()>
+    where
+        T: surrealdb::types::SurrealValue,
+    {
+        self.engine
+            .query_with::<T>(
+                statement,
+                vec![("record_id", value(record_id)), ("record", value(record))],
+            )
+            .await
+            .map_err(storage_error)?;
+        Ok(())
+    }
+
+    async fn select_one_by_compat_id<T>(
+        &self,
+        table: &str,
+        compat_id: &str,
+    ) -> Result<Option<T>>
+    where
+        T: surrealdb::types::SurrealValue,
+    {
+        let mut rows: Vec<T> = self
+            .engine
+            .query_with(
+                &format!(
+                    "SELECT * FROM {table} WHERE owner_id = $owner AND compat_id = $id LIMIT 1;"
+                ),
+                vec![
+                    ("owner", value(self.owner_id.clone())),
+                    ("id", value(compat_id.trim().to_string())),
+                ],
+            )
+            .await
+            .map_err(storage_error)?;
+        Ok(rows.pop())
+    }
+
+    async fn ensure_native_thread(&self, thread_id: &str) -> Result<ThreadId> {
+        let native = ThreadId::from_str(thread_id.trim())
+            .map_err(|_| PhoenixError::Invalid("the thread id is not a thread".into()))?;
+        if self.conversations.get_thread(native).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "thread",
+                id: thread_id.into(),
+            });
+        }
+        Ok(native)
+    }
+
     async fn insert_thread_mapping(&self, row: &CompatThreadRow) -> Result<()> {
         let record = CompatThreadRecord {
             record_id: row.compat_id.clone(),
@@ -112,17 +167,12 @@ impl SurrealAssistantRepository {
             assistant_id: row.assistant_id.clone(),
             created_at: row.created_at.clone(),
         };
-        self.engine
-            .query_with::<CompatThreadRecord>(
-                "CREATE type::record('assistant_thread', $record_id) CONTENT $record RETURN AFTER;",
-                vec![
-                    ("record_id", value(record.record_id.clone())),
-                    ("record", value(record)),
-                ],
-            )
-            .await
-            .map_err(storage_error)?;
-        Ok(())
+        self.create_content_record(
+            "CREATE type::record('assistant_thread', $record_id) CONTENT $record RETURN AFTER;",
+            record.record_id.clone(),
+            record,
+        )
+        .await
     }
 }
 
@@ -188,16 +238,12 @@ impl AssistantRepository for SurrealAssistantRepository {
             created_at: row.created_at.clone(),
             deleted_at: None,
         };
-        self.engine
-            .query_with::<AssistantRecord>(
-                "CREATE type::record('assistant_compat', $record_id) CONTENT $record RETURN AFTER;",
-                vec![
-                    ("record_id", value(record.record_id.clone())),
-                    ("record", value(record)),
-                ],
-            )
-            .await
-            .map_err(storage_error)?;
+        self.create_content_record(
+            "CREATE type::record('assistant_compat', $record_id) CONTENT $record RETURN AFTER;",
+            record.record_id.clone(),
+            record,
+        )
+        .await?;
         Ok(row)
     }
 
@@ -260,11 +306,10 @@ impl AssistantRepository for SurrealAssistantRepository {
     }
 
     async fn get_compat_thread(&self, compat_id: &str) -> Result<Option<CompatThreadRow>> {
-        let rows: Vec<CompatThreadRecord> = self.engine.query_with(
-            "SELECT * FROM assistant_thread WHERE owner_id = $owner AND compat_id = $id LIMIT 1;",
-            vec![("owner", value(self.owner_id.clone())), ("id", value(compat_id.trim().to_string()))],
-        ).await.map_err(storage_error)?;
-        let Some(row) = rows.into_iter().next() else {
+        let Some(row) = self
+            .select_one_by_compat_id::<CompatThreadRecord>("assistant_thread", compat_id)
+            .await?
+        else {
             return Ok(None);
         };
         let id = row
@@ -301,14 +346,7 @@ impl AssistantRepository for SurrealAssistantRepository {
                 )));
             }
         };
-        let native = ThreadId::from_str(thread_id.trim())
-            .map_err(|_| PhoenixError::Invalid("the thread id is not a thread".into()))?;
-        if self.conversations.get_thread(native).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: thread_id.into(),
-            });
-        }
+        let _native = self.ensure_native_thread(thread_id).await?;
         let id = format!("msg_{}", uuid::Uuid::new_v4().simple());
         let created_at = chrono::Utc::now().to_rfc3339();
         let message = MessageRow {
@@ -331,14 +369,7 @@ impl AssistantRepository for SurrealAssistantRepository {
         thread_id: &str,
         limit: usize,
     ) -> Result<Vec<(String, String, String, String)>> {
-        let native = ThreadId::from_str(thread_id.trim())
-            .map_err(|_| PhoenixError::Invalid("the thread id is not a thread".into()))?;
-        if self.conversations.get_thread(native).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: thread_id.into(),
-            });
-        }
+        let native = self.ensure_native_thread(thread_id).await?;
         let rows = self
             .conversations
             .list_recent_messages(native, limit.max(1))
@@ -363,14 +394,7 @@ impl AssistantRepository for SurrealAssistantRepository {
                 });
             }
         }
-        let thread_id = ThreadId::from_str(thread_id.trim())
-            .map_err(|_| PhoenixError::Invalid("the thread id is not a thread".into()))?;
-        if self.conversations.get_thread(thread_id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: thread_id.to_string(),
-            });
-        }
+        let thread_id = self.ensure_native_thread(thread_id).await?;
         let run_id = RunId::new();
         self.runs
             .create_run_with_parent(run_id, thread_id, input.trim(), None)
@@ -394,16 +418,12 @@ impl AssistantRepository for SurrealAssistantRepository {
             assistant_id: row.assistant_id.clone(),
             created_at: row.created_at.clone(),
         };
-        self.engine
-            .query_with::<CompatRunRecord>(
-                "CREATE type::record('assistant_run', $record_id) CONTENT $record RETURN AFTER;",
-                vec![
-                    ("record_id", value(record.record_id.clone())),
-                    ("record", value(record)),
-                ],
-            )
-            .await
-            .map_err(storage_error)?;
+        self.create_content_record(
+            "CREATE type::record('assistant_run', $record_id) CONTENT $record RETURN AFTER;",
+            record.record_id.clone(),
+            record,
+        )
+        .await?;
         Ok(row)
     }
 
@@ -416,18 +436,10 @@ impl AssistantRepository for SurrealAssistantRepository {
     }
 
     async fn compat_run_state(&self, compat_id: &str) -> Result<Option<(CompatRunRow, String)>> {
-        let rows: Vec<CompatRunRecord> = self
-            .engine
-            .query_with(
-                "SELECT * FROM assistant_run WHERE owner_id = $owner AND compat_id = $id LIMIT 1;",
-                vec![
-                    ("owner", value(self.owner_id.clone())),
-                    ("id", value(compat_id.trim().to_string())),
-                ],
-            )
-            .await
-            .map_err(storage_error)?;
-        let Some(row) = rows.into_iter().next() else {
+        let Some(row) = self
+            .select_one_by_compat_id::<CompatRunRecord>("assistant_run", compat_id)
+            .await?
+        else {
             return Ok(None);
         };
         let run_id = RunId::from_str(&row.run_id)
