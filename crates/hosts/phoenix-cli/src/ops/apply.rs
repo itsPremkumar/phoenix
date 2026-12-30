@@ -243,12 +243,17 @@ mod tests {
             .success());
     }
 
-    #[tokio::test]
-    async fn applies_the_stored_turn_diff_to_a_repository() {
+    fn seeded_store_and_repo() -> (tempfile::TempDir, Store, std::path::PathBuf) {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let repo = dir.path().join("repo");
         seeded_repo(&repo);
+        (dir, store, repo)
+    }
+
+    #[tokio::test]
+    async fn applies_the_stored_turn_diff_to_a_repository() {
+        let (_dir, store, repo) = seeded_store_and_repo();
 
         let task_id = seed_task_with_diff(&store, Some(&sample_turn_diff())).await;
         apply_task_diff(&store, task_id, &repo)
@@ -267,10 +272,7 @@ mod tests {
 
     #[tokio::test]
     async fn reports_git_apply_failures_with_counts() {
-        let dir = tempdir().unwrap();
-        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
-        let repo = dir.path().join("repo");
-        seeded_repo(&repo);
+        let (_dir, store, repo) = seeded_store_and_repo();
         std::fs::write(repo.join("file.txt"), "one\nDIRTY\nthree\n").unwrap();
 
         let task_id = seed_task_with_diff(&store, Some(&sample_turn_diff())).await;
@@ -287,10 +289,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_unknown_tasks_and_tasks_without_a_linked_run() {
-        let dir = tempdir().unwrap();
-        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
-        let repo = dir.path().join("repo");
-        seeded_repo(&repo);
+        let (_dir, store, repo) = seeded_store_and_repo();
 
         let error = apply_task_diff(&store, TaskId::new(), &repo)
             .await
@@ -308,10 +307,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_an_empty_or_invalidated_stored_diff() {
-        let dir = tempdir().unwrap();
-        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
-        let repo = dir.path().join("repo");
-        seeded_repo(&repo);
+        let (_dir, store, repo) = seeded_store_and_repo();
 
         let task_id = seed_task_with_diff(&store, Some("")).await;
         let error = apply_task_diff(&store, task_id, &repo)
