@@ -138,6 +138,16 @@ function baselineSource(root) {
   return fs.readFileSync(path.join(root, "scripts", "qa", "rust-bypass-baseline.json"), "utf8");
 }
 
+function assertUpdateRefused(t, fixture, expectedReason) {
+  const root = createFixture(t, fixture);
+  const before = baselineSource(root);
+  const update = runCheck(root, "--update-baseline");
+  assert.notEqual(update.status, 0);
+  assert.match(update.stderr, expectedReason);
+  assert.equal(baselineSource(root), before);
+  return update;
+}
+
 test("refuses an update that would add an unsafe site", (t) => {
   const root = createFixture(t, {
     rustFiles: {
@@ -168,7 +178,7 @@ test("refuses an update that would add an unsafe site", (t) => {
 });
 
 test("refuses an update that would add a lint suppression", (t) => {
-  const root = createFixture(t, {
+  const update = assertUpdateRefused(t, {
     rustFiles: {
       "src/lib.rs": [
         "#[allow(dead_code)]",
@@ -183,13 +193,8 @@ test("refuses an update that would add a lint suppression", (t) => {
         "src/lib.rs": { unsafeSites: [], suppressions: ["dead_code"] },
       },
     },
-  });
-  const before = baselineSource(root);
-
-  const update = runCheck(root, "--update-baseline");
-  assert.notEqual(update.status, 0);
-  assert.match(update.stderr, /new lint suppression/);
-  assert.equal(baselineSource(root), before);
+  }, /new lint suppression/);
+  assert.match(update.stderr, /--force-baseline/);
 });
 
 test("refuses an update that would add a new Rust file entry", (t) => {
@@ -214,7 +219,7 @@ test("refuses an update that would add a new Rust file entry", (t) => {
 });
 
 test("refuses an update when a file swaps one suppression for another", (t) => {
-  const root = createFixture(t, {
+  assertUpdateRefused(t, {
     rustFiles: {
       "src/lib.rs": [
         "#[allow(unused_variables)]",
@@ -228,13 +233,7 @@ test("refuses an update when a file swaps one suppression for another", (t) => {
         "src/lib.rs": { unsafeSites: [], suppressions: ["dead_code"] },
       },
     },
-  });
-  const before = baselineSource(root);
-
-  const update = runCheck(root, "--update-baseline");
-  assert.notEqual(update.status, 0);
-  assert.match(update.stderr, /new lint suppression/);
-  assert.equal(baselineSource(root), before);
+  }, /new lint suppression/);
 });
 
 test("writes an update when every count is equal or smaller", (t) => {
