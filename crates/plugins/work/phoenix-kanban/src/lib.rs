@@ -161,26 +161,21 @@ impl PhoenixTool for KanbanServiceTool {
                     .or(Some(CardStatus::Ready));
                 let priority = arguments["priority"].as_str().map(CardPriority::parse);
                 let assignee = arguments["assignee"].as_str().map(String::from);
-                match self
-                    .service
-                    .create_card(
-                        board_id,
-                        title,
-                        description,
-                        status,
-                        assignee,
-                        priority,
-                        "agent",
-                    )
-                    .await
-                {
-                    Ok(card) => ToolOutput::ok(format!(
-                        "Created Kanban card '{}' ({})",
-                        card.title, card.id
-                    ))
-                    .with_structured(serde_json::to_value(card).unwrap_or_default()),
-                    Err(err) => ToolOutput::error(format!("Failed to create card: {err}")),
-                }
+                card_tool_result(
+                    self.service
+                        .create_card(
+                            board_id,
+                            title,
+                            description,
+                            status,
+                            assignee,
+                            priority,
+                            "agent",
+                        )
+                        .await,
+                    |card| format!("Created Kanban card '{}' ({})", card.title, card.id),
+                    "Failed to create card",
+                )
             }
             "move" => {
                 let Some(card_id) = arguments["card_id"].as_str() else {
@@ -191,17 +186,13 @@ impl PhoenixTool for KanbanServiceTool {
                 };
                 let new_status = CardStatus::parse(status_str);
                 let note = arguments["note"].as_str().map(String::from);
-                match self
-                    .service
-                    .move_card(board_id, card_id, new_status, note, "agent")
-                    .await
-                {
-                    Ok(card) => {
-                        ToolOutput::ok(format!("Moved card '{}' to {}", card.id, card.status))
-                            .with_structured(serde_json::to_value(card).unwrap_or_default())
-                    }
-                    Err(err) => ToolOutput::error(format!("Failed to move card: {err}")),
-                }
+                card_tool_result(
+                    self.service
+                        .move_card(board_id, card_id, new_status, note, "agent")
+                        .await,
+                    |card| format!("Moved card '{}' to {}", card.id, card.status),
+                    "Failed to move card",
+                )
             }
             "update" => {
                 let Some(card_id) = arguments["card_id"].as_str() else {
@@ -226,15 +217,13 @@ impl PhoenixTool for KanbanServiceTool {
                 if let Some(note) = arguments["note"].as_str() {
                     patch.evidence = Some(note.to_string());
                 }
-                match self
-                    .service
-                    .update_card(board_id, card_id, patch, "agent")
-                    .await
-                {
-                    Ok(card) => ToolOutput::ok(format!("Updated Kanban card '{}'", card.id))
-                        .with_structured(serde_json::to_value(card).unwrap_or_default()),
-                    Err(err) => ToolOutput::error(format!("Failed to update card: {err}")),
-                }
+                card_tool_result(
+                    self.service
+                        .update_card(board_id, card_id, patch, "agent")
+                        .await,
+                    |card| format!("Updated Kanban card '{}'", card.id),
+                    "Failed to update card",
+                )
             }
             "delete" => {
                 let Some(card_id) = arguments["card_id"].as_str() else {
@@ -409,18 +398,13 @@ impl PhoenixTool for KanbanServiceTool {
                 let Some(def_id) = arguments["def_id"].as_str() else {
                     return ToolOutput::error("def_id is required for recurring_instantiate");
                 };
-                match self
-                    .service
-                    .instantiate_recurring(board_id, def_id, actor)
-                    .await
-                {
-                    Ok(card) => ToolOutput::ok(format!(
-                        "Instantiated recurring card '{}' ({})",
-                        card.title, card.id
-                    ))
-                    .with_structured(serde_json::to_value(card).unwrap_or_default()),
-                    Err(err) => ToolOutput::error(format!("Failed to instantiate: {err}")),
-                }
+                card_tool_result(
+                    self.service
+                        .instantiate_recurring(board_id, def_id, actor)
+                        .await,
+                    |card| format!("Instantiated recurring card '{}' ({})", card.title, card.id),
+                    "Failed to instantiate",
+                )
             }
             "wip_set" => {
                 let Some(Value::Object(map)) = arguments.get("limits") else {
@@ -478,6 +462,18 @@ impl PhoenixPlugin for KanbanPlugin {
 
     async fn health_check(&self) -> Result<(), String> {
         Ok(())
+    }
+}
+
+fn card_tool_result<E: std::fmt::Display>(
+    result: Result<KanbanCard, E>,
+    ok_message: impl FnOnce(&KanbanCard) -> String,
+    err_prefix: &str,
+) -> ToolOutput {
+    match result {
+        Ok(card) => ToolOutput::ok(ok_message(&card))
+            .with_structured(serde_json::to_value(card).unwrap_or_default()),
+        Err(err) => ToolOutput::error(format!("{err_prefix}: {err}")),
     }
 }
 
