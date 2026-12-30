@@ -1603,6 +1603,14 @@ async fn project_state(
     .into_response()
 }
 
+fn active_lock_labels(locks: &[ProjectLockRow]) -> Vec<String> {
+    locks
+        .iter()
+        .filter(|lock| lock.state == "held" && lock.released_at.is_none())
+        .map(|lock| format!("{} (by {})", lock.resource, lock.holder))
+        .collect()
+}
+
 async fn project_memory(
     State(state): State<AppState>,
     principal: Principal,
@@ -1641,11 +1649,7 @@ async fn project_memory(
         .take(3)
         .map(decision_json)
         .collect();
-    let active_locks: Vec<String> = locks
-        .iter()
-        .filter(|lock| lock.state == "held" && lock.released_at.is_none())
-        .map(|lock| format!("{} (by {})", lock.resource, lock.holder))
-        .collect();
+    let active_locks = active_lock_labels(&locks);
     let open_questions: Vec<Value> = ordered_decisions
         .iter()
         .filter(|decision| matches!(decision.state.as_str(), "proposed" | "open" | "pending"))
@@ -1852,6 +1856,25 @@ async fn list_events(
         .await
 }
 
+fn new_goal_row(
+    project_id: &str,
+    title: String,
+    description: Option<String>,
+    parent_id: Option<String>,
+) -> ProjectGoalRow {
+    ProjectGoalRow {
+        id: format!("pgoal_{}", uuid::Uuid::now_v7().simple()),
+        project_id: project_id.to_owned(),
+        title,
+        description,
+        state: "draft".into(),
+        parent_id,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        updated_at: None,
+        completed_at: None,
+    }
+}
+
 async fn list_goals(
     State(state): State<AppState>,
     principal: Principal,
@@ -1874,17 +1897,12 @@ async fn create_goal(
     if body.title.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the title must not be empty");
     }
-    let goal = ProjectGoalRow {
-        id: format!("pgoal_{}", uuid::Uuid::now_v7().simple()),
-        project_id: project.id.clone(),
-        title: body.title.clone(),
-        description: body.description.clone(),
-        state: "draft".into(),
-        parent_id: body.parent_id.clone(),
-        created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: None,
-        completed_at: None,
-    };
+    let goal = new_goal_row(
+        &project.id,
+        body.title.clone(),
+        body.description.clone(),
+        body.parent_id.clone(),
+    );
     if let Err(error) = put_project_row(&state, &principal, "goals", &goal).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
@@ -1958,17 +1976,12 @@ async fn create_subgoal(
     if body.title.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the title must not be empty");
     }
-    let goal = ProjectGoalRow {
-        id: format!("pgoal_{}", uuid::Uuid::now_v7().simple()),
-        project_id: project.id.clone(),
-        title: body.title.clone(),
-        description: body.description.clone(),
-        state: "draft".into(),
-        parent_id: Some(goal_id.clone()),
-        created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: None,
-        completed_at: None,
-    };
+    let goal = new_goal_row(
+        &project.id,
+        body.title.clone(),
+        body.description.clone(),
+        Some(goal_id.clone()),
+    );
     if let Err(error) = put_project_row(&state, &principal, "goals", &goal).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
@@ -2687,19 +2700,27 @@ async fn list_trajectories(
     Json(json!({"data": data})).into_response()
 }
 
+async fn goal_trajectory_rows(
+    state: &AppState,
+    principal: &Principal,
+    project_id: &str,
+    goal_id: &str,
+) -> Vec<ProjectTrajectoryRow> {
+    list_project_rows::<ProjectTrajectoryRow>(state, principal, "trajectories", project_id)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|step| step.goal_id == goal_id)
+        .collect()
+}
+
 async fn goal_trajectory(
     State(state): State<AppState>,
     principal: Principal,
     Path((project_id, goal_id)): Path<(String, String)>,
 ) -> Response {
     let project = project_or_not_found!(&state, &principal, &project_id);
-    let steps =
-        list_project_rows::<ProjectTrajectoryRow>(&state, &principal, "trajectories", &project.id)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|step| step.goal_id == goal_id)
-            .collect::<Vec<_>>();
+    let steps = goal_trajectory_rows(&state, &principal, &project.id, &goal_id).await;
     Json(json!({
         "goal_id": goal_id,
         "data": steps.iter().map(trajectory_json).collect::<Vec<_>>(),
@@ -2714,13 +2735,7 @@ async fn trajectory_step(
     Json(body): Json<Value>,
 ) -> Response {
     let project = project_or_not_found!(&state, &principal, &project_id);
-    let existing =
-        list_project_rows::<ProjectTrajectoryRow>(&state, &principal, "trajectories", &project.id)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|step| step.goal_id == goal_id)
-            .collect::<Vec<_>>();
+    let existing = goal_trajectory_rows(&state, &principal, &project.id, &goal_id).await;
     let step = existing.last().map(|entry| entry.step + 1).unwrap_or(0);
     let trajectory = ProjectTrajectoryRow {
         id: format!("ptrj_{}", uuid::Uuid::now_v7().simple()),
@@ -2742,13 +2757,7 @@ async fn replay_trajectory(
     Path((project_id, goal_id)): Path<(String, String)>,
 ) -> Response {
     let project = project_or_not_found!(&state, &principal, &project_id);
-    let steps =
-        list_project_rows::<ProjectTrajectoryRow>(&state, &principal, "trajectories", &project.id)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|step| step.goal_id == goal_id)
-            .collect::<Vec<_>>();
+    let steps = goal_trajectory_rows(&state, &principal, &project.id, &goal_id).await;
     Json(json!({
         "goal_id": goal_id,
         "steps": steps.len(),
@@ -3019,11 +3028,7 @@ fn crew_envelope(
             })
         })
         .collect::<Vec<_>>();
-    let active_locks: Vec<String> = locks
-        .iter()
-        .filter(|lock| lock.state == "held" && lock.released_at.is_none())
-        .map(|lock| format!("{} (by {})", lock.resource, lock.holder))
-        .collect();
+    let active_locks = active_lock_labels(&locks);
     let recent_events: Vec<Value> = events.iter().rev().take(20).map(event_json).collect();
     json!({
         "project_id": project.id,

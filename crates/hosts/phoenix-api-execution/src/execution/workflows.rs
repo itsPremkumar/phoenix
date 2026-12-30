@@ -235,6 +235,18 @@ async fn load_run_events(
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
 }
 
+async fn load_run_and_events_for_action(
+    state: &AppState,
+    principal: &Principal,
+    run_id: &str,
+    action: Action,
+    limit: usize,
+) -> Result<(WorkflowRunRow, Vec<WorkflowRunEventRow>), Response> {
+    let run = load_run_for_action(state, principal, run_id, action).await?;
+    let events = load_run_events(state, &run.id, limit).await?;
+    Ok((run, events))
+}
+
 async fn run_update_refusal(state: &AppState, run_id: &str) -> Response {
     match state.workflows().get_workflow_run(run_id).await {
         Ok(Some(_)) => api_error(
@@ -377,6 +389,64 @@ async fn load_accessible_trigger(
     }
 }
 
+async fn load_workflow_for_action(
+    state: &AppState,
+    principal: &Principal,
+    workflow_id: &str,
+    action: Action,
+) -> Result<WorkflowRow, Response> {
+    require_workflow_action(state, principal, action)?;
+    load_accessible_workflow(state, principal, workflow_id).await
+}
+
+async fn load_run_for_action(
+    state: &AppState,
+    principal: &Principal,
+    run_id: &str,
+    action: Action,
+) -> Result<WorkflowRunRow, Response> {
+    require_workflow_action(state, principal, action)?;
+    load_accessible_run(state, principal, run_id).await
+}
+
+async fn load_trigger_for_action(
+    state: &AppState,
+    principal: &Principal,
+    trigger_id: &str,
+    action: Action,
+) -> Result<WorkflowTriggerRow, Response> {
+    require_workflow_action(state, principal, action)?;
+    load_accessible_trigger(state, principal, trigger_id).await
+}
+
+async fn load_plan_or_404(
+    state: &AppState,
+    workflow_id: &str,
+    version: i64,
+) -> Result<WorkflowPlanRow, Response> {
+    match state
+        .workflows()
+        .get_workflow_plan(workflow_id, version)
+        .await
+    {
+        Ok(Some(plan)) => Ok(plan),
+        Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "plan version not found")),
+        Err(error) => Err(api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())),
+    }
+}
+
+async fn set_trigger_state_response(state: &AppState, trigger_id: &str, new_state: &str) -> Response {
+    match state
+        .workflows()
+        .set_workflow_trigger_state(trigger_id, new_state)
+        .await
+    {
+        Ok(true) => Json(json!({"id": trigger_id, "state": new_state})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "trigger not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    }
+}
+
 async fn list_workflows(State(state): State<AppState>, principal: Principal) -> Response {
     if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
         return response;
@@ -433,10 +503,7 @@ async fn get_workflow(
     principal: Principal,
     Path(workflow_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
-        return response;
-    }
-    match load_accessible_workflow(&state, &principal, &workflow_id).await {
+    match load_workflow_for_action(&state, &principal, &workflow_id, Action::Read).await {
         Ok(workflow) => json_response(workflow_json(&workflow)),
         Err(response) => response,
     }
@@ -447,10 +514,9 @@ async fn delete_workflow(
     principal: Principal,
     Path(workflow_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Delete) {
-        return response;
-    }
-    if let Err(response) = load_accessible_workflow(&state, &principal, &workflow_id).await {
+    if let Err(response) =
+        load_workflow_for_action(&state, &principal, &workflow_id, Action::Delete).await
+    {
         return response;
     }
     match state.workflows().delete_workflow(&workflow_id).await {
@@ -465,10 +531,9 @@ async fn list_plans(
     principal: Principal,
     Path(workflow_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
-        return response;
-    }
-    if let Err(response) = load_accessible_workflow(&state, &principal, &workflow_id).await {
+    if let Err(response) =
+        load_workflow_for_action(&state, &principal, &workflow_id, Action::Read).await
+    {
         return response;
     }
     match state.workflows().list_workflow_plans(&workflow_id).await {
@@ -553,20 +618,14 @@ async fn plan_diff(
     Path((workflow_id, version)): Path<(String, i64)>,
     Query(query): Query<DiffQuery>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
-        return response;
-    }
-    if let Err(response) = load_accessible_workflow(&state, &principal, &workflow_id).await {
-        return response;
-    }
-    let plan = match state
-        .workflows()
-        .get_workflow_plan(&workflow_id, version)
-        .await
+    if let Err(response) =
+        load_workflow_for_action(&state, &principal, &workflow_id, Action::Read).await
     {
-        Ok(Some(plan)) => plan,
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, "plan version not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        return response;
+    }
+    let plan = match load_plan_or_404(&state, &workflow_id, version).await {
+        Ok(plan) => plan,
+        Err(response) => return response,
     };
     let against_version = query
         .against
@@ -623,20 +682,14 @@ async fn approve_plan(
     principal: Principal,
     Path((workflow_id, version)): Path<(String, i64)>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Write) {
-        return response;
-    }
-    if let Err(response) = load_accessible_workflow(&state, &principal, &workflow_id).await {
-        return response;
-    }
-    let plan = match state
-        .workflows()
-        .get_workflow_plan(&workflow_id, version)
-        .await
+    if let Err(response) =
+        load_workflow_for_action(&state, &principal, &workflow_id, Action::Write).await
     {
-        Ok(Some(plan)) => plan,
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, "plan version not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        return response;
+    }
+    let plan = match load_plan_or_404(&state, &workflow_id, version).await {
+        Ok(plan) => plan,
+        Err(response) => return response,
     };
     if let Err(error) = plan_json(&plan) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, error);
@@ -755,10 +808,7 @@ async fn get_run(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
-        return response;
-    }
-    match load_accessible_run(&state, &principal, &run_id).await {
+    match load_run_for_action(&state, &principal, &run_id, Action::Read).await {
         Ok(run) => json_response(run_json(&run)),
         Err(response) => response,
     }
@@ -770,10 +820,7 @@ async fn step_run(
     Path(run_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Execute) {
-        return response;
-    }
-    let run = match load_accessible_run(&state, &principal, &run_id).await {
+    let run = match load_run_for_action(&state, &principal, &run_id, Action::Execute).await {
         Ok(run) => run,
         Err(response) => return response,
     };
@@ -843,10 +890,7 @@ async fn resume_run(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Execute) {
-        return response;
-    }
-    let run = match load_accessible_run(&state, &principal, &run_id).await {
+    let run = match load_run_for_action(&state, &principal, &run_id, Action::Execute).await {
         Ok(run) => run,
         Err(response) => return response,
     };
@@ -870,10 +914,7 @@ async fn cancel_run(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Cancel) {
-        return response;
-    }
-    if let Err(response) = load_accessible_run(&state, &principal, &run_id).await {
+    if let Err(response) = load_run_for_action(&state, &principal, &run_id, Action::Cancel).await {
         return response;
     }
     // Stop any in-flight node work FIRST, then record the state — otherwise a
@@ -889,10 +930,7 @@ async fn suspend_run(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Write) {
-        return response;
-    }
-    if let Err(response) = load_accessible_run(&state, &principal, &run_id).await {
+    if let Err(response) = load_run_for_action(&state, &principal, &run_id, Action::Write).await {
         return response;
     }
     if let Some(executor) = state.workflow_executor.as_ref() {
@@ -907,10 +945,7 @@ async fn signal_run(
     Path(run_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Write) {
-        return response;
-    }
-    let run = match load_accessible_run(&state, &principal, &run_id).await {
+    let run = match load_run_for_action(&state, &principal, &run_id, Action::Write).await {
         Ok(run) => run,
         Err(response) => return response,
     };
@@ -981,15 +1016,8 @@ async fn sweep_waits(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
-        return response;
-    }
-    let run = match load_accessible_run(&state, &principal, &run_id).await {
-        Ok(run) => run,
-        Err(response) => return response,
-    };
-    let events = match load_run_events(&state, &run.id, 1000).await {
-        Ok(events) => events,
+    let (run, events) = match load_run_and_events_for_action(&state, &principal, &run_id, Action::Read, 1000).await {
+        Ok(value) => value,
         Err(response) => return response,
     };
     let waits = events
@@ -1004,10 +1032,7 @@ async fn compensate_run(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Write) {
-        return response;
-    }
-    let run = match load_accessible_run(&state, &principal, &run_id).await {
+    let run = match load_run_for_action(&state, &principal, &run_id, Action::Write).await {
         Ok(run) => run,
         Err(response) => return response,
     };
@@ -1054,10 +1079,7 @@ async fn recover_run(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Execute) {
-        return response;
-    }
-    if let Err(response) = load_accessible_run(&state, &principal, &run_id).await {
+    if let Err(response) = load_run_for_action(&state, &principal, &run_id, Action::Execute).await {
         return response;
     }
     set_run_state(&state, &run_id, "running", "run.recovered").await
@@ -1068,15 +1090,8 @@ async fn replay_run(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
-        return response;
-    }
-    let run = match load_accessible_run(&state, &principal, &run_id).await {
-        Ok(run) => run,
-        Err(response) => return response,
-    };
-    let events = match load_run_events(&state, &run.id, 1000).await {
-        Ok(events) => events,
+    let (run, events) = match load_run_and_events_for_action(&state, &principal, &run_id, Action::Read, 1000).await {
+        Ok(value) => value,
         Err(response) => return response,
     };
     let history = match events.iter().map(event_json).collect::<Result<Vec<_>, _>>() {
@@ -1098,10 +1113,7 @@ async fn fork_run(
     Path(run_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Execute) {
-        return response;
-    }
-    let run = match load_accessible_run(&state, &principal, &run_id).await {
+    let run = match load_run_for_action(&state, &principal, &run_id, Action::Execute).await {
         Ok(run) => run,
         Err(response) => return response,
     };
@@ -1141,10 +1153,7 @@ async fn patch_run(
     Path(run_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Write) {
-        return response;
-    }
-    let run = match load_accessible_run(&state, &principal, &run_id).await {
+    let run = match load_run_for_action(&state, &principal, &run_id, Action::Write).await {
         Ok(run) => run,
         Err(response) => return response,
     };
@@ -1189,10 +1198,7 @@ async fn run_drift(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
-        return response;
-    }
-    let run = match load_accessible_run(&state, &principal, &run_id).await {
+    let run = match load_run_for_action(&state, &principal, &run_id, Action::Read).await {
         Ok(run) => run,
         Err(response) => return response,
     };
@@ -1213,10 +1219,7 @@ async fn run_report(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
-        return response;
-    }
-    let run = match load_accessible_run(&state, &principal, &run_id).await {
+    let run = match load_run_for_action(&state, &principal, &run_id, Action::Read).await {
         Ok(run) => run,
         Err(response) => return response,
     };
@@ -1252,15 +1255,8 @@ async fn run_history(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
-        return response;
-    }
-    let run = match load_accessible_run(&state, &principal, &run_id).await {
-        Ok(run) => run,
-        Err(response) => return response,
-    };
-    let events = match load_run_events(&state, &run.id, 1000).await {
-        Ok(events) => events,
+    let (run, events) = match load_run_and_events_for_action(&state, &principal, &run_id, Action::Read, 1000).await {
+        Ok(value) => value,
         Err(response) => return response,
     };
     let event_values = match events.iter().map(event_json).collect::<Result<Vec<_>, _>>() {
@@ -1283,15 +1279,8 @@ async fn run_events(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
-        return response;
-    }
-    let run = match load_accessible_run(&state, &principal, &run_id).await {
-        Ok(run) => run,
-        Err(response) => return response,
-    };
-    let events = match load_run_events(&state, &run.id, 10_000).await {
-        Ok(events) => events,
+    let (run, events) = match load_run_and_events_for_action(&state, &principal, &run_id, Action::Read, 10_000).await {
+        Ok(value) => value,
         Err(response) => return response,
     };
     json_list_response(&events, event_json)
@@ -1302,15 +1291,8 @@ async fn run_events_durable(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
-        return response;
-    }
-    let run = match load_accessible_run(&state, &principal, &run_id).await {
-        Ok(run) => run,
-        Err(response) => return response,
-    };
-    let events = match load_run_events(&state, &run.id, 5000).await {
-        Ok(events) => events,
+    let (run, events) = match load_run_and_events_for_action(&state, &principal, &run_id, Action::Read, 5000).await {
+        Ok(value) => value,
         Err(response) => return response,
     };
     let event_values = match events.iter().map(event_json).collect::<Result<Vec<_>, _>>() {
@@ -1332,10 +1314,7 @@ async fn approve_node(
     Path((run_id, node_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Write) {
-        return response;
-    }
-    if let Err(response) = load_accessible_run(&state, &principal, &run_id).await {
+    if let Err(response) = load_run_for_action(&state, &principal, &run_id, Action::Write).await {
         return response;
     }
     let decision = match workflow_approvals::parse_decision(&body) {
@@ -1420,10 +1399,7 @@ async fn bind_project(
     Path(run_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Write) {
-        return response;
-    }
-    let run = match load_accessible_run(&state, &principal, &run_id).await {
+    let run = match load_run_for_action(&state, &principal, &run_id, Action::Write).await {
         Ok(run) => run,
         Err(response) => return response,
     };
@@ -1458,10 +1434,7 @@ async fn list_worktrees(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
-        return response;
-    }
-    let run = match load_accessible_run(&state, &principal, &run_id).await {
+    let run = match load_run_for_action(&state, &principal, &run_id, Action::Read).await {
         Ok(run) => run,
         Err(response) => return response,
     };
@@ -1477,10 +1450,7 @@ async fn release_worktree(
     principal: Principal,
     Path((run_id, node_id)): Path<(String, String)>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Write) {
-        return response;
-    }
-    if let Err(response) = load_accessible_run(&state, &principal, &run_id).await {
+    if let Err(response) = load_run_for_action(&state, &principal, &run_id, Action::Write).await {
         return response;
     }
     match state
@@ -1654,10 +1624,7 @@ async fn get_trigger(
     principal: Principal,
     Path(trigger_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
-        return response;
-    }
-    match load_accessible_trigger(&state, &principal, &trigger_id).await {
+    match load_trigger_for_action(&state, &principal, &trigger_id, Action::Read).await {
         Ok(trigger) => json_response(trigger_json(&trigger)),
         Err(response) => response,
     }
@@ -1668,10 +1635,9 @@ async fn delete_trigger(
     principal: Principal,
     Path(trigger_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Delete) {
-        return response;
-    }
-    if let Err(response) = load_accessible_trigger(&state, &principal, &trigger_id).await {
+    if let Err(response) =
+        load_trigger_for_action(&state, &principal, &trigger_id, Action::Delete).await
+    {
         return response;
     }
     match state.workflows().delete_workflow_trigger(&trigger_id).await {
@@ -1686,21 +1652,12 @@ async fn arm_trigger(
     principal: Principal,
     Path(trigger_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Write) {
-        return response;
-    }
-    if let Err(response) = load_accessible_trigger(&state, &principal, &trigger_id).await {
-        return response;
-    }
-    match state
-        .workflows()
-        .set_workflow_trigger_state(&trigger_id, "armed")
-        .await
+    if let Err(response) =
+        load_trigger_for_action(&state, &principal, &trigger_id, Action::Write).await
     {
-        Ok(true) => Json(json!({"id": trigger_id, "state": "armed"})).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "trigger not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        return response;
     }
+    set_trigger_state_response(&state, &trigger_id, "armed").await
 }
 
 async fn disarm_trigger(
@@ -1708,21 +1665,12 @@ async fn disarm_trigger(
     principal: Principal,
     Path(trigger_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Write) {
-        return response;
-    }
-    if let Err(response) = load_accessible_trigger(&state, &principal, &trigger_id).await {
-        return response;
-    }
-    match state
-        .workflows()
-        .set_workflow_trigger_state(&trigger_id, "disarmed")
-        .await
+    if let Err(response) =
+        load_trigger_for_action(&state, &principal, &trigger_id, Action::Write).await
     {
-        Ok(true) => Json(json!({"id": trigger_id, "state": "disarmed"})).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "trigger not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        return response;
     }
+    set_trigger_state_response(&state, &trigger_id, "disarmed").await
 }
 
 async fn fire_trigger(
@@ -1730,10 +1678,7 @@ async fn fire_trigger(
     principal: Principal,
     Path(trigger_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Execute) {
-        return response;
-    }
-    let trigger = match load_accessible_trigger(&state, &principal, &trigger_id).await {
+    let trigger = match load_trigger_for_action(&state, &principal, &trigger_id, Action::Execute).await {
         Ok(trigger) => trigger,
         Err(response) => return response,
     };
@@ -2025,14 +1970,11 @@ async fn hydrate(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
-        return response;
-    }
     let workflow_id = body
         .get("workflow_id")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let workflow = match load_accessible_workflow(&state, &principal, workflow_id).await {
+    let workflow = match load_workflow_for_action(&state, &principal, workflow_id, Action::Read).await {
         Ok(workflow) => workflow,
         Err(response) => return response,
     };
@@ -2062,14 +2004,11 @@ async fn simulate(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
-        return response;
-    }
     let workflow_id = body
         .get("workflow_id")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let workflow = match load_accessible_workflow(&state, &principal, workflow_id).await {
+    let workflow = match load_workflow_for_action(&state, &principal, workflow_id, Action::Read).await {
         Ok(workflow) => workflow,
         Err(response) => return response,
     };
@@ -2101,16 +2040,9 @@ async fn turns(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = require_workflow_action(&state, &principal, Action::Read) {
-        return response;
-    }
     let run_id = body.get("run_id").and_then(Value::as_str).unwrap_or("");
-    let run = match load_accessible_run(&state, &principal, run_id).await {
-        Ok(run) => run,
-        Err(response) => return response,
-    };
-    let events = match load_run_events(&state, &run.id, 1000).await {
-        Ok(events) => events,
+    let (run, events) = match load_run_and_events_for_action(&state, &principal, run_id, Action::Read, 1000).await {
+        Ok(value) => value,
         Err(response) => return response,
     };
     Json(json!({
