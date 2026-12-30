@@ -13,6 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { writeFixtureFiles } from "../lib/test-files.mjs";
 
 import {
   compareToBaseline,
@@ -26,11 +27,7 @@ const BASELINE = "scripts/qa/rust-strictness-baseline.json";
 
 function fixture(files) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "phoenix-strictness-"));
-  for (const [relative, contents] of Object.entries(files)) {
-    const full = path.join(root, relative);
-    fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, contents);
-  }
+  writeFixtureFiles(root, files);
   return root;
 }
 

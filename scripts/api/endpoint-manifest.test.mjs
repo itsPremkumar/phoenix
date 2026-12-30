@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
+import { writeFixtureFiles } from "../lib/test-files.mjs";
 import { generateManifest, manifestDifferences, renderManifest } from "./endpoint-manifest.mjs";
 
 const COMMIT = "test-commit";
@@ -10,11 +11,7 @@ const GENERATED_UTC = "2026-01-01T00:00:00.000Z";
 
 function fixture(files) {
   const root = mkdtempSync(join(tmpdir(), "endpoint-manifest-"));
-  for (const [name, content] of Object.entries(files)) {
-    const path = join(root, name);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, content);
-  }
+  writeFixtureFiles(root, files);
   return root;
 }
 
