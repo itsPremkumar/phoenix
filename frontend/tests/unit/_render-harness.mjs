@@ -2,6 +2,7 @@
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
+import { lucideReactUrl } from "../support/lucide-entry.mjs";
 import {
   initialLoadStubUrl,
   pendingFeedbackModuleUrl,
@@ -27,8 +28,15 @@ export function createRenderHarness(importMetaUrl) {
     ts.transpileModule(source, {
       compilerOptions: { ...HARNESS_COMPILER_OPTIONS, ...extra },
     }).outputText;
+  const transpileComponent = (source) => transpile(source, { jsx: ts.JsxEmit.ReactJSX });
   /** Import a module that has ALREADY been wrapped in a data: URL by the caller. */
   const loadUrl = (url) => import(url);
+  const loadCode = (code) => loadUrl(toDataUrl(code));
+  const loadReactDom = async () => {
+    const { createElement } = await loadUrl(resolveUrl("react"));
+    const { renderToStaticMarkup } = await loadUrl(resolveUrl("react-dom/server"));
+    return { createElement, renderToStaticMarkup };
+  };
   const loadUiPrimitives = async ({ tabsUrl } = {}) => {
     const uiUrl = toDataUrl(
       reactRewrites(transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX }), {
@@ -123,7 +131,11 @@ export function SectionTabPanel(props) {
     read,
     toDataUrl,
     transpile,
+    transpileComponent,
     loadUrl,
+    loadCode,
+    loadReactDom,
+    lucideUrl: lucideReactUrl,
     reactRewrites,
   };
 }

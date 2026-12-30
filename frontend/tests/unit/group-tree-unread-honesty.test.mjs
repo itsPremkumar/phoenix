@@ -15,12 +15,18 @@
 // 3. The rendered tree is the real component through react-dom/server.
 import assert from "node:assert/strict";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import { createRenderHarness } from "./_render-harness.mjs";
 
-const { resolveUrl, read, transpile, toDataUrl: dataUrl } = createRenderHarness(import.meta.url);
-const load = (code) => import(dataUrl(code));
+const {
+  resolveUrl,
+  read,
+  transpile,
+  transpileComponent,
+  toDataUrl: dataUrl,
+  loadCode: load,
+  loadReactDom,
+  lucideUrl,
+} = createRenderHarness(import.meta.url);
 
 const SIDEBAR_PATH = "../../src/components/groups/GroupTreeSidebar.tsx";
 const sidebarSource = read(SIDEBAR_PATH);
@@ -44,7 +50,7 @@ const uiStub = dataUrl('export function Btn() { return null; }\nexport const inp
 const groupsTreeUrl = dataUrl(transpile(read("../../src/lib/groups-tree.ts")));
 const messagesViewUrl = dataUrl(transpile(read("../../src/lib/messages-view.ts")));
 
-const sidebarCode = transpile(sidebarSource, { jsx: ts.JsxEmit.ReactJSX })
+const sidebarCode = transpileComponent(sidebarSource)
   .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
   .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
   .replace(/from\s+"lucide-react"/, `from "${lucideUrl}"`)
@@ -53,8 +59,7 @@ const sidebarCode = transpile(sidebarSource, { jsx: ts.JsxEmit.ReactJSX })
   .replace(/from\s+"@\/lib\/messages-view"/, `from "${messagesViewUrl}"`);
 
 const sidebar = await load(sidebarCode);
-const { createElement } = await import(resolveUrl("react"));
-const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
+const { createElement, renderToStaticMarkup } = await loadReactDom();
 
 const node = (name) => ({
   room_id: `room-${name}`,

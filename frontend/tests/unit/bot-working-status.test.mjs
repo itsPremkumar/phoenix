@@ -26,7 +26,7 @@
 //    monitor's answer.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createInlineTestModuleTools } from "../support/test-modules.mjs";
+import { createInlineTestModuleTools, moduleUrl } from "../support/test-modules.mjs";
 
 const { read, transpile, dataUrl } = createInlineTestModuleTools(import.meta.url);
 const load = (code) => import(dataUrl(code));
@@ -46,14 +46,10 @@ export async function apiFetch(path) {
 }
 `;
 
-const timeCode = transpile(read("../../src/lib/time.ts"));
-const envelopeCode = transpile(read("../../src/lib/api-envelope.ts"));
-const statusCode = transpile(read("../../src/lib/bot-working-status.ts"))
-  .replace(/from\s+"\.\/api-client"/, `from "${dataUrl(apiClientStub)}"`)
-  .replace(/from\s+"\.\/api-envelope"/, `from "${dataUrl(envelopeCode)}"`)
-  .replace(/from\s+"\.\/time"/, `from "${dataUrl(timeCode)}"`);
-
-const status = await load(statusCode);
+const statusUrl = moduleUrl("bot-working-status", {
+  stubs: { "./api-client": apiClientStub },
+});
+const status = await import(statusUrl);
 
 const okOverview = {
   timestamp: "2026-10-09T10:00:00+00:00",

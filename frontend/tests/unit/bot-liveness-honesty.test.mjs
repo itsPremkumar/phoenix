@@ -22,12 +22,19 @@
 //    healthy cell, no 1.00 and no "responsive" claim for that fleet.
 import assert from "node:assert/strict";
 import test from "node:test";
-import ts from "@typescript/typescript6";
-import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
+import { moduleUrl } from "../support/test-modules.mjs";
 import { createRenderHarness } from "./_render-harness.mjs";
 
-const { resolveUrl, read, transpile, toDataUrl: dataUrl } = createRenderHarness(import.meta.url);
-const load = (code) => import(dataUrl(code));
+const {
+  resolveUrl,
+  read,
+  transpile,
+  transpileComponent,
+  toDataUrl: dataUrl,
+  loadCode: load,
+  loadReactDom,
+  lucideUrl,
+} = createRenderHarness(import.meta.url);
 
 /* ── the real modules, with only the transport stubbed ─────────────────────── */
 
@@ -35,14 +42,10 @@ const apiClientStub = `
 export async function apiFetch() { throw new Error("no transport in this test"); }
 `;
 
-const timeCode = transpile(read("../../src/lib/time.ts"));
-const envelopeCode = transpile(read("../../src/lib/api-envelope.ts"));
-const statusCode = transpile(read("../../src/lib/bot-working-status.ts"))
-  .replace(/from\s+"\.\/api-client"/, `from "${dataUrl(apiClientStub)}"`)
-  .replace(/from\s+"\.\/api-envelope"/, `from "${dataUrl(envelopeCode)}"`)
-  .replace(/from\s+"\.\/time"/, `from "${dataUrl(timeCode)}"`);
-const statusUrl = dataUrl(statusCode);
-const status = await load(statusCode);
+const statusUrl = moduleUrl("bot-working-status", {
+  stubs: { "./api-client": apiClientStub },
+});
+const status = await import(statusUrl);
 
 /** A health row exactly as the pre-fix engine wrote it: healthy, no heartbeat. */
 const row = (over = {}) => ({
@@ -131,13 +134,12 @@ test("the idle verdict names the task it cannot prove is running", () => {
 
 /* ── 4. The strip, rendered ─────────────────────────────────────────────── */
 
-const statTileCode = transpile(read("../../src/components/bots/StatTile.tsx"), {
-  jsx: ts.JsxEmit.ReactJSX,
-}).replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`);
+const statTileCode = transpileComponent(read("../../src/components/bots/StatTile.tsx")).replace(
+  /from\s+"react\/jsx-runtime"/,
+  `from "${resolveUrl("react/jsx-runtime")}"`,
+);
 
-const stripCode = transpile(read("../../src/components/bots/BotLivenessStrip.tsx"), {
-  jsx: ts.JsxEmit.ReactJSX,
-})
+const stripCode = transpileComponent(read("../../src/components/bots/BotLivenessStrip.tsx"))
   .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
   .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
   .replace(/from\s+"lucide-react"/, `from "${lucideUrl}"`)
@@ -149,8 +151,7 @@ const stripCode = transpile(read("../../src/components/bots/BotLivenessStrip.tsx
   .replace(/from\s+"\.\/StatTile"/, `from "${dataUrl(statTileCode)}"`);
 
 const strip = await load(stripCode);
-const { createElement } = await import(resolveUrl("react"));
-const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
+const { createElement, renderToStaticMarkup } = await loadReactDom();
 const renderStrip = (props) => renderToStaticMarkup(createElement(strip.BotLivenessStrip, props));
 
 const overview = (over = {}) => ({
