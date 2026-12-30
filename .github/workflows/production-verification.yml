@@ -27,13 +27,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Checkout and read configured tool versions
+        id: versions
+        uses: ./.github/actions/checkout-and-read-tool-versions
         with:
           fetch-depth: 0
-          persist-credentials: false
-      - name: Read configured tool versions
-        id: versions
-        uses: ./.github/actions/read-tool-versions
       - uses: ./.github/actions/setup-pinned-node
         with:
           node-version: ${{ steps.versions.outputs.node }}
@@ -331,13 +329,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Checkout and read configured tool versions
+        id: versions
+        uses: ./.github/actions/checkout-and-read-tool-versions
         with:
           fetch-depth: 0
-          persist-credentials: false
-      - name: Read configured tool versions
-        id: versions
-        uses: ./.github/actions/read-tool-versions
       - name: Install the tested Rust toolchain and rustfmt
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.versions.outputs.rust }}
@@ -365,12 +361,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          persist-credentials: false
-      - name: Read configured tool versions
+      - name: Checkout and read configured tool versions
         id: versions
-        uses: ./.github/actions/read-tool-versions
+        uses: ./.github/actions/checkout-and-read-tool-versions
       - uses: ./.github/actions/setup-pinned-node
         with:
           node-version: ${{ steps.versions.outputs.node }}

@@ -1,0 +1,27 @@
+name: Checkout and read configured tool versions
+description: Check out Phoenix without retained credentials and expose pinned tool versions
+inputs:
+  fetch-depth:
+    description: Git history depth to fetch, matching actions/checkout semantics
+    required: false
+    default: '1'
+outputs:
+  node:
+    description: Pinned Node.js version
+    value: ${{ steps.versions.outputs.node }}
+  bun:
+    description: Pinned Bun version
+    value: ${{ steps.versions.outputs.bun }}
+  rust:
+    description: Pinned Rust toolchain version
+    value: ${{ steps.versions.outputs.rust }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      with:
+        fetch-depth: ${{ inputs.fetch-depth }}
+        persist-credentials: false
+    - name: Read configured tool versions
+      id: versions
+      uses: ./.github/actions/read-tool-versions

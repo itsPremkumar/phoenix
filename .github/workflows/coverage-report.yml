@@ -14,12 +14,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          persist-credentials: false
-      - name: Read configured tool versions
+      - name: Checkout and read configured tool versions
         id: versions
-        uses: ./.github/actions/read-tool-versions
+        uses: ./.github/actions/checkout-and-read-tool-versions
       - uses: ./.github/actions/setup-pinned-node
         with:
           node-version: ${{ steps.versions.outputs.node }}
