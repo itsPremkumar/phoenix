@@ -11,18 +11,30 @@ import { type Dispatch, type SetStateAction, useCallback, useState } from "react
 import {
   type Breadcrumb,
   listRoomMembers,
-  type MemberPresence,
   type RoomRoster,
   roomBreadcrumbs,
   roomRoster,
 } from "@/lib/comm";
 import { errMsg } from "@/lib/http";
 import { resolvePresence } from "./roster";
+import { useRoomRead } from "./use-room-read";
 
 /** The workspace values presence reads and writes. */
 export interface RoomPresenceInput {
   /** Surface a failed breadcrumb read on the workspace's one error line. */
   setError: Dispatch<SetStateAction<string | null>>;
+}
+
+/** Read one room's split roster, using its member lists when counts are absent. */
+async function readRoomRoster(name: string): Promise<RoomRoster> {
+  const roster = await roomRoster(name);
+  // The route can omit its counts while still listing the members. The lists
+  // are the same read's membership, so they supply any count the server omitted.
+  return {
+    ...roster,
+    direct_count: roster.direct_count || roster.direct.length,
+    effective_count: roster.effective_count || roster.effective.length,
+  };
 }
 
 /** Per-room presence and roster, the reads that fill them and their counts. */
@@ -36,65 +48,34 @@ export function useRoomPresence({ setError }: RoomPresenceInput) {
    * `unknown`. A failed read leaves the key absent and `membersError` set, so
    * the panel reports "could not read this roster" instead of "nobody is here".
    */
-  const [membersByRoom, setMembersByRoom] = useState<Record<string, MemberPresence[]>>({});
-  const [membersError, setMembersError] = useState<Record<string, string>>({});
+  const {
+    byRoom: membersByRoom,
+    errors: membersError,
+    load: loadPresence,
+    setByRoom: setMembersByRoom,
+    setErrors: setMembersError,
+  } = useRoomRead(listRoomMembers);
 
-  /** Per-room roster, kept apart from the flat room list. */
-  const [rosters, setRosters] = useState<Record<string, RoomRoster>>({});
-  const [rosterErrors, setRosterErrors] = useState<Record<string, string>>({});
+  /** The split roster settles separately from the flat presence list. */
+  const {
+    byRoom: rosters,
+    errors: rosterErrors,
+    load: loadRoster,
+    setByRoom: setRosters,
+    setErrors: setRosterErrors,
+  } = useRoomRead(readRoomRoster);
+
   /** Breadcrumb chain for the open group. */
   const [crumbs, setCrumbs] = useState<Breadcrumb[]>([]);
 
-  /**
-   * Read one room's member presence alone.
-   *
-   * The list tab states who is in each group and what they are doing, and a
-   * claim needs a read: `loadMembers` also pulls the split roster and the
-   * breadcrumbs, which only the open room needs, so the bulk list read stays
-   * on this lighter path. Failures land in `membersError`, per room — one
-   * unread room must never dress up as "nobody is working".
-   */
-  const loadPresence = useCallback(async (name: string) => {
-    try {
-      const members = await listRoomMembers(name);
-      setMembersByRoom((prev) => ({ ...prev, [name]: members }));
-      setMembersError((prev) => {
-        const next = { ...prev };
-        delete next[name];
-        return next;
-      });
-    } catch (e) {
-      setMembersError((prev) => ({ ...prev, [name]: errMsg(e) }));
-    }
-  }, []);
-
-  /** Re-read one room's roster. Success replaces the entry; failure records the reason. */
+  /** Read the room's independently settling presence, roster and breadcrumbs. */
   const loadMembers = useCallback(
     async (name: string) => {
       // Presence and the split roster are two different reads and settle
       // separately: a roster that names who is inherited can still fail while the
       // presence dots succeed.
       await loadPresence(name);
-      try {
-        const roster = await roomRoster(name);
-        // The roster route can omit its counts while still listing the members
-        // (the transport reads an absent number as 0), which put "· 0 members"
-        // in the header over rows naming two. The lists are the same read's
-        // membership, so they are the count whenever the server sent none.
-        const measured: RoomRoster = {
-          ...roster,
-          direct_count: roster.direct_count || roster.direct.length,
-          effective_count: roster.effective_count || roster.effective.length,
-        };
-        setRosters((prev) => ({ ...prev, [name]: measured }));
-        setRosterErrors((prev) => {
-          const next = { ...prev };
-          delete next[name];
-          return next;
-        });
-      } catch (e) {
-        setRosterErrors((prev) => ({ ...prev, [name]: errMsg(e) }));
-      }
+      await loadRoster(name);
       try {
         const chain = await roomBreadcrumbs(name);
         setCrumbs(chain);
@@ -103,7 +84,7 @@ export function useRoomPresence({ setError }: RoomPresenceInput) {
         setError(errMsg(e));
       }
     },
-    [loadPresence, setError],
+    [loadPresence, loadRoster, setError],
   );
 
   /** room name -> measured busy count (working now), or absent when presence was never read. */

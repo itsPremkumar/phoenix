@@ -998,6 +998,14 @@ export function assertReason(reason: string, label = "reason"): void {
   sharedAssertReason(reason, { label, maxLength: HARNESS_REASON_MAX_LENGTH });
 }
 
+/** Keep optional action reasons validated and omitted consistently when blank. */
+function optionalReasonPayload(reason?: string): Rec {
+  if (reason !== undefined) assertReason(reason);
+  const payload: Rec = {};
+  if (reason !== undefined && reason !== "") payload["reason"] = reason;
+  return payload;
+}
+
 /** Refuse a text field outside the server's `min_length`/`max_length` bounds. */
 function assertText(value: string, label: string, max: number): void {
   if (value.length < 1 || value.length > max) {
@@ -1143,9 +1151,7 @@ export async function cancelHarnessRun(
   runId: string,
   reason?: string,
 ): Promise<HarnessCancelReceipt> {
-  if (reason !== undefined) assertReason(reason);
-  const payload: Rec = {};
-  if (reason !== undefined && reason !== "") payload["reason"] = reason;
+  const payload = optionalReasonPayload(reason);
   return mapCancelReceipt(
     await send<unknown>(`/harness/runs/${encodeURIComponent(runId)}/cancel`, "POST", payload),
   );
@@ -1455,9 +1461,7 @@ export async function activateHarnessBundle(
   bundleId: string,
   reason?: string,
 ): Promise<HarnessActivationReceipt> {
-  if (reason !== undefined) assertReason(reason);
-  const payload: Rec = {};
-  if (reason !== undefined && reason !== "") payload["reason"] = reason;
+  const payload = optionalReasonPayload(reason);
   return mapActivationReceipt(
     await send<unknown>(
       `/harness/active/${encodeURIComponent(bundleId)}/activate`,
@@ -1476,9 +1480,7 @@ export async function rollbackHarnessBundle(
   bundleId: string,
   reason?: string,
 ): Promise<HarnessRollbackReceipt> {
-  if (reason !== undefined) assertReason(reason);
-  const payload: Rec = {};
-  if (reason !== undefined && reason !== "") payload["reason"] = reason;
+  const payload = optionalReasonPayload(reason);
   return mapRollbackReceipt(
     await send<unknown>(
       `/harness/active/${encodeURIComponent(bundleId)}/rollback`,

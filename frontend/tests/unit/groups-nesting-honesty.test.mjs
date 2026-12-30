@@ -20,6 +20,9 @@ function read(path) {
 }
 const sidebar = read("components/groups/GroupTreeSidebar.tsx");
 const messages = readMessagesWorkspace(import.meta.url);
+const roomPresence = read("components/messages/use-room-presence.ts");
+const roomRead = read("components/messages/use-room-read.ts");
+const roomList = read("components/messages/use-room-list.ts");
 
 test("the sidebar renders a busy dot only for a measured count", () => {
   // `busyCount` is null until presence was read for that room.
@@ -157,12 +160,20 @@ test("every group row's roster is read, not just the open room's", () => {
   // The list states "who is in this group, and is any of them working" for
   // every row, and a claim needs a read: the light presence path runs for
   // every room on each poll (`load()` produces a fresh `rooms` array).
-  const slice = messages.slice(
-    messages.indexOf("const loadPresence"),
-    messages.indexOf("const loadMembers"),
-  );
-  assert.match(slice, /listRoomMembers\(name\)/);
+  assert.match(roomPresence, /useRoomRead\(listRoomMembers\)/);
+  assert.match(roomPresence, /useRoomRead\(readRoomRoster\)/);
+  assert.match(roomPresence, /await loadRoster\(name\)/);
+  assert.match(roomRead, /await readRoom\(name\)/);
+  assert.match(roomRead, /\[name\]: errMsg\(error\)/);
   assert.match(messages, /for \(const r of rooms\) void loadPresence\(r\.name\);/);
+});
+
+test("each independent list read shares its fulfilled or failure transition", () => {
+  for (const result of ["treeRes", "roomsRes", "eventsRes", "dmsRes", "rosterRes"]) {
+    assert.match(roomList, new RegExp(`applySettledRead\\(${result},`));
+  }
+  assert.match(roomList, /setValue\(result\.value\)/);
+  assert.match(roomList, /setReadError\(errMsg\(result\.reason\)\)/);
 });
 
 test("the working lens counts only measured presence, and says what it missed", () => {

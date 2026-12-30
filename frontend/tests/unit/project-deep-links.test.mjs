@@ -51,29 +51,46 @@ const board = read("sections/KanbanSection.tsx");
 test("one handler carries the project id across views", () => {
   assert.match(
     chat,
-    /const \[projectDetailRequest, setProjectDetailRequest\]/,
-    "the redirect must be state the shell owns, not a view switch alone",
+    /request: projectDetailRequest,[\s\S]{0,100}setRequest: setProjectDetailRequest,[\s\S]{0,120}= useOneShotSurfaceRequest/,
+    "the redirect must be one-shot state the shell owns, not a view switch alone",
   );
   assert.match(
     chat,
-    /setProjectDetailRequest\(\{ projectId, nonce: projectDetailNonceRef\.current, tab \}\)/,
+    /openOneShotSurface\(\s*requestProjectDetail,\s*\{ projectId, tab \},\s*"projects",/,
     "the request must carry the project AND a nonce: re-opening the project the " +
       "section already shows would otherwise be a state change React sees as unchanged",
   );
 
-  // Order matters: mint the nonce, record the request, then switch views. A
-  // switch recorded first would mount the section before the request existed.
-  const nonce = chat.indexOf("projectDetailNonceRef.current += 1");
-  const hand = chat.indexOf(
-    "setProjectDetailRequest({ projectId, nonce: projectDetailNonceRef.current, tab })",
-  );
-  const view = chat.indexOf('setView("projects")', hand);
-  assert.ok(nonce !== -1, "the nonce must be minted");
-  assert.ok(nonce < hand, "the nonce must be minted before the request is recorded");
+  // Every destination uses the same helpers, which mint the nonce and record
+  // the request before switching views.
+  const nonce = chat.indexOf("nonceRef.current += 1");
+  const record = chat.indexOf("setRequest({ ...payload, nonce: nonceRef.current })", nonce);
+  const request = chat.indexOf("requestOnce(payload)");
+  const view = chat.indexOf("setView(view, params)", request);
+  assert.ok(nonce !== -1, "the shared request helper must mint a nonce");
+  assert.ok(record > nonce, "the helper must record a request after minting its nonce");
+  assert.ok(request !== -1, "the project payload must flow through the shared request helper");
+  assert.ok(record < request, "the one-shot helper must assign the nonce before navigation");
   assert.ok(
-    hand < view,
+    request < view,
     "the view must switch after the request is recorded, or the section mounts empty",
   );
+});
+
+test("every one-shot destination shares the nonce and navigation path", () => {
+  for (const request of [
+    "requestProjectDetail",
+    "requestProjectBoard",
+    "requestBoardAssignee",
+    "requestRoomOpen",
+    "requestCompanyOpen",
+  ]) {
+    assert.match(
+      chat,
+      new RegExp(`openOneShotSurface\\(\\s*${request},`),
+      `${request} must use the shared request and navigation sequence`,
+    );
+  }
 });
 
 test("the requested project is opened once, then acknowledged", () => {

@@ -117,6 +117,20 @@ export interface RoomListInput {
   activity: RoomActivityApi;
 }
 
+/** Commit one independently settled list read and its matching error state. */
+function applySettledRead<T>(
+  result: PromiseSettledResult<T>,
+  setValue: Dispatch<SetStateAction<T>>,
+  setReadError: Dispatch<SetStateAction<string | null>>,
+): void {
+  if (result.status === "fulfilled") {
+    setValue(result.value);
+    setReadError(null);
+  } else {
+    setReadError(errMsg(result.reason));
+  }
+}
+
 /** The inbox and open-room model the workspace panels share. */
 export function useRoomList({
   props,
@@ -254,27 +268,11 @@ export function useRoomList({
           orgEvents(15),
           groupTree(),
         ]);
-        if (treeRes.status === "fulfilled") {
-          setTree(treeRes.value);
-          setTreeError(null);
-        } else {
-          // The forest is what makes subgroups visible at all, so a failed read
-          // is surfaced rather than leaving the sidebar looking like every group
-          // is a leaf.
-          setTreeError(errMsg(treeRes.reason));
-        }
-        if (roomsRes.status === "fulfilled") {
-          setRooms(roomsRes.value);
-          setRoomsError(null);
-        } else {
-          setRoomsError(errMsg(roomsRes.reason));
-        }
-        if (eventsRes.status === "fulfilled") {
-          setEvents(eventsRes.value);
-          setEventsError(null);
-        } else {
-          setEventsError(errMsg(eventsRes.reason));
-        }
+        // The forest makes subgroups visible at all, so its own failed read
+        // must keep its reason rather than making every sidebar row look like a leaf.
+        applySettledRead(treeRes, setTree, setTreeError);
+        applySettledRead(roomsRes, setRooms, setRoomsError);
+        applySettledRead(eventsRes, setEvents, setEventsError);
         let tid = props.threadId;
         if (!tid) {
           try {
@@ -292,18 +290,8 @@ export function useRoomList({
             listDmThreads(tid),
             fetchRoster(tid),
           ]);
-          if (dmsRes.status === "fulfilled") {
-            setDms(dmsRes.value);
-            setDmsError(null);
-          } else {
-            setDmsError(errMsg(dmsRes.reason));
-          }
-          if (rosterRes.status === "fulfilled") {
-            setRoster(rosterRes.value);
-            setRosterError(null);
-          } else {
-            setRosterError(errMsg(rosterRes.reason));
-          }
+          applySettledRead(dmsRes, setDms, setDmsError);
+          applySettledRead(rosterRes, setRoster, setRosterError);
         } else {
           setDms([]);
           setRoster([]);

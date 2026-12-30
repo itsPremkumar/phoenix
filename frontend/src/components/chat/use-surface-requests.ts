@@ -28,6 +28,24 @@ export interface SurfaceRequestsOptions {
   setNotice: Dispatch<SetStateAction<string | null>>;
 }
 
+type OneShotSurfaceRequest<T extends object> = T & { nonce: number };
+
+/** Give each destination request a monotonically increasing acknowledgement id. */
+function useOneShotSurfaceRequest<T extends object>() {
+  const [request, setRequest] = useState<OneShotSurfaceRequest<T> | null>(null);
+  const nonceRef = useRef(0);
+
+  const requestOnce = (payload: T) => {
+    nonceRef.current += 1;
+    setRequest({ ...payload, nonce: nonceRef.current });
+  };
+
+  return { request, setRequest, requestOnce };
+}
+
+type CompanyOpenPanel =
+  "overview" | "workforce" | "work" | "projects" | "groups" | "budget" | "loop" | "approvals";
+
 /**
  * The one-shot requests and the handlers that write them. Every request is
  * returned with its setter because the target sections both read the request
@@ -40,9 +58,22 @@ export function useSurfaceRequests({
   setInspectedBot,
   setNotice,
 }: SurfaceRequestsOptions) {
-  const [projectDetailRequest, setProjectDetailRequest] = useState<{
+  const openOneShotSurface = <T extends object>(
+    requestOnce: (payload: T) => void,
+    payload: T,
+    view: WorkspaceView,
+    params?: Readonly<Record<string, string>>,
+  ) => {
+    requestOnce(payload);
+    setView(view, params);
+  };
+
+  const {
+    request: projectDetailRequest,
+    setRequest: setProjectDetailRequest,
+    requestOnce: requestProjectDetail,
+  } = useOneShotSurfaceRequest<{
     projectId: string;
-    nonce: number;
     /**
      * The inspector tab a caller asked for, when it named one.
      *
@@ -52,13 +83,11 @@ export function useSurfaceRequests({
      * conversation, so the two are not interchangeable.
      */
     tab?: InspectorTab | undefined;
-  } | null>(null);
-  const projectDetailNonceRef = useRef(0);
-  const openProjectDetails = (projectId: string, tab?: InspectorTab) => {
-    projectDetailNonceRef.current += 1;
-    setProjectDetailRequest({ projectId, nonce: projectDetailNonceRef.current, tab });
-    setView("projects", { project: projectId });
-  };
+  }>();
+  const openProjectDetails = (projectId: string, tab?: InspectorTab) =>
+    openOneShotSurface(requestProjectDetail, { projectId, tab }, "projects", {
+      project: projectId,
+    });
   /**
    * One-shot request to open ONE project's board in the Kanban view.
    *
@@ -68,31 +97,25 @@ export function useSurfaceRequests({
    * the same discipline as `projectDetailRequest`: a request left standing
    * re-fires on every later mount of the view.
    */
-  const [projectBoardRequest, setProjectBoardRequest] = useState<{
-    projectId: string;
-    nonce: number;
-  } | null>(null);
-  const projectBoardNonceRef = useRef(0);
-  const openProjectBoard = (projectId: string) => {
-    projectBoardNonceRef.current += 1;
-    setProjectBoardRequest({ projectId, nonce: projectBoardNonceRef.current });
-    setView("kanban", { project: projectId });
-  };
+  const {
+    request: projectBoardRequest,
+    setRequest: setProjectBoardRequest,
+    requestOnce: requestProjectBoard,
+  } = useOneShotSurfaceRequest<{ projectId: string }>();
+  const openProjectBoard = (projectId: string) =>
+    openOneShotSurface(requestProjectBoard, { projectId }, "kanban", { project: projectId });
   /**
    * One-shot request to open the board ALREADY filtered to one bot's cards —
    * a bot page's "open their board" lands on THEIR lane, not every project
    * at once. Same nonce/acknowledge contract as `projectBoardRequest`.
    */
-  const [boardAssigneeRequest, setBoardAssigneeRequest] = useState<{
-    bot: string;
-    nonce: number;
-  } | null>(null);
-  const boardAssigneeNonceRef = useRef(0);
-  const openBoardAssignee = (bot: string) => {
-    boardAssigneeNonceRef.current += 1;
-    setBoardAssigneeRequest({ bot, nonce: boardAssigneeNonceRef.current });
-    setView("kanban", { assignee: bot });
-  };
+  const {
+    request: boardAssigneeRequest,
+    setRequest: setBoardAssigneeRequest,
+    requestOnce: requestBoardAssignee,
+  } = useOneShotSurfaceRequest<{ bot: string }>();
+  const openBoardAssignee = (bot: string) =>
+    openOneShotSurface(requestBoardAssignee, { bot }, "kanban", { assignee: bot });
   /**
    * One-shot request to open ONE message room in the Messages view.
    *
@@ -100,50 +123,26 @@ export function useSurfaceRequests({
    * caller passes the name the server gave. Same nonce/acknowledge contract as
    * the two requests above.
    */
-  const [roomOpenRequest, setRoomOpenRequest] = useState<{ name: string; nonce: number } | null>(
-    null,
-  );
-  const roomOpenNonceRef = useRef(0);
-  const openRoomDetail = (name: string) => {
-    roomOpenNonceRef.current += 1;
-    setRoomOpenRequest({ name, nonce: roomOpenNonceRef.current });
-    setView("messages", { room: name });
-  };
+  const {
+    request: roomOpenRequest,
+    setRequest: setRoomOpenRequest,
+    requestOnce: requestRoomOpen,
+  } = useOneShotSurfaceRequest<{ name: string }>();
+  const openRoomDetail = (name: string) =>
+    openOneShotSurface(requestRoomOpen, { name }, "messages", { room: name });
   /** One-shot request to open ONE company in the Companies view. */
-  const [companyOpenRequest, setCompanyOpenRequest] = useState<{
-    companyId: string;
-    nonce: number;
-    panel?:
-      | "overview"
-      | "workforce"
-      | "work"
-      | "projects"
-      | "groups"
-      | "budget"
-      | "loop"
-      | "approvals";
-  } | null>(null);
-  const companyOpenNonceRef = useRef(0);
-  const openCompany = (
-    companyId: string,
-    panel?:
-      | "overview"
-      | "workforce"
-      | "work"
-      | "projects"
-      | "groups"
-      | "budget"
-      | "loop"
-      | "approvals",
-  ) => {
-    companyOpenNonceRef.current += 1;
-    setCompanyOpenRequest({
-      companyId,
-      nonce: companyOpenNonceRef.current,
-      ...(panel !== undefined ? { panel } : {}),
-    });
-    setView("company", { company: companyId, ...(panel ? { panel } : {}) });
-  };
+  const {
+    request: companyOpenRequest,
+    setRequest: setCompanyOpenRequest,
+    requestOnce: requestCompanyOpen,
+  } = useOneShotSurfaceRequest<{ companyId: string; panel?: CompanyOpenPanel }>();
+  const openCompany = (companyId: string, panel?: CompanyOpenPanel) =>
+    openOneShotSurface(
+      requestCompanyOpen,
+      { companyId, ...(panel !== undefined ? { panel } : {}) },
+      "company",
+      { company: companyId, ...(panel ? { panel } : {}) },
+    );
   const openEmployeeBot = (handle: string) => {
     const bot = bots.find((candidate) => candidate.name.toLowerCase() === handle.toLowerCase());
     if (!bot) {

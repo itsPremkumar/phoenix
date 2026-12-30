@@ -7,11 +7,11 @@
 // stays in its own hook; this one answers "what are they doing, and did they
 // die?", plus the 10s workspace refresh that follows the window's visibility.
 
-import { useCallback, useEffect, useState } from "react";
-import { type RoomActivity, roomActivity } from "@/lib/comm";
-import { errMsg } from "@/lib/http";
+import { useEffect, useState } from "react";
+import { roomActivity } from "@/lib/comm";
 import { followVisibility } from "@/lib/visibility";
 import type { Selection } from "./types";
+import { useRoomRead } from "./use-room-read";
 
 /** The workspace values the activity reads and the refresh poll depend on. */
 export interface RoomActivityInput {
@@ -32,29 +32,15 @@ export function useRoomActivity({ sel, live }: RoomActivityInput) {
    * A key that is absent means "not read yet" — which the panel renders as
    * *reading…*, never as an empty room. A failed read records its reason.
    */
-  const [activityByRoom, setActivityByRoom] = useState<Record<string, RoomActivity>>({});
-  const [activityError, setActivityError] = useState<Record<string, string>>({});
   const [activityBusy, setActivityBusy] = useState(false);
-
-  /**
-   * Re-read one room's live activity. Deliberately a **third** state alongside
-   * the roster and the presence dots, because it settles separately: an older
-   * Gateway has no `/activity` route at all, and that must read as "this build
-   * does not have it" rather than as "nobody is working".
-   */
-  const loadActivity = useCallback(async (name: string) => {
-    try {
-      const snapshot = await roomActivity(name);
-      setActivityByRoom((prev) => ({ ...prev, [name]: snapshot }));
-      setActivityError((prev) => {
-        const next = { ...prev };
-        delete next[name];
-        return next;
-      });
-    } catch (e) {
-      setActivityError((prev) => ({ ...prev, [name]: errMsg(e) }));
-    }
-  }, []);
+  /** Older Gateways may lack the activity route, whose read reason stays visible per room. */
+  const {
+    byRoom: activityByRoom,
+    errors: activityError,
+    load: loadActivity,
+    setByRoom: setActivityByRoom,
+    setErrors: setActivityError,
+  } = useRoomRead(roomActivity);
 
   // External sync: the open room's activity is read from the Gateway on open
   // and re-polled every 10s while the workspace is live; the poll is cleared
