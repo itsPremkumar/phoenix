@@ -1,7 +1,9 @@
-# Enable the Cranelift codegen backend for the CURRENT PowerShell session.
+# Enable the Cranelift codegen backend for the CURRENT PowerShell session only.
 #
 # Dot-source it so the environment variable survives in your shell:
 #   . .\powershell\build\Enable-Cranelift.ps1
+#   . .\powershell\build\Enable-Cranelift.ps1 -Status
+#   . .\powershell\build\Enable-Cranelift.ps1 -Disable
 #
 # Then run the printed cargo command. Disable again with:
 #   Remove-Item Env:CARGO_PROFILE_DEV_CODEGEN_BACKEND
@@ -11,11 +13,70 @@
 # component (`rustc-codegen-cranelift-preview`); the repository's pinned
 # toolchain in rust-toolchain.toml does not include it, so the command uses
 # `cargo +nightly`.
+#
+# Optional by design: not enabled by default, not used by production builds.
 
 [CmdletBinding()]
-param()
+param(
+    [switch]$Disable,
+    [switch]$Status
+)
 
 $ErrorActionPreference = 'Stop'
+
+function Get-PhoenixCraneliftState {
+    $rustup = Get-Command rustup -ErrorAction SilentlyContinue
+    $nightlyInstalled = $false
+    $componentInstalled = $false
+    if ($rustup) {
+        $toolchains = & $rustup.Source toolchain list 2>$null
+        $nightly = $toolchains | Where-Object { $_ -match '^nightly' } | Select-Object -First 1
+        if ($nightly) {
+            $nightlyInstalled = $true
+            $components = & $rustup.Source component list --toolchain nightly --installed 2>$null
+            if ($components | Where-Object { $_ -match '^rustc-codegen-cranelift-preview' }) {
+                $componentInstalled = $true
+            }
+        }
+    }
+    [pscustomobject]@{
+        RustupInstalled     = [bool]$rustup
+        NightlyInstalled    = $nightlyInstalled
+        ComponentInstalled  = $componentInstalled
+        EnvSet              = (Test-Path Env:CARGO_PROFILE_DEV_CODEGEN_BACKEND)
+        EnvValue            = [string]$env:CARGO_PROFILE_DEV_CODEGEN_BACKEND
+    }
+}
+
+function Write-PhoenixCraneliftStatus {
+    param([Parameter(Mandatory = $true)]$State)
+
+    Write-Host 'Rust Cranelift codegen backend (session-only, optional):' -ForegroundColor Cyan
+    if ($State.EnvSet) {
+        Write-Host "  status: enabled (CARGO_PROFILE_DEV_CODEGEN_BACKEND=$($State.EnvValue))" -ForegroundColor Gray
+    } else {
+        Write-Host '  status: disabled (CARGO_PROFILE_DEV_CODEGEN_BACKEND not set)' -ForegroundColor Gray
+    }
+    Write-Host "  rustup installed: $($State.RustupInstalled)" -ForegroundColor Gray
+    Write-Host "  nightly toolchain installed: $($State.NightlyInstalled)" -ForegroundColor Gray
+    Write-Host "  rustc-codegen-cranelift-preview installed: $($State.ComponentInstalled)" -ForegroundColor Gray
+}
+
+$state = Get-PhoenixCraneliftState
+
+if ($Status) {
+    Write-PhoenixCraneliftStatus -State $state
+    return
+}
+
+if ($Disable) {
+    if (Test-Path Env:CARGO_PROFILE_DEV_CODEGEN_BACKEND) {
+        Remove-Item Env:CARGO_PROFILE_DEV_CODEGEN_BACKEND
+    }
+    Write-Host 'Cranelift backend disabled for THIS PowerShell process only.' -ForegroundColor Cyan
+    Write-Host 'CARGO_PROFILE_DEV_CODEGEN_BACKEND was removed from the current session.' -ForegroundColor Gray
+    return
+}
 
 $rustup = Get-Command rustup -ErrorAction SilentlyContinue
 if (-not $rustup) {
@@ -49,5 +110,10 @@ Write-Host 'Run the dev-profile command with the nightly toolchain:' -Foreground
 Write-Host '  cargo +nightly build -p phoenix-cli'
 Write-Host ''
 Write-Host 'For a timing comparison, use separate target dirs and one variable at a time:' -ForegroundColor Gray
-Write-Host '  $env:CARGO_TARGET_DIR = ''C:/phx-cranelift'''
+Write-Host "  `$env:CARGO_TARGET_DIR = 'C:/phx-cranelift'"
 Write-Host '  cargo +nightly build -p phoenix-cli --timings'
+Write-Host ''
+Write-Host 'Notes:' -ForegroundColor Gray
+Write-Host '  - Optional dev/test acceleration only; production builds stay on LLVM.'
+Write-Host '  - Some crates/features may require LLVM; use per-package overrides when needed.'
+Write-Host '  - Use -Disable to clear the session variable, or -Status to inspect state.'

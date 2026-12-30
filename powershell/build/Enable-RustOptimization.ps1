@@ -191,6 +191,13 @@ function Enable-RustOptimization {
     Write-Output '  cargo flamegraph --release -p phoenix-cli     # flame graph'
     Write-Output "  `$env:RUSTFLAGS = '--cfg tokio_unstable'; cargo run -p phoenix-cli"
     Write-Output '  tokio-console                                # async stalls (second terminal)'
+    Write-Output ''
+    Write-Output 'Optional (NOT enabled by default; session-only, nightly):'
+    Write-Output '  . .\powershell\build\Enable-FastDevCompile.ps1                # enable parallel frontend + Cranelift (session-only)'
+    Write-Output '  . .\powershell\build\Enable-ParallelFrontend.ps1 -Threads 4   # rustc parallel frontend only (RUSTFLAGS)'
+    Write-Output '  . .\powershell\build\Enable-Cranelift.ps1                     # Cranelift codegen only (dev profile)'
+    Write-Output '  . .\powershell\build\Enable-FastDevCompile.ps1 -Status        # show status of both'
+    Write-Output '  . .\powershell\build\Enable-FastDevCompile.ps1 -Disable       # disable both'
 
     Write-Output ''
     if (-not $Cache) {

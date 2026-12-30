@@ -1,0 +1,21 @@
+# OPTIONAL EXAMPLE (not loaded by Cargo automatically).
+#
+# Rust parallel frontend (nightly-only, unstable) can speed up check/clippy/debug
+# builds by using multiple frontend threads.
+#
+# This project does NOT enable this by default. To use it manually:
+# 1) Install/use nightly for the command: cargo +nightly ...
+# 2) Either set RUSTFLAGS in your shell (recommended, session-only):
+#      . .\powershell\build\Enable-ParallelFrontend.ps1 -Threads 4
+#    or copy the rustflags setting below into a local, uncommitted Cargo config
+#    you control (do not make this the project default).
+#
+# Notes:
+# - Default nightly parallel frontend is 2 threads; scaling often tapers above ~8.
+# - Higher thread counts can increase compiler memory use.
+# - Diagnostic order may be non-deterministic.
+# - --jobs-frontend=1 disables the parallel frontend.
+
+[build]
+# Example: 4 frontend threads.
+rustflags = ["-Zunstable-options", "--jobs-frontend=4"]

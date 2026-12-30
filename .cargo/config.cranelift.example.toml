@@ -1,0 +1,26 @@
+# OPTIONAL EXAMPLE (not loaded by Cargo automatically).
+#
+# Cranelift codegen backend can speed up dev/test code generation on supported
+# targets, but it is nightly-only and not appropriate for production artifacts.
+#
+# This project does NOT enable this by default. Preferred session-only setup:
+#   . .\powershell\build\Enable-Cranelift.ps1
+#   cargo +nightly build -p phoenix-cli
+#
+# If you want a local Cargo config experiment, copy the settings below into a
+# local, uncommitted config you control (do not make this the project default).
+#
+# Notes:
+# - Requires: rustup component add rustc-codegen-cranelift-preview --toolchain nightly
+# - Keep release builds on LLVM (production script enforces this).
+# - Some crates/features may need LLVM; override per package when required.
+
+[unstable]
+codegen-backend = true
+
+[profile.dev]
+codegen-backend = "cranelift"
+
+# Example per-package override (keep a problematic dependency on LLVM):
+# [profile.dev.package.some-dependency]
+# codegen-backend = "llvm"

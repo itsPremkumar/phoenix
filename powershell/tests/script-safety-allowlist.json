@@ -9,6 +9,12 @@
     },
     {
       "rule": "silently-continue",
+      "file": "powershell/build/Enable-ParallelFrontend.ps1",
+      "text": "$rustup = Get-Command rustup -ErrorAction SilentlyContinue",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
       "file": "powershell/build/Enable-Nextest.ps1",
       "text": "$nextest = Get-Command cargo-nextest -ErrorAction SilentlyContinue",
       "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
