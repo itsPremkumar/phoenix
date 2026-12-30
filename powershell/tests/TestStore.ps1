@@ -144,6 +144,7 @@ function Get-TestStoreEnvironment {
 # caller can restore them (useful when the wrapper is dot-sourced).
 function Set-TestStoreEnvironment {
     [CmdletBinding(SupportsShouldProcess)]
+    [OutputType([hashtable])]
     param([Parameter(Mandatory = $true)]$Store)
     $values = Get-TestStoreEnvironment -Store $Store
     $saved = @{}

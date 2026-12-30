@@ -48,7 +48,7 @@ function Get-PhoenixParallelFrontendState {
     }
 }
 
-function Remove-PhoenixParallelFrontendFlags {
+function Get-PhoenixRustflagsWithoutParallelFrontend {
     param([string]$Value)
 
     if ([string]::IsNullOrWhiteSpace($Value)) {
@@ -90,7 +90,7 @@ if ($Status) {
 }
 
 if ($Disable) {
-    $env:RUSTFLAGS = Remove-PhoenixParallelFrontendFlags -Value ([string]$env:RUSTFLAGS)
+    $env:RUSTFLAGS = Get-PhoenixRustflagsWithoutParallelFrontend -Value ([string]$env:RUSTFLAGS)
     if (Test-Path Env:PHOENIX_PARALLEL_FRONTEND_THREADS) {
         Remove-Item Env:PHOENIX_PARALLEL_FRONTEND_THREADS
     }
@@ -114,7 +114,7 @@ if (-not $rustup) {
     }
 }
 
-$clean = Remove-PhoenixParallelFrontendFlags -Value ([string]$env:RUSTFLAGS)
+$clean = Get-PhoenixRustflagsWithoutParallelFrontend -Value ([string]$env:RUSTFLAGS)
 $managed = "-Zunstable-options --jobs-frontend=$Threads"
 if ([string]::IsNullOrWhiteSpace($clean)) {
     $env:RUSTFLAGS = $managed
@@ -125,7 +125,7 @@ $env:PHOENIX_PARALLEL_FRONTEND_THREADS = [string]$Threads
 
 Write-Host "Parallel frontend enabled for THIS PowerShell process only (jobs-frontend=$Threads)." -ForegroundColor Cyan
 Write-Host "RUSTFLAGS=$env:RUSTFLAGS" -ForegroundColor Gray
-Write-Host '' 
+Write-Host ''
 Write-Host 'Run with nightly (project toolchain is pinned to stable by default):' -ForegroundColor Gray
 Write-Host "  cargo +nightly check -p phoenix-cli"
 Write-Host "  cargo +nightly test -p phoenix-cli --lib"
@@ -135,4 +135,4 @@ Write-Host '  - Start with 2-4 threads; scaling often tapers above ~8 threads.'
 Write-Host '  - Higher values can increase compiler memory use.'
 Write-Host '  - Diagnostic order may be non-deterministic with parallel frontend.'
 Write-Host '  - Use -Disable (or --jobs-frontend=1) for deterministic comparison/debugging.'
-Write-Host '  - For timings, use a separate short target dir, e.g. $env:CARGO_TARGET_DIR=''C:/phx-pfe'''
+Write-Host '  - For timings, use a separate short target dir (set CARGO_TARGET_DIR to a short path without spaces).'
