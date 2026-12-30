@@ -64,6 +64,21 @@ fn optional_text(value: Option<&str>) -> Value {
     crate::repositories::common::optional_text(value)
 }
 
+const SCORECARD_COLUMNS: &str = "record_id, run_id, thread_id, turn, verdict, goal_adherence, \
+     tool_efficiency, verification_evidence, what_worked, what_failed, \
+     next_turn_improvement, proposals, model, duration_ms, created_at";
+
+fn scorecard_select_query(filter: &str, order: &str) -> String {
+    let filter = if filter.is_empty() {
+        String::new()
+    } else {
+        format!(" {filter}")
+    };
+    format!(
+        "SELECT {SCORECARD_COLUMNS} FROM review_scorecard WHERE owner_id = $owner{filter} {order};"
+    )
+}
+
 #[async_trait]
 impl ScorecardRepository for SurrealScorecardRepository {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn ScorecardRepository> {
@@ -137,11 +152,10 @@ impl ScorecardRepository for SurrealScorecardRepository {
         let rows: Vec<ScorecardRow> = self
             .engine
             .query_with(
-                "SELECT record_id, run_id, thread_id, turn, verdict, goal_adherence, \
-                 tool_efficiency, verification_evidence, what_worked, what_failed, \
-                 next_turn_improvement, proposals, model, duration_ms, created_at \
-                 FROM review_scorecard WHERE owner_id = $owner AND thread_id = $thread \
-                 ORDER BY created_at ASC, record_id ASC LIMIT $limit;",
+                &scorecard_select_query(
+                    "AND thread_id = $thread",
+                    "ORDER BY created_at ASC, record_id ASC LIMIT $limit",
+                ),
                 vec![
                     ("owner", Value::from_t(self.owner_id.clone())),
                     ("thread", Value::from_t(thread_id.to_string())),
@@ -157,11 +171,7 @@ impl ScorecardRepository for SurrealScorecardRepository {
         let rows: Vec<ScorecardRow> = self
             .engine
             .query_with(
-                "SELECT record_id, run_id, thread_id, turn, verdict, goal_adherence, \
-                 tool_efficiency, verification_evidence, what_worked, what_failed, \
-                 next_turn_improvement, proposals, model, duration_ms, created_at \
-                 FROM review_scorecard WHERE owner_id = $owner \
-                 ORDER BY created_at DESC, record_id DESC LIMIT $limit;",
+                &scorecard_select_query("", "ORDER BY created_at DESC, record_id DESC LIMIT $limit"),
                 vec![
                     ("owner", Value::from_t(self.owner_id.clone())),
                     ("limit", Value::from_t(limit.clamp(1, 500) as i64)),

@@ -100,6 +100,30 @@ impl SurrealPlanEvolutionRepository {
             .map_err(storage_error)
     }
 
+    /// Owner-scoped goal revisions selected by `sql`, ordered/filtered by that
+    /// statement and capped to a safe limit.
+    async fn query_goal_revisions(
+        &self,
+        goal_id: &str,
+        limit: usize,
+        sql: &str,
+    ) -> Result<Vec<PlanRevision>> {
+        let limit = limit.clamp(1, 500) as i64;
+        let rows: Vec<PlanRevisionRecord> = self
+            .engine
+            .query_with(
+                sql,
+                vec![
+                    ("owner", value(self.owner_id.clone())),
+                    ("goal", value(goal_id.to_owned())),
+                    ("limit", value(limit)),
+                ],
+            )
+            .await
+            .map_err(storage_error)?;
+        Ok(rows.into_iter().map(Self::row).collect())
+    }
+
     /// One attempt of [`PlanEvolutionRepository::apply_revision`]: reads the
     /// revision and the applied set, checks the replayed DAG, then supersedes
     /// and applies inside one guarded transaction.
@@ -370,37 +394,21 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
     }
 
     async fn list_revisions(&self, goal_id: &str, limit: usize) -> Result<Vec<PlanRevision>> {
-        let limit = limit.clamp(1, 500) as i64;
-        let rows: Vec<PlanRevisionRecord> = self
-            .engine
-            .query_with(
-                "SELECT * FROM plan_revision WHERE owner_id = $owner AND goal_id = $goal ORDER BY revision_no DESC LIMIT $limit;",
-                vec![
-                    ("owner", value(self.owner_id.clone())),
-                    ("goal", value(goal_id.to_owned())),
-                    ("limit", value(limit)),
-                ],
-            )
-            .await
-            .map_err(storage_error)?;
-        Ok(rows.into_iter().map(Self::row).collect())
+        self.query_goal_revisions(
+            goal_id,
+            limit,
+            "SELECT * FROM plan_revision WHERE owner_id = $owner AND goal_id = $goal ORDER BY revision_no DESC LIMIT $limit;",
+        )
+        .await
     }
 
     async fn history(&self, goal_id: &str, limit: usize) -> Result<Vec<PlanRevision>> {
-        let limit = limit.clamp(1, 500) as i64;
-        let rows: Vec<PlanRevisionRecord> = self
-            .engine
-            .query_with(
-                "SELECT * FROM plan_revision WHERE owner_id = $owner AND goal_id = $goal AND status IN ['applied','superseded'] ORDER BY revision_no ASC LIMIT $limit;",
-                vec![
-                    ("owner", value(self.owner_id.clone())),
-                    ("goal", value(goal_id.to_owned())),
-                    ("limit", value(limit)),
-                ],
-            )
-            .await
-            .map_err(storage_error)?;
-        Ok(rows.into_iter().map(Self::row).collect())
+        self.query_goal_revisions(
+            goal_id,
+            limit,
+            "SELECT * FROM plan_revision WHERE owner_id = $owner AND goal_id = $goal AND status IN ['applied','superseded'] ORDER BY revision_no ASC LIMIT $limit;",
+        )
+        .await
     }
 }
 
@@ -439,10 +447,10 @@ mod tests {
         rows.iter().filter(|row| row.status == "applied").count()
     }
 
-    #[tokio::test]
-    async fn applying_a_second_revision_supersedes_the_first() {
-        let repo = repository("owner-a").await;
-        let goal = "goal-interleaved";
+    async fn propose_two(
+        repo: &SurrealPlanEvolutionRepository,
+        goal: &str,
+    ) -> (PlanRevision, PlanRevision) {
         let first = repo
             .propose_revision(goal, None, &changes("first"))
             .await
@@ -451,6 +459,14 @@ mod tests {
             .propose_revision(goal, None, &changes("second"))
             .await
             .expect("second proposal persists");
+        (first, second)
+    }
+
+    #[tokio::test]
+    async fn applying_a_second_revision_supersedes_the_first() {
+        let repo = repository("owner-a").await;
+        let goal = "goal-interleaved";
+        let (first, second) = propose_two(&repo, goal).await;
         assert_eq!(first.revision_no, 1);
         assert_eq!(second.revision_no, 2);
 
@@ -483,14 +499,7 @@ mod tests {
     async fn concurrent_applies_leave_exactly_one_applied_revision() {
         let repo = repository("owner-a").await;
         let goal = "goal-concurrent-apply";
-        let first = repo
-            .propose_revision(goal, None, &changes("first"))
-            .await
-            .expect("first proposal persists");
-        let second = repo
-            .propose_revision(goal, None, &changes("second"))
-            .await
-            .expect("second proposal persists");
+        let (first, second) = propose_two(&repo, goal).await;
 
         let (left_repo, right_repo) = (repo.clone(), repo.clone());
         let (left, right) = tokio::join!(

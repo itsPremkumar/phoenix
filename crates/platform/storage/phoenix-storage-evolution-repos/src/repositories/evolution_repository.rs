@@ -963,6 +963,18 @@ async fn write_version(
     }
 }
 
+fn bind_version_target<'q>(
+    query: surrealdb::method::Query<'q, surrealdb::engine::any::Any>,
+    owner_id: Option<&str>,
+    target_kind: &str,
+    target_name: &str,
+) -> surrealdb::method::Query<'q, surrealdb::engine::any::Any> {
+    query
+        .bind(("owner", optional(owner_id.map(str::to_owned))))
+        .bind(("kind", value(target_kind.to_owned())))
+        .bind(("name", value(target_name.to_owned())))
+}
+
 async fn query_version_stmt<T: SurrealValue>(
     transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
     sql: &'static str,
@@ -971,16 +983,13 @@ async fn query_version_stmt<T: SurrealValue>(
     target_name: &str,
     version: i64,
 ) -> crate::SurrealResult<Vec<T>> {
-    let mut response = transaction
-        .query(sql)
-        .bind(("owner", optional(owner_id.map(str::to_owned))))
-        .bind(("kind", value(target_kind.to_owned())))
-        .bind(("name", value(target_name.to_owned())))
-        .bind(("version", value(version)))
-        .await
-        .map_err(query_error)?
-        .check()
-        .map_err(query_error)?;
+    let mut response =
+        bind_version_target(transaction.query(sql), owner_id, target_kind, target_name)
+            .bind(("version", value(version)))
+            .await
+            .map_err(query_error)?
+            .check()
+            .map_err(query_error)?;
     response.take(0).map_err(query_error)
 }
 
@@ -990,18 +999,19 @@ async fn clear_live_version(
     target_name: &str,
     owner_id: Option<&str>,
 ) -> crate::SurrealResult<()> {
-    transaction
-        .query(
+    bind_version_target(
+        transaction.query(
             "UPDATE evolution_version SET live = false \
              WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name;",
-        )
-        .bind(("owner", optional(owner_id.map(str::to_owned))))
-        .bind(("kind", value(target_kind.to_owned())))
-        .bind(("name", value(target_name.to_owned())))
-        .await
-        .map_err(query_error)?
-        .check()
-        .map_err(query_error)?;
+        ),
+        owner_id,
+        target_kind,
+        target_name,
+    )
+    .await
+    .map_err(query_error)?
+    .check()
+    .map_err(query_error)?;
     Ok(())
 }
 
