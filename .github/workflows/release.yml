@@ -46,24 +46,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Read tool versions from config/versions.json
-        id: versions
-        shell: pwsh
-        run: |
-          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "node=$($v.node)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "bun=$($v.bun)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ steps.versions.outputs.bun }}
-          no-cache: true
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: ${{ steps.versions.outputs.node }}
-          package-manager-cache: false
+      - name: Set up pinned release JavaScript tools
+        id: release-tools
+        uses: ./.github/actions/setup-release-js
 
       - name: Product version single-source check
         run: node scripts/version/sync-version.mjs --check
@@ -75,7 +60,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # pinned from mutable @master on 2026-11-15; update deliberately
         with:
-          toolchain: ${{ steps.versions.outputs.rust }}
+          toolchain: ${{ steps.release-tools.outputs.rust }}
           targets: ${{ matrix.target }}
 
       - name: Configure pinned sherpa-onnx MD native library (Windows)
@@ -149,28 +134,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Read tool versions from config/versions.json
-        id: versions
-        shell: pwsh
-        run: |
-          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "node=$($v.node)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "bun=$($v.bun)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ steps.versions.outputs.bun }}
-          no-cache: true
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: ${{ steps.versions.outputs.node }}
-          package-manager-cache: false
+      - name: Set up pinned release JavaScript tools
+        id: release-tools
+        uses: ./.github/actions/setup-release-js
 
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # pinned from mutable @master on 2026-11-15; update deliberately
         with:
-          toolchain: ${{ steps.versions.outputs.rust }}
+          toolchain: ${{ steps.release-tools.outputs.rust }}
           targets: x86_64-pc-windows-msvc
 
       - name: Product version single-source check

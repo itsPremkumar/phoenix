@@ -1,0 +1,19 @@
+name: Read configured endpoint settings
+description: Expose container endpoint values from config/endpoints.json
+outputs:
+  phoenix_port:
+    description: Configured Phoenix API port
+    value: ${{ steps.read.outputs.phoenix_port }}
+  surreal_endpoint:
+    description: Configured SurrealDB websocket endpoint
+    value: ${{ steps.read.outputs.surreal_endpoint }}
+runs:
+  using: composite
+  steps:
+    - name: Read config/endpoints.json
+      id: read
+      shell: pwsh
+      run: |
+        $endpoints = Get-Content -Raw config/endpoints.json | ConvertFrom-Json
+        [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "phoenix_port=$($endpoints.phoenix)`n")
+        [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "surreal_endpoint=ws://$($endpoints.host):$($endpoints.surreal)`n")

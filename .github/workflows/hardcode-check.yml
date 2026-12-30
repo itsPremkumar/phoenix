@@ -27,17 +27,18 @@ jobs:
         # Guards against the sweep scripts running without a work tree:
         # both use git grep / git ls-files over tracked files.
 
-      - name: Read tool versions from config/versions.json
+      - name: Read configured tool versions
         id: versions
+        uses: ./.github/actions/read-tool-versions
+
+      - name: Report configured tool versions
         shell: pwsh
+        env:
+          PHOENIX_NODE_VERSION: ${{ steps.versions.outputs.node }}
+          PHOENIX_BUN_VERSION: ${{ steps.versions.outputs.bun }}
+          PHOENIX_RUST_VERSION: ${{ steps.versions.outputs.rust }}
         run: |
-          # Guards against CI pinning a Node version that has drifted from the
-          # repo's documented source of truth. Malformed JSON fails the job.
-          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "node=$($v.node)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "bun=$($v.bun)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
-          Write-Host "Node/Bun/Rust from config/versions.json: $($v.node) / $($v.bun) / $($v.rust)"
+          Write-Host "Node/Bun/Rust from config/versions.json: $env:PHOENIX_NODE_VERSION / $env:PHOENIX_BUN_VERSION / $env:PHOENIX_RUST_VERSION"
 
       - name: Assert tool-version consistency (blocking)
         shell: pwsh

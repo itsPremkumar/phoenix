@@ -23,21 +23,19 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Read build inputs from config/versions.json and config/endpoints.json
+      - name: Read configured tool versions
         id: versions
-        shell: pwsh
-        run: |
-          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
-          $e = Get-Content -Raw config/endpoints.json | ConvertFrom-Json
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "bun=$($v.bun)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "phoenix_port=$($e.phoenix)`n")
+        uses: ./.github/actions/read-tool-versions
+
+      - name: Read configured endpoint settings
+        id: endpoints
+        uses: ./.github/actions/read-endpoint-settings
 
       - name: Build the production image locally (do not push)
         env:
           BUN_VERSION: ${{ steps.versions.outputs.bun }}
           RUST_VERSION: ${{ steps.versions.outputs.rust }}
-          PHOENIX_PORT: ${{ steps.versions.outputs.phoenix_port }}
+          PHOENIX_PORT: ${{ steps.endpoints.outputs.phoenix_port }}
         run: |
           docker build --pull \
             --build-arg "BUN_VERSION=${BUN_VERSION}" \

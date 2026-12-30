@@ -31,14 +31,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Read tool versions from config/versions.json
+      - name: Read configured tool versions
         id: versions
-        shell: pwsh
-        run: |
-          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "node=$($v.node)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "bun=$($v.bun)`n")
+        uses: ./.github/actions/read-tool-versions
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ steps.versions.outputs.node }}
@@ -345,14 +340,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Read tool versions from config/versions.json
+      - name: Read configured tool versions
         id: versions
-        shell: pwsh
-        run: |
-          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "node=$($v.node)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "bun=$($v.bun)`n")
+        uses: ./.github/actions/read-tool-versions
       - name: Install the tested Rust toolchain and rustfmt
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.versions.outputs.rust }}
@@ -440,16 +430,12 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-      - name: Read build inputs from config/versions.json and config/endpoints.json
+      - name: Read configured tool versions
         id: versions
-        shell: pwsh
-        run: |
-          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
-          $e = Get-Content -Raw config/endpoints.json | ConvertFrom-Json
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "bun=$($v.bun)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "phoenix_port=$($e.phoenix)`n")
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "surreal_endpoint=ws://$($e.host):$($e.surreal)`n")
+        uses: ./.github/actions/read-tool-versions
+      - name: Read configured endpoint settings
+        id: endpoints
+        uses: ./.github/actions/read-endpoint-settings
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Build the non-root runtime image; do not publish or deploy
         # The image entrypoints live under deploy/ (audit 04); the build
@@ -458,7 +444,7 @@ jobs:
         env:
           BUN_VERSION: ${{ steps.versions.outputs.bun }}
           RUST_VERSION: ${{ steps.versions.outputs.rust }}
-          PHOENIX_PORT: ${{ steps.versions.outputs.phoenix_port }}
+          PHOENIX_PORT: ${{ steps.endpoints.outputs.phoenix_port }}
         run: |
           docker buildx build --pull --load \
             --cache-from type=gha --cache-to type=gha,mode=max \
@@ -487,10 +473,10 @@ jobs:
           fi
       - name: Validate the compose profile
         env:
-          PHOENIX_SURREAL_ENDPOINT: ${{ steps.versions.outputs.surreal_endpoint }}
+          PHOENIX_SURREAL_ENDPOINT: ${{ steps.endpoints.outputs.surreal_endpoint }}
           PHOENIX_SURREAL_USERNAME: ci-validation
           PHOENIX_SURREAL_PASSWORD: ci-validation
           BUN_VERSION: ${{ steps.versions.outputs.bun }}
           RUST_VERSION: ${{ steps.versions.outputs.rust }}
-          PHOENIX_PORT: ${{ steps.versions.outputs.phoenix_port }}
+          PHOENIX_PORT: ${{ steps.endpoints.outputs.phoenix_port }}
         run: docker compose -f deploy/docker-compose.yml config --quiet

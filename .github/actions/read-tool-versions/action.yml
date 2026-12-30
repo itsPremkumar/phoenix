@@ -1,0 +1,23 @@
+name: Read configured tool versions
+description: Expose the pinned Node, Bun, and Rust versions from config/versions.json
+outputs:
+  node:
+    description: Pinned Node.js version
+    value: ${{ steps.read.outputs.node }}
+  bun:
+    description: Pinned Bun version
+    value: ${{ steps.read.outputs.bun }}
+  rust:
+    description: Pinned Rust toolchain version
+    value: ${{ steps.read.outputs.rust }}
+runs:
+  using: composite
+  steps:
+    - name: Read config/versions.json
+      id: read
+      shell: pwsh
+      run: |
+        $versions = Get-Content -Raw config/versions.json | ConvertFrom-Json
+        [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "node=$($versions.node)`n")
+        [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "bun=$($versions.bun)`n")
+        [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($versions.rust)`n")
