@@ -3,10 +3,8 @@ resolver = "2"
 exclude = [
     "frontend/src-tauri",
     "tests/fixtures/extract_cfg_tests",
-    # phoenix-api-parity is an in-progress duplicate of the phoenix-api route
-    # surface. It does not compile yet and is not wired into the CLI, so keep
-    # it out of the workspace build until its refactor is completed. The live
-    # routes are served by phoenix-api.
+    # The old monolithic phoenix-api-parity path is not a workspace member.
+    # Its extracted route families use the phoenix-api-parity-* members below.
     # phoenix-workflow is an orphan crate: no host or plugin depends on it and
     # it is not registered in any composition. Keep the source for reference
     # but gate it out of the standard workspace build (PA-08).
@@ -98,7 +96,6 @@ members = [
     "crates/plugins/tools/phoenix-code-mode",
     "crates/plugins/tools/phoenix-tools",
     "crates/plugins/tools/phoenix-skills",
-    "crates/verification",
     "crates/plugins/tools/phoenix-office",
     "crates/plugins/learning/phoenix-learning",
     # Restored gate harness: compiles tests/{crates,integration}/phoenix-arch-tests/gates.rs
