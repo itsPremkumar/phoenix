@@ -380,7 +380,7 @@ impl ProviderAdapter {
         }
         // Credentials never go in URLs (audit Z-01): query strings leak into
         // proxy logs, error messages and captured events. The Gemini key
-        // rides in the `x-goog-api-key` header instead â€” see `request_builder`
+        // rides in the `x-goog-api-key` header instead Ã¢â‚¬â€ see `request_builder`
         // and `get_builder`, which also cover callers that pass a pre-set
         // header so an operator-configured key always wins.
         format!("{}{}", base, path)
@@ -437,6 +437,50 @@ impl ProviderAdapter {
         } else {
             Err(map_http_error(&self.inner.id, &self.inner.api_key, resp).await)
         }
+    }
+
+    async fn get_json(&self, path: &str) -> PResult<Value> {
+        let resp = self
+            .get_builder(path)
+            .send()
+            .await
+            .map_err(|e| self.transport_error(e))?;
+        let resp = self.ensure_success_response(resp).await?;
+        self.decode_json_body(resp).await
+    }
+
+    async fn post_json(&self, path: &str, body: &Value) -> PResult<Value> {
+        let resp = self
+            .request_builder(path)
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| self.transport_error(e))?;
+        let resp = self.ensure_success_response(resp).await?;
+        self.decode_json_body(resp).await
+    }
+
+    async fn begin_stream(&self, body: &Value) -> PResult<reqwest::Response> {
+        let started = std::time::Instant::now();
+        let resp = self
+            .request_builder(self.completion_path())
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| {
+                self.transport_error_recorded(self.completion_path(), body, started, e)
+            })?;
+        let status = resp.status();
+        self.record_capture(
+            "provider-transport-stream",
+            self.completion_path(),
+            body,
+            Some(status.as_u16()),
+            None,
+            started,
+            None,
+        );
+        self.ensure_success_response(resp).await
     }
 
     fn completion_path(&self) -> &str {
@@ -622,13 +666,7 @@ impl ChatProvider for ProviderAdapter {
                 // reported OpenRouter unreachable even though chat worked.
                 // endpoint() strips a base that already ends in "/v1", so a
                 // base like "https://api.openai.com/v1" is not doubled.
-                let resp = self
-                    .get_builder("/v1/models")
-                    .send()
-                    .await
-                    .map_err(|e| self.transport_error(e))?;
-                let resp = self.ensure_success_response(resp).await?;
-                let v = self.decode_json_body(resp).await?;
+                let v = self.get_json("/v1/models").await?;
                 let mut out = Vec::new();
                 if let Some(arr) = v["data"].as_array() {
                     for m in arr {
@@ -643,13 +681,7 @@ impl ChatProvider for ProviderAdapter {
                 Ok(out)
             }
             ProviderKind::Ollama => {
-                let resp = self
-                    .get_builder("/api/tags")
-                    .send()
-                    .await
-                    .map_err(|e| self.transport_error(e))?;
-                let resp = self.ensure_success_response(resp).await?;
-                let v = self.decode_json_body(resp).await?;
+                let v = self.get_json("/api/tags").await?;
                 let mut out = Vec::new();
                 if let Some(arr) = v["models"].as_array() {
                     for m in arr {
@@ -666,13 +698,7 @@ impl ChatProvider for ProviderAdapter {
                 Ok(out)
             }
             ProviderKind::Gemini => {
-                let resp = self
-                    .get_builder("/v1beta/models")
-                    .send()
-                    .await
-                    .map_err(|e| self.transport_error(e))?;
-                let resp = self.ensure_success_response(resp).await?;
-                let v = self.decode_json_body(resp).await?;
+                let v = self.get_json("/v1beta/models").await?;
                 let mut out = Vec::new();
                 if let Some(arr) = v["models"].as_array() {
                     for m in arr {
@@ -698,51 +724,13 @@ impl ChatProvider for ProviderAdapter {
         match self.inner.kind {
             ProviderKind::OpenAiCompatible => {
                 let body = json!({ "model": model, "input": texts });
-                let resp = self
-                    .request_builder("/embeddings")
-                    .json(&body)
-                    .send()
-                    .await
-                    .map_err(|e| self.transport_error(e))?;
-                let resp = self.ensure_success_response(resp).await?;
-                let v = self.decode_json_body(resp).await?;
-                let mut out = Vec::with_capacity(texts.len());
-                if let Some(arr) = v["data"].as_array() {
-                    for item in arr {
-                        if let Some(vec) = item["embedding"].as_array() {
-                            out.push(
-                                vec.iter()
-                                    .filter_map(|x| x.as_f64().map(|f| f as f32))
-                                    .collect(),
-                            );
-                        }
-                    }
-                }
-                Ok(out)
+                let v = self.post_json("/embeddings", &body).await?;
+                Ok(embedding_vectors_from_array(&v, "data", Some("embedding")))
             }
             ProviderKind::Ollama => {
                 let body = json!({ "model": model, "input": texts });
-                let resp = self
-                    .request_builder("/api/embed")
-                    .json(&body)
-                    .send()
-                    .await
-                    .map_err(|e| self.transport_error(e))?;
-                let resp = self.ensure_success_response(resp).await?;
-                let v = self.decode_json_body(resp).await?;
-                let mut out = Vec::with_capacity(texts.len());
-                if let Some(arr) = v["embeddings"].as_array() {
-                    for item in arr {
-                        if let Some(vec) = item.as_array() {
-                            out.push(
-                                vec.iter()
-                                    .filter_map(|x| x.as_f64().map(|f| f as f32))
-                                    .collect(),
-                            );
-                        }
-                    }
-                }
-                Ok(out)
+                let v = self.post_json("/api/embed", &body).await?;
+                Ok(embedding_vectors_from_array(&v, "embeddings", None))
             }
             ProviderKind::Gemini => {
                 let requests: Vec<Value> = texts
@@ -755,27 +743,9 @@ impl ChatProvider for ProviderAdapter {
                     })
                     .collect();
                 let body = json!({ "requests": requests });
-                let resp = self
-                    .request_builder(&format!("/v1beta/models/{}:batchEmbedContents", model))
-                    .json(&body)
-                    .send()
-                    .await
-                    .map_err(|e| self.transport_error(e))?;
-                let resp = self.ensure_success_response(resp).await?;
-                let v = self.decode_json_body(resp).await?;
-                let mut out = Vec::with_capacity(texts.len());
-                if let Some(arr) = v["embeddings"].as_array() {
-                    for item in arr {
-                        if let Some(vec) = item["values"].as_array() {
-                            out.push(
-                                vec.iter()
-                                    .filter_map(|x| x.as_f64().map(|f| f as f32))
-                                    .collect(),
-                            );
-                        }
-                    }
-                }
-                Ok(out)
+                let path = format!("/v1beta/models/{}:batchEmbedContents", model);
+                let v = self.post_json(&path, &body).await?;
+                Ok(embedding_vectors_from_array(&v, "embeddings", Some("values")))
             }
             ProviderKind::Anthropic => Err(phoenix_core::PhoenixError::provider(
                 self.inner.id.clone(),
@@ -816,6 +786,31 @@ impl ChatProvider for ProviderAdapter {
             )),
         }
     }
+}
+
+fn f32_vec_from_json(vec: &[Value]) -> Vec<f32> {
+    vec.iter()
+        .filter_map(|x| x.as_f64().map(|f| f as f32))
+        .collect()
+}
+
+fn embedding_vectors_from_array(
+    value: &Value,
+    array_key: &str,
+    item_key: Option<&str>,
+) -> Vec<Vec<f32>> {
+    let Some(arr) = value[array_key].as_array() else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|item| {
+            let vec = match item_key {
+                Some(key) => item[key].as_array()?,
+                None => item.as_array()?,
+            };
+            Some(f32_vec_from_json(vec))
+        })
+        .collect()
 }
 
 fn apply_sampling(body: &mut Value, req: &ChatRequest) {
@@ -1537,26 +1532,7 @@ impl ProviderAdapter {
 
     async fn stream_openai(&self, req: ChatRequest) -> PResult<ChatStream> {
         let body = self.to_openai_request(&req, true)?;
-        let started = std::time::Instant::now();
-        let resp = self
-            .request_builder(self.completion_path())
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| {
-                self.transport_error_recorded(self.completion_path(), &body, started, e)
-            })?;
-        let status = resp.status();
-        self.record_capture(
-            "provider-transport-stream",
-            self.completion_path(),
-            &body,
-            Some(status.as_u16()),
-            None,
-            started,
-            None,
-        );
-        let resp = self.ensure_success_response(resp).await?;
+        let resp = self.begin_stream(&body).await?;
         let provider = self.inner.id.clone();
         let s = sse_data_lines(resp, &provider, self.redactor());
         let st = stream! {
@@ -1630,26 +1606,7 @@ impl ProviderAdapter {
     async fn stream_anthropic(&self, req: ChatRequest) -> PResult<ChatStream> {
         let (system, messages) = to_anthropic_messages(&req.messages);
         let body = self.to_anthropic_request(&req, &system, &messages, true)?;
-        let started = std::time::Instant::now();
-        let resp = self
-            .request_builder(self.completion_path())
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| {
-                self.transport_error_recorded(self.completion_path(), &body, started, e)
-            })?;
-        let status = resp.status();
-        self.record_capture(
-            "provider-transport-stream",
-            self.completion_path(),
-            &body,
-            Some(status.as_u16()),
-            None,
-            started,
-            None,
-        );
-        let resp = self.ensure_success_response(resp).await?;
+        let resp = self.begin_stream(&body).await?;
         let provider = self.inner.id.clone();
         let redactor = self.redactor();
         let s = sse_event_lines(resp, &provider, redactor.clone());
@@ -1746,26 +1703,7 @@ impl ProviderAdapter {
     async fn stream_ollama(&self, req: ChatRequest) -> PResult<ChatStream> {
         let mut body = self.to_ollama_request(&req)?;
         body["stream"] = json!(true);
-        let started = std::time::Instant::now();
-        let resp = self
-            .request_builder(self.completion_path())
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| {
-                self.transport_error_recorded(self.completion_path(), &body, started, e)
-            })?;
-        let status = resp.status();
-        self.record_capture(
-            "provider-transport-stream",
-            self.completion_path(),
-            &body,
-            Some(status.as_u16()),
-            None,
-            started,
-            None,
-        );
-        let resp = self.ensure_success_response(resp).await?;
+        let resp = self.begin_stream(&body).await?;
         let provider = self.inner.id.clone();
         let redactor = self.redactor();
         let s = ndjson_lines(resp, &provider, redactor.clone());
@@ -1916,7 +1854,7 @@ fn map_finish_reason(reason: Option<&str>) -> (FinishReason, Option<String>) {
 }
 
 /// AL-05: a missing usage object is "unknown", not a measured zero. The same
-/// applies to an object that carries none of the provider's token fields â€”
+/// applies to an object that carries none of the provider's token fields Ã¢â‚¬â€
 /// `{}` is an absent observation, not a measured zero-token response.
 fn usage_object_has_counts(value: &Value, fields: &[&str]) -> bool {
     value.is_object() && fields.iter().any(|field| value.get(*field).is_some())
@@ -2253,7 +2191,7 @@ fn sse_event(line: &str) -> Option<&str> {
         .map(str::trim_start)
 }
 
-fn sse_data_lines(
+fn response_lines(
     resp: reqwest::Response,
     provider: &str,
     redactor: Redactor,
@@ -2269,17 +2207,26 @@ fn sse_data_lines(
             };
             lines.push_str(&String::from_utf8_lossy(&chunk));
             while let Some(range) = lines.next_line() {
-                let payload = {
-                    let line = lines.slice(range);
-                    match sse_data(line) {
-                        Some("[DONE]") => return,
-                        Some(data) => Some(data.to_string()),
-                        None => None,
-                    }
-                };
-                if let Some(data) = payload {
-                    yield Ok(data);
-                }
+                yield Ok(lines.slice(range).to_string());
+            }
+        }
+    }
+}
+
+fn sse_data_lines(
+    resp: reqwest::Response,
+    provider: &str,
+    redactor: Redactor,
+) -> impl futures_util::Stream<Item = PResult<String>> + Send {
+    let lines = response_lines(resp, provider, redactor);
+    stream! {
+        let mut lines = Box::pin(lines);
+        while let Some(line) = lines.next().await {
+            let line = line?;
+            match sse_data(&line) {
+                Some("[DONE]") => return,
+                Some(data) => yield Ok(data.to_string()),
+                None => {}
             }
         }
     }
@@ -2290,34 +2237,20 @@ fn sse_event_lines(
     provider: &str,
     redactor: Redactor,
 ) -> impl futures_util::Stream<Item = PResult<(String, String)>> + Send {
-    let provider = provider.to_string();
-    let mut lines = LineBuffer::new();
-    let mut bytes = Box::pin(resp.bytes_stream());
+    let lines = response_lines(resp, provider, redactor);
     stream! {
+        let mut lines = Box::pin(lines);
         let mut pending_event = String::new();
-        while let Some(chunk) = bytes.next().await {
-            let chunk = match chunk {
-                Ok(c) => c,
-                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), transport_detail(e, &redactor))); return; }
-            };
-            lines.push_str(&String::from_utf8_lossy(&chunk));
-            while let Some(range) = lines.next_line() {
-                let (event, data) = {
-                    let line = lines.slice(range);
-                    (
-                        sse_event(line).map(str::to_string),
-                        sse_data(line).map(str::to_string),
-                    )
-                };
-                if let Some(event) = event {
-                    pending_event = event;
-                } else if let Some(data) = data {
-                    if data == "[DONE]" {
-                        return;
-                    }
-                    let event = std::mem::take(&mut pending_event);
-                    yield Ok((event, data));
+        while let Some(line) = lines.next().await {
+            let line = line?;
+            if let Some(event) = sse_event(&line) {
+                pending_event = event.to_string();
+            } else if let Some(data) = sse_data(&line) {
+                if data == "[DONE]" {
+                    return;
                 }
+                let event = std::mem::take(&mut pending_event);
+                yield Ok((event, data.to_string()));
             }
         }
     }
@@ -2328,28 +2261,14 @@ fn ndjson_lines(
     provider: &str,
     redactor: Redactor,
 ) -> impl futures_util::Stream<Item = PResult<String>> + Send {
-    let provider = provider.to_string();
-    let mut lines = LineBuffer::new();
-    let mut bytes = Box::pin(resp.bytes_stream());
+    let lines = response_lines(resp, provider, redactor);
     stream! {
-        while let Some(chunk) = bytes.next().await {
-            let chunk = match chunk {
-                Ok(c) => c,
-                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), transport_detail(e, &redactor))); return; }
-            };
-            lines.push_str(&String::from_utf8_lossy(&chunk));
-            while let Some(range) = lines.next_line() {
-                let payload = {
-                    let line = lines.slice(range).trim();
-                    if line.is_empty() {
-                        None
-                    } else {
-                        Some(line.to_string())
-                    }
-                };
-                if let Some(line) = payload {
-                    yield Ok(line);
-                }
+        let mut lines = Box::pin(lines);
+        while let Some(line) = lines.next().await {
+            let line = line?;
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                yield Ok(trimmed.to_string());
             }
         }
     }
@@ -2516,7 +2435,7 @@ mod tests {
             }
             out
         }
-        let input = "alpha\r\nbeta\n\nmulti-byte hÃ©llo ðŸ¦€\nno trailing newline";
+        let input = "alpha\r\nbeta\n\nmulti-byte hÃƒÂ©llo Ã°Å¸Â¦â‚¬\nno trailing newline";
         for chunks in chunk_variants(input) {
             assert_eq!(new(&chunks), old(&chunks), "chunks: {chunks:?}");
         }
@@ -2559,7 +2478,7 @@ mod tests {
             }
             out
         }
-        let input = "data: first\r\n\ndata: second\n: comment\ndata: multi hÃ©llo ðŸ¦€\n\ndata: [DONE]\ndata: after done\n";
+        let input = "data: first\r\n\ndata: second\n: comment\ndata: multi hÃƒÂ©llo Ã°Å¸Â¦â‚¬\n\ndata: [DONE]\ndata: after done\n";
         for chunks in chunk_variants(input) {
             assert_eq!(new(&chunks), old(&chunks), "chunks: {chunks:?}");
         }
@@ -2617,7 +2536,7 @@ mod tests {
             }
             out
         }
-        let input = "event: message_start\r\ndata: {\"a\": 1}\n\nevent: content\ndata: hÃ©llo ðŸ¦€\n\ndata: orphan\nevent: done\ndata: [DONE]\ndata: after done\n";
+        let input = "event: message_start\r\ndata: {\"a\": 1}\n\nevent: content\ndata: hÃƒÂ©llo Ã°Å¸Â¦â‚¬\n\ndata: orphan\nevent: done\ndata: [DONE]\ndata: after done\n";
         for chunks in chunk_variants(input) {
             assert_eq!(new(&chunks), old(&chunks), "chunks: {chunks:?}");
         }
@@ -2654,7 +2573,7 @@ mod tests {
             }
             out
         }
-        let input = "{\"a\": 1}\r\n\n   \n{\"b\": \"hÃ©llo ðŸ¦€\"}\n{\"c\": 3}";
+        let input = "{\"a\": 1}\r\n\n   \n{\"b\": \"hÃƒÂ©llo Ã°Å¸Â¦â‚¬\"}\n{\"c\": 3}";
         for chunks in chunk_variants(input) {
             assert_eq!(new(&chunks), old(&chunks), "chunks: {chunks:?}");
         }
