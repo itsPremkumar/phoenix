@@ -185,6 +185,32 @@ function Stop-TestStoreProcess {
     }
 }
 
+function New-TestStoreRecord {
+    param(
+        [int]$Port,
+        [string]$Endpoint,
+        [string]$DataDirectory,
+        $Process,
+        [bool]$Started,
+        $Credentials,
+        [string]$StdoutLog,
+        [string]$StderrLog
+    )
+
+    return [pscustomobject]@{
+        Port          = $Port
+        Endpoint      = $Endpoint
+        HealthUrl     = Get-TestStoreHealthUrl -Port $Port
+        DataDirectory = $DataDirectory
+        Process       = $Process
+        Started       = $Started
+        Username      = $(if ($Credentials) { $Credentials.Username } else { $null })
+        Password      = $(if ($Credentials) { $Credentials.Password } else { $null })
+        StdoutLog     = $StdoutLog
+        StderrLog     = $StderrLog
+    }
+}
+
 # Starts the test store, or reuses an instance already healthy on the port.
 # Returns an object with Started = $true only when this call owns the process.
 # DataDirectory defaults to the per-port test-store path; a caller that owns a
@@ -217,18 +243,7 @@ function Start-TestStore {
         }
         Assert-TestStoreServerIdentity -Port $Port
         Write-Info "Reusing the SurrealDB test store already listening on $authority."
-        return [pscustomobject]@{
-            Port          = $Port
-            Endpoint      = $endpoint
-            HealthUrl     = Get-TestStoreHealthUrl -Port $Port
-            DataDirectory = $dataDirectory
-            Process       = $null
-            Started       = $false
-            Username      = $(if ($credentials) { $credentials.Username } else { $null })
-            Password      = $(if ($credentials) { $credentials.Password } else { $null })
-            StdoutLog     = $stdoutLog
-            StderrLog     = $stderrLog
-        }
+        return New-TestStoreRecord -Port $Port -Endpoint $endpoint -DataDirectory $dataDirectory -Process $null -Started $false -Credentials $credentials -StdoutLog $stdoutLog -StderrLog $stderrLog
     }
 
     $surrealExe = Resolve-SurrealExe
@@ -292,18 +307,7 @@ function Start-TestStore {
     }
 
     Write-Info "SurrealDB test store ready on $authority (PID $($process.Id))."
-    return [pscustomobject]@{
-        Port          = $Port
-        Endpoint      = $endpoint
-        HealthUrl     = Get-TestStoreHealthUrl -Port $Port
-        DataDirectory = $dataDirectory
-        Process       = $process
-        Started       = $true
-        Username      = $(if ($credentials) { $credentials.Username } else { $null })
-        Password      = $(if ($credentials) { $credentials.Password } else { $null })
-        StdoutLog     = $stdoutLog
-        StderrLog     = $stderrLog
-    }
+    return New-TestStoreRecord -Port $Port -Endpoint $endpoint -DataDirectory $dataDirectory -Process $process -Started $true -Credentials $credentials -StdoutLog $stdoutLog -StderrLog $stderrLog
 }
 
 # Stops the store only when this wrapper started it; a reused store is left

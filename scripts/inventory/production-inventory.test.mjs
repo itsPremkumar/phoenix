@@ -6,8 +6,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { buildStatusReport, collectInventory, renderMarkdown, renderStatusMarkdown, sourceDeclarations, writeStatusArtifacts } from "./production-inventory.mjs";
 
-function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), "phoenix-inventory-test-"));
+function makeFixture(t, prefix) {
+  const root = mkdtempSync(join(tmpdir(), prefix));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (path, text) => {
     const file = join(root, path);
@@ -15,6 +15,11 @@ function fixture(t) {
     writeFileSync(file, text);
     return file;
   };
+  return { root, put };
+}
+
+function fixture(t) {
+  const { root, put } = makeFixture(t, "phoenix-inventory-test-");
   const manifest = put("crates/kernel/phoenix-core/Cargo.toml", '[package]\nname = "phoenix-core"\nversion = "0.1.0"\n');
   put("crates/kernel/phoenix-core/src/lib.rs", 'pub trait Example {}\n#[test]\nfn checked() {}\n');
   put("crates/experimental/phoenix-brain-agent/Cargo.toml", '[package]\nname = "phoenix-brain-agent"\nversion = "0.1.0"\n');
@@ -137,14 +142,7 @@ test("build configuration, frontend locks, and bundled prompt edits invalidate e
 const BOM = "\uFEFF";
 
 function statusFixture(t) {
-  const root = mkdtempSync(join(tmpdir(), "phoenix-status-test-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const put = (path, text) => {
-    const file = join(root, path);
-    mkdirSync(join(file, ".."), { recursive: true });
-    writeFileSync(file, text);
-    return file;
-  };
+  const { root, put } = makeFixture(t, "phoenix-status-test-");
   put("qa/plugin-reachability.json", BOM + JSON.stringify({
     summary: { plugin_definitions: 85, registered_plugins: 18, reachable_plugins: 13, unreachable_plugins: 12,
       library_only_plugins: 57, family_template_plugins: 3, unresolved_registrations: 12 },

@@ -76,10 +76,14 @@ function validatedSpec(spec) {
   return { patterns, counts, codes };
 }
 
-function rustStringSlice(name, values) {
+function assertStringArray(name, values) {
   if (!Array.isArray(values) || !values.length || values.some((value) => typeof value !== "string")) {
     throw new Error(`${name} must be a non-empty array of strings in ${SPEC_PATH}`);
   }
+}
+
+function rustStringSlice(name, values) {
+  assertStringArray(name, values);
   return [
     `pub const ${name}: &[&str] = &[`,
     ...values.map((value) => `    ${rustString(value)},`),
@@ -114,9 +118,7 @@ function jsCode(code) {
 }
 
 function jsStringArray(name, values) {
-  if (!Array.isArray(values) || !values.length || values.some((value) => typeof value !== "string")) {
-    throw new Error(`${name} must be a non-empty array of strings in ${SPEC_PATH}`);
-  }
+  assertStringArray(name, values);
   return [
     `export const ${name} = [`,
     ...values.map((value) => `  ${jsString(value)},`),

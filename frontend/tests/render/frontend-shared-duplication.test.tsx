@@ -16,6 +16,22 @@ beforeEach(() => {
 });
 
 describe("shared frontend duplication extractions", () => {
+  const runRecheck = async (recheckResult: unknown) => {
+    if (recheckResult instanceof Error) {
+      mocks.recheckConnectivity.mockRejectedValue(recheckResult);
+    } else {
+      mocks.recheckConnectivity.mockResolvedValue(recheckResult);
+    }
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(() => useConnectivityRecheck(refresh));
+
+    await act(async () => {
+      await result.current.runRecheck();
+    });
+
+    return { refresh, result };
+  };
+
   it("keeps project section failure messages on the shared readable text scale", () => {
     const { rerender } = render(
       <ProjectSectionReadFailure label="Project state" reason="The Gateway is offline." />,
@@ -30,13 +46,7 @@ describe("shared frontend duplication extractions", () => {
   });
 
   it("refreshes the connectivity measurement after a successful recheck", async () => {
-    mocks.recheckConnectivity.mockResolvedValue(toConnectivity({ reported: true }));
-    const refresh = vi.fn().mockResolvedValue(undefined);
-    const { result } = renderHook(() => useConnectivityRecheck(refresh));
-
-    await act(async () => {
-      await result.current.runRecheck();
-    });
+    const { refresh, result } = await runRecheck(toConnectivity({ reported: true }));
 
     expect(mocks.recheckConnectivity).toHaveBeenCalledOnce();
     expect(refresh).toHaveBeenCalledOnce();
@@ -45,13 +55,7 @@ describe("shared frontend duplication extractions", () => {
   });
 
   it("shows a failed recheck reason and still refreshes the measurement", async () => {
-    mocks.recheckConnectivity.mockRejectedValue(new Error("probe refused"));
-    const refresh = vi.fn().mockResolvedValue(undefined);
-    const { result } = renderHook(() => useConnectivityRecheck(refresh));
-
-    await act(async () => {
-      await result.current.runRecheck();
-    });
+    const { refresh, result } = await runRecheck(new Error("probe refused"));
 
     expect(refresh).toHaveBeenCalledOnce();
     expect(result.current.recheckError).toBe("probe refused");

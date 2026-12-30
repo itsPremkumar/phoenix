@@ -826,13 +826,14 @@ async function runGate({ refsInput, remoteName }) {
       try {
         // Check for external Cargo contention BEFORE worktree setup or rustfmt so
         // pushes never waste time before reporting an active background build.
+        const logCargoWait = (label) => ({ processes, elapsedMs }) => {
+          const summary = processes.map((item) => `PID ${item.pid}`).join(", ");
+          console.log(`[pre-push] Waiting for active Cargo process(es) (${summary}) ${label} [${formatElapsed(elapsedMs)}/${formatElapsed(waitSeconds * 1000)}]...`);
+        };
         const initialQuiescence = await waitForCargoQuiescence({
           waitSeconds,
           isInterrupted: () => interrupted,
-          onWait: ({ processes, elapsedMs }) => {
-            const summary = processes.map((item) => `PID ${item.pid}`).join(", ");
-            console.log(`[pre-push] Waiting for active Cargo process(es) (${summary}) to finish [${formatElapsed(elapsedMs)}/${formatElapsed(waitSeconds * 1000)}]...`);
-          },
+          onWait: logCargoWait("to finish"),
         });
         if (!initialQuiescence.ok) {
           exitCode = 1;
@@ -881,10 +882,7 @@ async function runGate({ refsInput, remoteName }) {
               const quiescence = await waitForCargoQuiescence({
                 waitSeconds,
                 isInterrupted: () => interrupted,
-                onWait: ({ processes, elapsedMs }) => {
-                  const summary = processes.map((item) => `PID ${item.pid}`).join(", ");
-                  console.log(`[pre-push] Waiting for active Cargo process(es) (${summary}) before ${step.id} [${formatElapsed(elapsedMs)}/${formatElapsed(waitSeconds * 1000)}]...`);
-                },
+                onWait: logCargoWait(`before ${step.id}`),
               });
               if (!quiescence.ok) {
                 exitCode = 1;

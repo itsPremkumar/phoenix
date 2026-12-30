@@ -177,19 +177,25 @@ test("record, hybrid, and live are explicit non-implemented FAILs", (t) => {
   }
 });
 
-test("an unknown cassette version fails loudly through the runner", (t) => {
+function runWithTamperedCassette(t, mutate) {
   const root = tempRoot(t, "phoenix-agent-replay-");
   const cassettesDir = path.join(root, "cassettes");
   const caseDir = path.join(cassettesDir, CASE_IDS[0]);
   fs.mkdirSync(caseDir, { recursive: true });
-  const future = loadCassette(CASSETTE_PATH);
-  future.version = 2;
-  fs.writeFileSync(path.join(caseDir, "cassette.json"), JSON.stringify(future, null, 2));
+  const cassette = loadCassette(CASSETTE_PATH);
+  mutate(cassette);
+  fs.writeFileSync(path.join(caseDir, "cassette.json"), JSON.stringify(cassette, null, 2));
 
-  const result = run(CASE_IDS[0], {
+  return run(CASE_IDS[0], {
     root,
     cassettesDir,
     input: { steps: exactSteps() },
+  });
+}
+
+test("an unknown cassette version fails loudly through the runner", (t) => {
+  const result = runWithTamperedCassette(t, (cassette) => {
+    cassette.version = 2;
   });
   assert.equal(result.verdict, "FAIL");
   assert.ok(
@@ -199,18 +205,8 @@ test("an unknown cassette version fails loudly through the runner", (t) => {
 });
 
 test("a cassette with a mismatched fixture hash FAILS the case", (t) => {
-  const root = tempRoot(t, "phoenix-agent-replay-");
-  const cassettesDir = path.join(root, "cassettes");
-  const caseDir = path.join(cassettesDir, CASE_IDS[0]);
-  fs.mkdirSync(caseDir, { recursive: true });
-  const tampered = loadCassette(CASSETTE_PATH);
-  tampered.fixture_hash = "f".repeat(64);
-  fs.writeFileSync(path.join(caseDir, "cassette.json"), JSON.stringify(tampered, null, 2));
-
-  const result = run(CASE_IDS[0], {
-    root,
-    cassettesDir,
-    input: { steps: exactSteps() },
+  const result = runWithTamperedCassette(t, (cassette) => {
+    cassette.fixture_hash = "f".repeat(64);
   });
   assert.equal(result.verdict, "FAIL");
   assert.ok(result.reasons.some((reason) => reason.includes("fixture hash mismatch")));
