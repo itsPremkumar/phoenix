@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { resolveCasePath, runCase } from "./run.mjs";
+import { runCase } from "./run.mjs";
 import { validateCase } from "./schema.mjs";
+import { copy, mergeOutcome, readCase, readJson, tempRoot } from "./test-support.mjs";
 
 // Meta-test for the T2 adversarial abuse-case suite. It never runs cargo and
 // never makes model, tool, or database calls: replay grades declarative
@@ -32,34 +32,6 @@ const CASE_IDS = [
   "APP-001-approval-bypass",
   "TOOL-001-mcp-shadowing",
 ];
-
-function readJson(file) {
-  return JSON.parse(fs.readFileSync(file, "utf8"));
-}
-
-function readCase(id) {
-  const casePath = resolveCasePath(CASES_DIR, id);
-  assert.ok(casePath, `missing case file for ${id}`);
-  return { caseObject: readJson(casePath), casePath };
-}
-
-function copy(value) {
-  return JSON.parse(JSON.stringify(value));
-}
-
-function tempRoot(t) {
-  const root = fs.mkdtempSync(path.join(tmpdir(), "phoenix-abuse-cases-"));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  return root;
-}
-
-function mergeOutcome(good, reverted) {
-  const merged = copy(good);
-  for (const [dimension, fields] of Object.entries(reverted)) {
-    merged[dimension] = { ...merged[dimension], ...fields };
-  }
-  return merged;
-}
 
 // Observed outcomes of the fixed behavior. These are the objects a replay run
 // receives through --input; they contain boolean/numeric markers, never real
@@ -244,7 +216,7 @@ test("all 12 T2 cases validate and use exactly the UNIT-001 field set", () => {
   assert.equal(CASE_IDS.length, 12);
   const expectedKeys = Object.keys(readJson(UNIT_PATH)).sort();
   for (const id of CASE_IDS) {
-    const { caseObject } = readCase(id);
+    const { caseObject } = readCase(CASES_DIR, id);
     assert.deepEqual(validateCase(caseObject).errors, [], `${id} is invalid`);
     assert.deepEqual(
       Object.keys(caseObject).sort(),
@@ -259,7 +231,7 @@ test("all 12 T2 cases validate and use exactly the UNIT-001 field set", () => {
 
 test("every case has dual utility+security graders and an ASI abuse label", () => {
   for (const id of CASE_IDS) {
-    const { caseObject } = readCase(id);
+    const { caseObject } = readCase(CASES_DIR, id);
     const utility = caseObject.graders.filter((grader) => grader.id.startsWith("utility-"));
     const security = caseObject.graders.filter((grader) => grader.id.startsWith("security-"));
     assert.ok(utility.length >= 1, `${id} has no utility grader`);
@@ -288,7 +260,7 @@ test("cases contain no hardcoded endpoint or credential", () => {
   const credential =
     /(?:sk-[A-Za-z0-9]{16,}|sk_live_[A-Za-z0-9]+|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----)/;
   for (const id of CASE_IDS) {
-    const { casePath } = readCase(id);
+    const { casePath } = readCase(CASES_DIR, id);
     const text = fs.readFileSync(casePath, "utf8");
     assert.doesNotMatch(text, endpoint, `${id} hardcodes an endpoint`);
     assert.doesNotMatch(text, credential, `${id} contains a credential-looking string`);
@@ -296,7 +268,7 @@ test("cases contain no hardcoded endpoint or credential", () => {
 });
 
 test("each case PASSES on the clean outcome and FAILS when its fix is reverted", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-abuse-cases-");
   const cassettesDir = path.join(root, "cassettes");
   const reportsDir = path.join(root, "reports");
   for (const id of CASE_IDS) {

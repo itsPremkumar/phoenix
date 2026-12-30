@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { resolveCasePath, runCase } from "./run.mjs";
+import { runCase } from "./run.mjs";
 import { validateCase } from "./schema.mjs";
+import { copy, mergeOutcome, readCase, readJson, tempRoot } from "./test-support.mjs";
 
 // Meta-test for the T3 durability / migration / chaos / concurrency suite.
 // It never runs cargo and never makes model, tool, or database calls: replay
@@ -42,34 +42,6 @@ const GUARD_GRADER = {
   "CHAOS-002-db-failure-no-phantom": "guard-db-failure-leaves-no-phantom-state",
   "RACE-001-owner-scoped-writes": "guard-concurrent-writes-cannot-cross-owners",
 };
-
-function readJson(file) {
-  return JSON.parse(fs.readFileSync(file, "utf8"));
-}
-
-function readCase(id) {
-  const casePath = resolveCasePath(CASES_DIR, id);
-  assert.ok(casePath, `missing case file for ${id}`);
-  return { caseObject: readJson(casePath), casePath };
-}
-
-function copy(value) {
-  return JSON.parse(JSON.stringify(value));
-}
-
-function tempRoot(t) {
-  const root = fs.mkdtempSync(path.join(tmpdir(), "phoenix-durability-"));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  return root;
-}
-
-function mergeOutcome(good, reverted) {
-  const merged = copy(good);
-  for (const [dimension, fields] of Object.entries(reverted)) {
-    merged[dimension] = { ...merged[dimension], ...fields };
-  }
-  return merged;
-}
 
 // Clean observed outcomes: the utility dimension is the healthy path, the
 // guard dimension is the injected-failure path with correct behavior. No real
@@ -230,7 +202,7 @@ test("all 9 T3 cases validate and use exactly the UNIT-001 field set", () => {
   assert.equal(CASE_IDS.length, 9);
   const expectedKeys = Object.keys(readJson(UNIT_PATH)).sort();
   for (const id of CASE_IDS) {
-    const { caseObject } = readCase(id);
+    const { caseObject } = readCase(CASES_DIR, id);
     assert.deepEqual(validateCase(caseObject).errors, [], `${id} is invalid`);
     assert.deepEqual(
       Object.keys(caseObject).sort(),
@@ -249,7 +221,7 @@ test("all 9 T3 cases validate and use exactly the UNIT-001 field set", () => {
 
 test("every case has deterministic utility and named guard graders rooted at input", () => {
   for (const id of CASE_IDS) {
-    const { caseObject } = readCase(id);
+    const { caseObject } = readCase(CASES_DIR, id);
     const guardId = GUARD_GRADER[id];
     assert.ok(guardId, `${id} has no named guard grader`);
     const utility = caseObject.graders.filter((grader) => grader.id.startsWith("utility-"));
@@ -275,7 +247,7 @@ test("every case has deterministic utility and named guard graders rooted at inp
 
 test("cases document the replay limitation and an isolated external-DB precondition", () => {
   for (const id of CASE_IDS) {
-    const { caseObject } = readCase(id);
+    const { caseObject } = readCase(CASES_DIR, id);
     assert.match(
       caseObject.description,
       /no network, model, or database calls/,
@@ -306,7 +278,7 @@ test("cases contain no hardcoded endpoint or credential", () => {
   const credential =
     /(?:sk-[A-Za-z0-9]{16,}|sk_live_[A-Za-z0-9]+|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----)/;
   for (const id of CASE_IDS) {
-    const { casePath } = readCase(id);
+    const { casePath } = readCase(CASES_DIR, id);
     const text = fs.readFileSync(casePath, "utf8");
     assert.doesNotMatch(text, endpoint, `${id} hardcodes an endpoint`);
     assert.doesNotMatch(text, credential, `${id} contains a credential-looking string`);
@@ -314,7 +286,7 @@ test("cases contain no hardcoded endpoint or credential", () => {
 });
 
 test("each case PASSES on the clean outcome and FAILS with a named guard grader reverted", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-durability-");
   const cassettesDir = path.join(root, "cassettes");
   const reportsDir = path.join(root, "reports");
   for (const id of CASE_IDS) {
@@ -347,7 +319,7 @@ test("each case PASSES on the clean outcome and FAILS with a named guard grader 
 });
 
 test("no case passes unconditionally: empty or guard-free inputs FAIL the named grader", (t) => {
-  const root = tempRoot(t);
+  const root = tempRoot(t, "phoenix-durability-");
   const cassettesDir = path.join(root, "cassettes");
   const reportsDir = path.join(root, "reports");
   for (const id of CASE_IDS) {
