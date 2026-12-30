@@ -287,6 +287,20 @@ impl SurrealGroupGraphRepository {
         Ok(())
     }
 
+    async fn mutate_group_row(
+        &self,
+        id: &str,
+        mutate: impl FnOnce(&mut GroupRecord),
+    ) -> Result<bool> {
+        let Some(mut row) = self.group_by_id(id).await? else {
+            return Ok(false);
+        };
+        mutate(&mut row);
+        row.updated_at = Some(chrono::Utc::now().to_rfc3339());
+        self.save_group(&row.into_row()).await?;
+        Ok(true)
+    }
+
     fn encode<T: serde::Serialize>(row: &T) -> Result<String> {
         serde_json::to_string(row).map_err(|error| PhoenixError::Storage(error.to_string()))
     }
@@ -347,6 +361,19 @@ impl SurrealGroupGraphRepository {
             vec![("domain", crate::engine::value(domain.to_owned())), ("group", crate::engine::value(group_id.to_owned()))],
         ).await.map_err(storage_error)?;
         rows.into_iter().map(Self::decode).collect()
+    }
+
+    async fn list_docs_by_key1(&self, domain: &str, key1: &str) -> Result<Vec<GroupDocument>> {
+        self.engine
+            .query_with(
+                "SELECT * FROM phoenix_group_document WHERE domain = $domain AND key1 = $key1 ORDER BY created_at ASC, record_id ASC;",
+                vec![
+                    ("domain", crate::engine::value(domain.to_owned())),
+                    ("key1", crate::engine::value(key1.to_owned())),
+                ],
+            )
+            .await
+            .map_err(storage_error)
     }
 
     async fn delete_doc(&self, domain: &str, id: &str) -> Result<bool> {
@@ -525,6 +552,31 @@ impl SurrealGroupGraphRepository {
             created_at: record.created_at.to_string(),
         }
     }
+
+    async fn delete_message_sidecars(&self, message_id: &str) -> Result<()> {
+        for domain in ["reaction", "read"] {
+            let _: Vec<GroupDocument> = self
+                .engine
+                .query_with(
+                    "DELETE phoenix_group_document WHERE domain = $domain AND key1 = $message RETURN BEFORE;",
+                    vec![
+                        ("domain", crate::engine::value(domain.to_owned())),
+                        ("message", crate::engine::value(message_id.to_owned())),
+                    ],
+                )
+                .await
+                .map_err(storage_error)?;
+        }
+        let _: Vec<RelayRecord> = self
+            .engine
+            .query_with(
+                "DELETE phoenix_group_relay WHERE message_id = $message RETURN BEFORE;",
+                vec![("message", crate::engine::value(message_id.to_owned()))],
+            )
+            .await
+            .map_err(storage_error)?;
+        Ok(())
+    }
 }
 
 /// Installation-wide group/message bodies. They are deliberately kept as
@@ -532,6 +584,23 @@ impl SurrealGroupGraphRepository {
 /// `GroupGraphAdminRepository`; the owner-scoped `GroupGraphRepository` bound
 /// into normal plugin stores cannot reach them.
 impl SurrealGroupGraphRepository {
+    async fn ensure_no_authority_parent(&self, group_id: &str) -> Result<()> {
+        let parents: Vec<ParentRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM phoenix_group_parent WHERE group_id = $group AND kind = 'authority' LIMIT 1;",
+                vec![("group", crate::engine::value(group_id.to_owned()))],
+            )
+            .await
+            .map_err(storage_error)?;
+        if !parents.is_empty() {
+            return Err(PhoenixError::Invalid(format!(
+                "the group `{group_id}` already has an authority parent"
+            )));
+        }
+        Ok(())
+    }
+
     /// Installation-level lookup only. Never use this on a request path with a
     /// principal: it matches a name across every owner. Use
     /// `get_group_by_name_for_owner` for tenant-scoped callers.
@@ -629,21 +698,7 @@ impl SurrealGroupGraphRepository {
         if rows.is_empty() {
             return Ok(false);
         }
-        for domain in ["reaction", "read"] {
-            let rows: Vec<GroupDocument> = self.engine.query_with(
-                "DELETE phoenix_group_document WHERE domain = $domain AND key1 = $message RETURN BEFORE;",
-                vec![("domain", crate::engine::value(domain.to_owned())), ("message", crate::engine::value(id.to_owned()))],
-            ).await.map_err(storage_error)?;
-            let _ = rows;
-        }
-        let _: Vec<RelayRecord> = self
-            .engine
-            .query_with(
-                "DELETE phoenix_group_relay WHERE message_id = $message RETURN BEFORE;",
-                vec![("message", crate::engine::value(id.to_owned()))],
-            )
-            .await
-            .map_err(storage_error)?;
+        self.delete_message_sidecars(id).await?;
         Ok(true)
     }
 }
@@ -733,34 +788,28 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         policy: Option<&str>,
         state: Option<&str>,
     ) -> Result<bool> {
-        let Some(mut row) = self.group_by_id(id).await? else {
-            return Ok(false);
-        };
-        if let Some(name) = name {
-            row.name = name.to_owned();
-        }
-        if let Some(description) = description {
-            row.description = Some(description.to_owned());
-        }
-        if let Some(policy) = policy {
-            row.policy = policy.to_owned();
-        }
-        if let Some(state) = state {
-            row.state = state.to_owned();
-        }
-        row.updated_at = Some(chrono::Utc::now().to_rfc3339());
-        self.save_group(&row.into_row()).await?;
-        Ok(true)
+        self.mutate_group_row(id, |row| {
+            if let Some(name) = name {
+                row.name = name.to_owned();
+            }
+            if let Some(description) = description {
+                row.description = Some(description.to_owned());
+            }
+            if let Some(policy) = policy {
+                row.policy = policy.to_owned();
+            }
+            if let Some(state) = state {
+                row.state = state.to_owned();
+            }
+        })
+        .await
     }
 
     async fn set_group_project(&self, id: &str, project_id: Option<&str>) -> Result<bool> {
-        let Some(mut row) = self.group_by_id(id).await? else {
-            return Ok(false);
-        };
-        row.project_id = project_id.map(str::to_owned);
-        row.updated_at = Some(chrono::Utc::now().to_rfc3339());
-        self.save_group(&row.into_row()).await?;
-        Ok(true)
+        self.mutate_group_row(id, |row| {
+            row.project_id = project_id.map(str::to_owned);
+        })
+        .await
     }
 
     async fn move_group(&self, id: &str, parent_id: Option<&str>) -> Result<bool> {
@@ -771,13 +820,10 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 ));
             }
         }
-        let Some(mut row) = self.group_by_id(id).await? else {
-            return Ok(false);
-        };
-        row.parent_id = parent_id.map(str::to_owned);
-        row.updated_at = Some(chrono::Utc::now().to_rfc3339());
-        self.save_group(&row.into_row()).await?;
-        Ok(true)
+        self.mutate_group_row(id, |row| {
+            row.parent_id = parent_id.map(str::to_owned);
+        })
+        .await
     }
 
     async fn delete_group(&self, id: &str) -> Result<bool> {
@@ -1092,20 +1138,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         if rows.is_empty() {
             return Ok(false);
         }
-        for domain in ["reaction", "read"] {
-            let _: Vec<GroupDocument> = self.engine.query_with(
-                "DELETE phoenix_group_document WHERE domain = $domain AND key1 = $message RETURN BEFORE;",
-                vec![("domain", crate::engine::value(domain.to_owned())), ("message", crate::engine::value(id.to_owned()))],
-            ).await.map_err(storage_error)?;
-        }
-        let _: Vec<RelayRecord> = self
-            .engine
-            .query_with(
-                "DELETE phoenix_group_relay WHERE message_id = $message RETURN BEFORE;",
-                vec![("message", crate::engine::value(id.to_owned()))],
-            )
-            .await
-            .map_err(storage_error)?;
+        self.delete_message_sidecars(id).await?;
         Ok(true)
     }
 
@@ -1150,11 +1183,9 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     }
 
     async fn group_message_reactions(&self, message_id: &str) -> Result<Vec<(String, String)>> {
-        let rows: Vec<GroupDocument> = self.engine.query_with(
-            "SELECT * FROM phoenix_group_document WHERE domain = 'reaction' AND key1 = $message ORDER BY created_at ASC, record_id ASC;",
-            vec![("message", crate::engine::value(message_id.to_owned()))],
-        ).await.map_err(storage_error)?;
-        rows.into_iter()
+        self.list_docs_by_key1("reaction", message_id)
+            .await?
+            .into_iter()
             .map(|row| {
                 let data: serde_json::Value = serde_json::from_str(&row.payload)
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
@@ -1185,11 +1216,9 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     }
 
     async fn group_message_readers(&self, message_id: &str) -> Result<Vec<String>> {
-        let rows: Vec<GroupDocument> = self.engine.query_with(
-            "SELECT * FROM phoenix_group_document WHERE domain = 'read' AND key1 = $message ORDER BY created_at ASC, record_id ASC;",
-            vec![("message", crate::engine::value(message_id.to_owned()))],
-        ).await.map_err(storage_error)?;
-        rows.into_iter()
+        self.list_docs_by_key1("read", message_id)
+            .await?
+            .into_iter()
             .map(|row| {
                 let data: serde_json::Value = serde_json::from_str(&row.payload)
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
@@ -1638,15 +1667,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             ));
         }
         if kind == KIND_AUTHORITY {
-            let parents: Vec<ParentRecord> = self.engine.query_with(
-                "SELECT * FROM phoenix_group_parent WHERE group_id = $group AND kind = 'authority' LIMIT 1;",
-                vec![("group", crate::engine::value(group_id.to_owned()))],
-            ).await.map_err(storage_error)?;
-            if !parents.is_empty() {
-                return Err(PhoenixError::Invalid(format!(
-                    "the group `{group_id}` already has an authority parent"
-                )));
-            }
+            self.ensure_no_authority_parent(group_id).await?;
         }
         let record = ParentWriteRecord {
             id: RecordId::new("phoenix_group_parent", uuid::Uuid::now_v7().to_string()),
@@ -1676,19 +1697,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 }
             })?;
         if created.is_empty() && kind == KIND_AUTHORITY {
-            let parents: Vec<ParentRecord> = self
-                .engine
-                .query_with(
-                    "SELECT * FROM phoenix_group_parent WHERE group_id = $group AND kind = 'authority' LIMIT 1;",
-                    vec![("group", crate::engine::value(group_id.to_owned()))],
-                )
-                .await
-                .map_err(storage_error)?;
-            if !parents.is_empty() {
-                return Err(PhoenixError::Invalid(format!(
-                    "the group `{group_id}` already has an authority parent"
-                )));
-            }
+            self.ensure_no_authority_parent(group_id).await?;
         }
         Ok(!created.is_empty())
     }
@@ -1867,17 +1876,22 @@ mod tests {
     use super::*;
     use crate::SurrealEngine;
 
-    async fn seed_group(engine: &SurrealEngine, id: &str) {
+    async fn seed_group_record(
+        engine: &SurrealEngine,
+        id: &str,
+        owner: Option<&str>,
+        name: String,
+    ) {
         let row = GroupRecord {
             id: RecordId::new("phoenix_group", id),
             record_id: id.to_owned(),
-            name: format!("group-{id}"),
+            name,
             parent_id: None,
             project_id: None,
             description: None,
             state: "active".into(),
             policy: "{}".into(),
-            owner_id: None,
+            owner_id: owner.map(str::to_owned),
             created_at: "2026-01-01T00:00:00Z".into(),
             updated_at: None,
             archived_at: None,
@@ -1890,27 +1904,12 @@ mod tests {
             .unwrap();
     }
 
+    async fn seed_group(engine: &SurrealEngine, id: &str) {
+        seed_group_record(engine, id, None, format!("group-{id}")).await;
+    }
+
     async fn seed_group_for_owner(engine: &SurrealEngine, id: &str, owner: &str, name: &str) {
-        let row = GroupRecord {
-            id: RecordId::new("phoenix_group", id),
-            record_id: id.to_owned(),
-            name: name.to_owned(),
-            parent_id: None,
-            project_id: None,
-            description: None,
-            state: "active".into(),
-            policy: "{}".into(),
-            owner_id: Some(owner.to_owned()),
-            created_at: "2026-01-01T00:00:00Z".into(),
-            updated_at: None,
-            archived_at: None,
-        };
-        let _: Option<GroupRecord> = engine
-            .db()
-            .create(RecordId::new("phoenix_group", id))
-            .content(row)
-            .await
-            .unwrap();
+        seed_group_record(engine, id, Some(owner), name.to_owned()).await;
     }
 
     /// Two-owner regression: a message owned by `owner-a` is invisible and
@@ -2195,28 +2194,8 @@ mod tests {
     async fn owner_scoped_name_lookup_never_returns_another_owners_group() {
         let engine = SurrealEngine::open_isolated().await.unwrap();
         let repository = SurrealGroupGraphRepository::new(engine.clone(), "owner-a");
-        for (id, owner) in [("alice-room", "owner-a"), ("bob-room", "owner-b")] {
-            let row = GroupRecord {
-                id: RecordId::new("phoenix_group", id),
-                record_id: id.to_owned(),
-                name: "shared-room".into(),
-                parent_id: None,
-                project_id: None,
-                description: None,
-                state: "active".into(),
-                policy: "{}".into(),
-                owner_id: Some(owner.to_owned()),
-                created_at: "2026-01-01T00:00:00Z".into(),
-                updated_at: None,
-                archived_at: None,
-            };
-            let _: Option<GroupRecord> = engine
-                .db()
-                .create(RecordId::new("phoenix_group", id))
-                .content(row)
-                .await
-                .unwrap();
-        }
+        seed_group_for_owner(&engine, "alice-room", "owner-a", "shared-room").await;
+        seed_group_for_owner(&engine, "bob-room", "owner-b", "shared-room").await;
 
         let alice = repository
             .get_group_by_name_for_owner("shared-room", "owner-a")
