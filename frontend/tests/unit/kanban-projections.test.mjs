@@ -183,6 +183,12 @@ const workItem = (taskId, over = {}) => ({
   ...over,
 });
 
+async function loadSingleCompanyTask() {
+  gateway.seed({ cards: [cardRow("task-1")] });
+  company.seed([{ company_id: "co-a", state: "active" }], {});
+  return loadKanban();
+}
+
 // ------------------------------------------------------- canonical projection
 
 test("the fleet read is the card store: canonical ids and full metadata", async () => {
@@ -213,9 +219,7 @@ test("the fleet read is the card store: canonical ids and full metadata", async 
 });
 
 test("every view resolves the same card to the same id, version and metadata", async () => {
-  gateway.seed({ cards: [cardRow("task-1")] });
-  company.seed([{ company_id: "co-a", state: "active" }], {});
-  const kanban = await loadKanban();
+  const kanban = await loadSingleCompanyTask();
 
   const [boardView] = await kanban.listPluginKanbanCards("company:co-a");
   const [teamView] = await kanban.listKanbanTasks();
@@ -282,9 +286,7 @@ test("a canonical read failure falls back to the aggregate instead of an empty b
 // ------------------------------------------------------------------- moves
 
 test("a move through one view is visible in every view after invalidation", async () => {
-  gateway.seed({ cards: [cardRow("task-1")] });
-  company.seed([{ company_id: "co-a", state: "active" }], {});
-  const kanban = await loadKanban();
+  const kanban = await loadSingleCompanyTask();
   const before = (await kanban.listKanbanTasks())[0];
 
   await kanban.moveKanbanTask(before.id, "review", "moved from Team", {
@@ -313,9 +315,7 @@ test("a move through one view is visible in every view after invalidation", asyn
 });
 
 test("a stale version from a second editor is an explicit conflict, one winner", async () => {
-  gateway.seed({ cards: [cardRow("task-1")] });
-  company.seed([{ company_id: "co-a", state: "active" }], {});
-  const kanban = await loadKanban();
+  const kanban = await loadSingleCompanyTask();
   const shared = (await kanban.listKanbanTasks())[0];
 
   await kanban.moveKanbanTask(shared.id, "in_progress", "first editor", {

@@ -9,7 +9,11 @@
 // write path, the read-back into the board, and the no-op case.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createKanbanTestClient, serverKanbanCard } from "../support/kanban-test-client.mjs";
+import {
+  assertSingleCardSync,
+  createKanbanTestClient,
+  serverKanbanCard,
+} from "../support/kanban-test-client.mjs";
 
 const { kanban, setHttpHandler } = await createKanbanTestClient();
 
@@ -37,12 +41,9 @@ test("saving a blocked reason writes it to the card's server row", async () => {
 
   const sync = calls.find((call) => call.path === SYNC_PATH);
   assert.ok(sync, "the reason must be sent to the server");
-  assert.equal(sync.method, "POST");
-  assert.equal(sync.payload.board_id, "default");
-  assert.equal(sync.payload.cards.length, 1);
-  assert.equal(sync.payload.cards[0].id, "card-1");
+  const syncedCard = assertSingleCardSync(assert, sync);
   assert.equal(
-    sync.payload.cards[0].blocked_reason,
+    syncedCard.blocked_reason,
     "sweep probe: dependency pending",
     "the operator's reason is the field the plugin stores",
   );

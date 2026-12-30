@@ -12,58 +12,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
-import { fakeVisibilityHost } from "./visibility-poll-harness.mjs";
+import { assertPollPausesAndCatchesUp, fakeVisibilityHost } from "./visibility-poll-harness.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const { followVisibility, pollWhileVisible } = await import(moduleUrl("visibility"));
 
 test("polls every period while visible, none while hidden, once immediately on show", (t) => {
-  t.mock.timers.enable({ apis: ["setInterval"] });
-  const host = fakeVisibilityHost(assert);
-  let ticks = 0;
-  const stop = followVisibility(
-    () =>
-      globalThis.setInterval(() => {
-        ticks += 1;
-      }, 1_000),
-    () => {
-      ticks += 1;
-    },
-    host,
-    globalThis,
-  );
-
-  assert.equal(ticks, 0);
-  t.mock.timers.tick(999);
-  assert.equal(ticks, 0);
-  t.mock.timers.tick(1);
-  assert.equal(ticks, 1);
-  t.mock.timers.tick(1_000);
-  assert.equal(ticks, 2);
-
-  // Hidden: the interval is cleared, so ten silent seconds add nothing.
-  host.hidden = true;
-  host.emit();
-  t.mock.timers.tick(10_000);
-  assert.equal(ticks, 2);
-
-  // Shown again: one immediate catch-up, then the cadence resumes.
-  host.hidden = false;
-  host.emit();
-  assert.equal(ticks, 3);
-  t.mock.timers.tick(1_000);
-  assert.equal(ticks, 4);
-
-  // Teardown clears the live interval and removes the same listener.
-  stop();
-  assert.equal(host.listenerCount(), 0);
-  host.hidden = true;
-  host.emit();
-  host.hidden = false;
-  host.emit();
-  t.mock.timers.tick(5_000);
-  assert.equal(ticks, 4);
+  assertPollPausesAndCatchesUp(t, { followVisibility, assert, intervalMs: 1_000 });
 });
 
 test("a tab hidden at mount starts no interval until it is shown", (t) => {

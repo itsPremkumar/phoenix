@@ -13,7 +13,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { createKanbanTestClient, serverKanbanCard } from "../support/kanban-test-client.mjs";
+import {
+  assertSingleCardSync,
+  createKanbanTestClient,
+  serverKanbanCard,
+} from "../support/kanban-test-client.mjs";
 
 const { kanban, setHttpHandler } = await createKanbanTestClient();
 
@@ -80,12 +84,10 @@ test("sync-only fields are written on the card row, not through the update route
   assert.ok(!calls.some((call) => call.method === "PATCH"), "the update route drops these fields");
   const sync = calls.find((call) => call.path === SYNC_PATH);
   assert.ok(sync, "the fields must reach the server");
-  assert.equal(sync.payload.board_id, "default");
-  assert.equal(sync.payload.cards.length, 1);
-  assert.equal(sync.payload.cards[0].id, "card-1");
-  assert.equal(sync.payload.cards[0].tests, "pytest -q -> 42 passed");
-  assert.deepEqual(sync.payload.cards[0].files, ["a.ts", "b.ts"]);
-  assert.equal(sync.payload.cards[0].acceptance, "reviewed and tested");
+  const syncedCard = assertSingleCardSync(assert, sync);
+  assert.equal(syncedCard.tests, "pytest -q -> 42 passed");
+  assert.deepEqual(syncedCard.files, ["a.ts", "b.ts"]);
+  assert.equal(syncedCard.acceptance, "reviewed and tested");
 });
 
 test("an unchanged sync-only field is not written again", async () => {

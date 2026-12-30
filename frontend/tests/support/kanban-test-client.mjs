@@ -48,3 +48,16 @@ export function serverKanbanCard(overrides = {}) {
     ...overrides,
   };
 }
+
+/** Assert the full-card sync route writes one identified card to one board. */
+export function assertSingleCardSync(
+  assert,
+  sync,
+  { boardId = "default", cardId = "card-1" } = {},
+) {
+  assert.equal(sync.method, "POST");
+  assert.equal(sync.payload.board_id, boardId);
+  assert.equal(sync.payload.cards.length, 1);
+  assert.equal(sync.payload.cards[0].id, cardId);
+  return sync.payload.cards[0];
+}
