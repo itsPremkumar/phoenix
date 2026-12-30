@@ -1,4 +1,4 @@
-use crate::{
+﻿use crate::{
     ConversationRepository, MessageRow, QueuedMessage, ThreadAgentMessageRow, ThreadAgentRosterRow,
     ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow, ThreadHistoryRow, ThreadRow,
     ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow,
@@ -190,6 +190,72 @@ impl SurrealConversationRepository {
             .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
         self.ensure_thread_exists(id).await?;
         Ok(id)
+    }
+
+    fn thread_owner_params(&self, id: ThreadId) -> Vec<(&'static str, Value)> {
+        vec![
+            (
+                "thread",
+                crate::engine::value(RecordId::new("thread", id.to_string())),
+            ),
+            ("owner", crate::engine::value(self.owner_id.clone())),
+        ]
+    }
+
+    fn thread_owner_params_with(
+        &self,
+        id: ThreadId,
+        extra: (&'static str, Value),
+    ) -> Vec<(&'static str, Value)> {
+        let mut params = self.thread_owner_params(id);
+        params.push(extra);
+        params
+    }
+
+    fn thread_update_params(
+        &self,
+        key: &'static str,
+        value: String,
+        id: ThreadId,
+    ) -> Vec<(&'static str, Value)> {
+        vec![
+            (key, crate::engine::value(value)),
+            (
+                "id",
+                crate::engine::value(RecordId::new("thread", id.to_string())),
+            ),
+            ("owner", crate::engine::value(self.owner_id.clone())),
+        ]
+    }
+
+    async fn create_record<T>(&self, id: RecordId, record: T) -> Result<()>
+    where
+        T: surrealdb::types::SurrealValue,
+    {
+        let _: Option<T> = self
+            .core
+            .engine()
+            .db()
+            .create(id)
+            .content(record)
+            .await
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        Ok(())
+    }
+
+    async fn upsert_record<T>(&self, id: RecordId, record: T) -> Result<()>
+    where
+        T: surrealdb::types::SurrealValue,
+    {
+        let _: Option<T> = self
+            .core
+            .engine()
+            .db()
+            .upsert(id)
+            .content(record)
+            .await
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        Ok(())
     }
 
     fn thread_row(row: ThreadRecord) -> Result<ThreadRow> {
@@ -465,14 +531,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .query_with(
                 "UPDATE thread SET mode = $mode, updated_at = time::now() \
                  WHERE id = $id AND owner_id = $owner RETURN AFTER;",
-                vec![
-                    ("mode", crate::engine::value(mode.to_string())),
-                    (
-                        "id",
-                        crate::engine::value(RecordId::new("thread", id.to_string())),
-                    ),
-                    ("owner", crate::engine::value(self.owner_id.clone())),
-                ],
+                self.thread_update_params("mode", mode.to_string(), id),
             )
             .await
             .map_err(storage_error)?;
@@ -501,14 +560,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .query_with(
                 "UPDATE thread SET session_name = $name, updated_at = time::now() \
                  WHERE id = $id AND owner_id = $owner RETURN AFTER;",
-                vec![
-                    ("name", crate::engine::value(name.to_string())),
-                    (
-                        "id",
-                        crate::engine::value(RecordId::new("thread", id.to_string())),
-                    ),
-                    ("owner", crate::engine::value(self.owner_id.clone())),
-                ],
+                self.thread_update_params("name", name.to_string(), id),
             )
             .await;
         match result {
@@ -724,10 +776,7 @@ impl ConversationRepository for SurrealConversationRepository {
             .engine()
             .query_with(
                 "SELECT * FROM thread_state WHERE thread_id = $thread AND owner_id = $owner ORDER BY key ASC;",
-                vec![
-                    ("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
-                    ("owner", crate::engine::value(self.owner_id.clone())),
-                ],
+                self.thread_owner_params(id),
             )
             .await
             .map_err(storage_error)?;
@@ -746,15 +795,8 @@ impl ConversationRepository for SurrealConversationRepository {
             value: value.to_string(),
             updated_at: Datetime::now(),
         };
-        let _: Option<ThreadStateRecord> = self
-            .core
-            .engine()
-            .db()
-            .upsert(record.id.clone())
-            .content(record)
-            .await
-            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-        Ok(())
+        let surreal_id = record.id.clone();
+        self.upsert_record(surreal_id, record).await
     }
 
     async fn list_thread_history(
@@ -768,11 +810,10 @@ impl ConversationRepository for SurrealConversationRepository {
             .engine()
             .query_with(
                 "SELECT * FROM thread_history WHERE thread_id = $thread AND owner_id = $owner ORDER BY seq ASC LIMIT $limit;",
-                vec![
-                    ("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
-                    ("owner", crate::engine::value(self.owner_id.clone())),
+                self.thread_owner_params_with(
+                    id,
                     ("limit", crate::engine::value(limit.clamp(1, 2000) as i64)),
-                ],
+                ),
             )
             .await
             .map_err(storage_error)?;
@@ -825,15 +866,8 @@ impl ConversationRepository for SurrealConversationRepository {
             state: row.state.clone(),
             created_at: Self::parse_time(&row.created_at)?,
         };
-        let _: Option<ThreadBranchRecord> = self
-            .core
-            .engine()
-            .db()
-            .create(record.id.clone())
-            .content(record)
-            .await
-            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-        Ok(())
+        let id = record.id.clone();
+        self.create_record(id, record).await
     }
 
     async fn list_thread_branches(&self, id: ThreadId) -> Result<Vec<ThreadBranchRow>> {
@@ -869,15 +903,8 @@ impl ConversationRepository for SurrealConversationRepository {
             bytes: row.bytes,
             created_at: Self::parse_time(&row.created_at)?,
         };
-        let _: Option<ThreadArtifactRecord> = self
-            .core
-            .engine()
-            .db()
-            .create(record.id.clone())
-            .content(record)
-            .await
-            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-        Ok(())
+        let id = record.id.clone();
+        self.create_record(id, record).await
     }
 
     async fn list_thread_artifacts(
@@ -886,14 +913,18 @@ impl ConversationRepository for SurrealConversationRepository {
         run_id: Option<&str>,
     ) -> Result<Vec<ThreadArtifactRow>> {
         let id = self.ensure_thread_owned(thread_id).await?;
-        let rows: Vec<ThreadArtifactRecord> = self.core.engine().query_with(
-            "SELECT * FROM thread_artifact WHERE thread_id = $thread AND owner_id = $owner AND ($run IS NONE OR run_id = $run) ORDER BY created_at ASC;",
-            vec![
-                ("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
-                ("owner", crate::engine::value(self.owner_id.clone())),
-                ("run", crate::engine::value(run_id.map(str::to_string))),
-            ],
-        ).await.map_err(storage_error)?;
+        let rows: Vec<ThreadArtifactRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM thread_artifact WHERE thread_id = $thread AND owner_id = $owner AND ($run IS NONE OR run_id = $run) ORDER BY created_at ASC;",
+                self.thread_owner_params_with(
+                    id,
+                    ("run", crate::engine::value(run_id.map(str::to_string))),
+                ),
+            )
+            .await
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::thread_artifact_row).collect())
     }
 
@@ -910,15 +941,8 @@ impl ConversationRepository for SurrealConversationRepository {
             comment: row.comment.clone(),
             created_at: Self::parse_time(&row.created_at)?,
         };
-        let _: Option<ThreadFeedbackRecord> = self
-            .core
-            .engine()
-            .db()
-            .create(record.id.clone())
-            .content(record)
-            .await
-            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-        Ok(())
+        let id = record.id.clone();
+        self.create_record(id, record).await
     }
 
     async fn list_thread_feedback(
@@ -927,14 +951,18 @@ impl ConversationRepository for SurrealConversationRepository {
         run_id: Option<&str>,
     ) -> Result<Vec<ThreadFeedbackRow>> {
         let id = self.ensure_thread_owned(thread_id).await?;
-        let rows: Vec<ThreadFeedbackRecord> = self.core.engine().query_with(
-            "SELECT * FROM thread_feedback WHERE thread_id = $thread AND owner_id = $owner AND ($run IS NONE OR run_id = $run) ORDER BY created_at ASC;",
-            vec![
-                ("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
-                ("owner", crate::engine::value(self.owner_id.clone())),
-                ("run", crate::engine::value(run_id.map(str::to_string))),
-            ],
-        ).await.map_err(storage_error)?;
+        let rows: Vec<ThreadFeedbackRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM thread_feedback WHERE thread_id = $thread AND owner_id = $owner AND ($run IS NONE OR run_id = $run) ORDER BY created_at ASC;",
+                self.thread_owner_params_with(
+                    id,
+                    ("run", crate::engine::value(run_id.map(str::to_string))),
+                ),
+            )
+            .await
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::thread_feedback_row).collect())
     }
 
@@ -964,24 +992,21 @@ impl ConversationRepository for SurrealConversationRepository {
             content_type: row.content_type.clone(),
             created_at: Self::parse_time(&row.created_at)?,
         };
-        let _: Option<ThreadUploadRecord> = self
-            .core
-            .engine()
-            .db()
-            .create(record.id.clone())
-            .content(record)
-            .await
-            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-        Ok(())
+        let id = record.id.clone();
+        self.create_record(id, record).await
     }
 
     async fn list_thread_uploads(&self, thread_id: &str) -> Result<Vec<ThreadUploadRow>> {
         let id = self.ensure_thread_owned(thread_id).await?;
-        let rows: Vec<ThreadUploadRecord> = self.core.engine().query_with(
-            "SELECT * FROM thread_upload WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at ASC;",
-            vec![("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
-                 ("owner", crate::engine::value(self.owner_id.clone()))],
-        ).await.map_err(storage_error)?;
+        let rows: Vec<ThreadUploadRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM thread_upload WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at ASC;",
+                self.thread_owner_params(id),
+            )
+            .await
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::thread_upload_row).collect())
     }
 
@@ -1014,15 +1039,8 @@ impl ConversationRepository for SurrealConversationRepository {
             acked_at: row.acked_at.as_deref().map(Self::parse_time).transpose()?,
             created_at: Self::parse_time(&row.created_at)?,
         };
-        let _: Option<ThreadAgentMessageRecord> = self
-            .core
-            .engine()
-            .db()
-            .create(record.id.clone())
-            .content(record)
-            .await
-            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-        Ok(())
+        let id = record.id.clone();
+        self.create_record(id, record).await
     }
 
     async fn list_thread_agent_messages(
@@ -1031,12 +1049,18 @@ impl ConversationRepository for SurrealConversationRepository {
         agent: Option<&str>,
     ) -> Result<Vec<ThreadAgentMessageRow>> {
         let id = self.ensure_thread_owned(thread_id).await?;
-        let rows: Vec<ThreadAgentMessageRecord> = self.core.engine().query_with(
-            "SELECT * FROM thread_agent_message WHERE thread_id = $thread AND owner_id = $owner AND ($agent IS NONE OR to_agent = $agent) ORDER BY created_at ASC;",
-            vec![("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
-                 ("owner", crate::engine::value(self.owner_id.clone())),
-                 ("agent", crate::engine::value(agent.map(str::to_string)))],
-        ).await.map_err(storage_error)?;
+        let rows: Vec<ThreadAgentMessageRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM thread_agent_message WHERE thread_id = $thread AND owner_id = $owner AND ($agent IS NONE OR to_agent = $agent) ORDER BY created_at ASC;",
+                self.thread_owner_params_with(
+                    id,
+                    ("agent", crate::engine::value(agent.map(str::to_string))),
+                ),
+            )
+            .await
+            .map_err(storage_error)?;
         Ok(rows
             .into_iter()
             .map(Self::thread_agent_message_row)
@@ -1045,13 +1069,15 @@ impl ConversationRepository for SurrealConversationRepository {
 
     async fn list_thread_suggestions(&self, thread_id: &str) -> Result<Vec<ThreadSuggestionRow>> {
         let id = self.ensure_thread_owned(thread_id).await?;
-        let rows: Vec<ThreadSuggestionRecord> = self.core.engine().query_with(
-            "SELECT * FROM thread_suggestion WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at ASC;",
-            vec![
-                ("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
-                ("owner", crate::engine::value(self.owner_id.clone())),
-            ],
-        ).await.map_err(storage_error)?;
+        let rows: Vec<ThreadSuggestionRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM thread_suggestion WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at ASC;",
+                self.thread_owner_params(id),
+            )
+            .await
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::thread_suggestion_row).collect())
     }
 
@@ -1069,15 +1095,8 @@ impl ConversationRepository for SurrealConversationRepository {
             last_run_at: row.last_run_at.clone(),
             created_at: Self::parse_time(&row.created_at)?,
         };
-        let _: Option<ThreadScheduledTaskRecord> = self
-            .core
-            .engine()
-            .db()
-            .create(record.id.clone())
-            .content(record)
-            .await
-            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-        Ok(())
+        let id = record.id.clone();
+        self.create_record(id, record).await
     }
 
     async fn list_thread_scheduled_tasks(
@@ -1085,13 +1104,15 @@ impl ConversationRepository for SurrealConversationRepository {
         thread_id: &str,
     ) -> Result<Vec<ThreadScheduledTaskRow>> {
         let id = self.ensure_thread_owned(thread_id).await?;
-        let rows: Vec<ThreadScheduledTaskRecord> = self.core.engine().query_with(
-            "SELECT * FROM thread_scheduled_task WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at ASC;",
-            vec![
-                ("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
-                ("owner", crate::engine::value(self.owner_id.clone())),
-            ],
-        ).await.map_err(storage_error)?;
+        let rows: Vec<ThreadScheduledTaskRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM thread_scheduled_task WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at ASC;",
+                self.thread_owner_params(id),
+            )
+            .await
+            .map_err(storage_error)?;
         Ok(rows
             .into_iter()
             .map(Self::thread_scheduled_task_row)
@@ -1117,26 +1138,21 @@ impl ConversationRepository for SurrealConversationRepository {
             status: status.to_string(),
             updated_at: Datetime::now(),
         };
-        let _: Option<ThreadAgentRosterRecord> = self
-            .core
-            .engine()
-            .db()
-            .upsert(record.id.clone())
-            .content(record)
-            .await
-            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-        Ok(())
+        let surreal_id = record.id.clone();
+        self.upsert_record(surreal_id, record).await
     }
 
     async fn list_thread_agent_roster(&self, thread_id: &str) -> Result<Vec<ThreadAgentRosterRow>> {
         let id = self.ensure_thread_owned(thread_id).await?;
-        let rows: Vec<ThreadAgentRosterRecord> = self.core.engine().query_with(
-            "SELECT * FROM thread_agent_roster WHERE thread_id = $thread AND owner_id = $owner ORDER BY agent_name ASC;",
-            vec![
-                ("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
-                ("owner", crate::engine::value(self.owner_id.clone())),
-            ],
-        ).await.map_err(storage_error)?;
+        let rows: Vec<ThreadAgentRosterRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM thread_agent_roster WHERE thread_id = $thread AND owner_id = $owner ORDER BY agent_name ASC;",
+                self.thread_owner_params(id),
+            )
+            .await
+            .map_err(storage_error)?;
         Ok(rows
             .into_iter()
             .map(Self::thread_agent_roster_row)
@@ -1166,14 +1182,8 @@ impl ConversationRepository for SurrealConversationRepository {
             content: content.to_string(),
             created_at,
         };
-        let _: Option<QueuedMessageRecord> = self
-            .core
-            .engine()
-            .db()
-            .create(record.id.clone())
-            .content(record)
-            .await
-            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        let record_id = record.id.clone();
+        self.create_record(record_id, record).await?;
         Ok(QueuedMessage {
             id: id_string,
             thread_id: id.to_string(),
@@ -1190,14 +1200,10 @@ impl ConversationRepository for SurrealConversationRepository {
             .query_with(
                 "SELECT * FROM queued_message WHERE thread_id = $thread AND owner_id = $owner \
                  ORDER BY created_at ASC, record_id ASC LIMIT $limit;",
-                vec![
-                    (
-                        "thread",
-                        crate::engine::value(RecordId::new("thread", id.to_string())),
-                    ),
-                    ("owner", crate::engine::value(self.owner_id.clone())),
+                self.thread_owner_params_with(
+                    id,
                     ("limit", crate::engine::value(limit.clamp(1, 500) as i64)),
-                ],
+                ),
             )
             .await
             .map_err(storage_error)?;
@@ -1216,13 +1222,7 @@ impl ConversationRepository for SurrealConversationRepository {
                  DELETE queued_message WHERE thread_id = $thread AND owner_id = $owner; \
                  RETURN $queued; \
                  COMMIT TRANSACTION;",
-                vec![
-                    (
-                        "thread",
-                        crate::engine::value(RecordId::new("thread", id.to_string())),
-                    ),
-                    ("owner", crate::engine::value(self.owner_id.clone())),
-                ],
+                self.thread_owner_params(id),
                 3,
             )
             .await

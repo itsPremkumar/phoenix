@@ -146,12 +146,12 @@ impl SurrealMcpTaskRepository {
             .bind(("owner", value(owner_id.to_owned())))
             .bind(("id", value(id.clone())))
             .await
-            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+            .map_err(tx_query_err)?
             .check()
-            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+            .map_err(tx_query_err)?;
         let existing: Vec<serde_json::Value> = existing
             .take(0)
-            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+            .map_err(tx_query_err)?;
         if existing.is_empty() {
             transaction
                 .query("CREATE type::record('ops_notification', $record_key) CONTENT { record_id: $id, owner_id: $owner, kind: 'mcp_task', title: $title, body: $body, subject: $subject, state: 'unread', read_at: NONE, created_at: $created_at } RETURN AFTER;")
@@ -163,9 +163,9 @@ impl SurrealMcpTaskRepository {
                 .bind(("subject", value(subject)))
                 .bind(("created_at", value(created_at.to_owned())))
                 .await
-                .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                .map_err(tx_query_err)?
                 .check()
-                .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                .map_err(tx_query_err)?;
         }
         Ok(())
     }
@@ -173,6 +173,14 @@ impl SurrealMcpTaskRepository {
 
 fn bounded_error(error: &str) -> String {
     error.chars().take(4_000).collect()
+}
+
+fn tx_storage_err(error: impl std::fmt::Display) -> PhoenixError {
+    PhoenixError::Storage(error.to_string())
+}
+
+fn tx_query_err(error: impl std::fmt::Display) -> crate::SurrealError {
+    crate::SurrealError::Query(error.to_string())
 }
 
 #[async_trait]
@@ -259,9 +267,9 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
                     .bind(("record_id", value(record_id)))
                     .bind(("record", value(record.clone())))
                     .await
-                    .map_err(|error| PhoenixError::Storage(error.to_string()))?
+                    .map_err(tx_storage_err)?
                     .check()
-                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    .map_err(tx_storage_err)?;
                 if is_terminal {
                     Self::create_terminal_notification(
                         transaction,
@@ -379,8 +387,8 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
                 .bind(("owner", value(owner.clone())))
                 .bind(("now", value(now.clone())))
                 .bind(("limit", value(limit)))
-                .await.map_err(|error| PhoenixError::Storage(error.to_string()))?.check().map_err(|error| PhoenixError::Storage(error.to_string()))?;
-            let records = selected.take::<Vec<McpTaskRecord>>(0).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                .await.map_err(tx_storage_err)?.check().map_err(tx_storage_err)?;
+            let records = selected.take::<Vec<McpTaskRecord>>(0).map_err(tx_storage_err)?;
             let mut claimed = Vec::with_capacity(records.len());
             for record in records {
                 let mut update = transaction.query("UPDATE mcp_task SET notification_lease_owner = $lease_owner, notification_lease_expires_at = $expires, updated_at = $now WHERE owner_id = $owner AND record_id = $id AND status IN ['completed', 'failed', 'cancelled'] AND notification_status IN ['pending', 'dispatched'] AND notification_next_at <= $now AND (notification_lease_expires_at = NONE OR notification_lease_expires_at <= $now) RETURN AFTER;")
@@ -389,8 +397,8 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
                     .bind(("now", value(now.clone())))
                     .bind(("owner", value(owner.clone())))
                     .bind(("id", value(record.record_id)))
-                    .await.map_err(|error| PhoenixError::Storage(error.to_string()))?.check().map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                if let Some(row) = update.take::<Vec<McpTaskRecord>>(0).map_err(|error| PhoenixError::Storage(error.to_string()))?.into_iter().next() {
+                    .await.map_err(tx_storage_err)?.check().map_err(tx_storage_err)?;
+                if let Some(row) = update.take::<Vec<McpTaskRecord>>(0).map_err(tx_storage_err)?.into_iter().next() {
                     claimed.push(Self::row(row));
                 }
             }
@@ -528,9 +536,9 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
                         .bind(("owner", value(owner_id.clone())))
                         .bind(("now", value(now.clone())))
                         .bind(("limit", value(limit)))
-                        .await.map_err(|error| PhoenixError::Storage(error.to_string()))?
-                        .check().map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                    let records = selected.take::<Vec<McpTaskRecord>>(0).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                        .await.map_err(tx_storage_err)?
+                        .check().map_err(tx_storage_err)?;
+                    let records = selected.take::<Vec<McpTaskRecord>>(0).map_err(tx_storage_err)?;
                     let mut claimed = Vec::with_capacity(records.len());
                     for mut record in records {
                         record.lease_owner = Some(lease_owner.clone());
@@ -545,9 +553,9 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
                             .bind(("now", value(now.clone())))
                             .bind(("owner", value(owner_id.clone())))
                             .bind(("id", value(record.record_id.clone())))
-                            .await.map_err(|error| PhoenixError::Storage(error.to_string()))?
-                            .check().map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                        if let Some(row) = updated.take::<Vec<McpTaskRecord>>(0).map_err(|error| PhoenixError::Storage(error.to_string()))?.into_iter().next() {
+                            .await.map_err(tx_storage_err)?
+                            .check().map_err(tx_storage_err)?;
+                        if let Some(row) = updated.take::<Vec<McpTaskRecord>>(0).map_err(tx_storage_err)?.into_iter().next() {
                             claimed.push(Self::row(row));
                         }
                     }
@@ -621,10 +629,10 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
                         .bind(("notification_status", value(if terminal { "pending" } else { "none" })))
                         .bind(("notification_next_at", value(if terminal { Some(polled_at.clone()) } else { None })))
                         .await
-                        .map_err(|error| PhoenixError::Storage(error.to_string()))?
+                        .map_err(tx_storage_err)?
                         .check()
-                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                    let rows: Vec<McpTaskRecord> = updated.take(0).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                        .map_err(tx_storage_err)?;
+                    let rows: Vec<McpTaskRecord> = updated.take(0).map_err(tx_storage_err)?;
                     if terminal && !rows.is_empty() {
                         Self::create_terminal_notification(
                             transaction,
@@ -683,9 +691,9 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
                         .bind(("owner", value(owner_id.clone())))
                         .bind(("now", value(now.clone())))
                         .bind(("limit", value(limit)))
-                        .await.map_err(|error| PhoenixError::Storage(error.to_string()))?
-                        .check().map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                    let records = selected.take::<Vec<McpTaskRecord>>(0).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                        .await.map_err(tx_storage_err)?
+                        .check().map_err(tx_storage_err)?;
+                    let records = selected.take::<Vec<McpTaskRecord>>(0).map_err(tx_storage_err)?;
                     let mut claimed = Vec::with_capacity(records.len());
                     for record in records {
                         let attempt = record.cancel_attempt_count.saturating_add(1);
@@ -697,9 +705,9 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
                             .bind(("now", value(now.clone())))
                             .bind(("owner", value(owner_id.clone())))
                             .bind(("id", value(record.record_id)))
-                            .await.map_err(|error| PhoenixError::Storage(error.to_string()))?
-                            .check().map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                        if let Some(row) = updated.take::<Vec<McpTaskRecord>>(0).map_err(|error| PhoenixError::Storage(error.to_string()))?.into_iter().next() {
+                            .await.map_err(tx_storage_err)?
+                            .check().map_err(tx_storage_err)?;
+                        if let Some(row) = updated.take::<Vec<McpTaskRecord>>(0).map_err(tx_storage_err)?.into_iter().next() {
                             claimed.push(Self::row(row));
                         }
                     }
@@ -749,10 +757,10 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
                         .bind(("error", value(error.clone())))
                         .bind(("completed_at", value(completed_at.clone())))
                         .await
-                        .map_err(|error| PhoenixError::Storage(error.to_string()))?
+                        .map_err(tx_storage_err)?
                         .check()
-                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                    let rows: Vec<McpTaskRecord> = updated.take(0).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                        .map_err(tx_storage_err)?;
+                    let rows: Vec<McpTaskRecord> = updated.take(0).map_err(tx_storage_err)?;
                     if let Some(task) = rows.first() {
                         Self::create_terminal_notification(
                             transaction,
