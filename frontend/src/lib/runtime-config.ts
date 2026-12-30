@@ -34,8 +34,8 @@
  */
 
 import { asRecord, firstString, optNum, optStr } from "./api-envelope";
-import { looksLikeRawKey } from "./coerce";
 import { errMsg, get, send } from "./http";
+import { sanitizeSensitiveValue, type SensitiveValuePolicy } from "./sanitize-sensitive-value";
 
 /* ── Section catalogue ──────────────────────────────────────────────────── */
 
@@ -159,6 +159,11 @@ export function isSecretFieldName(name: string): boolean {
   return components.length === 1 && components[0] === "key";
 }
 
+const RUNTIME_CONFIG_SANITIZER_POLICY: SensitiveValuePolicy = {
+  isSensitiveField: isSecretFieldName,
+  preserveSensitiveValue: (_name, value) => value === REDACTED_PLACEHOLDER,
+};
+
 /**
  * Recursively drop credential-shaped fields and raw-key-shaped strings.
  *
@@ -166,30 +171,7 @@ export function isSecretFieldName(name: string): boolean {
  * cyclic payload is not worth a stack overflow.
  */
 export function sanitizeConfigValue(value: unknown, depth = 0): unknown {
-  if (depth > 6) return undefined;
-  if (Array.isArray(value)) {
-    return value
-      .map((item) => sanitizeConfigValue(item, depth + 1))
-      .filter((item) => item !== undefined);
-  }
-  const record = asRecord(value);
-  if (record === null) {
-    if (typeof value === "string" && looksLikeRawKey(value)) return undefined;
-    return value;
-  }
-  const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(record)) {
-    if (isSecretFieldName(key)) {
-      // A placeholder is not a secret: keep it so the server can restore the
-      // stored value instead of the save erasing it. Anything else under a
-      // credential-shaped name is dropped and never sent.
-      if (entry === REDACTED_PLACEHOLDER) out[key] = entry;
-      continue;
-    }
-    const clean = sanitizeConfigValue(entry, depth + 1);
-    if (clean !== undefined) out[key] = clean;
-  }
-  return out;
+  return sanitizeSensitiveValue(value, RUNTIME_CONFIG_SANITIZER_POLICY, depth);
 }
 
 /* ── Section entries ────────────────────────────────────────────────────── */

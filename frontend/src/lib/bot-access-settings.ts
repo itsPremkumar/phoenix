@@ -27,8 +27,8 @@
  */
 
 import { asRecord } from "./api-envelope";
-import { looksLikeRawKey } from "./coerce";
 import { get, send } from "./http";
+import { sanitizeSensitiveValue, type SensitiveValuePolicy } from "./sanitize-sensitive-value";
 
 /* ── Approval modes ─────────────────────────────────────────────────────── */
 
@@ -70,6 +70,10 @@ function isSecretField(name: string): boolean {
   );
 }
 
+const BOT_ACCESS_SANITIZER_POLICY: SensitiveValuePolicy = {
+  isSensitiveField: isSecretField,
+};
+
 /**
  * Recursively drop credential-shaped fields and raw-key-shaped strings.
  *
@@ -77,22 +81,7 @@ function isSecretField(name: string): boolean {
  * cyclic payload is not worth a stack overflow.
  */
 function sanitize(value: unknown, depth = 0): unknown {
-  if (depth > 6) return undefined;
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitize(item, depth + 1)).filter((item) => item !== undefined);
-  }
-  const rec = asRecord(value);
-  if (rec === null) {
-    if (typeof value === "string" && looksLikeRawKey(value)) return undefined;
-    return value;
-  }
-  const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(rec)) {
-    if (isSecretField(key)) continue;
-    const clean = sanitize(entry, depth + 1);
-    if (clean !== undefined) out[key] = clean;
-  }
-  return out;
+  return sanitizeSensitiveValue(value, BOT_ACCESS_SANITIZER_POLICY, depth);
 }
 
 function sanitizedRecord(value: Record<string, unknown>): Record<string, unknown> {

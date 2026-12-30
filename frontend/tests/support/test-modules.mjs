@@ -297,7 +297,7 @@ export function moduleUrl(name, options = {}) {
   // `import type` erases during transpile, so `@/types/chat` needs no entry
   // here — it never survives into the emitted JavaScript.
   source = source.replace(
-    /from "\.\/(api-client|api-envelope|abortable-delay|coerce|dummy-url|group-rooms|project-inspector|project-thread-pagination|query-params|scalar-value|sentinel-signal|stable-hash|sse-lines|sse-reducer|http|chat-support-id|preferences|reasoning-effort|time|phoenix\/endpoints)"/g,
+    /from "\.\/(api-client|api-envelope|abortable-delay|coerce|dummy-url|group-rooms|project-inspector|project-thread-pagination|query-params|scalar-value|sanitize-sensitive-value|sentinel-signal|stable-hash|sse-lines|sse-reducer|http|chat-support-id|preferences|reasoning-effort|time|phoenix\/endpoints)"/g,
     (_, dependency) => `from "${moduleUrl(dependency)}"`,
   );
   // Generated protocol constants are a real value import from the config-driven
