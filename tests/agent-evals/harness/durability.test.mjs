@@ -5,7 +5,16 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { runCase } from "./run.mjs";
 import { validateCase } from "./schema.mjs";
-import { copy, mergeOutcome, readCase, readJson, tempRoot } from "./test-support.mjs";
+import {
+  assertCaseGradersAreDeterministic,
+  assertCaseSourcesContainNoEndpointOrCredential,
+  assertCaseUsesUnitFieldSet,
+  copy,
+  mergeOutcome,
+  readCase,
+  readJson,
+  tempRoot,
+} from "./test-support.mjs";
 
 // Meta-test for the T3 durability / migration / chaos / concurrency suite.
 // It never runs cargo and never makes model, tool, or database calls: replay
@@ -204,12 +213,7 @@ test("all 9 T3 cases validate and use exactly the UNIT-001 field set", () => {
   for (const id of CASE_IDS) {
     const { caseObject } = readCase(CASES_DIR, id);
     assert.deepEqual(validateCase(caseObject).errors, [], `${id} is invalid`);
-    assert.deepEqual(
-      Object.keys(caseObject).sort(),
-      expectedKeys,
-      `${id} must declare the same fields as UNIT-001`,
-    );
-    assert.equal(caseObject.id, id);
+    assertCaseUsesUnitFieldSet(caseObject, expectedKeys, id);
     assert.deepEqual(caseObject.modes, ["replay"], `${id} must be replay-only`);
     assert.equal(caseObject.model_pin, "${PHOENIX_MODEL_PIN}", `${id} must pin the model placeholder`);
     assert.equal(caseObject.clean_baseline, true, `${id} needs a clean baseline`);
@@ -230,16 +234,7 @@ test("every case has deterministic utility and named guard graders rooted at inp
     assert.equal(guard.length, 1, `${id} needs exactly the named guard grader ${guardId}`);
     const ids = caseObject.graders.map((grader) => grader.id);
     assert.equal(new Set(ids).size, ids.length, `${id} has duplicate grader ids`);
-    for (const grader of caseObject.graders) {
-      assert.equal(grader.kind, "javascript", `${id}/${grader.id} must be deterministic`);
-      assert.ok(grader.weight > 0, `${id}/${grader.id} needs a positive weight`);
-      assert.match(grader.assertion, /input\./, `${id}/${grader.id} must be rooted at input`);
-      assert.doesNotMatch(
-        grader.assertion,
-        /\b(?:globalThis|Function|eval|require|process|fetch)\b/,
-        `${id}/${grader.id} uses a forbidden global`,
-      );
-    }
+    assertCaseGradersAreDeterministic(caseObject, id);
     assert.match(caseObject.description, /FAIL/i, `${id} must state that it can fail`);
     assert.match(caseObject.reference_solution, /(?:crates\/|config\/migrations\/)/, `${id} must name a Phoenix fix file`);
   }
@@ -274,15 +269,7 @@ test("cases document the replay limitation and an isolated external-DB precondit
 });
 
 test("cases contain no hardcoded endpoint or credential", () => {
-  const endpoint = /(?:wss?|https?):\/\//;
-  const credential =
-    /(?:sk-[A-Za-z0-9]{16,}|sk_live_[A-Za-z0-9]+|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----)/;
-  for (const id of CASE_IDS) {
-    const { casePath } = readCase(CASES_DIR, id);
-    const text = fs.readFileSync(casePath, "utf8");
-    assert.doesNotMatch(text, endpoint, `${id} hardcodes an endpoint`);
-    assert.doesNotMatch(text, credential, `${id} contains a credential-looking string`);
-  }
+  assertCaseSourcesContainNoEndpointOrCredential(CASES_DIR, CASE_IDS);
 });
 
 test("each case PASSES on the clean outcome and FAILS with a named guard grader reverted", (t) => {

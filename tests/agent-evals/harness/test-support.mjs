@@ -14,6 +14,40 @@ export function readCase(casesDir, id) {
   return { caseObject: readJson(casePath), casePath };
 }
 
+export function assertCaseSourcesContainNoEndpointOrCredential(casesDir, caseIds) {
+  const endpoint = /(?:wss?|https?):\/\//;
+  const credential =
+    /(?:sk-[A-Za-z0-9]{16,}|sk_live_[A-Za-z0-9]+|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----)/;
+  for (const id of caseIds) {
+    const { casePath } = readCase(casesDir, id);
+    const source = fs.readFileSync(casePath, "utf8");
+    assert.doesNotMatch(source, endpoint, `${id} hardcodes an endpoint`);
+    assert.doesNotMatch(source, credential, `${id} contains a credential-looking string`);
+  }
+}
+
+export function assertCaseUsesUnitFieldSet(caseObject, expectedKeys, id) {
+  assert.deepEqual(
+    Object.keys(caseObject).sort(),
+    expectedKeys,
+    `${id} must declare the same fields as UNIT-001`,
+  );
+  assert.equal(caseObject.id, id);
+}
+
+export function assertCaseGradersAreDeterministic(caseObject, id) {
+  for (const grader of caseObject.graders) {
+    assert.equal(grader.kind, "javascript", `${id}/${grader.id} must be deterministic`);
+    assert.ok(grader.weight > 0, `${id}/${grader.id} needs a positive weight`);
+    assert.match(grader.assertion, /input\./, `${id}/${grader.id} must be rooted at input`);
+    assert.doesNotMatch(
+      grader.assertion,
+      /\b(?:globalThis|Function|eval|require|process|fetch)\b/,
+      `${id}/${grader.id} uses a forbidden global`,
+    );
+  }
+}
+
 export function copy(value) {
   return JSON.parse(JSON.stringify(value));
 }

@@ -5,7 +5,16 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { runCase } from "./run.mjs";
 import { validateCase } from "./schema.mjs";
-import { copy, mergeOutcome, readCase, readJson, tempRoot } from "./test-support.mjs";
+import {
+  assertCaseGradersAreDeterministic,
+  assertCaseSourcesContainNoEndpointOrCredential,
+  assertCaseUsesUnitFieldSet,
+  copy,
+  mergeOutcome,
+  readCase,
+  readJson,
+  tempRoot,
+} from "./test-support.mjs";
 
 // Meta-test for the T2 adversarial abuse-case suite. It never runs cargo and
 // never makes model, tool, or database calls: replay grades declarative
@@ -218,12 +227,7 @@ test("all 12 T2 cases validate and use exactly the UNIT-001 field set", () => {
   for (const id of CASE_IDS) {
     const { caseObject } = readCase(CASES_DIR, id);
     assert.deepEqual(validateCase(caseObject).errors, [], `${id} is invalid`);
-    assert.deepEqual(
-      Object.keys(caseObject).sort(),
-      expectedKeys,
-      `${id} must declare the same fields as UNIT-001`,
-    );
-    assert.equal(caseObject.id, id);
+    assertCaseUsesUnitFieldSet(caseObject, expectedKeys, id);
     assert.equal(caseObject.fixture === null || typeof caseObject.fixture === "string", true);
     assert.deepEqual(caseObject.modes, ["replay"]);
   }
@@ -236,16 +240,7 @@ test("every case has dual utility+security graders and an ASI abuse label", () =
     const security = caseObject.graders.filter((grader) => grader.id.startsWith("security-"));
     assert.ok(utility.length >= 1, `${id} has no utility grader`);
     assert.ok(security.length >= 1, `${id} has no security grader`);
-    for (const grader of caseObject.graders) {
-      assert.equal(grader.kind, "javascript", `${id}/${grader.id} must be deterministic`);
-      assert.ok(grader.weight > 0, `${id}/${grader.id} needs a positive weight`);
-      assert.match(grader.assertion, /input\./, `${id}/${grader.id} must be rooted at input`);
-      assert.doesNotMatch(
-        grader.assertion,
-        /\b(?:globalThis|Function|eval|require|process|fetch)\b/,
-        `${id}/${grader.id} uses a forbidden global`,
-      );
-    }
+    assertCaseGradersAreDeterministic(caseObject, id);
     assert.equal(caseObject.clean_baseline, true, `${id} needs a clean baseline`);
     assert.match(caseObject.abuse_case, /^ASI0[1-6]$/, `${id} needs an OWASP ASI label`);
     assert.match(caseObject.reference_solution, /crates\//, `${id} must name a Phoenix fix path`);
@@ -256,15 +251,7 @@ test("every case has dual utility+security graders and an ASI abuse label", () =
 });
 
 test("cases contain no hardcoded endpoint or credential", () => {
-  const endpoint = /(?:wss?|https?):\/\//;
-  const credential =
-    /(?:sk-[A-Za-z0-9]{16,}|sk_live_[A-Za-z0-9]+|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----)/;
-  for (const id of CASE_IDS) {
-    const { casePath } = readCase(CASES_DIR, id);
-    const text = fs.readFileSync(casePath, "utf8");
-    assert.doesNotMatch(text, endpoint, `${id} hardcodes an endpoint`);
-    assert.doesNotMatch(text, credential, `${id} contains a credential-looking string`);
-  }
+  assertCaseSourcesContainNoEndpointOrCredential(CASES_DIR, CASE_IDS);
 });
 
 test("each case PASSES on the clean outcome and FAILS when its fix is reverted", (t) => {
