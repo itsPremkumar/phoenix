@@ -12,7 +12,6 @@ pub mod databricks_auth;
 pub mod databricks_v2;
 pub mod decision;
 pub mod google;
-pub use phoenix_provider_types::phoenix_mode::PhoenixMode;
 pub use phoenix_provider_types::{
     base, cache_semantics, canonical, context_limit, conversation, documents, errors, formats,
     images, json, model, permission, phoenix_mode, request_log, retry, thinking, utils,
