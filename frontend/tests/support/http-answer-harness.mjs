@@ -14,6 +14,22 @@ export function createHttpAnswerHarness(setHttpHandler) {
   return { calls, serve };
 }
 
+export function asList(body, keys) {
+  if (Array.isArray(body)) return body;
+  for (const key of keys)
+    if (body && typeof body === "object" && Array.isArray(body[key])) return body[key];
+  return [];
+}
+
+export function pick(body, keys, fallback) {
+  if (body && typeof body === "object") {
+    for (const key of keys) {
+      if (body[key] !== undefined && body[key] !== null) return body[key];
+    }
+  }
+  return fallback;
+}
+
 /** Record full request arguments while a test supplies dynamic handler results. */
 export function createHttpHandlerHarness(setHttpHandler) {
   const calls = [];
@@ -66,17 +82,8 @@ export function createRecordingApiClientStub(overrides = {}) {
       if (overrides.send) return overrides.send(path, method, payload, calls.length);
       return {};
     },
-    asList(body, keys) {
-      if (Array.isArray(body)) return body;
-      for (const key of keys) if (Array.isArray(body?.[key])) return body[key];
-      return [];
-    },
-    pick(body, keys, fallback) {
-      for (const key of keys) {
-        if (body?.[key] !== undefined && body?.[key] !== null) return body[key];
-      }
-      return fallback;
-    },
+    asList,
+    pick,
   };
 
   return { calls, http };
@@ -111,17 +118,25 @@ export function createRouteMapHttpStub(routes, { allowSend = false } = {}) {
       if (!allowSend) throw new Error("send must not be used");
       return answer(`${method} ${url}`, `unexpected ${method} ${url} ${JSON.stringify(payload)}`);
     },
-    asList: (body, keys) => {
-      if (Array.isArray(body)) return body;
-      for (const key of keys) if (Array.isArray(body?.[key])) return body[key];
-      return [];
-    },
+    asList,
     errMsg: (error) => (error instanceof Error ? error.message : String(error)),
-    pick: (body, keys, fallback) => {
-      for (const key of keys) {
-        if (body && body[key] !== undefined && body[key] !== null) return body[key];
-      }
-      return fallback;
+    pick,
+  };
+}
+
+/** Create an oversized error body and expose whether its stream was cancelled. */
+export function createOversizedErrorResponse(status, statusText) {
+  let cancelled = false;
+  const body = new ReadableStream({
+    pull(controller) {
+      controller.enqueue(new Uint8Array(16 * 1024).fill(120));
     },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  return {
+    response: new Response(body, { status, statusText }),
+    wasCancelled: () => cancelled,
   };
 }

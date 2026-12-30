@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import ts from "@typescript/typescript6";
+import { asList, pick } from "../support/http-answer-harness.mjs";
 import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const clientSourceNames = [
@@ -120,20 +121,7 @@ export function httpStub(calls, bodies, responder) {
       bodies.push(payload);
       return responder(path, payload);
     },
-    asList: (body, keys) => {
-      if (Array.isArray(body)) return body;
-      for (const key of keys) {
-        if (body && typeof body === "object" && Array.isArray(body[key])) return body[key];
-      }
-      return [];
-    },
-    pick: (object, keys, fallback) => {
-      if (object && typeof object === "object") {
-        for (const key of keys) {
-          if (object[key] !== undefined && object[key] !== null) return object[key];
-        }
-      }
-      return fallback;
-    },
+    asList,
+    pick,
   };
 }

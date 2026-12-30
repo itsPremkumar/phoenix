@@ -13,6 +13,7 @@
 //     a fresh read (the dedupe is in-flight only, never a stale cache).
 import assert from "node:assert/strict";
 import test from "node:test";
+import { asList } from "../support/http-answer-harness.mjs";
 import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 import { instantiateCommonJsFile, stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
@@ -24,14 +25,6 @@ class ApiError extends Error {
     this.status = status;
   }
 }
-
-const asList = (body, keys) => {
-  if (Array.isArray(body)) return body;
-  for (const key of keys) {
-    if (body && typeof body === "object" && Array.isArray(body[key])) return body[key];
-  }
-  return [];
-};
 
 /** Load the real client with a stubbed transport; returns the module + GET log. */
 function load(getImpl) {

@@ -16,12 +16,9 @@
 //   result that looks like "nothing was recorded".
 import assert from "node:assert/strict";
 import test from "node:test";
-import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
+import { loadWorkflowClient } from "./workflows-source-test-support.mjs";
 
-const stubUrl = controllableHttpStubUrl();
-
-const wf = await import(moduleUrl("workflows", { stubs: { "./http": stubUrl } }));
-const { setHttpHandler } = await import(stubUrl);
+const { setHttpHandler, workflow: wf } = await loadWorkflowClient();
 
 const RUN = {
   run_id: "run-1",

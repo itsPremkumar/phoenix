@@ -25,6 +25,7 @@ import {
   confirmDialogStubUrl,
   initialLoadStubUrl,
   pendingFeedbackModuleUrl,
+  rewriteModuleImports,
 } from "../support/test-modules.mjs";
 import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 import { readMessagesWorkspace } from "./messages-workspace-test-support.mjs";
@@ -759,19 +760,25 @@ const groupsProfileUrl = toUrl(
     .replace(/export \* from "\.\/groups-profile-model";/, ""),
 );
 const agentMentionsUrl = toUrl(transpile(read("../../src/lib/agent-mentions.ts")));
-const mentionComposerUrl = toUrl(
+const mentionComposerCode = rewriteModuleImports(
   transpile(read("../../src/components/groups/MentionComposer.tsx"), {
     jsx: ts.JsxEmit.ReactJSX,
-  })
-    .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
-    .replace(/from\s+"lucide-react"/, `from "${LUCIDE}"`)
-    .replace(/from\s+"@\/components\/ui"/, `from "${uiUrl}"`)
-    .replace(/from\s+"@\/lib\/agent-mentions"/, `from "${agentMentionsUrl}"`)
-    .replace(/from\s+"@\/lib\/http"/, `from "${httpStubUrl}"`)
-    .replace(/from\s+"@\/lib\/groups-profile"/, `from "${groupsProfileUrl}"`)
-    .replace(/from\s+"@\/lib\/teamops"/, `from "${teamopsUrl}"`),
+  }),
+  {
+    react: resolveUrl("react"),
+    "react/jsx-runtime": resolveUrl("react/jsx-runtime"),
+    "lucide-react": LUCIDE,
+    "@/components/ui": uiUrl,
+    "@/lib/agent-mentions": agentMentionsUrl,
+    "@/lib/http": httpStubUrl,
+    "@/lib/groups-profile": groupsProfileUrl,
+    "@/lib/teamops": teamopsUrl,
+  },
 );
+if (mentionComposerCode.unmatched.length > 0) {
+  throw new Error(`MentionComposer no longer imports ${mentionComposerCode.unmatched[0]}`);
+}
+const mentionComposerUrl = toUrl(mentionComposerCode.source);
 const subagentsUrl = toUrl(compileTs("subagents", { http: httpStubUrl }));
 const kanbanBoardUrl = toUrl(compileTs("kanban-board", { kanban: kanbanUrl }));
 const inboxUrl = toUrl(`
@@ -859,6 +866,7 @@ const rewriteSectionImports = (code) => {
     .replace(/from\s+"@\/lib\/teamops"/, `from "${teamopsUrl}"`)
     .replace(/from\s+"@\/lib\/kanban"/, `from "${kanbanUrl}"`)
     .replace(/from\s+"@\/lib\/kanban-board"/, `from "${kanbanBoardUrl}"`)
+    .replace(/from\s+"@\/lib\/agents"/, `from "${agentsStubUrl}"`)
     .replace(/from\s+"@\/lib\/subagents"/, `from "${subagentsUrl}"`)
     .replace(/from\s+"@\/lib\/inbox"/, `from "${inboxUrl}"`)
     .replace(/from\s+"@\/components\/teamops\/arena-panel"/, `from "${arenaPanelUrl}"`)
@@ -910,29 +918,10 @@ const _TeamOps = await loadSection("TeamOpsSection.tsx");
  * satisfied by dead code, a rendered string cannot.
  */
 const loadAgentsSection = async () => {
-  const code = transpile(read("../../src/components/sections/AgentsSection.tsx"), {
+  const source = transpile(read("../../src/components/sections/AgentsSection.tsx"), {
     jsx: ts.JsxEmit.ReactJSX,
-  })
-    .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
-    .replace(/from\s+"lucide-react"/, `from "${LUCIDE}"`)
-    .replace(/from\s+"@\/components\/ui"/, `from "${uiUrl}"`)
-    // The page is built from the shared patterns now; they are presentational
-    // and are not what this suite measures.
-    .replace(/from\s+"@\/components\/patterns"/, `from "${patternsUrl}"`)
-    .replace(/from\s+"@\/components\/hooks\/use-pending-feedback"/, `from "${pendingFeedbackUrl}"`)
-    .replace(/from\s+"@\/lib\/visibility"/, `from "${visibilityUrl}"`)
-    .replace(/from\s+"@\/lib\/http"/, `from "${httpStubUrl}"`)
-    .replace(/from\s+"@\/lib\/server-reasons"/, `from "${serverReasonsUrl}"`)
-    .replace(/from\s+"@\/lib\/use-notice"/, `from "${useNoticeStubUrl}"`)
-    .replace(/from\s+"\.\/section-tabs"/, `from "${sectionTabsUrl}"`)
-    .replace(/from\s+"\.\/section-helpers"/, `from "${sectionHelpersUrl}"`)
-    .replace(
-      /from\s+"@\/components\/primitives\/overlays\/ConfirmDialog"/,
-      `from "${confirmDialogUrl}"`,
-    )
-    .replace(/from\s+"@\/lib\/agents"/, `from "${agentsStubUrl}"`);
-  return load(code);
+  });
+  return load(rewriteSectionImports(source));
 };
 const AgentsSection = await loadAgentsSection();
 const visibleText = (markup) =>

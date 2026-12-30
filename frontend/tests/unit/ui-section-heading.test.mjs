@@ -6,17 +6,15 @@
 // because a section inside a page is not the page - and the dead `ViewPage`
 // shell is gone rather than left as a third, unreachable opinion.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
-import ts from "@typescript/typescript6";
+import { makeTranspiledModuleHarness, resolvePackageUrl } from "./transpiled-module-harness.mjs";
 
-const require = createRequire(import.meta.url);
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
 const SRC = new URL("../../src/", import.meta.url);
-const read = (relative) => readFileSync(new URL(relative, SRC), "utf8");
+const harness = makeTranspiledModuleHarness(SRC, "ui-section-heading");
+const { read } = harness;
 const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+const reactUrl = resolvePackageUrl("react");
+const jsxRuntimeUrl = resolvePackageUrl("react/jsx-runtime");
 
 // ui.tsx imports browser focus/scroll hooks; this test only renders markup, so
 // explicit no-op hooks keep the alias resolvable from inside a data: module.
@@ -25,37 +23,33 @@ const a11yUrl = dataUrl("export function useFocusTrap() {} export function useSc
 const utilsUrl = dataUrl(
   'export function cn(...inputs) { return inputs.flat(Infinity).filter((value) => typeof value === "string" && value).join(" "); }',
 );
-const tabsUrl = dataUrl(
-  ts
-    .transpileModule(read("components/primitives/Tabs.tsx"), {
-      compilerOptions: {
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.ESNext,
-        jsx: ts.JsxEmit.ReactJSX,
-      },
-    })
-    .outputText.replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-    .replace(/from\s+"@\/lib\/utils"/, `from "${utilsUrl}"`)
-    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
+const tabsUrl = harness.emit(
+  "tabs",
+  harness.compile("components/primitives/Tabs.tsx", {
+    jsx: true,
+    specifiers: {
+      react: reactUrl,
+      "@/lib/utils": utilsUrl,
+      "react/jsx-runtime": jsxRuntimeUrl,
+    },
+  }),
 );
-const uiUrl = dataUrl(
-  ts
-    .transpileModule(read("components/ui.tsx"), {
-      compilerOptions: {
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.ESNext,
-        jsx: ts.JsxEmit.ReactJSX,
-      },
-    })
-    .outputText.replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-    .replace(/from\s+"@\/lib\/a11y"/, `from "${a11yUrl}"`)
-    .replace(/from\s+"\.\/primitives\/Tabs"/, `from "${tabsUrl}"`)
-    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
+const uiUrl = harness.emit(
+  "ui",
+  harness.compile("components/ui.tsx", {
+    jsx: true,
+    specifiers: {
+      react: reactUrl,
+      "@/lib/a11y": a11yUrl,
+      "./primitives/Tabs": tabsUrl,
+      "react/jsx-runtime": jsxRuntimeUrl,
+    },
+  }),
 );
 
-const ui = await import(uiUrl);
-const { createElement: h } = await import(resolveUrl("react"));
-const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
+const ui = await harness.loadFile("ui");
+const { createElement: h } = await import(reactUrl);
+const { renderToStaticMarkup } = await import(resolvePackageUrl("react-dom/server"));
 
 test("Section is an h2 by default: it is a block inside a page, not the page", () => {
   const markup = renderToStaticMarkup(h(ui.Section, { title: "Usage" }, "body"));

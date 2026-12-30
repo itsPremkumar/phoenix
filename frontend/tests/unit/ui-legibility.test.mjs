@@ -38,7 +38,12 @@ import { fileURLToPath } from "node:url";
 import ts from "@typescript/typescript6";
 import { createLegibilityProbes } from "../../scripts/ui-legibility-fixtures.mjs";
 import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
-import { createInlineTestModuleTools, moduleUrl, uiCatalogUrl } from "../support/test-modules.mjs";
+import {
+  createInlineTestModuleTools,
+  moduleUrl,
+  rewriteModuleImports,
+  uiCatalogUrl,
+} from "../support/test-modules.mjs";
 import { createRenderHarness } from "./_render-harness.mjs";
 
 const {
@@ -71,28 +76,23 @@ const NET_HTTP_URL = dataUrl(`
 
 const NET_URL = moduleUrl("network", { stubs: { "./http": NET_HTTP_URL } });
 
-const vitalsCode = transpile(read("../../src/components/WorkspaceVitals.tsx"), {
-  jsx: ts.JsxEmit.ReactJSX,
-})
-  .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-  .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
-  .replace(/from\s+"lucide-react"/, `from "${LUCIDE}"`)
-  .replace(/from\s+"@\/components\/ui"/, `from "${uiUrl}"`)
-  // `@/lib/http` and `@/lib/network` came in with the strip's connectivity entry.
-  // The connectivity client is loaded for REAL — only its own `./http` is
-  // stubbed — so `connectivityView` in this suite is the function that ships
-  // rather than a paraphrase. A dash-without-a-disclosure introduced by that
-  // entry therefore fails the rule below exactly like every other dash here.
-  .replace(/from\s+"@\/lib\/http"/, `from "${NET_HTTP_URL}"`)
-  .replace(/from\s+"@\/lib\/network"/, `from "${NET_URL}"`)
-  // The strip's auto-refresh follows the shared visibility helper. Its timer
-  // contract has its own suite (visibility.test.mjs); here the real module
-  // only has to resolve so the pure strip can render.
-  .replace(/from\s+"@\/lib\/visibility"/, `from "${moduleUrl("visibility")}"`)
-  // The memory formatter is shared with the System screen now; load the real
-  // module so the unit assertions below still describe shipping behaviour.
-  .replace(/from\s+"@\/lib\/vitals-format"/, `from "${moduleUrl("vitals-format")}"`);
-
+const vitalsRewrite = rewriteModuleImports(
+  transpile(read("../../src/components/WorkspaceVitals.tsx"), { jsx: ts.JsxEmit.ReactJSX }),
+  {
+    react: resolveUrl("react"),
+    "react/jsx-runtime": resolveUrl("react/jsx-runtime"),
+    "lucide-react": LUCIDE,
+    "@/components/ui": uiUrl,
+    "@/lib/http": NET_HTTP_URL,
+    "@/lib/network": NET_URL,
+    "@/lib/visibility": moduleUrl("visibility"),
+    "@/lib/vitals-format": moduleUrl("vitals-format"),
+  },
+);
+if (vitalsRewrite.unmatched.length > 0) {
+  throw new Error(`WorkspaceVitals no longer imports ${vitalsRewrite.unmatched[0]}`);
+}
+const vitalsCode = vitalsRewrite.source;
 // The fetching wrapper's four lib dependencies are replaced by inert stubs:
 // these tests drive the PURE half (`VitalsStrip`), so nothing should be
 // fetched, and a real fetch would make the suite depend on a running Gateway.

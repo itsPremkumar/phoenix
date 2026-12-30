@@ -6,20 +6,10 @@
 // `react-dom/server`'s element model (no DOM is needed: the group is a function
 // of its children), and the key handler is invoked with a fabricated event.
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
-import ts from "@typescript/typescript6";
+import { makeTranspiledModuleHarness, resolvePackageUrl } from "./transpiled-module-harness.mjs";
 
-const require = createRequire(import.meta.url);
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-
-const OUT_DIR = join(tmpdir(), `selectable-group-${process.pid}`);
-mkdirSync(OUT_DIR, { recursive: true });
+const harness = makeTranspiledModuleHarness(import.meta.url, "selectable-group");
 
 const a11yUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(
   "export function useFocusTrap() {} export function useScrollLock() {}",
@@ -30,30 +20,15 @@ const tabsUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(
   "export const TAB_FOCUS = ''; export const TAB_DISABLED = ''; export function TabCount(props) { return props.count; }",
 )}`;
 const specifiers = {
-  react: resolveUrl("react"),
-  "react/jsx-runtime": resolveUrl("react/jsx-runtime"),
+  react: resolvePackageUrl("react"),
+  "react/jsx-runtime": resolvePackageUrl("react/jsx-runtime"),
   "@/lib/a11y": a11yUrl,
   "./primitives/Tabs": tabsUrl,
 };
 
-let code = ts.transpileModule(read("../../src/components/ui.tsx"), {
-  compilerOptions: {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    jsx: ts.JsxEmit.ReactJSX,
-  },
-}).outputText;
-for (const [from, to] of Object.entries(specifiers)) {
-  code = code.replace(
-    new RegExp(`(from\\s+)"${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`, "g"),
-    `$1"${to}"`,
-  );
-}
-const outPath = join(OUT_DIR, "ui.mjs");
-writeFileSync(outPath, code, "utf8");
-const ui = await import(pathToFileURL(outPath).href);
-const { createElement } = await import(resolveUrl("react"));
-
+harness.emit("ui", harness.compile("../../src/components/ui.tsx", { jsx: true, specifiers }));
+const ui = await harness.loadFile("ui");
+const { createElement } = await import(resolvePackageUrl("react"));
 const card = (label, selected = false) =>
   createElement(ui.SelectableCard, { key: label, selected, onSelect() {}, children: label });
 

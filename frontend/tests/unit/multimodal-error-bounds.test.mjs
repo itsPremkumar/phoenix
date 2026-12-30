@@ -1,21 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createOversizedErrorResponse } from "../support/http-answer-harness.mjs";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 const { getCapabilities, MultimodalError } = await import(moduleUrl("multimodal"));
 
 test("multimodal cancels oversized error responses at the shared byte cap", async () => {
   const originalFetch = globalThis.fetch;
-  let cancelled = false;
-  const body = new ReadableStream({
-    pull(controller) {
-      controller.enqueue(new Uint8Array(16 * 1024).fill(120));
-    },
-    cancel() {
-      cancelled = true;
-    },
-  });
-  globalThis.fetch = async () => new Response(body, { status: 503, statusText: "Unavailable" });
+  const oversized = createOversizedErrorResponse(503, "Unavailable");
+  globalThis.fetch = async () => oversized.response;
 
   try {
     await assert.rejects(getCapabilities(), (error) => {
@@ -24,7 +17,11 @@ test("multimodal cancels oversized error responses at the shared byte cap", asyn
       assert.equal(error.message, "HTTP 503 Unavailable");
       return true;
     });
-    assert.equal(cancelled, true, "the unread error stream is cancelled at the shared cap");
+    assert.equal(
+      oversized.wasCancelled(),
+      true,
+      "the unread error stream is cancelled at the shared cap",
+    );
   } finally {
     globalThis.fetch = originalFetch;
   }
