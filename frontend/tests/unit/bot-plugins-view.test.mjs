@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { loadBotToolsSettings as load, recording } from "./bot-tools-settings-test-support.mjs";
+import {
+  loadBotToolsSettings as load,
+  readBotToolsSettingsSources,
+  recording,
+} from "./bot-tools-settings-test-support.mjs";
 
 /**
  * Per-bot plugins settings: `GET`/`PUT /api/bots/{name}/settings/plugins` and
@@ -13,18 +16,7 @@ import { loadBotToolsSettings as load, recording } from "./bot-tools-settings-te
  * only when the draft really differs.
  */
 
-const panel = readFileSync(
-  new URL("../../src/components/bots/settings/PluginsPanel.tsx", import.meta.url),
-  "utf8",
-);
-const client = readFileSync(
-  new URL("../../src/lib/bot-tools-settings.ts", import.meta.url),
-  "utf8",
-);
-const shared = readFileSync(
-  new URL("../../src/components/bots/settings/settings-panel-shared.tsx", import.meta.url),
-  "utf8",
-);
+const { client, panel, shared } = readBotToolsSettingsSources(import.meta.url, "PluginsPanel.tsx");
 
 // ── The parser ────────────────────────────────────────────────────────────
 

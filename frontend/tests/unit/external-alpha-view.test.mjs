@@ -6,17 +6,18 @@
 // More Views dropdown both derive from that array, so a duplicate renders the
 // tab twice), and a category that has a dropdown heading.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createReadOnlyRouteHttpStub } from "../support/http-answer-harness.mjs";
+import { loadWorkspaceViewTestSources } from "../support/workspace-view-test-support.mjs";
 import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-
-const nav = read("../../src/components/NavTabs.tsx");
-const views = read("../../src/lib/workspace-view.ts");
-const sectionLoaders = read("../../src/lib/workspace-registry.ts");
-const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
+const {
+  chatView,
+  navTabs: nav,
+  read,
+  sectionLoaders,
+  viewIds: views,
+} = loadWorkspaceViewTestSources(import.meta.url);
 const section = read("../../src/components/sections/ExternalAlphaSection.tsx");
 const sharedPanel = read("../../src/components/sections/SectionTabPanel.tsx");
 

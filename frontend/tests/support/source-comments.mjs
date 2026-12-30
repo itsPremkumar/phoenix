@@ -9,3 +9,11 @@ export function blankSourceComments(source) {
     })
     .join("\n");
 }
+
+/** Remove JavaScript, TypeScript, and JSX comments from a source snippet. */
+export function stripSourceComments(source) {
+  return source
+    .replace(/\{\/\*[\s\S]*?\*\/\}/g, "")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*\/\/.*$/gm, "");
+}

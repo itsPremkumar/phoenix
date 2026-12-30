@@ -18,14 +18,15 @@
 //   * the drill-down is read-only and hands the live surface THIS project.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
+import { loadWorkspaceViewTestSources } from "../support/workspace-view-test-support.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-
-const nav = read("../../src/components/NavTabs.tsx");
-const views = read("../../src/lib/workspace-view.ts");
-const sectionLoaders = read("../../src/lib/workspace-registry.ts");
+const {
+  navTabs: nav,
+  read,
+  sectionLoaders,
+  viewIds: views,
+} = loadWorkspaceViewTestSources(import.meta.url);
 const chatView = [
   "../../src/components/chat/WorkspaceSections.tsx",
   "../../src/components/chat/WorkspaceNavHeader.tsx",

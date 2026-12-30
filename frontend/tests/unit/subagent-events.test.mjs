@@ -12,22 +12,22 @@
 //   5. task frames never leak into the message list.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createTaskSseHarness } from "../support/task-sse-test-harness.mjs";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 const { createSseState, reduceSse, streamTasks, streamMessages } = await import(
   moduleUrl("sse-reducer")
 );
 
-/** Metadata first, so the frames that follow are not held as pending. */
-const OPEN = { event: "metadata", data: { run_id: "run-1" } };
-let seq = 0;
-const taskFrame = (data) => ({
-  event: "custom",
-  id: String(++seq),
-  data: { run_id: "run-1", ...data },
+const {
+  nextEventId,
+  open: OPEN,
+  run,
+  taskFrame,
+} = createTaskSseHarness({
+  createSseState,
+  reduceSse,
 });
-
-const run = (frames) => frames.reduce((state, frame) => reduceSse(state, frame), createSseState());
 
 test("a task_started frame opens a running task with the run's own label", () => {
   const state = run([
@@ -310,7 +310,7 @@ test("a frame carrying no task news leaves the array reference untouched", () =>
   const before = run([OPEN, taskFrame({ type: "task_started", task_id: "t1" })]);
   const after = reduceSse(before, {
     event: "debug",
-    id: String(++seq),
+    id: nextEventId(),
     data: { run_id: "run-1", note: "hi" },
   });
   assert.equal(

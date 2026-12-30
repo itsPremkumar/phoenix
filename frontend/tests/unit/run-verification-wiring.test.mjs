@@ -8,12 +8,13 @@
 // guard the panel: `/workflows/dynamic/execute` persists a workflow definition
 // and returns it; it sends no metadata block, run id, waves or acceptance.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
+import { readWorkflowSources } from "./workflows-source-test-support.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const section = read("../../src/components/sections/WorkflowsSection.tsx");
-const view = read("../../src/lib/run-verification-view.ts");
+const { detail: view, section } = readWorkflowSources(
+  import.meta.url,
+  "../../src/lib/run-verification-view.ts",
+);
 const flat = (s) => s.replace(/\s+/g, " ");
 
 // ---------------------------------------------------------------------------

@@ -18,6 +18,7 @@
 // data: URL stubs — no server, no browser.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { channelStatusFixture } from "../support/channel-status-fixture.mjs";
 import { findProbe as find } from "../support/probe-test-support.mjs";
 import { moduleUrl } from "../support/test-modules.mjs";
 import { supervisionStubSource } from "../support/test-supervision-stub.mjs";
@@ -36,21 +37,7 @@ function stub(name, body, params = "") {
   return `export function ${name}(${params}) { ${body} }`;
 }
 
-const channelFixture = JSON.stringify({
-  service_running: true,
-  channels: {
-    buzz: { enabled: false, running: false },
-    dingtalk: { enabled: false, running: false },
-    discord: { enabled: false, running: false },
-    feishu: { enabled: false, running: false },
-    github: { enabled: false, running: false },
-    signal: { enabled: false, running: false },
-    slack: { enabled: false, running: false },
-    telegram: { enabled: false, running: false },
-    wechat: { enabled: false, running: false },
-    wecom: { enabled: false, running: false },
-  },
-});
+const channelFixture = JSON.stringify(channelStatusFixture());
 
 /** Voice report shaped exactly like GET /api/multimodal/capabilities. */
 function capabilities(overrides = {}) {

@@ -15,6 +15,7 @@
 // relative imports to data: URL stubs — no server, no browser.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { channelStatusFixture } from "../support/channel-status-fixture.mjs";
 import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 
 const { dataUrl: toDataUrl, read, transpile } = createInlineTestModuleTools(import.meta.url);
@@ -86,22 +87,8 @@ const {
 } = await import(toDataUrl(channelsCode));
 const { setResponses, recorded, ApiClientError } = await import(apiClientUrl);
 
-// Verbatim from the live Gateway (GET /api/channels, 10 channels, all disabled).
-const LIVE_CHANNELS = {
-  service_running: true,
-  channels: {
-    buzz: { enabled: false, running: false },
-    dingtalk: { enabled: false, running: false },
-    discord: { enabled: false, running: false },
-    feishu: { enabled: false, running: false },
-    github: { enabled: false, running: false },
-    signal: { enabled: false, running: false },
-    slack: { enabled: true, running: true },
-    telegram: { enabled: false, running: false },
-    wechat: { enabled: false, running: false },
-    wecom: { enabled: false, running: false },
-  },
-};
+// Representative GET /api/channels payload from the live Gateway contract.
+const LIVE_CHANNELS = channelStatusFixture(["slack"]);
 
 test("channelStatus surfaces the backend's channel map instead of reporting zero channels", async () => {
   setResponses([{ body: LIVE_CHANNELS }]);

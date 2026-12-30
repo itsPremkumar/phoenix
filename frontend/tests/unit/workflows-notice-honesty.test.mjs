@@ -17,12 +17,13 @@
 //      object, so the notice may not claim a wait expired and the count
 //      envelope may not replace the real run.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
+import { readWorkflowSources } from "./workflows-source-test-support.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const section = read("../../src/components/sections/WorkflowsSection.tsx");
-const inspector = read("../../src/components/sections/WorkflowRunInspector.tsx");
+const { detail: inspector, section } = readWorkflowSources(
+  import.meta.url,
+  "../../src/components/sections/WorkflowRunInspector.tsx",
+);
 
 test("the replan notice reports the recorded request, not a committed graph", () => {
   assert.match(section, /Replan request \$\{res\.request_id/);

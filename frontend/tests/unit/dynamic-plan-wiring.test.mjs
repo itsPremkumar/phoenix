@@ -11,12 +11,13 @@
 // perceive route sends no resources, so the panel must not render a resource
 // derivation from fields that do not exist.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
+import { readWorkflowSources } from "./workflows-source-test-support.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const section = read("../../src/components/sections/WorkflowsSection.tsx");
-const view = read("../../src/lib/dynamic-plan-view.ts");
+const { detail: view, section } = readWorkflowSources(
+  import.meta.url,
+  "../../src/lib/dynamic-plan-view.ts",
+);
 
 // ---------------------------------------------------------------------------
 // The fabricated decomposition is gone

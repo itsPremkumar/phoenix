@@ -14,11 +14,14 @@
 //   - GET /config admission rows: AdmissionRule (policy.rs)
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
+import {
+  controllableHttpStubUrl,
+  createInlineTestModuleTools,
+  moduleUrl,
+} from "../support/test-modules.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+const { read } = createInlineTestModuleTools(import.meta.url);
 
 const httpUrl = controllableHttpStubUrl();
 const proactive = await import(moduleUrl("proactive", { stubs: { "./http": httpUrl } }));

@@ -12,12 +12,12 @@
 // get_status): { engine: EngineStatus, kill_switch_engaged, pending_cards }.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createReadOnlyRouteHttpStub } from "../support/http-answer-harness.mjs";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+const { read } = createInlineTestModuleTools(import.meta.url);
 
 // Load the real proactive.ts as CommonJS with only `./http` stubbed. An
 // unmapped URL throws, so a read the test did not declare fails loudly.

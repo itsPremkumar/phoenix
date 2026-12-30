@@ -13,28 +13,24 @@
 // floating-menu hook, so the pin is that the nav gives the hook its trigger
 // ref and that the Escape path hands focus back to it.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
+import { stripSourceComments } from "../support/source-comments.mjs";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const stripComments = (source) =>
-  source
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/\{\/\*[\s\S]*?\*\/\}/g, "")
-    .replace(/^\s*\/\/.*$/gm, "");
+const { read } = createInlineTestModuleTools(import.meta.url);
 
 const MENU_PANELS = [
   "../../src/components/chat-shell/BotDropdownMenu.tsx",
   "../../src/components/chat-shell/ProjectDropdownMenu.tsx",
   "../../src/components/chat-shell/BotWorkspaceRail.tsx",
 ];
-const FLOATING_MENU_DIALOG = stripComments(
+const FLOATING_MENU_DIALOG = stripSourceComments(
   read("../../src/components/chat-shell/FloatingMenuDialog.tsx"),
 );
 
 test("mixed-content popovers are labelled dialogs, not menus", () => {
   for (const relative of MENU_PANELS) {
-    const source = stripComments(read(relative));
+    const source = stripSourceComments(read(relative));
     assert.doesNotMatch(source, /role="menu"/, `${relative}: the panel holds non-menuitem rows`);
     assert.doesNotMatch(
       source,
@@ -70,7 +66,7 @@ test("mixed-content popovers are labelled dialogs, not menus", () => {
 
 test("triggers advertise the dialog they open, not a menu", () => {
   for (const relative of MENU_PANELS) {
-    const source = stripComments(read(relative));
+    const source = stripSourceComments(read(relative));
     assert.doesNotMatch(
       source,
       /aria-haspopup="(true|menu)"/,

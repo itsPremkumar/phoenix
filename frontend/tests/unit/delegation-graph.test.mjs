@@ -15,20 +15,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { createTaskSseHarness } from "../support/task-sse-test-harness.mjs";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 const { buildDelegationGraph, hasDelegationNesting } = await import(moduleUrl("delegation-graph"));
 const { createSseState, reduceSse } = await import(moduleUrl("sse-reducer"));
 
-/** Metadata first, so the frames that follow are not held as pending. */
-const OPEN = { event: "metadata", data: { run_id: "run-1" } };
-let seq = 0;
-const taskFrame = (data) => ({
-  event: "custom",
-  id: String(++seq),
-  data: { run_id: "run-1", ...data },
-});
-const run = (frames) => frames.reduce((state, frame) => reduceSse(state, frame), createSseState());
+const { open: OPEN, run, taskFrame } = createTaskSseHarness({ createSseState, reduceSse });
 
 const ALL_FIELDS = {
   parent_id: "p1",

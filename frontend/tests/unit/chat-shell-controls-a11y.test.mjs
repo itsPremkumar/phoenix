@@ -8,15 +8,14 @@
 // exact string a refactor would drop (chat-shell-breadcrumb.test.mjs says the
 // same). Each assertion is the invariant, not a snapshot of the fix.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
+import { stripSourceComments } from "../support/source-comments.mjs";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const stripComments = (source) =>
-  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+const { read } = createInlineTestModuleTools(import.meta.url);
 
-const PANEL = stripComments(read("../../src/components/chat-shell/ProjectDetailPanel.tsx"));
-const TOP_BAR = stripComments(read("../../src/components/chat-shell/WorkspaceTopBar.tsx"));
+const PANEL = stripSourceComments(read("../../src/components/chat-shell/ProjectDetailPanel.tsx"));
+const TOP_BAR = stripSourceComments(read("../../src/components/chat-shell/WorkspaceTopBar.tsx"));
 
 test("icon-only controls in the project panel carry an accessible name", () => {
   // An icon-only <button> has no text content, so without an explicit label it
