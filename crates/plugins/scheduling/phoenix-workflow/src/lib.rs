@@ -1086,52 +1086,45 @@ impl MockWorkflowExecutor {
         Ok(())
     }
 
+    fn terminal_leaf_outcome(status: WorkflowRunStatus, message: &str) -> MockLeafOutcome {
+        MockLeafOutcome {
+            status,
+            usage: WorkflowUsage {
+                input_tokens: Some(0),
+                output_tokens: Some(0),
+                cost_microusd: Some(0),
+            },
+            memo_usage: WorkflowMemoUsage::default(),
+            output: Some(message.to_string()),
+            artifacts: Vec::new(),
+        }
+    }
+
     fn mock_leaf_outcome(&mut self, spec: &LeafSpec) -> MockLeafOutcome {
         if self.cancelled {
-            return MockLeafOutcome {
-                status: WorkflowRunStatus::Cancelled,
-                usage: WorkflowUsage {
-                    input_tokens: Some(0),
-                    output_tokens: Some(0),
-                    cost_microusd: Some(0),
-                },
-                memo_usage: WorkflowMemoUsage::default(),
-                output: Some("mock workflow cancelled before leaf execution".to_string()),
-                artifacts: Vec::new(),
-            };
+            return Self::terminal_leaf_outcome(
+                WorkflowRunStatus::Cancelled,
+                "mock workflow cancelled before leaf execution",
+            );
         }
         if self
             .max_leaf_steps
             .is_some_and(|max| max > 0 && self.leaf_steps_executed >= max)
         {
-            return MockLeafOutcome {
-                status: WorkflowRunStatus::BudgetExceeded,
-                usage: WorkflowUsage {
-                    input_tokens: Some(0),
-                    output_tokens: Some(0),
-                    cost_microusd: Some(0),
-                },
-                memo_usage: WorkflowMemoUsage::default(),
-                output: Some("mock workflow leaf step budget exhausted".to_string()),
-                artifacts: Vec::new(),
-            };
+            return Self::terminal_leaf_outcome(
+                WorkflowRunStatus::BudgetExceeded,
+                "mock workflow leaf step budget exhausted",
+            );
         }
         if self
             .max_leaf_tokens
             .is_some_and(|max| self.leaf_tokens_used >= max)
             || spec.budget.max_tokens == Some(0)
         {
-            return MockLeafOutcome {
-                status: WorkflowRunStatus::BudgetExceeded,
-                usage: WorkflowUsage {
-                    input_tokens: Some(0),
-                    output_tokens: Some(0),
-                    cost_microusd: Some(0),
-                },
-                memo_usage: WorkflowMemoUsage::default(),
-                output: Some("mock workflow leaf token budget exhausted".to_string()),
-                artifacts: Vec::new(),
-            };
+            return Self::terminal_leaf_outcome(
+                WorkflowRunStatus::BudgetExceeded,
+                "mock workflow leaf token budget exhausted",
+            );
         }
         self.leaf_steps_executed = self.leaf_steps_executed.saturating_add(1);
         let outcome = self
@@ -2189,10 +2182,10 @@ mod tests {
         }
     }
 
-    fn leaf_node(id: &str) -> WorkflowNode {
-        WorkflowNode::Leaf(LeafSpec {
+    fn leaf_spec(id: &str, prompt: impl Into<String>) -> LeafSpec {
+        LeafSpec {
             id: id.to_string(),
-            prompt: format!("run {id}"),
+            prompt: prompt.into(),
             agent_type: AgentType::General,
             role: None,
             profile: None,
@@ -2204,43 +2197,21 @@ mod tests {
             budget: BudgetSpec::default(),
             permissions: PermissionSpec::default(),
             model_policy: ModelPolicy::default(),
-        })
+        }
+    }
+
+    fn leaf_node(id: &str) -> WorkflowNode {
+        WorkflowNode::Leaf(leaf_spec(id, format!("run {id}")))
     }
 
     fn leaf_node_with_budget(id: &str, budget: BudgetSpec) -> WorkflowNode {
-        WorkflowNode::Leaf(LeafSpec {
-            id: id.to_string(),
-            prompt: format!("run {id}"),
-            agent_type: AgentType::General,
-            role: None,
-            profile: None,
-            mode: TaskMode::ReadOnly,
-            isolation: IsolationMode::Shared,
-            file_scope: Vec::new(),
-            cwd: None,
-            depends_on_results: Vec::new(),
-            budget,
-            permissions: PermissionSpec::default(),
-            model_policy: ModelPolicy::default(),
-        })
+        let mut spec = leaf_spec(id, format!("run {id}"));
+        spec.budget = budget;
+        WorkflowNode::Leaf(spec)
     }
 
     fn invalid_leaf_node(id: &str) -> WorkflowNode {
-        WorkflowNode::Leaf(LeafSpec {
-            id: id.to_string(),
-            prompt: " ".to_string(),
-            agent_type: AgentType::General,
-            role: None,
-            profile: None,
-            mode: TaskMode::ReadOnly,
-            isolation: IsolationMode::Shared,
-            file_scope: Vec::new(),
-            cwd: None,
-            depends_on_results: Vec::new(),
-            budget: BudgetSpec::default(),
-            permissions: PermissionSpec::default(),
-            model_policy: ModelPolicy::default(),
-        })
+        WorkflowNode::Leaf(leaf_spec(id, " "))
     }
 
     fn workflow_spec(nodes: Vec<WorkflowNode>) -> WorkflowSpec {
@@ -2255,6 +2226,18 @@ mod tests {
             gates: Vec::new(),
             nodes,
         }
+    }
+
+    fn branch_set_node(id: &str, parallel: bool, children: Vec<WorkflowNode>) -> WorkflowNode {
+        WorkflowNode::BranchSet(BranchSpec {
+            id: id.to_string(),
+            description: None,
+            parallel,
+            budget: BudgetSpec::default(),
+            permissions: PermissionSpec::default(),
+            model_policy: ModelPolicy::default(),
+            children,
+        })
     }
 
     fn control_result<'a>(
@@ -2586,19 +2569,9 @@ mod tests {
     #[test]
     fn leaf_write_capable_and_worktree_defaults() {
         let read_only = LeafSpec {
-            id: "ro".to_string(),
-            prompt: "inspect".to_string(),
             agent_type: AgentType::Explore,
-            role: None,
-            profile: None,
-            mode: TaskMode::ReadOnly,
             isolation: IsolationMode::Auto,
-            file_scope: Vec::new(),
-            cwd: None,
-            depends_on_results: Vec::new(),
-            budget: BudgetSpec::default(),
-            permissions: PermissionSpec::default(),
-            model_policy: ModelPolicy::default(),
+            ..leaf_spec("ro", "inspect")
         };
         assert!(!leaf_is_write_capable(&read_only));
         assert!(!leaf_wants_worktree(&read_only, true));
@@ -2846,15 +2819,7 @@ mod tests {
     fn fleet_validation_honors_only_explicit_depth_limits() {
         let mut node = leaf_node("deep-leaf");
         for depth in (0..8).rev() {
-            node = WorkflowNode::BranchSet(BranchSpec {
-                id: format!("ring-{depth}"),
-                description: None,
-                parallel: true,
-                budget: BudgetSpec::default(),
-                permissions: PermissionSpec::default(),
-                model_policy: ModelPolicy::default(),
-                children: vec![node],
-            });
+            node = branch_set_node(&format!("ring-{depth}"), true, vec![node]);
         }
         let workflow = workflow_spec(vec![node]);
 
@@ -3061,19 +3026,15 @@ mod tests {
 
     #[test]
     fn run_mock_three_branch_workflow() {
-        let workflow = workflow_spec(vec![WorkflowNode::BranchSet(BranchSpec {
-            id: "discover".to_string(),
-            description: None,
-            parallel: true,
-            budget: BudgetSpec::default(),
-            permissions: PermissionSpec::default(),
-            model_policy: ModelPolicy::default(),
-            children: vec![
+        let workflow = workflow_spec(vec![branch_set_node(
+            "discover",
+            true,
+            vec![
                 leaf_node("scan-readme"),
                 leaf_node("scan-config"),
                 leaf_node("scan-tests"),
             ],
-        })]);
+        )]);
 
         let mut executor = MockWorkflowExecutor::new();
         let execution = executor.run(&workflow).expect("mock workflow should run");
@@ -3159,19 +3120,9 @@ mod tests {
     #[test]
     fn leaf_role_roundtrips_without_required_provider_model() {
         let leaf = LeafSpec {
-            id: "scout-1".to_string(),
-            prompt: "Investigate #4090. Read-only.".to_string(),
             agent_type: AgentType::Explore,
             role: Some("scout".to_string()),
-            profile: None,
-            mode: TaskMode::ReadOnly,
-            isolation: IsolationMode::Shared,
-            file_scope: Vec::new(),
-            cwd: None,
-            depends_on_results: Vec::new(),
-            budget: BudgetSpec::default(),
-            permissions: PermissionSpec::default(),
-            model_policy: ModelPolicy::default(),
+            ..leaf_spec("scout-1", "Investigate #4090. Read-only.")
         };
         let json = serde_json::to_string(&leaf).expect("serialize");
         assert!(json.contains("\"role\":\"scout\""));
@@ -3215,15 +3166,11 @@ mod tests {
 
     #[test]
     fn mock_executor_aggregates_leaf_usage() {
-        let workflow = workflow_spec(vec![WorkflowNode::BranchSet(BranchSpec {
-            id: "discover".to_string(),
-            description: None,
-            parallel: true,
-            budget: BudgetSpec::default(),
-            permissions: PermissionSpec::default(),
-            model_policy: ModelPolicy::default(),
-            children: vec![leaf_node("scan-readme"), leaf_node("scan-tests")],
-        })]);
+        let workflow = workflow_spec(vec![branch_set_node(
+            "discover",
+            true,
+            vec![leaf_node("scan-readme"), leaf_node("scan-tests")],
+        )]);
 
         let mut executor = MockWorkflowExecutor::new()
             .with_leaf_outcome(
@@ -3267,15 +3214,11 @@ mod tests {
 
     #[test]
     fn mock_executor_aggregates_memo_usage() {
-        let workflow = workflow_spec(vec![WorkflowNode::BranchSet(BranchSpec {
-            id: "cache-branches".to_string(),
-            description: None,
-            parallel: true,
-            budget: BudgetSpec::default(),
-            permissions: PermissionSpec::default(),
-            model_policy: ModelPolicy::default(),
-            children: vec![leaf_node("rlm-hit"), leaf_node("rlm-miss")],
-        })]);
+        let workflow = workflow_spec(vec![branch_set_node(
+            "cache-branches",
+            true,
+            vec![leaf_node("rlm-hit"), leaf_node("rlm-miss")],
+        )]);
 
         let mut executor = MockWorkflowExecutor::new()
             .with_leaf_outcome(
@@ -3324,15 +3267,11 @@ mod tests {
 
     #[test]
     fn mock_executor_marks_cancelled_before_leaf() {
-        let workflow = workflow_spec(vec![WorkflowNode::BranchSet(BranchSpec {
-            id: "discover".to_string(),
-            description: None,
-            parallel: true,
-            budget: BudgetSpec::default(),
-            permissions: PermissionSpec::default(),
-            model_policy: ModelPolicy::default(),
-            children: vec![leaf_node("scan-readme"), leaf_node("scan-tests")],
-        })]);
+        let workflow = workflow_spec(vec![branch_set_node(
+            "discover",
+            true,
+            vec![leaf_node("scan-readme"), leaf_node("scan-tests")],
+        )]);
 
         let mut executor = MockWorkflowExecutor::new().with_cancelled();
         let execution = executor.run(&workflow).expect("mock workflow should run");
@@ -3355,19 +3294,15 @@ mod tests {
 
     #[test]
     fn mock_executor_stops_when_global_leaf_budget_is_exhausted() {
-        let workflow = workflow_spec(vec![WorkflowNode::BranchSet(BranchSpec {
-            id: "discover".to_string(),
-            description: None,
-            parallel: true,
-            budget: BudgetSpec::default(),
-            permissions: PermissionSpec::default(),
-            model_policy: ModelPolicy::default(),
-            children: vec![
+        let workflow = workflow_spec(vec![branch_set_node(
+            "discover",
+            true,
+            vec![
                 leaf_node("scan-readme"),
                 leaf_node("scan-config"),
                 leaf_node("scan-tests"),
             ],
-        })]);
+        )]);
 
         let mut executor = MockWorkflowExecutor::new().with_max_leaf_steps(1);
         let execution = executor.run(&workflow).expect("mock workflow should run");
@@ -3392,14 +3327,10 @@ mod tests {
 
     #[test]
     fn mock_executor_treats_zero_step_budgets_as_unbounded() {
-        let workflow = workflow_spec(vec![WorkflowNode::BranchSet(BranchSpec {
-            id: "verify".to_string(),
-            description: None,
-            parallel: false,
-            budget: BudgetSpec::default(),
-            permissions: PermissionSpec::default(),
-            model_policy: ModelPolicy::default(),
-            children: vec![
+        let workflow = workflow_spec(vec![branch_set_node(
+            "verify",
+            false,
+            vec![
                 leaf_node_with_budget(
                     "run-tests",
                     BudgetSpec {
@@ -3411,7 +3342,7 @@ mod tests {
                 ),
                 leaf_node("summarize"),
             ],
-        })]);
+        )]);
 
         let mut executor = MockWorkflowExecutor::new().with_max_leaf_steps(0);
         let execution = executor.run(&workflow).expect("mock workflow should run");
@@ -3481,14 +3412,10 @@ mod tests {
 
     #[test]
     fn mock_executor_honors_zero_token_leaf_budget() {
-        let workflow = workflow_spec(vec![WorkflowNode::BranchSet(BranchSpec {
-            id: "verify".to_string(),
-            description: None,
-            parallel: false,
-            budget: BudgetSpec::default(),
-            permissions: PermissionSpec::default(),
-            model_policy: ModelPolicy::default(),
-            children: vec![
+        let workflow = workflow_spec(vec![branch_set_node(
+            "verify",
+            false,
+            vec![
                 leaf_node_with_budget(
                     "run-tests",
                     BudgetSpec {
@@ -3500,7 +3427,7 @@ mod tests {
                 ),
                 leaf_node("summarize"),
             ],
-        })]);
+        )]);
 
         let mut executor = MockWorkflowExecutor::new();
         let execution = executor.run(&workflow).expect("mock workflow should run");
@@ -3522,14 +3449,10 @@ mod tests {
 
     #[test]
     fn mock_executor_honors_per_leaf_token_cap() {
-        let workflow = workflow_spec(vec![WorkflowNode::BranchSet(BranchSpec {
-            id: "review".to_string(),
-            description: None,
-            parallel: false,
-            budget: BudgetSpec::default(),
-            permissions: PermissionSpec::default(),
-            model_policy: ModelPolicy::default(),
-            children: vec![
+        let workflow = workflow_spec(vec![branch_set_node(
+            "review",
+            false,
+            vec![
                 leaf_node_with_budget(
                     "expensive-scan",
                     BudgetSpec {
@@ -3541,7 +3464,7 @@ mod tests {
                 ),
                 leaf_node("summarize"),
             ],
-        })]);
+        )]);
 
         let mut executor = MockWorkflowExecutor::new().with_leaf_outcome(
             "expensive-scan",
