@@ -21,6 +21,7 @@ const projectsSection = read("../../src/components/sections/ProjectsSection.tsx"
 const projectDetailPanel = read("../../src/components/projects/project-detail-panel.tsx");
 const projectConversationRows = read("../../src/components/projects/project-conversations.tsx");
 const overviewPanel = read("../../src/components/projects/project-overview-panel.tsx");
+const sectionReadFailure = read("../../src/components/projects/project-section-read-failure.tsx");
 const workforce = read("../../src/components/sections/WorkforceSection.tsx");
 const chatView = [
   read("../../src/components/ChatView.tsx"),
@@ -112,8 +113,18 @@ test("the deep per-project surface is handed the project that was opened", () =>
 test("the panel never paints a failed or unknown read as a healthy one", () => {
   // A section that silently vanishes is indistinguishable from a project with no
   // decisions, so a failure must carry the server's reason and be named.
-  assert.match(overviewPanel, /could not be read/, "a failed section is named, not hidden");
-  assert.match(overviewPanel, /\{props\.section\.error\}/, "and shows the server's own reason");
+  assert.match(
+    overviewPanel,
+    /<ProjectSectionReadFailure/,
+    "a failed section is named, not hidden",
+  );
+  assert.match(
+    overviewPanel,
+    /reason=\{section\.error\}/,
+    "the server's reason reaches the shared state",
+  );
+  assert.match(sectionReadFailure, /\{label\} could not be read/);
+  assert.match(sectionReadFailure, /\{reason\}/);
   assert.match(overviewPanel, /detail\.partial/, "a partial read is disclosed up front");
 
   // Absent is not zero: a count the server did not send must render unknown.

@@ -451,18 +451,17 @@ test("the control lives in the strip and is disabled while a probe is in flight"
   );
 });
 
-test("the retry handler does not shadow the client function it calls", () => {
+test("the shared retry hook does not shadow the client function it calls", () => {
   // A real bug this file was written against. The handler was first named
   // `retryConnectivity`, which is also the imported client function — and a
   // local `const` is in scope inside its own initialiser, so the probe call
   // inside it resolved to the handler itself. It type-checked, it read
   // correctly, and it would have recursed instead of ever probing the link.
   const src = read("../../src/components/WorkspaceVitals.tsx");
-  assert.doesNotMatch(
-    src,
-    /const retryConnectivity = useCallback/,
-    "the handler must not take the imported client's name — it would call itself",
-  );
-  assert.match(src, /const onRetryConnectivity = useCallback/);
-  assert.match(src, /await recheckConnectivity\(\)/);
+  const hook = read("../../src/components/hooks/use-connectivity-recheck.ts");
+  assert.match(src, /useConnectivityRecheck\(refresh\)/);
+  assert.match(src, /onRetryConnectivity=\{\(\) => void runRecheck\(\)\.catch\(reportError\)\}/);
+  assert.match(hook, /const runRecheck = useCallback/);
+  assert.doesNotMatch(hook, /const retryConnectivity = useCallback/);
+  assert.match(hook, /await recheckConnectivity\(\)/);
 });

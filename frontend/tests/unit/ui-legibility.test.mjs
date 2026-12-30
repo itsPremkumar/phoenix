@@ -66,8 +66,8 @@ const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURICompone
 
 const { uiUrl } = await createRenderHarness(import.meta.url).loadUiPrimitives();
 
-// The transport `lib/network.ts` talks through. `errMsg` is re-exported here
-// because the strip surfaces a failed retry through it.
+// The transport `lib/network.ts` talks through. The retry hook is stubbed here
+// because these tests render the strip's markup and never exercise a retry.
 const NET_HTTP_URL = dataUrl(`
   export async function get() { throw new Error("stub: connectivity must not be fetched in this test"); }
   export async function send() { throw new Error("stub: connectivity must not be fetched in this test"); }
@@ -75,6 +75,11 @@ const NET_HTTP_URL = dataUrl(`
 `);
 
 const NET_URL = moduleUrl("network", { stubs: { "./http": NET_HTTP_URL } });
+const RECHECK_HOOK_URL = dataUrl(`
+  export function useConnectivityRecheck() {
+    return { rechecking: false, recheckError: null, runRecheck: async () => {}, reportError: () => {} };
+  }
+`);
 
 const vitalsRewrite = rewriteModuleImports(
   transpile(read("../../src/components/WorkspaceVitals.tsx"), { jsx: ts.JsxEmit.ReactJSX }),
@@ -83,7 +88,7 @@ const vitalsRewrite = rewriteModuleImports(
     "react/jsx-runtime": resolveUrl("react/jsx-runtime"),
     "lucide-react": LUCIDE,
     "@/components/ui": uiUrl,
-    "@/lib/http": NET_HTTP_URL,
+    "@/components/hooks/use-connectivity-recheck": RECHECK_HOOK_URL,
     "@/lib/network": NET_URL,
     "@/lib/visibility": moduleUrl("visibility"),
     "@/lib/vitals-format": moduleUrl("vitals-format"),

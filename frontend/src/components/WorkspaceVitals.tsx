@@ -19,14 +19,9 @@ import {
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { LoadIndicator } from "@/components/common/LoadIndicator";
+import { useConnectivityRecheck } from "@/components/hooks/use-connectivity-recheck";
 import { Badge } from "@/components/ui";
-import { errMsg } from "@/lib/http";
-import {
-  type Connectivity,
-  connectivityView,
-  fetchConnectivity,
-  recheckConnectivity,
-} from "@/lib/network";
+import { type Connectivity, connectivityView, fetchConnectivity } from "@/lib/network";
 import { type Probe, probeAll } from "@/lib/system";
 import { fetchSystemVitals, type SystemVitals } from "@/lib/systemMonitor";
 import { followVisibility } from "@/lib/visibility";
@@ -342,9 +337,6 @@ export function WorkspaceVitals({
    * function of `vitals`, which is what makes it renderable in a test with no
    * Gateway and no DOM.
    */
-  const [rechecking, setRechecking] = useState(false);
-  const [recheckError, setRecheckError] = useState<string | null>(null);
-
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
@@ -354,33 +346,7 @@ export function WorkspaceVitals({
     }
   }, []);
 
-  // Named `onRetryConnectivity`, deliberately NOT `retryConnectivity`: the
-  // imported client function already has that name, and a local `const` of the
-  // same name is in scope inside its own initialiser — so the call below would
-  // have resolved to this very callback and recursed instead of probing anything.
-  const onRetryConnectivity = useCallback(async () => {
-    // Guarded, not debounced: the guide's rule is that a repeated trigger must
-    // not create two records, and a second in-flight probe would be a second
-    // reading of the same link rather than anything useful.
-    if (rechecking) return;
-    setRechecking(true);
-    setRecheckError(null);
-    try {
-      await recheckConnectivity();
-      // The recheck's own response is discarded on purpose. The strip renders
-      // one source of truth, and re-reading it means the row can never show a
-      // value the server did not just confirm.
-      await refresh();
-    } catch (e) {
-      // A rejected call surfaces the server's reason, and the strip is still
-      // re-read: a failed probe is a *new* measurement result, not a reason to
-      // keep showing the previous one as if it were current.
-      setRecheckError(errMsg(e));
-      await refresh();
-    } finally {
-      setRechecking(false);
-    }
-  }, [rechecking, refresh]);
+  const { rechecking, recheckError, runRecheck, reportError } = useConnectivityRecheck(refresh);
 
   useEffect(() => {
     let live = true;
@@ -423,9 +389,7 @@ export function WorkspaceVitals({
       vitals={vitals}
       className={className}
       onOpenVitals={onOpenVitals}
-      onRetryConnectivity={() => {
-        void onRetryConnectivity().catch((error: unknown) => setRecheckError(errMsg(error)));
-      }}
+      onRetryConnectivity={() => void runRecheck().catch(reportError)}
       rechecking={rechecking}
       recheckError={recheckError}
       compact={compact}

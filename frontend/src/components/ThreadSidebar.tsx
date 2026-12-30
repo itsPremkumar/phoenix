@@ -1,6 +1,5 @@
 "use client";
 
-import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ChevronDown,
   ChevronRight,
@@ -22,12 +21,12 @@ import {
   Upload,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { BrandMark } from "@/components/BrandLogo";
 import { ChatRoster } from "@/components/chat/ChatRoster";
 import { ThreadRowActionsContext } from "@/components/chat-shell/BotWorkspaceRail";
 import { ChatShell } from "@/components/chat-shell/ChatShell";
-import { useScrollParent } from "@/components/hooks/use-scroll-parent";
+import { VirtualizedRows } from "@/components/VirtualizedRows";
 import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 import { text } from "@/lib/api-envelope";
 import { branding } from "@/lib/branding";
@@ -1132,71 +1131,15 @@ function VirtualThreadRows({
   rows: Thread[];
   renderRow: (thread: Thread) => ReactNode;
 }) {
-  const listRef = React.useRef<HTMLDivElement>(null);
-  const scrollElement = useScrollParent(listRef);
-  const [scrollMargin, setScrollMargin] = useState(0);
-  const virtualizer = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => scrollElement ?? null,
-    estimateSize: () => THREAD_ROW_ESTIMATE,
-    overscan: THREAD_OVERSCAN,
-    scrollMargin,
-    getItemKey: (index) => rows[index]?.thread_id ?? String(index),
-  });
-
-  // Measured after layout, not derived: the offset above this list changes
-  // whenever the parent re-renders (a group above collapses or expands), and
-  // `renderRow` is recreated by the parent on every one of those renders, so
-  // its identity is the signal to re-measure. The threshold keeps the state
-  // write from looping on the margin it just set.
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    if (!list || !scrollElement) return;
-    const margin =
-      list.getBoundingClientRect().top -
-      scrollElement.getBoundingClientRect().top +
-      scrollElement.scrollTop;
-    setScrollMargin((previous) => (Math.abs(previous - margin) < 0.5 ? previous : margin));
-  }, [scrollElement, renderRow]);
-
-  // Not resolved yet: one layout pass, nothing painted.
-  if (scrollElement === undefined) return null;
-  // No scroller around this list: render every row rather than hiding them
-  // behind a virtualizer that has no viewport to measure against.
-  if (scrollElement === null) {
-    return <div ref={listRef}>{rows.map(renderRow)}</div>;
-  }
   return (
-    <div
-      ref={listRef}
-      data-thread-rows=""
-      style={{
-        height: `${virtualizer.getTotalSize() - scrollMargin}px`,
-        position: "relative",
-        width: "100%",
-      }}
-    >
-      {virtualizer.getVirtualItems().map((virtualRow) => {
-        const thread = rows[virtualRow.index];
-        if (!thread) return null;
-        return (
-          <div
-            key={virtualRow.key}
-            data-index={virtualRow.index}
-            ref={virtualizer.measureElement}
-            className="pb-1"
-            style={{
-              position: "absolute",
-              top: 0,
-              left: 0,
-              width: "100%",
-              transform: `translateY(${virtualRow.start - scrollMargin}px)`,
-            }}
-          >
-            {renderRow(thread)}
-          </div>
-        );
-      })}
-    </div>
+    <VirtualizedRows
+      rows={rows}
+      renderRow={renderRow}
+      getItemKey={(index) => rows[index]?.thread_id ?? String(index)}
+      estimateSize={() => THREAD_ROW_ESTIMATE}
+      overscan={THREAD_OVERSCAN}
+      marker="thread"
+      waitForScrollParent
+    />
   );
 }

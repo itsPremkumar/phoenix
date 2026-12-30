@@ -1,13 +1,12 @@
 "use client";
 
-import { useVirtualizer } from "@tanstack/react-virtual";
 import { Bot } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   type SubagentTaskListProps,
   subagentStatusView,
 } from "@/components/agent-ui/subagent-status";
-import { useScrollParent } from "@/components/hooks/use-scroll-parent";
+import { VirtualizedRows } from "@/components/VirtualizedRows";
 import type { ToolTiming } from "@/lib/activity";
 import { formatDuration, openTiming, settleTiming } from "@/lib/activity";
 import { subscribeClock } from "@/lib/clock";
@@ -39,18 +38,6 @@ const SUBAGENT_OVERSCAN = 4;
 export function SubagentList({ tasks }: SubagentTaskListProps) {
   const [timings, setTimings] = useState<Record<string, ToolTiming>>({});
   const [now, setNow] = useState(() => Date.now());
-  const rowsRef = useRef<HTMLDivElement>(null);
-  const scrollElement = useScrollParent(rowsRef);
-  const [scrollMargin, setScrollMargin] = useState(0);
-
-  const rowVirtualizer = useVirtualizer({
-    count: tasks.length,
-    getScrollElement: () => scrollElement ?? null,
-    estimateSize: () => SUBAGENT_ROW_ESTIMATE,
-    overscan: SUBAGENT_OVERSCAN,
-    scrollMargin,
-    getItemKey: (index) => tasks[index]?.id ?? String(index),
-  });
 
   // Record first sighting and settlement. The `changed` guard keeps frames with
   // no subagent news from producing a new object (and therefore a re-render).
@@ -105,24 +92,6 @@ export function SubagentList({ tasks }: SubagentTaskListProps) {
     );
   };
 
-  // The rows sit partway down a long transcript: their offset from the
-  // scroller's top changes as messages above are added, so it is re-read after
-  // every render. `scrollMargin` is what maps the virtualizer's scroller-space
-  // offsets back onto this container. Deliberately no dependency list: the
-  // measurement must run after every commit (the virtualizer contract), and a
-  // dep list would freeze the margin at the first layout. Recorded as an
-  // accepted finding in the frontend optimization plan, like ThreadSidebar's
-  // identical measurement.
-  useLayoutEffect(() => {
-    const rows = rowsRef.current;
-    if (!rows || !scrollElement) return;
-    const margin =
-      rows.getBoundingClientRect().top -
-      scrollElement.getBoundingClientRect().top +
-      scrollElement.scrollTop;
-    setScrollMargin((previous) => (Math.abs(previous - margin) < 0.5 ? previous : margin));
-  });
-
   if (tasks.length === 0) return null;
   const running = tasks.filter((task) => task.status === "running").length;
 
@@ -136,41 +105,14 @@ export function SubagentList({ tasks }: SubagentTaskListProps) {
         </span>
       </div>
 
-      {scrollElement === null ? (
-        <div ref={rowsRef}>{tasks.map(renderRow)}</div>
-      ) : (
-        <div
-          ref={rowsRef}
-          data-subagent-rows=""
-          style={{
-            height: `${rowVirtualizer.getTotalSize() - scrollMargin}px`,
-            position: "relative",
-            width: "100%",
-          }}
-        >
-          {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-            const task = tasks[virtualRow.index];
-            if (!task) return null;
-            return (
-              <div
-                key={virtualRow.key}
-                data-index={virtualRow.index}
-                ref={rowVirtualizer.measureElement}
-                className="pb-1"
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: "100%",
-                  transform: `translateY(${virtualRow.start - scrollMargin}px)`,
-                }}
-              >
-                {renderRow(task)}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      <VirtualizedRows
+        rows={tasks}
+        renderRow={renderRow}
+        getItemKey={(index) => tasks[index]?.id ?? String(index)}
+        estimateSize={() => SUBAGENT_ROW_ESTIMATE}
+        overscan={SUBAGENT_OVERSCAN}
+        marker="subagent"
+      />
     </div>
   );
 }

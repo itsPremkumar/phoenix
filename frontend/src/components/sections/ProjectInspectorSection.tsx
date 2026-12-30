@@ -74,6 +74,7 @@ import {
 } from "@/lib/project-inspector";
 import { absoluteStamp, parseTime } from "@/lib/time";
 import { useAsyncRead } from "@/lib/use-async-read";
+import { ProjectSectionReadFailure } from "@/components/projects/project-section-read-failure";
 
 /**
  * The full end-to-end read of one project.
@@ -190,27 +191,6 @@ function Head(props: { icon: React.ReactNode; title: string; right?: React.React
   );
 }
 
-/**
- * A section that failed states the server's reason instead of disappearing.
- *
- * A block that silently vanishes is indistinguishable from a project with no
- * decisions, no locks, or no approvals — so the failure is named and the reason
- * shown in full.
- */
-function Failed(props: { label: string; section: InspectorSection<unknown> }) {
-  if (props.section.status !== "error") return null;
-  return (
-    <div className="rounded-lg border border-agent-status-error/40 bg-agent-status-error/5 px-2.5 py-2">
-      <p className="text-[11px] font-semibold text-agent-status-error">
-        {props.label} could not be read
-      </p>
-      <p className="text-[11px] text-agent-status-error/90 mt-0.5 break-words">
-        {props.section.error}
-      </p>
-    </div>
-  );
-}
-
 function Panel(props: {
   title: string;
   icon: React.ReactNode;
@@ -248,7 +228,9 @@ function List2(props: {
 
 function StatePanel(props: { section: InspectorSection<ProjectStateDigest> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Project state" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Project state" reason={section.error} />;
+  }
   const s = section.data;
   return (
     <Panel
@@ -333,7 +315,9 @@ function StatePanel(props: { section: InspectorSection<ProjectStateDigest> }) {
 /** The project record, including the two timestamps the list card never showed. */
 function RecordPanel(props: { section: InspectorSection<ProjectRecord> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Project identity" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Project identity" reason={section.error} />;
+  }
   const r = section.data;
   const presentationKeys = Object.keys(r.presentation);
   return (
@@ -419,7 +403,9 @@ function CrewPanel(props: {
   onOpenRoom?: ((name: string) => void) | undefined;
 }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Project crew" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Project crew" reason={section.error} />;
+  }
   const crew = section.data;
   const room = crew.room;
   const c = crew.collaboration;
@@ -963,7 +949,9 @@ function ConversationsPanel(props: {
   onOpenThread: (id: string) => void;
 }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Conversations" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Conversations" reason={section.error} />;
+  }
   const list = section.data;
   return (
     <Panel
@@ -1007,7 +995,9 @@ function ConversationsPanel(props: {
 
 function MemoryPanel(props: { section: InspectorSection<ProjectMemory> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Shared memory" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Shared memory" reason={section.error} />;
+  }
   const m = section.data;
   const digest = m.transcript_digest;
   const briefNames = Object.keys(m.member_briefs);
@@ -1172,7 +1162,9 @@ function MemoryPanel(props: { section: InspectorSection<ProjectMemory> }) {
 
 function DecisionsPanel(props: { section: InspectorSection<ProjectDecision[]> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Decisions" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Decisions" reason={section.error} />;
+  }
   return (
     <Panel
       title={`Decision log (${section.data.length})`}
@@ -1244,7 +1236,9 @@ function DecisionsPanel(props: { section: InspectorSection<ProjectDecision[]> })
 
 function ConstitutionPanel(props: { section: InspectorSection<ProjectConstitution> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Constitution" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Constitution" reason={section.error} />;
+  }
   const c = section.data;
   return (
     <Panel title="Constitution" icon={<ShieldCheck className="size-3.5 text-primary" />}>
@@ -1289,7 +1283,9 @@ function ConstitutionPanel(props: { section: InspectorSection<ProjectConstitutio
 
 function ContextPanel(props: { section: InspectorSection<ProjectContext> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Agent context" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Agent context" reason={section.error} />;
+  }
   const c = section.data;
   const keys = Object.keys(c.sections);
   return (
@@ -1418,7 +1414,9 @@ function LivingSpecPanel(props: { war: WarRoomAggregate | null }) {
 
 function EventsPanel(props: { section: InspectorSection<ProjectEvent[]> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Activity" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Activity" reason={section.error} />;
+  }
   const events = section.data;
   return (
     <Panel
@@ -1466,7 +1464,9 @@ function EventsPanel(props: { section: InspectorSection<ProjectEvent[]> }) {
 
 function LocksPanel(props: { section: InspectorSection<LocksView> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Locks" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Locks" reason={section.error} />;
+  }
   const { locks, pending_requests } = section.data;
   return (
     <>
@@ -1574,7 +1574,9 @@ function LocksPanel(props: { section: InspectorSection<LocksView> }) {
 
 function HandoffsPanel(props: { section: InspectorSection<HandoffRecord[]> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Handoffs" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Handoffs" reason={section.error} />;
+  }
   return (
     <Panel
       title={`Handoffs (${section.data.length})`}
@@ -1650,7 +1652,9 @@ function HandoffsPanel(props: { section: InspectorSection<HandoffRecord[]> }) {
 
 function ApprovalsPanel(props: { section: InspectorSection<ApprovalRequest[]> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Approvals" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Approvals" reason={section.error} />;
+  }
   return (
     <Panel
       title={`Approvals (${section.data.length})`}
@@ -1832,7 +1836,9 @@ function CostPanel(props: { war: WarRoomAggregate | null }) {
 
 function CheckpointsPanel(props: { section: InspectorSection<WorkspaceCheckpoint[]> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Checkpoints" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Checkpoints" reason={section.error} />;
+  }
   return (
     <Panel
       title={`Workspace checkpoints (${section.data.length})`}
@@ -2208,7 +2214,9 @@ function TrajectoriesPanel(props: { trajectories: TrajectoryTrace[] }) {
 
 function SelfConfigPanel(props: { section: InspectorSection<SelfConfigStatus> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Self-configuration" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Self-configuration" reason={section.error} />;
+  }
   const c = section.data;
   const profileKeys = Object.keys(c.profile);
   return (
@@ -2252,7 +2260,9 @@ function SelfConfigPanel(props: { section: InspectorSection<SelfConfigStatus> })
 
 function MetaCompilerPanel(props: { section: InspectorSection<MetaLineage> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Meta-compiler" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Meta-compiler" reason={section.error} />;
+  }
   const m = section.data;
   return (
     <Panel title="Agent meta-compiler" icon={<GitBranch className="size-3.5 text-primary" />}>
@@ -2351,7 +2361,9 @@ function MetaCompilerPanel(props: { section: InspectorSection<MetaLineage> }) {
 
 function PerpetualPanel(props: { section: InspectorSection<PerpetualStatus> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Perpetual daemon" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Perpetual daemon" reason={section.error} />;
+  }
   const p = section.data;
   return (
     <Panel title="Perpetual daemon" icon={<Repeat className="size-3.5 text-primary" />}>
@@ -2558,7 +2570,7 @@ export function ProjectInspectorSection(props: {
               }
             />
             {read.warRoom.status === "error" ? (
-              <Failed label="War Room aggregate" section={read.warRoom} />
+              <ProjectSectionReadFailure label="War Room aggregate" reason={read.warRoom.error} />
             ) : null}
           </>
         );
@@ -2615,7 +2627,7 @@ export function ProjectInspectorSection(props: {
             <ApprovalsPanel section={read.approvals} />
             <CheckpointsPanel section={read.checkpoints} />
             {read.warRoom.status === "error" ? (
-              <Failed label="War Room aggregate" section={read.warRoom} />
+              <ProjectSectionReadFailure label="War Room aggregate" reason={read.warRoom.error} />
             ) : null}
           </>
         );
@@ -2638,7 +2650,7 @@ export function ProjectInspectorSection(props: {
             <MetaCompilerPanel section={read.metaCompiler} />
             <PerpetualPanel section={read.perpetual} />
             {read.warRoom.status === "error" ? (
-              <Failed label="War Room aggregate" section={read.warRoom} />
+              <ProjectSectionReadFailure label="War Room aggregate" reason={read.warRoom.error} />
             ) : null}
           </>
         );

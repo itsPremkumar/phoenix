@@ -114,6 +114,13 @@ function quota(value: number | null | undefined): string {
   return value === undefined ? "Unknown" : value.toLocaleString();
 }
 
+function formatStateCounts(counts: Record<string, number | null> | null): string {
+  if (counts === null) return "unreported";
+  const entries = Object.entries(counts);
+  if (entries.length === 0) return "none reported";
+  return entries.map(([state, count]) => `${state} ${formatMeasuredCount(count)}`).join(" · ");
+}
+
 function ContractCard({ contract }: { contract: ApexContract }) {
   const granted = contract.authority_granted.length;
   return (
@@ -1925,24 +1932,10 @@ export function ApexSection() {
                           awaiting verification, parked, or failed and awaiting review.
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          Dispatch states:{" "}
-                          {status.sessions.by_dispatch_state === null
-                            ? "unreported"
-                            : Object.keys(status.sessions.by_dispatch_state).length
-                              ? Object.entries(status.sessions.by_dispatch_state)
-                                  .map(([state, count]) => `${state} ${formatMeasuredCount(count)}`)
-                                  .join(" · ")
-                              : "none reported"}
+                          Dispatch states: {formatStateCounts(status.sessions.by_dispatch_state)}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          Linked run outcomes:{" "}
-                          {status.sessions.by_run_status === null
-                            ? "unreported"
-                            : Object.keys(status.sessions.by_run_status).length
-                              ? Object.entries(status.sessions.by_run_status)
-                                  .map(([state, count]) => `${state} ${formatMeasuredCount(count)}`)
-                                  .join(" · ")
-                              : "none reported"}
+                          Linked run outcomes: {formatStateCounts(status.sessions.by_run_status)}
                         </p>
                       </div>
                     </SettingsCard>

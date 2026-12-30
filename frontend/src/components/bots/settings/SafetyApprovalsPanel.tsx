@@ -55,6 +55,31 @@ function duplicateKeys(entries: readonly GuardrailEntry[]): string[] {
   return [...duplicates];
 }
 
+function GuardrailInput({
+  value,
+  placeholder,
+  label,
+  disabled,
+  onValueChange,
+}: {
+  value: string;
+  placeholder: string;
+  label: string;
+  disabled: boolean;
+  onValueChange: (value: string) => void;
+}) {
+  return (
+    <input
+      className={`${inputCls} flex-1`}
+      value={value}
+      onChange={(event) => onValueChange(event.currentTarget.value)}
+      placeholder={placeholder}
+      aria-label={label}
+      disabled={disabled}
+    />
+  );
+}
+
 export function SafetyApprovalsPanel({ name }: { name: string }) {
   const { phase, settings, draft, saving, actionError, notice, dirty, update, reload, commit } =
     useBotSettingsDraft({
@@ -78,6 +103,15 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
 
   const guardrails = draft.guardrails;
   const duplicates = duplicateKeys(guardrails ?? []);
+  const updateGuardrailField = (index: number, field: "key" | "text", value: string) => {
+    if (guardrails === null) return;
+    update({
+      guardrails: guardrails.map((row, rowIndex) => {
+        if (rowIndex !== index) return row;
+        return field === "key" ? { ...row, key: value } : { ...row, text: value };
+      }),
+    });
+  };
 
   return (
     <div className="space-y-3" data-panel="safety-approvals">
@@ -164,35 +198,19 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
         <ul className="mt-2 space-y-1.5">
           {(guardrails ?? []).map((entry, index) => (
             <li key={entry.id} className="flex items-center gap-1.5">
-              <input
-                className={`${inputCls} flex-1`}
+              <GuardrailInput
                 value={entry.key}
-                onChange={(event) => {
-                  if (guardrails === null) return;
-                  update({
-                    guardrails: guardrails.map((row, i) =>
-                      i === index ? { ...row, key: event.target.value } : row,
-                    ),
-                  });
-                }}
                 placeholder="guardrail key"
-                aria-label={`Guardrail ${index + 1} key`}
+                label={`Guardrail ${index + 1} key`}
                 disabled={saving}
+                onValueChange={(value) => updateGuardrailField(index, "key", value)}
               />
-              <input
-                className={`${inputCls} flex-1`}
+              <GuardrailInput
                 value={entry.text}
-                onChange={(event) => {
-                  if (guardrails === null) return;
-                  update({
-                    guardrails: guardrails.map((row, i) =>
-                      i === index ? { ...row, text: event.target.value } : row,
-                    ),
-                  });
-                }}
                 placeholder="value"
-                aria-label={`Guardrail ${index + 1} value`}
+                label={`Guardrail ${index + 1} value`}
                 disabled={saving}
+                onValueChange={(value) => updateGuardrailField(index, "text", value)}
               />
               <button
                 type="button"

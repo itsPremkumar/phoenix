@@ -123,16 +123,38 @@ test("the resolved plan shows provenance, the ladder and the server's own limits
 });
 
 test("a panel left off by default reads as off, with the reason", () => {
-  // Each toggle states its own cost model beside the control that enables it.
-  const counselAt = panel.indexOf("checked={draft.counsel.enabled}");
-  assert.notEqual(counselAt, -1, "the counsel toggle must be bound to the draft");
-  const counselLabel = panel.slice(counselAt, counselAt + 600);
-  assert.match(counselLabel, /off by default, spends nothing while off/);
+  // Both optional features use one disclosure shell for their cost warning,
+  // disabled state and checkbox behavior. Their draft updates remain separate.
+  const sharedStart = panel.indexOf("function OptionalModelFeaturePanel");
+  const sharedEnd = panel.indexOf("/** Ordered fallback rows", sharedStart);
+  assert.notEqual(sharedStart, -1, "the optional feature shell must be defined");
+  assert.notEqual(sharedEnd, -1, "the optional feature shell must have a clear boundary");
+  const sharedShell = panel.slice(sharedStart, sharedEnd);
+  assert.match(sharedShell, /checked=\{enabled\}/);
+  assert.match(sharedShell, /onEnabledChange\(event\.currentTarget\.checked\)/);
+  assert.match(sharedShell, /off by default, spends nothing while off/);
+  assert.match(sharedShell, /\{enabled \? children : null\}/);
+  assert.equal((panel.match(/<OptionalModelFeaturePanel\b/g) ?? []).length, 2);
 
-  const mixtureAt = panel.indexOf("checked={draft.mixture.enabled}");
-  assert.notEqual(mixtureAt, -1, "the mixture toggle must be bound to the draft");
-  const mixtureLabel = panel.slice(mixtureAt, mixtureAt + 600);
-  assert.match(mixtureLabel, /off by default, spends nothing while off/);
+  const counselStart = panel.indexOf('label="Model counselling (consensus)"');
+  const counselEnd = panel.indexOf("</OptionalModelFeaturePanel>", counselStart);
+  const counselPanel = panel.slice(counselStart, counselEnd);
+  assert.match(counselPanel, /enabled=\{draft\.counsel\.enabled\}/);
+  assert.match(counselPanel, /counsel: \{ \.\.\.d\.counsel, enabled \}/);
+  assert.match(counselPanel, /items=\{draft\.counsel\.members\}/);
+  assert.match(counselPanel, /draft\.counsel\.rounds/);
+  assert.match(counselPanel, /draft\.counsel\.quorum/);
+  assert.match(counselPanel, /draft\.counsel\.effort/);
+
+  const mixtureStart = panel.indexOf('label="Mixture of agents (aggregator)"');
+  const mixtureEnd = panel.indexOf("</OptionalModelFeaturePanel>", mixtureStart);
+  const mixturePanel = panel.slice(mixtureStart, mixtureEnd);
+  assert.match(mixturePanel, /enabled=\{draft\.mixture\.enabled\}/);
+  assert.match(mixturePanel, /mixture: \{ \.\.\.d\.mixture, enabled \}/);
+  assert.match(mixturePanel, /items=\{draft\.mixture\.references\}/);
+  assert.match(mixturePanel, /draft\.mixture\.aggregator/);
+  assert.match(mixturePanel, /draft\.mixture\.strategy/);
+  assert.match(mixturePanel, /draft\.mixture\.max_workers/);
 });
 
 test("stored keys this build cannot edit are listed, not silently kept", () => {

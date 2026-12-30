@@ -62,6 +62,38 @@ import { AgentHubCard, SECTION_TITLES } from "./hub";
  */
 const LEARNING_SOURCE = "GET /api/bots/{bot_id}/learning/proposals · /timeline · /ledger";
 
+function LearningListCountNotice({
+  count,
+  rows,
+  singular,
+  plural,
+  reportedQualifier = "reported",
+  listLabel,
+  cappedRemainder,
+}: {
+  count: number | null;
+  rows: readonly unknown[] | null;
+  singular: string;
+  plural: string;
+  reportedQualifier?: string;
+  listLabel: string;
+  cappedRemainder: string;
+}) {
+  return (
+    <p className="text-xs text-muted-foreground">
+      {count === null
+        ? `The server sent no ${singular} count.`
+        : `${count} ${count === 1 ? singular : plural} ${reportedQualifier}.`}
+      {rows !== null && count !== null && count !== rows.length
+        ? ` The count and the ${rows.length} listed row${rows.length === 1 ? "" : "s"} disagree; both are shown as sent.`
+        : ""}
+      {rows !== null && rows.length === LEARNING_READ_LIMIT
+        ? ` The ${listLabel} is capped at the read limit of ${LEARNING_READ_LIMIT}; ${cappedRemainder}.`
+        : ""}
+    </p>
+  );
+}
+
 /** The proposal states this build knows how to colour; anything else stays verbatim. */
 const KNOWN_LEARNING_STATES: readonly string[] = ["pending", "evaluated", "rejected", "promoted"];
 
@@ -391,17 +423,14 @@ export function BotLearningTab({ botId }: { botId: string | null }) {
             const count = value.count;
             return (
               <div className="space-y-3">
-                <p className="text-xs text-muted-foreground">
-                  {count === null
-                    ? "The server sent no proposal count."
-                    : `${count} proposal${count === 1 ? "" : "s"} reported.`}
-                  {rows !== null && count !== null && count !== rows.length
-                    ? ` The count and the ${rows.length} listed row${rows.length === 1 ? "" : "s"} disagree; both are shown as sent.`
-                    : ""}
-                  {rows !== null && rows.length === LEARNING_READ_LIMIT
-                    ? ` The list is capped at the read limit of ${LEARNING_READ_LIMIT}; older proposals may exist.`
-                    : ""}
-                </p>
+                <LearningListCountNotice
+                  count={count}
+                  rows={rows}
+                  singular="proposal"
+                  plural="proposals"
+                  listLabel="list"
+                  cappedRemainder="older proposals may exist"
+                />
                 <ListState
                   list={rows}
                   noListText="The Gateway sent no proposal list, so the ledger is unknown rather than empty."
@@ -574,17 +603,15 @@ export function BotLearningTab({ botId }: { botId: string | null }) {
             const count = value.count;
             return (
               <div className="space-y-3">
-                <p className="text-xs text-muted-foreground">
-                  {count === null
-                    ? "The server sent no event count."
-                    : `${count} event${count === 1 ? "" : "s"} reported, newest first.`}
-                  {rows !== null && count !== null && count !== rows.length
-                    ? ` The count and the ${rows.length} listed row${rows.length === 1 ? "" : "s"} disagree; both are shown as sent.`
-                    : ""}
-                  {rows !== null && rows.length === LEARNING_READ_LIMIT
-                    ? ` The timeline is capped at the read limit of ${LEARNING_READ_LIMIT}; more events may exist.`
-                    : ""}
-                </p>
+                <LearningListCountNotice
+                  count={count}
+                  rows={rows}
+                  singular="event"
+                  plural="events"
+                  reportedQualifier="reported, newest first"
+                  listLabel="timeline"
+                  cappedRemainder="more events may exist"
+                />
                 <ListState
                   list={rows}
                   noListText="The Gateway sent no timeline, so the bot's learning history is unknown rather than empty."

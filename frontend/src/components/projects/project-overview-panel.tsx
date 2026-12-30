@@ -3,6 +3,7 @@
 import { Activity, ClipboardCheck, FileText, Gavel, RefreshCw, ShieldCheck } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import { PageTabs, StateBoundary } from "@/components/patterns";
+import { ProjectSectionReadFailure } from "@/components/projects/project-section-read-failure";
 import { Badge, Btn, SkeletonList } from "@/components/ui";
 import {
   type DetailSection,
@@ -115,22 +116,11 @@ const Subhead = (props: { icon: React.ReactNode; title: string; right?: React.Re
   </div>
 );
 
-/** A section that failed states the server's reason rather than disappearing. */
-function Failed(props: { label: string; section: DetailSection<unknown> }) {
-  if (props.section.status !== "error") return null;
-  return (
-    <div className="rounded-lg border border-agent-status-error/40 bg-agent-status-error/5 px-2.5 py-2">
-      <p className="text-xs font-semibold text-agent-status-error">
-        {props.label} could not be read
-      </p>
-      <p className="text-xs text-agent-status-error/90 mt-0.5 break-words">{props.section.error}</p>
-    </div>
-  );
-}
-
 function StateBlock(props: { section: DetailSection<ProjectStateDigest> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Project state" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Project state" reason={section.error} />;
+  }
   const s = section.data;
   return (
     <div className="space-y-2">
@@ -233,7 +223,9 @@ function StateBlock(props: { section: DetailSection<ProjectStateDigest> }) {
 
 function ConstitutionBlock(props: { section: DetailSection<ProjectConstitution> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Constitution" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Constitution" reason={section.error} />;
+  }
   const c = section.data;
   return (
     <div className="text-xs space-y-1">
@@ -275,7 +267,9 @@ function PendingBlock(props: {
   decisions: DetailSection<ProjectDecision[]>;
 }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Pending work" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Pending work" reason={section.error} />;
+  }
   const p = section.data;
   const rows: Array<[string, number]> = [
     ["Open approvals", p.approvals],
@@ -324,7 +318,9 @@ function PendingBlock(props: {
 
 function DecisionsBlock(props: { section: DetailSection<ProjectDecision[]> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Decisions" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Decisions" reason={section.error} />;
+  }
   if (section.data.length === 0) {
     return <p className="text-xs text-muted-foreground">No decisions recorded yet.</p>;
   }
@@ -376,7 +372,9 @@ function DecisionsBlock(props: { section: DetailSection<ProjectDecision[]> }) {
 
 function EventsBlock(props: { section: DetailSection<ProjectEvent[]> }) {
   const { section } = props;
-  if (section.status === "error") return <Failed label="Activity" section={section} />;
+  if (section.status === "error") {
+    return <ProjectSectionReadFailure label="Activity" reason={section.error} />;
+  }
   if (section.data.length === 0) {
     return <p className="text-xs text-muted-foreground">No activity recorded yet.</p>;
   }

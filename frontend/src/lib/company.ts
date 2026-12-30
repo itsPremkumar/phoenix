@@ -491,26 +491,32 @@ export async function hireEmployee(
   );
 }
 
+type EmployeeAction = "terminate" | "promote";
+
+async function postEmployeeAction(
+  companyId: string,
+  handle: string,
+  action: EmployeeAction,
+): Promise<Record<string, unknown>> {
+  return send<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}/employees/${action}`,
+    "POST",
+    { handle },
+  );
+}
+
 export async function terminateEmployee(
   companyId: string,
   handle: string,
 ): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>(
-    `/companies/${encodeURIComponent(companyId)}/employees/terminate`,
-    "POST",
-    { handle },
-  );
+  return postEmployeeAction(companyId, handle, "terminate");
 }
 
 export async function promoteEmployee(
   companyId: string,
   handle: string,
 ): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>(
-    `/companies/${encodeURIComponent(companyId)}/employees/promote`,
-    "POST",
-    { handle },
-  );
+  return postEmployeeAction(companyId, handle, "promote");
 }
 
 export async function createWorkItem(

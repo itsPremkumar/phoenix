@@ -27,25 +27,21 @@ const SIDEBAR = read("../../src/components/ThreadSidebar.tsx");
 const LIST = read("../../src/components/messages/ConversationList.tsx");
 const TRANSCRIPT = read("../../src/components/messages/RoomTranscript.tsx");
 const SUBAGENTS = read("../../src/components/SubagentList.tsx");
+const VIRTUALIZED_ROWS = read("../../src/components/VirtualizedRows.tsx");
 const SCROLL_PARENT = read("../../src/components/hooks/use-scroll-parent.ts");
-
-const FILES = [
-  ["ThreadSidebar.tsx", SIDEBAR],
-  ["ConversationList.tsx", LIST],
-  ["RoomTranscript.tsx", TRANSCRIPT],
-  ["SubagentList.tsx", SUBAGENTS],
-];
 
 const occurrences = (source, pattern) => source.split(pattern).length - 1;
 
-test("every long list imports the one virtualizer and configures it", () => {
-  for (const [name, source] of FILES) {
+test("long lists use direct or shared virtualizer wiring", () => {
+  for (const [name, source] of [
+    ["ConversationList.tsx", LIST],
+    ["RoomTranscript.tsx", TRANSCRIPT],
+  ]) {
     assert.match(
       source,
       /import \{ useVirtualizer \} from "@tanstack\/react-virtual";/,
       `${name} must use the shared virtualizer`,
     );
-    assert.match(source, /useVirtualizer\(\{/, `${name} must call it`);
     assert.match(
       source,
       /getScrollElement: \(\) =>/,
@@ -58,21 +54,38 @@ test("every long list imports the one virtualizer and configures it", () => {
     );
     assert.match(source, /overscan: [A-Z_]+/, `${name} must keep rows mounted around the viewport`);
   }
+  assert.match(VIRTUALIZED_ROWS, /import \{ useVirtualizer \} from "@tanstack\/react-virtual";/);
+  assert.match(VIRTUALIZED_ROWS, /useVirtualizer\(\{/);
+  assert.match(VIRTUALIZED_ROWS, /getScrollElement: \(\) => scrollElement \?\? null/);
+  assert.match(VIRTUALIZED_ROWS, /estimateSize,/);
+  assert.match(VIRTUALIZED_ROWS, /overscan,/);
+  for (const [name, source] of [
+    ["ThreadSidebar.tsx", SIDEBAR],
+    ["SubagentList.tsx", SUBAGENTS],
+  ]) {
+    assert.match(
+      source,
+      /import \{ VirtualizedRows \} from "@\/components\/VirtualizedRows";/,
+      `${name} imports the shared row window`,
+    );
+    assert.match(source, /<VirtualizedRows\b/, `${name} uses the shared row window`);
+  }
 });
 
 test("each virtualizer counts the collection that actually grows", () => {
   // The count is the full collection - never a slice, a page or a filtered
   // copy - so scrolling can reach every row.
-  assert.match(SIDEBAR, /count: rows\.length/);
   assert.match(LIST, /count: rows\.length/);
   assert.match(TRANSCRIPT, /count: timeline\.length/);
-  assert.match(SUBAGENTS, /count: tasks\.length/);
+  assert.match(VIRTUALIZED_ROWS, /count: rows\.length/);
+  assert.match(SIDEBAR, /rows=\{rows\}/);
+  assert.match(SUBAGENTS, /rows=\{tasks\}/);
 });
 
 test("rows are keyed by stable item identity, not array position", () => {
   assert.match(
     SIDEBAR,
-    /getItemKey: \(index\) => rows\[index\]\?\.thread_id \?\? String\(index\)/,
+    /getItemKey=\{\(index\) => rows\[index\]\?\.thread_id \?\? String\(index\)\}/,
     "a thread keeps its key across reorders",
   );
   assert.match(
@@ -87,7 +100,7 @@ test("rows are keyed by stable item identity, not array position", () => {
   );
   assert.match(
     SUBAGENTS,
-    /getItemKey: \(index\) => tasks\[index\]\?\.id \?\? String\(index\)/,
+    /getItemKey=\{\(index\) => tasks\[index\]\?\.id \?\? String\(index\)\}/,
     "a task keeps its key while its status changes",
   );
 });
@@ -103,13 +116,11 @@ test("no component opens a second scroll region", () => {
   assert.equal(occurrences(SUBAGENTS, "overflow-y-auto"), 0);
   // The two lists mounted inside someone else's scroller find it by walking
   // up, rather than assuming it is their immediate parent.
-  for (const source of [SIDEBAR, SUBAGENTS]) {
-    assert.match(
-      source,
-      /import \{ useScrollParent \} from "@\/components\/hooks\/use-scroll-parent"/,
-    );
-    assert.match(source, /useScrollParent\(/);
-  }
+  assert.match(
+    VIRTUALIZED_ROWS,
+    /import \{ useScrollParent \} from "@\/components\/hooks\/use-scroll-parent"/,
+  );
+  assert.match(VIRTUALIZED_ROWS, /useScrollParent\(/);
   assert.match(SCROLL_PARENT, /window\.getComputedStyle\(node\)\.overflowY/);
   assert.match(SCROLL_PARENT, /overflowY === "auto"/);
   assert.match(SCROLL_PARENT, /overflowY === "scroll"/);
@@ -164,12 +175,14 @@ test("the subagent list keeps its hooks and never renders rows twice", () => {
   // Without a scroll parent every row renders plainly, so the list is never
   // blank just because virtualization could not measure a viewport.
   assert.match(
-    SUBAGENTS,
-    /\{scrollElement === null \? \([\s\S]*?\{tasks\.map\(renderRow\)\}[\s\S]*?\) : \(/,
+    VIRTUALIZED_ROWS,
+    /if \(scrollElement === null\) \{\s*return <div ref=\{listRef\}>\{rows\.map\(renderRow\)\}<\/div>/,
   );
+  assert.match(SUBAGENTS, /rows=\{tasks\}/);
   // The header line is outside the windowed body: it always says how many.
   assert.ok(
-    SUBAGENTS.indexOf("data-subagent-count") < SUBAGENTS.indexOf("getVirtualItems().map"),
+    SUBAGENTS.indexOf("data-subagent-count") < SUBAGENTS.indexOf("<VirtualizedRows"),
     "the count header must not be virtualized away",
   );
+  assert.match(VIRTUALIZED_ROWS, /virtualizer\.getVirtualItems\(\)\.map/);
 });

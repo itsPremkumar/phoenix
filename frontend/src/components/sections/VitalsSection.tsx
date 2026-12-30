@@ -14,6 +14,7 @@ import {
 import type React from "react";
 import { useCallback, useState } from "react";
 import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { useConnectivityRecheck } from "@/components/hooks/use-connectivity-recheck";
 import {
   DataTablePage,
   PageHeader,
@@ -32,12 +33,7 @@ import {
 } from "@/components/ui";
 import { formatScaledBytes } from "@/lib/byte-size";
 import { errMsg } from "@/lib/http";
-import {
-  type Connectivity,
-  connectivityView,
-  fetchConnectivity,
-  recheckConnectivity,
-} from "@/lib/network";
+import { type Connectivity, connectivityView, fetchConnectivity } from "@/lib/network";
 import { type Probe, probeAll } from "@/lib/system";
 import {
   fetchNetworkInterfaces,
@@ -286,9 +282,6 @@ interface VitalsData {
 export function VitalsSection() {
   const [data, setData] = useState<VitalsData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [rechecking, setRechecking] = useState(false);
-  const [recheckError, setRecheckError] = useState<string | null>(null);
-
   const load = useCallback(async () => {
     const [statsRes, hostRes, connRes, probesRes, historyRes, procRes, ifaceRes] =
       await Promise.allSettled([
@@ -341,23 +334,7 @@ export function VitalsSection() {
 
   useInitialLoad(load);
 
-  const onRecheck = useCallback(async () => {
-    if (rechecking) return;
-    setRechecking(true);
-    setRecheckError(null);
-    try {
-      // The recheck's response is deliberately not painted: the page re-reads
-      // the whole connectivity record so nothing is shown that the server has
-      // not just confirmed.
-      await recheckConnectivity();
-      await load();
-    } catch (e) {
-      setRecheckError(errMsg(e));
-      await load();
-    } finally {
-      setRechecking(false);
-    }
-  }, [rechecking, load]);
+  const { rechecking, recheckError, runRecheck: onRecheck } = useConnectivityRecheck(load);
 
   if (loading || !data) {
     return (

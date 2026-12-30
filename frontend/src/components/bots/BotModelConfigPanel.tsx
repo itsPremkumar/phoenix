@@ -26,6 +26,7 @@
 "use client";
 
 import { Check, Eye, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Btn, Field, inputCls } from "@/components/ui";
@@ -119,6 +120,35 @@ function IssueList({ issues }: { issues: ModelConfigIssue[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+function OptionalModelFeaturePanel({
+  label,
+  enabled,
+  onEnabledChange,
+  children,
+}: {
+  label: string;
+  enabled: boolean;
+  onEnabledChange: (enabled: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="rounded-lg border border-border/60 p-3 space-y-3">
+      <label className="flex items-center gap-2 text-xs font-semibold">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(event) => onEnabledChange(event.currentTarget.checked)}
+        />
+        {label}
+        <span className="font-normal text-muted-foreground">
+          — off by default, spends nothing while off.
+        </span>
+      </label>
+      {enabled ? children : null}
+    </div>
   );
 }
 
@@ -658,188 +688,162 @@ export function BotModelConfigPanel({
             </Field>
 
             {/* ---- Counselling panel ---- */}
-            <div className="rounded-lg border border-border/60 p-3 space-y-3">
-              <label className="flex items-center gap-2 text-xs font-semibold">
-                <input
-                  type="checkbox"
-                  checked={draft.counsel.enabled}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      counsel: { ...d.counsel, enabled: e.target.checked },
-                    }))
-                  }
-                />
-                Model counselling (consensus)
-                <span className="font-normal text-muted-foreground">
-                  — off by default, spends nothing while off.
-                </span>
-              </label>
-              {draft.counsel.enabled && (
-                <>
-                  <Field
-                    label="Panel members"
-                    hint={`Server limit: ${limits?.max_counsel_members ?? 5}.`}
-                  >
-                    <OrderedList
-                      items={draft.counsel.members}
-                      options={knownModels}
-                      placeholder="model name"
-                      addLabel="Add member"
-                      max={limits?.max_counsel_members ?? 5}
-                      onChange={(members) =>
-                        setDraft((d) => ({ ...d, counsel: { ...d.counsel, members } }))
+            <OptionalModelFeaturePanel
+              label="Model counselling (consensus)"
+              enabled={draft.counsel.enabled}
+              onEnabledChange={(enabled) =>
+                setDraft((d) => ({ ...d, counsel: { ...d.counsel, enabled } }))
+              }
+            >
+              <>
+                <Field
+                  label="Panel members"
+                  hint={`Server limit: ${limits?.max_counsel_members ?? 5}.`}
+                >
+                  <OrderedList
+                    items={draft.counsel.members}
+                    options={knownModels}
+                    placeholder="model name"
+                    addLabel="Add member"
+                    max={limits?.max_counsel_members ?? 5}
+                    onChange={(members) =>
+                      setDraft((d) => ({ ...d, counsel: { ...d.counsel, members } }))
+                    }
+                  />
+                </Field>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <Field label="Rounds" hint={`≤ ${limits?.max_counsel_rounds ?? 5}`}>
+                    <input
+                      type="number"
+                      min={1}
+                      max={limits?.max_counsel_rounds ?? 5}
+                      className={inputCls}
+                      value={draft.counsel.rounds}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          counsel: { ...d.counsel, rounds: Number(e.target.value) },
+                        }))
                       }
                     />
                   </Field>
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <Field label="Rounds" hint={`≤ ${limits?.max_counsel_rounds ?? 5}`}>
-                      <input
-                        type="number"
-                        min={1}
-                        max={limits?.max_counsel_rounds ?? 5}
-                        className={inputCls}
-                        value={draft.counsel.rounds}
-                        onChange={(e) =>
-                          setDraft((d) => ({
-                            ...d,
-                            counsel: { ...d.counsel, rounds: Number(e.target.value) },
-                          }))
-                        }
-                      />
-                    </Field>
-                    <Field label="Quorum" hint="0 = simple majority">
-                      <input
-                        type="number"
-                        min={0}
-                        className={inputCls}
-                        value={draft.counsel.quorum}
-                        onChange={(e) =>
-                          setDraft((d) => ({
-                            ...d,
-                            counsel: { ...d.counsel, quorum: Number(e.target.value) },
-                          }))
-                        }
-                      />
-                    </Field>
-                    <Field label="Effort" hint="Optional reasoning effort for the panel.">
-                      <input
-                        className={inputCls}
-                        value={draft.counsel.effort}
-                        placeholder="e.g. high"
-                        onChange={(e) =>
-                          setDraft((d) => ({
-                            ...d,
-                            counsel: { ...d.counsel, effort: e.target.value },
-                          }))
-                        }
-                      />
-                    </Field>
-                  </div>
-                </>
-              )}
-            </div>
+                  <Field label="Quorum" hint="0 = simple majority">
+                    <input
+                      type="number"
+                      min={0}
+                      className={inputCls}
+                      value={draft.counsel.quorum}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          counsel: { ...d.counsel, quorum: Number(e.target.value) },
+                        }))
+                      }
+                    />
+                  </Field>
+                  <Field label="Effort" hint="Optional reasoning effort for the panel.">
+                    <input
+                      className={inputCls}
+                      value={draft.counsel.effort}
+                      placeholder="e.g. high"
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          counsel: { ...d.counsel, effort: e.target.value },
+                        }))
+                      }
+                    />
+                  </Field>
+                </div>
+              </>
+            </OptionalModelFeaturePanel>
 
             {/* ---- Mixture panel ---- */}
-            <div className="rounded-lg border border-border/60 p-3 space-y-3">
-              <label className="flex items-center gap-2 text-xs font-semibold">
-                <input
-                  type="checkbox"
-                  checked={draft.mixture.enabled}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      mixture: { ...d.mixture, enabled: e.target.checked },
-                    }))
-                  }
-                />
-                Mixture of agents (aggregator)
-                <span className="font-normal text-muted-foreground">
-                  — off by default, spends nothing while off.
-                </span>
-              </label>
-              {draft.mixture.enabled && (
-                <>
-                  <Field
-                    label="Reference models"
-                    hint={`Server limit: ${limits?.max_mixture_references ?? 8}.`}
-                  >
-                    <OrderedList
-                      items={draft.mixture.references}
-                      options={knownModels}
-                      placeholder="model name"
-                      addLabel="Add reference"
-                      max={limits?.max_mixture_references ?? 8}
-                      onChange={(references) =>
-                        setDraft((d) => ({ ...d, mixture: { ...d.mixture, references } }))
+            <OptionalModelFeaturePanel
+              label="Mixture of agents (aggregator)"
+              enabled={draft.mixture.enabled}
+              onEnabledChange={(enabled) =>
+                setDraft((d) => ({ ...d, mixture: { ...d.mixture, enabled } }))
+              }
+            >
+              <>
+                <Field
+                  label="Reference models"
+                  hint={`Server limit: ${limits?.max_mixture_references ?? 8}.`}
+                >
+                  <OrderedList
+                    items={draft.mixture.references}
+                    options={knownModels}
+                    placeholder="model name"
+                    addLabel="Add reference"
+                    max={limits?.max_mixture_references ?? 8}
+                    onChange={(references) =>
+                      setDraft((d) => ({ ...d, mixture: { ...d.mixture, references } }))
+                    }
+                  />
+                </Field>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <Field label="Aggregator">
+                    <select
+                      className={inputCls}
+                      value={draft.mixture.aggregator}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          mixture: { ...d.mixture, aggregator: e.target.value },
+                        }))
+                      }
+                    >
+                      <option value="">— none —</option>
+                      {knownModels === null && draft.mixture.aggregator && (
+                        <option value={draft.mixture.aggregator}>{draft.mixture.aggregator}</option>
+                      )}
+                      {(knownModels ?? []).map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Strategy">
+                    <select
+                      className={inputCls}
+                      value={draft.mixture.strategy}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          mixture: { ...d.mixture, strategy: e.target.value },
+                        }))
+                      }
+                    >
+                      {(limits?.mixture_strategies ?? ["parallel", "sequential"]).map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                      {limits && !limits.mixture_strategies.includes(draft.mixture.strategy) && (
+                        <option value={draft.mixture.strategy}>{draft.mixture.strategy}</option>
+                      )}
+                    </select>
+                  </Field>
+                  <Field label="Max workers" hint={`≤ ${limits?.max_mixture_workers ?? 8}.`}>
+                    <input
+                      type="number"
+                      min={1}
+                      max={limits?.max_mixture_workers ?? 8}
+                      className={inputCls}
+                      value={draft.mixture.max_workers}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          mixture: { ...d.mixture, max_workers: Number(e.target.value) },
+                        }))
                       }
                     />
                   </Field>
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <Field label="Aggregator">
-                      <select
-                        className={inputCls}
-                        value={draft.mixture.aggregator}
-                        onChange={(e) =>
-                          setDraft((d) => ({
-                            ...d,
-                            mixture: { ...d.mixture, aggregator: e.target.value },
-                          }))
-                        }
-                      >
-                        <option value="">— none —</option>
-                        {knownModels === null && draft.mixture.aggregator && (
-                          <option value={draft.mixture.aggregator}>
-                            {draft.mixture.aggregator}
-                          </option>
-                        )}
-                        {(knownModels ?? []).map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                      </select>
-                    </Field>
-                    <Field label="Strategy">
-                      <select
-                        className={inputCls}
-                        value={draft.mixture.strategy}
-                        onChange={(e) =>
-                          setDraft((d) => ({
-                            ...d,
-                            mixture: { ...d.mixture, strategy: e.target.value },
-                          }))
-                        }
-                      >
-                        {(limits?.mixture_strategies ?? ["parallel", "sequential"]).map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                        {limits && !limits.mixture_strategies.includes(draft.mixture.strategy) && (
-                          <option value={draft.mixture.strategy}>{draft.mixture.strategy}</option>
-                        )}
-                      </select>
-                    </Field>
-                    <Field label="Max workers" hint={`≤ ${limits?.max_mixture_workers ?? 8}.`}>
-                      <input
-                        type="number"
-                        min={1}
-                        max={limits?.max_mixture_workers ?? 8}
-                        className={inputCls}
-                        value={draft.mixture.max_workers}
-                        onChange={(e) =>
-                          setDraft((d) => ({
-                            ...d,
-                            mixture: { ...d.mixture, max_workers: Number(e.target.value) },
-                          }))
-                        }
-                      />
-                    </Field>
-                  </div>
-                </>
-              )}
-            </div>
+                </div>
+              </>
+            </OptionalModelFeaturePanel>
 
             {/* ---- Stored keys this build cannot edit ---- */}
             {Object.keys(draft.extra).length > 0 && (

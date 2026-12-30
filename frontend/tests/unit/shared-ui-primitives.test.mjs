@@ -14,8 +14,9 @@
 // Each test below pins the canonical owner plus the import at every former copy
 // site, so a local re-definition fails here.
 //
-// Divergent same-name locals are deliberately NOT pinned away: see the last
-// test and the register entry for why each keeps its own contract.
+// Divergent same-name panel chrome remains local. The project read-failure
+// card has a shared display contract over a label and reason, so its two
+// different section result types do not need to be merged.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -78,23 +79,48 @@ test("ProtocolsSection navigates with the shared PageTabs pattern", () => {
   );
 });
 
-test("divergent same-name locals stay local until their contracts are reconciled", () => {
+test("project panels share their failure UI without sharing section data contracts", () => {
   // These Panels are different components, not the inspector chrome:
   // ProjectInspectorSection takes `note?: string`; WorkforceSection takes
   // `hint?`/`actions?` and renders no icon.
   assert.match(source("components/sections/ProjectInspectorSection.tsx"), /function Panel\(/);
   assert.match(source("components/sections/WorkforceSection.tsx"), /function Panel\(/);
-  // `Failed` has one body but two nominal section contracts
-  // (`InspectorSection<unknown>` vs `DetailSection<unknown>`), and the two
-  // `section` readers return those different nominal types. Structurally they
-  // match today; merging them is a type-contract decision, not a body copy.
-  assert.match(source("components/sections/ProjectInspectorSection.tsx"), /function Failed\(/);
-  assert.match(source("components/projects/project-overview-panel.tsx"), /function Failed\(/);
+  const failure = source("components/projects/project-section-read-failure.tsx");
+  assert.match(failure, /export function ProjectSectionReadFailure\(/);
+  assert.match(failure, /reason: string/);
+  for (const file of [
+    "components/sections/ProjectInspectorSection.tsx",
+    "components/projects/project-overview-panel.tsx",
+  ]) {
+    const src = source(file);
+    assert.match(
+      src,
+      /import\s*\{[^}]*ProjectSectionReadFailure[^}]*\}\s*from\s*"@\/components\/projects\/project-section-read-failure"/,
+      `${file} imports the common failed-read card`,
+    );
+    assert.doesNotMatch(src, /function Failed\(/, `${file} has no local failure-card copy`);
+  }
   assert.match(source("lib/project-detail.ts"), /captureProjectSection/);
   assert.match(source("lib/project-inspector.ts"), /async function section</);
   // VitalsSection's `loadTone` dropped the finite guard the canonical
   // `lib/vitals-format.ts` copy has, so the two are not exact duplicates.
   assert.match(source("components/sections/VitalsSection.tsx"), /function loadTone\(/);
+});
+
+test("both vitals recheck surfaces use the shared connectivity flow", () => {
+  const recheck = source("components/hooks/use-connectivity-recheck.ts");
+  assert.match(recheck, /export function useConnectivityRecheck\(/);
+  assert.match(recheck, /await recheckConnectivity\(\)/);
+  assert.match(recheck, /await refresh\(\)/);
+  for (const file of ["components/WorkspaceVitals.tsx", "components/sections/VitalsSection.tsx"]) {
+    const src = source(file);
+    assert.match(
+      src,
+      /import\s*\{[^}]*useConnectivityRecheck[^}]*\}\s*from\s*"@\/components\/hooks\/use-connectivity-recheck"/,
+      `${file} uses the shared connectivity recheck flow`,
+    );
+    assert.doesNotMatch(src, /await recheckConnectivity\(\)/, `${file} has no local recheck flow`);
+  }
 });
 
 test("lib/api-client.ts owns the error-body capture both bot clients use", () => {

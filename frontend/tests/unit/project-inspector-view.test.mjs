@@ -35,6 +35,7 @@ const chatView = [
   .join("\n");
 const projectsSection = read("../../src/components/sections/ProjectsSection.tsx");
 const inspector = read("../../src/components/sections/ProjectInspectorSection.tsx");
+const sectionReadFailure = read("../../src/components/projects/project-section-read-failure.tsx");
 const inspectorLib = read("../../src/lib/project-inspector.ts");
 
 /**
@@ -350,8 +351,10 @@ test("the inspector never paints an unread or unknown value as a healthy one", (
   assert.match(inspector, /unknown — not a healthy/);
   // A failed section is named with the server's reason, and a partial read is
   // disclosed up front rather than presenting itself as the whole project.
-  assert.match(inspector, /could not be read/);
-  assert.match(inspector, /\{props\.section\.error\}/);
+  assert.match(inspector, /<ProjectSectionReadFailure/);
+  assert.match(inspector, /reason=\{section\.error\}/);
+  assert.match(sectionReadFailure, /\{label\} could not be read/);
+  assert.match(sectionReadFailure, /\{reason\}/);
   assert.match(inspector, /inspection\?\.partial/);
   assert.match(inspector, /Partly unreadable/);
 });
